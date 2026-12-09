@@ -1,5 +1,34 @@
-<!--
-  Board page: P1/P2 columns, re-triaged today, and the review list.
+{{/*
+  Board page: P1/P2 columns and the review list.
   Server-rendered with html/template (auto-escaped); refreshes every 5 seconds.
-  No external scripts or styles, so the CSP can be default-src 'self'.
--->
+  No scripts and no inline styles, so the Content-Security-Policy can forbid both.
+*/}}
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="refresh" content="5">
+  <title>CVE exposure triage</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <h1>CVE exposure triage</h1>
+  <main class="board">
+    {{range .}}
+    <section>
+      <h2>{{.Title}} ({{len .Rows}})</h2>
+      {{range .Rows}}
+      <article>
+        <h3><a href="/cve/{{.CVEID}}">{{.CVEID}}</a>{{if .KEV}} <span class="tag">exploited</span>{{end}}</h3>
+        <p class="meta">{{.Product}} · confidence {{printf "%.2f" .Confidence}} · {{.UpdatedAt.Format "2006-01-02 15:04 MST"}}</p>
+        <p>{{.Rationale}}</p>
+      </article>
+      {{else}}
+      <p class="meta">Nothing here.</p>
+      {{end}}
+    </section>
+    {{end}}
+  </main>
+</body>
+</html>

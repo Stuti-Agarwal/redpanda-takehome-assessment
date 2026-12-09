@@ -1,5 +1,204 @@
 // Output types: Result, Extraction, Range, Evidence, Match, Remediation, Decision.
 // String enums AssetClass, Priority, Status, Action with ParseAssetClass and ParsePriority (trim, lowercase, enum check).
-// Priority.Clamp(floor, ceil), the single place priority bounds are applied.
+// Priority.Clamp(highest, lowest), the single place priority bounds are applied.
 
 package cve
+
+import (
+	"fmt"
+	"strings"
+	"time"
+)
+
+// AssetClass is what kind of thing a CVE is about.
+type AssetClass string
+
+const (
+	ClassOSSPackage    AssetClass = "oss_package"
+	ClassVendorProduct AssetClass = "vendor_product"
+	ClassSaaS          AssetClass = "saas"
+	ClassOS            AssetClass = "os"
+	ClassHobbyProject  AssetClass = "hobby_project"
+	ClassUnknown       AssetClass = "unknown"
+)
+
+// ParseAssetClass normalises a model-supplied label and checks it is known.
+func ParseAssetClass(s string) (AssetClass, error) {
+	c := AssetClass(normalizeLabel(s))
+	switch c {
+	case ClassOSSPackage, ClassVendorProduct, ClassSaaS, ClassOS, ClassHobbyProject, ClassUnknown:
+		return c, nil
+	}
+	return ClassUnknown, fmt.Errorf("unknown asset class %q", s)
+}
+
+// Priority is the urgency of a CVE for this organisation. P1 is most urgent.
+type Priority string
+
+const (
+	P1 Priority = "P1"
+	P2 Priority = "P2"
+	P3 Priority = "P3"
+	P4 Priority = "P4"
+)
+
+// ParsePriority normalises a model-supplied label and checks it is known.
+func ParsePriority(s string) (Priority, error) {
+	p := Priority(strings.ToUpper(strings.TrimSpace(s)))
+	if p.rank() == 0 {
+		return "", fmt.Errorf("unknown priority %q", s)
+	}
+	return p, nil
+}
+
+// rank orders priorities: 1 is most urgent, 0 means invalid.
+func (p Priority) rank() int {
+	switch p {
+	case P1:
+		return 1
+	case P2:
+		return 2
+	case P3:
+		return 3
+	case P4:
+		return 4
+	}
+	return 0
+}
+
+// Clamp forces p into the range [highest, lowest], where highest is the most
+// urgent value allowed and lowest the least urgent. An invalid p becomes
+// lowest, the cautious end for cost but never above what the rules allow.
+func (p Priority) Clamp(highest, lowest Priority) Priority {
+	switch {
+	case p.rank() == 0, p.rank() > lowest.rank():
+		return lowest
+	case p.rank() < highest.rank():
+		return highest
+	}
+	return p
+}
+
+// Status says what happened to a triage result.
+type Status string
+
+const (
+	StatusPublished        Status = "published"
+	StatusReview           Status = "review"
+	StatusExtractionFailed Status = "extraction_failed"
+	// StatusLowValue marks a record the router stopped early.
+	StatusLowValue Status = "low_value"
+)
+
+// Tri is a yes/no answer that can also be unknown.
+type Tri string
+
+const (
+	Yes     Tri = "yes"
+	No      Tri = "no"
+	Unknown Tri = "unknown"
+)
+
+// Action is the kind of fix a Remediation proposes.
+type Action string
+
+const (
+	ActionBump     Action = "bump"
+	ActionUpgrade  Action = "upgrade"
+	ActionMitigate Action = "mitigate"
+)
+
+// Range is a span of affected versions. Empty bounds are open.
+type Range struct {
+	From   string `json:"from,omitempty"`
+	ToExcl string `json:"to_excl,omitempty"`
+	ToIncl string `json:"to_incl,omitempty"`
+}
+
+// Evidence ties one extracted field to the exact words it came from.
+type Evidence struct {
+	Field  string `json:"field"`
+	Quote  string `json:"quote"`
+	Source string `json:"source"`
+}
+
+// Extraction is what the model read out of the advisory text.
+type Extraction struct {
+	Vendor         string     `json:"vendor"`
+	Product        string     `json:"product"`
+	AffectedRanges []Range    `json:"affected_ranges"`
+	FixedVersions  []string   `json:"fixed_versions"`
+	Preconditions  []string   `json:"preconditions"`
+	NotAffected    []string   `json:"not_affected"`
+	AttackVector   string     `json:"attack_vector"`
+	AuthRequired   *bool      `json:"auth_required"`
+	Mitigation     string     `json:"mitigation"`
+	Evidence       []Evidence `json:"evidence"`
+	// Confidence is the model's own estimate, one input among several.
+	Confidence float64 `json:"confidence"`
+}
+
+// AssetHit is one inventory asset checked against an extraction.
+type AssetHit struct {
+	Name         string `json:"name"`
+	Version      string `json:"version"`
+	Affected     Tri    `json:"affected"`
+	Precondition Tri    `json:"precondition"`
+}
+
+// Match is the answer to "does this affect us?".
+type Match struct {
+	InInventory bool       `json:"in_inventory"`
+	Assets      []AssetHit `json:"assets"`
+	// Affected and PreconditionMet summarise Assets: yes if any asset is,
+	// unknown if none is but one could not be decided, otherwise no.
+	Affected        Tri `json:"affected"`
+	PreconditionMet Tri `json:"precondition_met"`
+}
+
+// Remediation is a fix suggestion computed without a model.
+type Remediation struct {
+	Action Action `json:"action"`
+	From   string `json:"from,omitempty"`
+	To     string `json:"to,omitempty"`
+	// Breaking is true when the fix needs a new major version. False means
+	// "claimed non-breaking" under semantic versioning, not a guarantee.
+	Breaking   bool   `json:"breaking"`
+	Workaround string `json:"workaround,omitempty"`
+}
+
+// Decision is the final call on one CVE.
+type Decision struct {
+	Priority   Priority `json:"priority"`
+	Rationale  string   `json:"rationale"`
+	Confidence float64  `json:"confidence"`
+	// DecidedBy is "model" when the model's proposal was used (within the
+	// rule bounds) and "rules" when the fallback decided alone.
+	DecidedBy string `json:"decided_by"`
+}
+
+// Result is the record written to triage.results.
+type Result struct {
+	CVEID         string       `json:"cve_id"`
+	AssetClass    AssetClass   `json:"asset_class"`
+	Extraction    Extraction   `json:"extraction"`
+	Match         Match        `json:"match"`
+	Remediation   *Remediation `json:"remediation"`
+	Signals       Signals      `json:"signals"`
+	Decision      Decision     `json:"decision"`
+	Status        Status       `json:"status"`
+	Sources       []Document   `json:"sources"`
+	Reason        string       `json:"reason,omitempty"`
+	Model         string       `json:"model"`
+	PromptVersion string       `json:"prompt_version"`
+	InputHash     string       `json:"input_hash"`
+	TriagedAt     time.Time    `json:"triaged_at"`
+	Version       int64        `json:"version"`
+}
+
+// normalizeLabel trims and lowercases a label and joins words with
+// underscores, so "Vendor Product " and "vendor-product" both match.
+func normalizeLabel(s string) string {
+	s = strings.ToLower(strings.TrimSpace(s))
+	return strings.NewReplacer(" ", "_", "-", "_").Replace(s)
+}

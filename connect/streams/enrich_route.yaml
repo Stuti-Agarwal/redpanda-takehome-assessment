@@ -1,3 +1,124 @@
-# Consume `cve.raw` in batches; drop Rejected and empty-description records (`root = this` first); stamp `raw_offset` as the version.
-# Add signals: KEV hint from the cache, EPSS for the whole batch in one call (cast with .number()), one CVSS score chosen by rule, inventory vendor/ecosystem hit.
-# `switch` output by fixed rules to `cve.priority`, `cve.standard` or `cve.ignored`; thresholds come from env.
+# Consume `cve.raw`; project each record to the fields the worker needs and stamp its offset as the version.
+# Add signals: KEV hint, EPSS score, one CVSS score chosen by rule, and whether the vendor or product is in our inventory.
+# `switch` output by fixed rules to `cve.priority`, `cve.standard` or `cve.ignored`; thresholds come from env. No model is involved.
+
+input:
+  redpanda:
+    seed_brokers: ["${REDPANDA_BROKERS:redpanda:9092}"]
+    topics: [cve.raw]
+    consumer_group: enrich-route
+
+pipeline:
+  processors:
+    # 1. Project. Every field is built explicitly, so nothing the worker does
+    #    not use is carried along and a missing field becomes a default
+    #    rather than an error.
+    - mapping: |
+        let m = this.metrics.or({})
+        # Prefer CVSS 4.0, then 3.1, then 3.0; inside a version prefer the
+        # Primary source. The first entry of this list is the chosen score.
+        let scores = [$m.cvssMetricV40, $m.cvssMetricV31, $m.cvssMetricV30].map_each(l -> l.or([]).sort_by(s -> if s.type == "Primary" { 0 } else { 1 })).flatten()
+
+        root.id = this.id
+        root.description = this.descriptions.or([]).filter(d -> d.lang == "en").map_each(d -> d.value).join(" ")
+        root.vuln_status = this.vulnStatus.or("")
+        root.last_modified = this.lastModified.or("")
+        root.published = this.published.or("")
+        root.references = this.references.or([]).map_each(r -> {"url": r.url, "tags": r.tags.or([])})
+        root.affected = this.affected.or([]).map_each(a -> a.affectedData.or([])).flatten().map_each(d -> {
+          "vendor": d.vendor.or(""),
+          "product": d.product.or(""),
+          "ranges": d.versions.or([]).filter(v -> v.status.or("affected") == "affected").map_each(v -> {
+            "from": v.version.or(""),
+            "to_excl": v.lessThan.or(""),
+            "to_incl": v.lessThanOrEqual.or("")
+          })
+        })
+        root.reason = this.reason.or("")
+        # The offset in cve.raw only ever grows for one CVE (same key, same
+        # partition), which makes it a safe version for the sink's guard.
+        root.version = @kafka_offset
+        # NVD copies CISA's KEV date onto the record. It is a routing hint;
+        # the worker checks the kev table before applying the P1 rule.
+        root.signals.kev = this.exists("cisaExploitAdd")
+        root.signals.epss = 0
+        root.signals.cvss_version = if $scores.length() > 0 { $scores.index(0).cvssData.version.or("") } else { "" }
+        root.signals.cvss_score = if $scores.length() > 0 { $scores.index(0).cvssData.baseScore.or(0) } else { 0 }
+
+    # 2. EPSS: probability of exploitation in the next 30 days. The API
+    #    returns numbers as strings, hence .number().
+    #    shortcut: one request per CVE; batch IDs into one request when volume grows.
+    - branch:
+        request_map: |
+          root = if this.vuln_status == "Rejected" { deleted() } else { "" }
+        processors:
+          - http:
+              url: ${EPSS_URL:https://api.first.org/data/v1/epss}?cve=${! meta("kafka_key") }
+              verb: GET
+              headers:
+                User-Agent: ${HTTP_USER_AGENT:cve-triage/0.1}
+              rate_limit: epss
+              timeout: 15s
+              retries: 3
+              backoff_on: [429, 503]
+        result_map: |
+          root.signals.epss = this.data.index(0).epss.number().catch(0)
+    # EPSS being down must not stop triage: record the failure and carry on
+    # with a score of 0. KEV and the inventory still route the record.
+    - catch:
+        - log:
+            level: WARN
+            message: "EPSS lookup failed for ${! meta(\"kafka_key\") }: ${! error() }"
+        - mapping: root = this
+
+    # 3. Inventory pre-filter and lane. The inventory file is the same one
+    #    the worker loads, so there is one source of truth.
+    - mapping: |
+        root = this
+        let inv = file("${INVENTORY_PATH:/seed/sbom.json}").parse_json()
+        let vendors = $inv.assets.map_each(a -> a.vendor.or("").lowercase().re_replace_all("[^a-z0-9]", "")).filter(v -> v != "")
+        let products = $inv.assets.map_each(a -> a.product.lowercase().re_replace_all("[^a-z0-9]", ""))
+        let vendor_hit = this.affected.any(a -> $vendors.contains(a.vendor.lowercase().re_replace_all("[^a-z0-9]", "")))
+        let product_hit = this.affected.any(a -> $products.contains(a.product.lowercase().re_replace_all("[^a-z0-9]", "")))
+        let no_product_data = this.affected.all(a -> a.product == "" || a.product == "n/a")
+
+        # NVD re-touches thousands of old CVEs in bulk. A record published
+        # long ago is only worth a model call if it is known to be exploited.
+        let age_days = (now().ts_unix() - this.published.ts_parse("2006-01-02T15:04:05.000").ts_unix().catch(now().ts_unix())) / 86400
+        let stale = $age_days > ${MAX_AGE_DAYS:30} && !this.signals.kev
+
+        root.signals.vendor_hit = $vendor_hit
+        root.signals.product_hit = $product_hit
+        meta lane = match {
+          this.vuln_status == "Rejected" => "ignored",
+          this.description == "" => "ignored",
+          $stale && this.reason == "" => "ignored",
+          this.signals.kev || this.signals.epss >= ${EPSS_PRIORITY:0.1} || $product_hit => "priority",
+          # No product data at all: only the advisory can say what is
+          # affected, so severe ones still get a (lower-lane) look.
+          $vendor_hit || ($no_product_data && this.signals.cvss_score >= ${CVSS_STANDARD:7.0}) => "standard",
+          _ => "ignored"
+        }
+
+output:
+  switch:
+    cases:
+      - check: meta("lane") == "priority"
+        output:
+          redpanda:
+            seed_brokers: ["${REDPANDA_BROKERS:redpanda:9092}"]
+            topic: cve.priority
+            key: ${! this.id }
+      - check: meta("lane") == "standard"
+        output:
+          redpanda:
+            seed_brokers: ["${REDPANDA_BROKERS:redpanda:9092}"]
+            topic: cve.standard
+            key: ${! this.id }
+      # Everything else, including records a mapping could not process, is
+      # kept for audit rather than dropped.
+      - output:
+          redpanda:
+            seed_brokers: ["${REDPANDA_BROKERS:redpanda:9092}"]
+            topic: cve.ignored
+            key: ${! meta("kafka_key") }

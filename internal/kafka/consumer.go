@@ -1,5 +1,158 @@
 // Consumer and Handler type: poll, process each partition in order (partitions in parallel), produce outputs, wait for acks, then commit.
-// Pause and Resume for the breaker; onRevoked commits finished work.
+// Gate blocks processing while a dependency is down, so the backlog waits in Redpanda instead of flooding the DLQ.
 // Transient handler errors are retried, then sent to the DLQ; knows nothing about CVEs.
 
 package kafka
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"sync"
+	"time"
+
+	"github.com/twmb/franz-go/pkg/kgo"
+
+	"cvetriage/internal/ops"
+	"cvetriage/internal/retry"
+)
+
+// Handler turns one input record into zero or more output records. A
+// retry.Permanent error goes straight to the dead-letter topic; any other
+// error is retried first.
+type Handler func(ctx context.Context, rec *kgo.Record) ([]*kgo.Record, error)
+
+// client is the part of *kgo.Client the Consumer uses, so tests can fake it.
+type client interface {
+	PollRecords(ctx context.Context, maxPollRecords int) kgo.Fetches
+	ProduceSync(ctx context.Context, rs ...*kgo.Record) kgo.ProduceResults
+	CommitRecords(ctx context.Context, rs ...*kgo.Record) error
+}
+
+// maxPollRecords bounds how much work is redone after a crash: offsets are
+// committed once per poll, and each record costs several model calls.
+const maxPollRecords = 24
+
+// Consumer runs the consume, process, produce, commit loop.
+type Consumer struct {
+	Client   client
+	Handle   Handler
+	DLQTopic string
+	Retry    retry.Policy
+	// Gate, when set, is called before each record and blocks until
+	// processing may continue. It returns an error only when ctx ends.
+	Gate    func(ctx context.Context) error
+	Log     *slog.Logger
+	Metrics *ops.Metrics
+}
+
+// Run processes records until ctx is cancelled (returns nil) or a broker
+// write fails (returns the error). On a write failure the process should
+// exit: nothing was committed for the failed record, so a restart resumes
+// from the last committed offset and replays it.
+func (c *Consumer) Run(ctx context.Context) error {
+	for {
+		fetches := c.Client.PollRecords(ctx, maxPollRecords)
+		if ctx.Err() != nil || fetches.IsClientClosed() {
+			return nil
+		}
+		for _, e := range fetches.Errors() {
+			c.Log.Error("fetch failed", "topic", e.Topic, "partition", e.Partition, "err", e.Err)
+		}
+
+		// Records of one partition are handled in order, which keeps every
+		// update for a CVE in sequence. Partitions run side by side.
+		var (
+			wg   sync.WaitGroup
+			mu   sync.Mutex
+			done []*kgo.Record
+			errs []error
+		)
+		fetches.EachPartition(func(p kgo.FetchTopicPartition) {
+			if len(p.Records) == 0 {
+				return
+			}
+			wg.Go(func() {
+				last, err := c.processPartition(ctx, p.Records)
+				mu.Lock()
+				defer mu.Unlock()
+				if last != nil {
+					done = append(done, last)
+				}
+				if err != nil {
+					errs = append(errs, err)
+				}
+			})
+		})
+		wg.Wait()
+
+		if len(done) > 0 {
+			// Commit even during shutdown: this work is finished and its
+			// outputs are acknowledged, so not committing would only cause
+			// needless reprocessing.
+			commitCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+			err := c.Client.CommitRecords(commitCtx, done...)
+			cancel()
+			if err != nil {
+				// Not fatal: the records are replayed later and the sink's
+				// version guard makes the duplicates harmless.
+				c.Log.Error("commit failed", "err", err)
+			}
+		}
+		if err := errors.Join(errs...); err != nil {
+			return err
+		}
+	}
+}
+
+// processPartition handles records in order and returns the last one whose
+// outputs were acknowledged. It stops early, without error, when ctx ends.
+func (c *Consumer) processPartition(ctx context.Context, recs []*kgo.Record) (last *kgo.Record, err error) {
+	for _, rec := range recs {
+		if c.Gate != nil {
+			if err := c.Gate(ctx); err != nil {
+				return last, nil
+			}
+		}
+		start := time.Now()
+		attempts := 0
+		var out []*kgo.Record
+		herr := retry.Do(ctx, c.Retry, func(ctx context.Context) error {
+			attempts++
+			var err error
+			out, err = c.Handle(ctx, rec)
+			return err
+		})
+		if ctx.Err() != nil {
+			// Shutting down mid-record: leave it uncommitted so it is
+			// replayed, rather than dead-lettering a healthy record.
+			return last, nil
+		}
+		outcome := "ok"
+		switch {
+		case herr != nil:
+			c.Log.Error("record failed, sending to dead-letter topic",
+				"topic", rec.Topic, "partition", rec.Partition, "offset", rec.Offset,
+				"key", string(rec.Key), "attempts", attempts, "err", herr)
+			out = []*kgo.Record{dlqRecord(c.DLQTopic, rec, herr, attempts)}
+			outcome = "dlq"
+		case len(out) == 0:
+			outcome = "skipped"
+		}
+		if len(out) > 0 {
+			if perr := c.Client.ProduceSync(ctx, out...).FirstErr(); perr != nil {
+				if ctx.Err() != nil {
+					return last, nil
+				}
+				return last, fmt.Errorf("produce for %s[%d]@%d: %w", rec.Topic, rec.Partition, rec.Offset, perr)
+			}
+		}
+		if c.Metrics != nil {
+			c.Metrics.Records.WithLabelValues(outcome).Inc()
+			c.Metrics.HandlerSeconds.Observe(time.Since(start).Seconds())
+		}
+		last = rec
+	}
+	return last, nil
+}

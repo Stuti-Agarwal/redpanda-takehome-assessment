@@ -3,3 +3,118 @@
 // normalize: lowercase, strip punctuation, apply the vendor alias table.
 
 package match
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"strings"
+	"unicode"
+)
+
+// Asset is one thing the organisation runs: a package inside an application
+// or a deployed vendor product.
+type Asset struct {
+	Name      string `json:"name"`
+	Vendor    string `json:"vendor"`
+	Product   string `json:"product"`
+	Version   string `json:"version"`
+	Ecosystem string `json:"ecosystem,omitempty"`
+	// Notes are deployment facts used to test preconditions, for example
+	// {"active_directory_auth_enabled": "yes", "internet_facing": "no"}.
+	Notes map[string]string `json:"notes,omitempty"`
+}
+
+// Inventory is the software inventory, indexed for lookup by product.
+type Inventory struct {
+	byProduct map[string][]Asset
+	vendors   map[string]bool
+	aliases   map[string]string
+}
+
+type inventoryFile struct {
+	Assets  []Asset           `json:"assets"`
+	Aliases map[string]string `json:"aliases"`
+}
+
+// Load reads the inventory file and rejects entries it could never match.
+func Load(path string) (*Inventory, error) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("read inventory: %w", err)
+	}
+	var f inventoryFile
+	if err := json.Unmarshal(b, &f); err != nil {
+		return nil, fmt.Errorf("decode inventory %s: %w", path, err)
+	}
+	return New(f.Assets, f.Aliases)
+}
+
+// New builds an Inventory from assets and a vendor alias table.
+func New(assets []Asset, aliases map[string]string) (*Inventory, error) {
+	inv := &Inventory{
+		byProduct: map[string][]Asset{},
+		vendors:   map[string]bool{},
+		aliases:   map[string]string{},
+	}
+	for from, to := range aliases {
+		inv.aliases[clean(from)] = clean(to)
+	}
+	var errs []error
+	for i, a := range assets {
+		if a.Name == "" || a.Product == "" {
+			errs = append(errs, fmt.Errorf("asset %d: name and product are required", i))
+			continue
+		}
+		key := inv.normalize(a.Product)
+		inv.byProduct[key] = append(inv.byProduct[key], a)
+		if a.Vendor != "" {
+			inv.vendors[inv.normalize(a.Vendor)] = true
+		}
+	}
+	return inv, errors.Join(errs...)
+}
+
+// Lookup returns the assets running product. When both sides name a vendor
+// they must agree; a missing vendor on either side is not a mismatch, because
+// CVE records often carry "n/a".
+func (inv *Inventory) Lookup(vendor, product string) []Asset {
+	want := inv.normalize(vendor)
+	if want == "na" {
+		want = ""
+	}
+	var out []Asset
+	for _, a := range inv.byProduct[inv.normalize(product)] {
+		have := inv.normalize(a.Vendor)
+		if want == "" || have == "" || want == have {
+			out = append(out, a)
+		}
+	}
+	return out
+}
+
+// HasVendor reports whether any asset comes from vendor.
+func (inv *Inventory) HasVendor(vendor string) bool {
+	return inv.vendors[inv.normalize(vendor)]
+}
+
+// normalize makes names comparable and applies the alias table, so
+// "Octopus Deploy, Inc." and "octopus" can be configured to match.
+func (inv *Inventory) normalize(name string) string {
+	c := clean(name)
+	if to, ok := inv.aliases[c]; ok {
+		return to
+	}
+	return c
+}
+
+// clean lowercases and keeps only letters and digits.
+func clean(name string) string {
+	return strings.Map(func(r rune) rune {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) {
+			return unicode.ToLower(r)
+		}
+		return -1
+	}, name)
+}

@@ -1,3 +1,47 @@
 # Consume `kev.events` and look up the CVE in Postgres.
 # Continue only if it is already triaged with kev = false; everything else is dropped.
 # Refetch that CVE from NVD by ID, tag `reason: kev_added`, and write it to `cve.raw` so it takes the normal path.
+
+input:
+  redpanda:
+    seed_brokers: ["${REDPANDA_BROKERS:redpanda:9092}"]
+    topics: [kev.events]
+    consumer_group: retriage
+
+pipeline:
+  processors:
+    - try:
+        # Level-triggered: the question is "is our stored result out of
+        # date?", not "is this event new?", so replays and repeats are safe.
+        - branch:
+            processors:
+              - sql_raw:
+                  driver: postgres
+                  dsn: ${CONNECT_DSN}
+                  query: SELECT 1 AS hit FROM triage WHERE cve_id = $1 AND kev = false
+                  args_mapping: root = [ this.cve_id ]
+            result_map: root.stale = this.length() > 0
+        - mapping: |
+            root = if this.stale { this } else { deleted() }
+        - http:
+            url: ${NVD_URL:https://services.nvd.nist.gov/rest/json/cves/2.0}?cveId=${! this.cve_id }
+            verb: GET
+            headers:
+              User-Agent: ${HTTP_USER_AGENT:cve-triage/0.1}
+            rate_limit: nvd
+            timeout: 30s
+            retries: 4
+            backoff_on: [429, 503]
+        - mapping: |
+            root = this.vulnerabilities.index(0).cve
+            root.reason = "kev_added"
+    # A failed lookup or fetch is dropped here; the next hourly KEV run
+    # raises the same event again.
+    - mapping: |
+        root = if errored() { deleted() }
+
+output:
+  redpanda:
+    seed_brokers: ["${REDPANDA_BROKERS:redpanda:9092}"]
+    topic: cve.raw
+    key: ${! this.id }

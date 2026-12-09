@@ -1,3 +1,24 @@
-# Shared cache resources: `cursors` and `kev` (sql cache on Postgres) and `inventory` (memory cache preloaded from the SBOM keys).
-# Shared rate limits: `nvd` (5 requests per 30 s) and `epss`.
-# Loaded once with `-r` in streams mode so every stream refers to resources by label.
+# Shared resources, loaded once with `-r` in streams mode so every stream refers to them by label.
+# `cursors` is a Postgres-backed cache (table connect_cursor) holding the NVD poll cursor, so it survives restarts.
+# Rate limits: `nvd` (5 requests per 30 s, NVD's limit without an API key) and `epss`.
+
+cache_resources:
+  - label: cursors
+    sql:
+      driver: postgres
+      dsn: ${CONNECT_DSN}
+      table: connect_cursor
+      key_column: key
+      value_column: value
+      # Turns the cache's INSERT into an upsert, so `set` overwrites the cursor.
+      set_suffix: ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value
+
+rate_limit_resources:
+  - label: nvd
+    local:
+      count: 5
+      interval: 30s
+  - label: epss
+    local:
+      count: 10
+      interval: 1s

@@ -1,0 +1,20 @@
+# Offline replacement for streams/ingest_nvd.yaml, used when NVD_OFFLINE=1.
+# Replays the recorded NVD page in seed/nvd_sample.json once, so a demo does not depend on NVD being reachable.
+# Writes the same raw CVE objects to `cve.raw`; everything downstream is unchanged.
+
+input:
+  generate:
+    count: 1
+    interval: ""
+    mapping: root = file("${NVD_SAMPLE_PATH:/seed/nvd_sample.json}").parse_json().vulnerabilities.map_each(v -> v.cve)
+
+pipeline:
+  processors:
+    - unarchive:
+        format: json_array
+
+output:
+  redpanda:
+    seed_brokers: ["${REDPANDA_BROKERS:redpanda:9092}"]
+    topic: cve.raw
+    key: ${! this.id }

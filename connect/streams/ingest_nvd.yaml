@@ -1,3 +1,123 @@
 # Every 2 minutes: read the cursor, build a lastModified window (capped at 24 h), ask NVD for the result count, then fetch each page under the rate limit.
-# Explode `vulnerabilities`, project to the CVE object and key by CVE ID.
+# Explode `vulnerabilities` into one message per CVE, keyed by CVE ID.
 # Output is sequential: write to `cve.raw` first, then save the cursor, so a crash replays the window instead of skipping it.
+
+input:
+  generate:
+    interval: ${NVD_POLL_INTERVAL:2m}
+    mapping: root = {}
+
+pipeline:
+  processors:
+    # `try` stops at the first failed step. A failed poll then produces
+    # nothing, the cursor stays where it was, and the next poll retries the
+    # same window.
+    - try:
+        # 1. Read the cursor. A miss (first run) is an error, handled by
+        #    starting two hours back.
+        - branch:
+            processors:
+              - cache:
+                  resource: cursors
+                  operator: get
+                  key: nvd_last_mod
+            result_map: root.start = content().string()
+    - catch:
+        - mapping: |
+            root.start = (now().ts_unix() - 7200).ts_format("2006-01-02T15:04:05Z", "UTC")
+    - try:
+        # 2. Window = [cursor, now], capped at 24 h so a long outage is
+        #    caught up in bounded steps (NVD allows at most 120 days).
+        - mapping: |
+            let start_ts = this.start.ts_parse("2006-01-02T15:04:05Z").ts_unix()
+            root.start = this.start
+            root.end = [now().ts_unix(), $start_ts + 86400].min().ts_format("2006-01-02T15:04:05Z", "UTC")
+
+        # 3. Ask how many results the window holds.
+        - branch:
+            processors:
+              - http:
+                  url: ${NVD_URL:https://services.nvd.nist.gov/rest/json/cves/2.0}?lastModStartDate=${! this.start }&lastModEndDate=${! this.end }&resultsPerPage=1
+                  verb: GET
+                  headers:
+                    User-Agent: ${HTTP_USER_AGENT:cve-triage/0.1}
+                  rate_limit: nvd
+                  timeout: 30s
+                  retries: 4
+                  backoff_on: [429, 503]
+            result_map: root.total = this.totalResults
+
+        # 4. Nothing new: move the cursor here (there is no output to wait
+        #    for) and stop.
+        - switch:
+            - check: this.total == 0
+              processors:
+                - cache:
+                    resource: cursors
+                    operator: set
+                    key: nvd_last_mod
+                    value: ${! this.end }
+                - mapping: root = deleted()
+
+        # 5. One message per page, so a burst above the page size is fetched
+        #    completely.
+        - mapping: |
+            meta end = this.end
+            let size = ${NVD_PAGE_SIZE:2000}
+            root = range(0, this.total, $size).map_each(i -> {"start": this.start, "end": this.end, "index": i, "size": $size})
+        - unarchive:
+            format: json_array
+        - http:
+            url: ${NVD_URL:https://services.nvd.nist.gov/rest/json/cves/2.0}?lastModStartDate=${! this.start }&lastModEndDate=${! this.end }&resultsPerPage=${! this.size }&startIndex=${! this.index }
+            verb: GET
+            headers:
+              User-Agent: ${HTTP_USER_AGENT:cve-triage/0.1}
+            rate_limit: nvd
+            timeout: 60s
+            retries: 4
+            backoff_on: [429, 503]
+
+        # 6. Join the pages back into one message. If any page failed, drop
+        #    the whole poll: a partial window must never advance the cursor.
+        - archive:
+            format: json_array
+        - mapping: |
+            root = if this.any(page -> !page.exists("vulnerabilities")) {
+              throw("a page of the NVD window failed; the window will be retried")
+            } else {
+              this.map_each(page -> page.vulnerabilities).flatten().map_each(v -> v.cve)
+            }
+        # Only the final CVE carries the cursor, so it is written once.
+        - mapping: |
+            let last = this.length() - 1
+            root = this.enumerated().map_each(e -> {"cve": e.value, "cursor": if e.index == $last { @end } else { null }})
+        - unarchive:
+            format: json_array
+        - mapping: |
+            meta cursor = this.cursor
+            root = this.cve
+    - mapping: |
+        root = if errored() { deleted() }
+
+output:
+  broker:
+    # Sequential: the cursor is saved only after Redpanda has acknowledged
+    # the whole window. Saving it from a processor would happen before the
+    # write and a crash in between would silently skip CVEs.
+    pattern: fan_out_sequential
+    outputs:
+      - redpanda:
+          seed_brokers: ["${REDPANDA_BROKERS:redpanda:9092}"]
+          topic: cve.raw
+          key: ${! this.id }
+      - switch:
+          cases:
+            - check: meta("cursor") != null
+              output:
+                cache:
+                  target: cursors
+                  key: nvd_last_mod
+                processors:
+                  - mapping: root = meta("cursor")
+            - output:
+                drop: {}

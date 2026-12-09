@@ -1,0 +1,3 @@
+# Every hour: GET the CISA KEV snapshot and explode it into one message per entry.
+# Project to cveID, dateAdded, dueDate and ransomware use.
+# Upsert every entry into the `kev` table and write it to compacted `kev.events`; no dedupe, so a missed run heals on the next.

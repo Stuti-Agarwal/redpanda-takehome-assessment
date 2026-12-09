@@ -1,0 +1,3 @@
+# Services: redpanda (dev-container), console, topic-init, postgres:16, ollama + model-pull init, connect (streams mode), worker-priority, worker-standard, api, webhook-stub.
+# Healthchecks and depends_on ordering so a clean `docker compose up` needs no manual steps; only api and console publish ports, on 127.0.0.1.
+# Go services run non-root with a read-only root filesystem and dropped capabilities; all settings come from env with defaults.

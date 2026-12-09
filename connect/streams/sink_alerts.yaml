@@ -1,0 +1,3 @@
+# Consume `triage.alerts` (published P1s only).
+# POST a short message (CVE, asset, rationale, link) to ALERT_WEBHOOK_URL with retries.
+# Separate from the results sink so a slow webhook never delays the database.

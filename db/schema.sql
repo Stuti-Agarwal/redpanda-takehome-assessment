@@ -1,0 +1,3 @@
+-- Tables: triage (current state per CVE), triage_history, kev, connect_cursor; indexes on (priority, updated_at desc) and status.
+-- Trigger that appends to triage_history whenever priority or status changes.
+-- Roles connect_rw, worker_ro and api_ro with least-privilege grants; loaded by postgres on first start.

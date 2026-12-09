@@ -32,3 +32,15 @@ go.work.sum
 # Editor/IDE
 # .idea/
 # .vscode/
+
+# Local secrets and settings; .env.example is the tracked template.
+.env
+# Build output, editor files and local data.
+/bin/
+*.test
+*.out
+.DS_Store
+.idea/
+.vscode/
+# Local code-graph output.
+graphify-out/

@@ -1,4 +1,4 @@
-// Serve: small HTTP server exposing /healthz, /readyz and /metrics.
+// Serve: small HTTP server exposing /healthz, /readyz and /metrics, plus Go's profiler when PPROF_ENABLED is set.
 // Readiness calls an injected check (broker reachable, model ping, database ping).
 // Stops cleanly when the context is cancelled.
 
@@ -8,6 +8,8 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"net/http/pprof"
+	"runtime"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
@@ -17,8 +19,24 @@ import (
 // Handler returns the operational endpoints. /healthz says the process is
 // alive; /readyz says its dependencies answer, so an orchestrator can hold
 // traffic or restarts until they do.
-func Handler(reg prometheus.Gatherer, ready func(context.Context) error) http.Handler {
+//
+// profile adds Go's profiler under /debug/pprof/ (CPU, heap, goroutine,
+// block, mutex). It is off by default and only ever on this internal port:
+// profiles reveal internals and a CPU profile costs CPU, so it must never
+// be reachable from the public API.
+func Handler(reg prometheus.Gatherer, ready func(context.Context) error, profile bool) http.Handler {
 	mux := http.NewServeMux()
+	if profile {
+		// Sample about one blocking event per millisecond blocked and one
+		// in a hundred mutex contentions: enough to see, cheap to leave on.
+		runtime.SetBlockProfileRate(1_000_000)
+		runtime.SetMutexProfileFraction(100)
+		mux.HandleFunc("GET /debug/pprof/", pprof.Index) // also serves heap, goroutine, block, mutex
+		mux.HandleFunc("GET /debug/pprof/profile", pprof.Profile)
+		mux.HandleFunc("GET /debug/pprof/trace", pprof.Trace)
+		mux.HandleFunc("GET /debug/pprof/symbol", pprof.Symbol)
+		mux.HandleFunc("GET /debug/pprof/cmdline", pprof.Cmdline)
+	}
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)
 	})

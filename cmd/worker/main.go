@@ -136,7 +136,7 @@ func run(ctx context.Context, getenv func(string) string) error {
 	g, ctx := errgroup.WithContext(ctx)
 	g.Go(func() error { return consumer.Run(ctx) })
 	g.Go(func() error {
-		return ops.ListenAndServe(ctx, cfg.OpsAddr, ops.Handler(prometheus.DefaultGatherer, ready))
+		return ops.ListenAndServe(ctx, cfg.OpsAddr, ops.Handler(prometheus.DefaultGatherer, ready, cfg.Pprof))
 	})
 	return g.Wait()
 }

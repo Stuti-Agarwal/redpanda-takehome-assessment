@@ -50,7 +50,7 @@ func run(ctx context.Context, getenv func(string) string) error {
 	g, ctx := errgroup.WithContext(ctx)
 	g.Go(func() error { return ops.ListenAndServe(ctx, cfg.Addr, api.New(db, log)) })
 	g.Go(func() error {
-		return ops.ListenAndServe(ctx, cfg.OpsAddr, ops.Handler(prometheus.DefaultGatherer, db.Ping))
+		return ops.ListenAndServe(ctx, cfg.OpsAddr, ops.Handler(prometheus.DefaultGatherer, db.Ping, cfg.Pprof))
 	})
 	return g.Wait()
 }

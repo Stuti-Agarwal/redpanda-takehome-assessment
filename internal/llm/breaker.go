@@ -25,7 +25,7 @@ type Breaker struct {
 	// OnChange, when set, is told each time the breaker opens or closes.
 	OnChange func(open bool)
 
-	mu     sync.Mutex
+	mu     sync.Mutex // guards count and isOpen; the exported fields are set once before use
 	count  int
 	isOpen bool
 }

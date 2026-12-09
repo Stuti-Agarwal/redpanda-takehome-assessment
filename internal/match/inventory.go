@@ -27,6 +27,8 @@ type Asset struct {
 }
 
 // Inventory is the software inventory, indexed for lookup by product.
+// An Inventory is never changed after New returns, so any number of
+// goroutines may read it without a lock.
 type Inventory struct {
 	byProduct map[string][]Asset
 	vendors   map[string]bool

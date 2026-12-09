@@ -19,6 +19,13 @@ type entry struct {
 	expires time.Time
 }
 
+// ttlCache is shared by every partition's goroutine; mu guards m.
+//
+// Two goroutines that miss on the same URL at the same moment both fetch it
+// and both store it. That is allowed on purpose: the pages are identical, the
+// second put overwrites the first, and the cost is one extra GET. Making the
+// second caller wait for the first would need per-key locking for no gain in
+// correctness.
 type ttlCache struct {
 	ttl time.Duration
 	mu  sync.Mutex

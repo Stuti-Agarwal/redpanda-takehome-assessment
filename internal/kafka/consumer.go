@@ -84,8 +84,8 @@ func (c *Consumer) Run(ctx context.Context) error {
 		// update for a CVE in sequence. Partitions run side by side.
 		var (
 			wg   sync.WaitGroup
-			mu   sync.Mutex
-			done []*kgo.Record
+			mu   sync.Mutex    // guards done and errs, written by one goroutine per partition
+			done []*kgo.Record // read only after wg.Wait
 			errs []error
 		)
 		fetches.EachPartition(func(p kgo.FetchTopicPartition) {

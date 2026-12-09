@@ -25,6 +25,8 @@ func (e FieldError) Error() string { return e.Field + ": " + e.Reason }
 // counting as evidence.
 const minQuoteLen = 12
 
+// Package-level tables here are read-only after start-up, so they are safe to
+// share between goroutines.
 var attackVectors = map[string]bool{"network": true, "adjacent": true, "local": true, "physical": true, "unknown": true}
 
 // evidenced are the fields that must be backed by a quote when filled in.

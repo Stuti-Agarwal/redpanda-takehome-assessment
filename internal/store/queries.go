@@ -122,10 +122,17 @@ func (s *Store) History(ctx context.Context, id string) ([]Change, error) {
 	return out, nil
 }
 
+// queryTimeout bounds the lookups the worker makes. Its context has no
+// deadline of its own, so without this a database that stops answering
+// would hold a partition forever.
+const queryTimeout = 5 * time.Second
+
 // Listed reports whether a CVE is on CISA's Known Exploited Vulnerabilities
 // list. The pipeline calls this when it decides, so the P1 rule uses the
 // table's current state rather than a flag stamped earlier in the flow.
 func (s *Store) Listed(ctx context.Context, id string) (bool, error) {
+	ctx, cancel := context.WithTimeout(ctx, queryTimeout)
+	defer cancel()
 	var ok bool
 	if err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM kev WHERE cve_id = $1)`, id).Scan(&ok); err != nil {
 		return false, fmt.Errorf("kev lookup %s: %w", id, err)
@@ -136,6 +143,8 @@ func (s *Store) Listed(ctx context.Context, id string) (bool, error) {
 // Unchanged reports whether this exact input was already triaged with this
 // prompt version, in which case running the model again would change nothing.
 func (s *Store) Unchanged(ctx context.Context, id, inputHash, promptVersion string) (bool, error) {
+	ctx, cancel := context.WithTimeout(ctx, queryTimeout)
+	defer cancel()
 	var ok bool
 	err := s.pool.QueryRow(ctx, `
 		SELECT EXISTS (SELECT 1 FROM triage WHERE cve_id = $1 AND input_hash = $2 AND prompt_version = $3)`,

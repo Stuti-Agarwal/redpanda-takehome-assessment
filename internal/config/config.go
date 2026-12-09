@@ -83,6 +83,7 @@ type Worker struct {
 	InventoryPath   string
 	OpsAddr         string
 	LogLevel        string
+	Pprof           bool // serve Go's profiler on the ops port
 	MaxRepairs      int
 	BreakerFailures int
 	BreakerCooldown time.Duration
@@ -94,6 +95,7 @@ type API struct {
 	OpsAddr  string
 	DSN      string
 	LogLevel string
+	Pprof    bool // serve Go's profiler on the ops port
 }
 
 // LoadWorker reads the worker's settings. getenv is injected so tests and
@@ -156,6 +158,7 @@ func LoadWorker(getenv func(string) string) (Worker, error) {
 		InventoryPath:   e.str("INVENTORY_PATH", "seed/sbom.json"),
 		OpsAddr:         e.str("OPS_ADDR", ":9100"),
 		LogLevel:        e.str("LOG_LEVEL", "info"),
+		Pprof:           e.boolean("PPROF_ENABLED", false),
 		MaxRepairs:      e.integer("MAX_REPAIRS", 2),
 		BreakerFailures: e.integer("BREAKER_FAILURES", 3),
 		BreakerCooldown: e.duration("BREAKER_COOLDOWN", 15*time.Second),
@@ -172,6 +175,7 @@ func LoadAPI(getenv func(string) string) (API, error) {
 		OpsAddr:  e.str("OPS_ADDR", ":9100"),
 		DSN:      e.required("DATABASE_URL"),
 		LogLevel: e.str("LOG_LEVEL", "info"),
+		Pprof:    e.boolean("PPROF_ENABLED", false),
 	}
 	return a, errors.Join(e.errs...)
 }

@@ -1,5 +1,194 @@
-// Client for any OpenAI-compatible endpoint (Ollama by default): Complete posts to /v1/chat/completions with temperature 0 and a JSON schema.
-// Ping for readiness and the breaker; request timeout and max tokens from config.
-// classify maps 429, 5xx and timeouts to transient errors and other 4xx to permanent ones.
+// Client for any OpenAI-compatible endpoint (Ollama by default): Complete posts to /chat/completions with temperature 0 and a JSON schema.
+// Ping for readiness and the breaker's probe; request timeout and max tokens from config.
+// classify maps 429, 5xx and network failures to transient errors and other 4xx to permanent ones.
 
 package llm
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"strings"
+
+	"cvetriage/internal/config"
+	"cvetriage/internal/retry"
+)
+
+// maxResponseBytes caps how much of a model response is read. A structured
+// answer is a few kilobytes; anything larger is a fault, not an answer.
+const maxResponseBytes = 1 << 20
+
+// Client calls one model on one endpoint.
+type Client struct {
+	cfg     config.LLM
+	http    *http.Client
+	breaker *Breaker
+}
+
+// New returns a Client. breaker may be shared between clients that talk to
+// the same server, and may be nil for one-off tools.
+func New(cfg config.LLM, breaker *Breaker) *Client {
+	cfg.BaseURL = strings.TrimRight(cfg.BaseURL, "/")
+	return &Client{cfg: cfg, http: &http.Client{Timeout: cfg.Timeout}, breaker: breaker}
+}
+
+// Model returns the model name, recorded on every result.
+func (c *Client) Model() string { return c.cfg.Model }
+
+type chatRequest struct {
+	Model           string          `json:"model"`
+	Messages        []chatMessage   `json:"messages"`
+	Temperature     float64         `json:"temperature"`
+	MaxTokens       int             `json:"max_tokens"`
+	ResponseFormat  *responseFormat `json:"response_format,omitempty"`
+	ReasoningEffort string          `json:"reasoning_effort,omitempty"`
+}
+
+type chatMessage struct {
+	Role    string `json:"role"`
+	Content string `json:"content"`
+}
+
+type responseFormat struct {
+	Type       string     `json:"type"`
+	JSONSchema jsonSchema `json:"json_schema"`
+}
+
+type jsonSchema struct {
+	Name   string          `json:"name"`
+	Strict bool            `json:"strict"`
+	Schema json.RawMessage `json:"schema"`
+}
+
+type chatResponse struct {
+	Choices []struct {
+		Message chatMessage `json:"message"`
+	} `json:"choices"`
+}
+
+// Complete sends one system and one user message and returns the model's
+// text. schema, when given, asks the server to constrain the output to that
+// JSON schema. The caller still validates the text: a schema guarantees
+// shape, not truth, and not every server enforces it.
+//
+// The returned error is about the call (network, HTTP status), never about
+// the content of the answer.
+func (c *Client) Complete(ctx context.Context, system, user string, schema []byte) (string, error) {
+	req := chatRequest{
+		Model:           c.cfg.Model,
+		Messages:        []chatMessage{{Role: "system", Content: system}, {Role: "user", Content: user}},
+		Temperature:     0,
+		MaxTokens:       c.cfg.MaxTokens,
+		ReasoningEffort: c.cfg.ReasoningEffort,
+	}
+	if len(schema) > 0 {
+		req.ResponseFormat = &responseFormat{Type: "json_schema", JSONSchema: jsonSchema{Name: "answer", Strict: true, Schema: schema}}
+	}
+	body, err := json.Marshal(req)
+	if err != nil {
+		return "", retry.Permanent(fmt.Errorf("encode model request: %w", err))
+	}
+
+	var text string
+	call := func(ctx context.Context) error {
+		var err error
+		text, err = c.post(ctx, body)
+		return err
+	}
+	if c.breaker != nil {
+		err = c.breaker.Do(ctx, call)
+	} else {
+		err = call(ctx)
+	}
+	return text, err
+}
+
+func (c *Client) post(ctx context.Context, body []byte) (string, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.cfg.BaseURL+"/chat/completions", bytes.NewReader(body))
+	if err != nil {
+		return "", retry.Permanent(fmt.Errorf("build model request: %w", err))
+	}
+	req.Header.Set("Content-Type", "application/json")
+	if c.cfg.APIKey != "" {
+		req.Header.Set("Authorization", "Bearer "+c.cfg.APIKey)
+	}
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return "", fmt.Errorf("model call: %w", err)
+	}
+	defer resp.Body.Close()
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes))
+	if err != nil {
+		return "", fmt.Errorf("read model response: %w", err)
+	}
+	if err := classify(resp.StatusCode, raw); err != nil {
+		return "", err
+	}
+	var out chatResponse
+	if err := json.Unmarshal(raw, &out); err != nil || len(out.Choices) == 0 {
+		// The server answered 200 with something that is not a completion.
+		// Retrying may help (a proxy hiccup), so this stays transient.
+		return "", errors.New("model response was not a chat completion")
+	}
+	return out.Choices[0].Message.Content, nil
+}
+
+// Ping reports whether the endpoint answers and has the configured model.
+// Listing models is cheap and does not load one. Checking for the model
+// matters at startup: a local server can be up for minutes before its model
+// has finished downloading, and calls made in that window all fail.
+func (c *Client) Ping(ctx context.Context) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.cfg.BaseURL+"/models", nil)
+	if err != nil {
+		return err
+	}
+	if c.cfg.APIKey != "" {
+		req.Header.Set("Authorization", "Bearer "+c.cfg.APIKey)
+	}
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return fmt.Errorf("model ping: %w", err)
+	}
+	defer resp.Body.Close()
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes))
+	if err != nil || resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("model ping: status %d", resp.StatusCode)
+	}
+	var list struct {
+		Data []struct {
+			ID string `json:"id"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(raw, &list); err != nil {
+		return errors.New("model ping: response was not a model list")
+	}
+	for _, m := range list.Data {
+		// Ollama lists "name:latest" for a model asked for as "name".
+		if m.ID == c.cfg.Model || m.ID == c.cfg.Model+":latest" {
+			return nil
+		}
+	}
+	return fmt.Errorf("model ping: model %q is not available on the endpoint yet", c.cfg.Model)
+}
+
+// classify turns an HTTP status into nil, a transient error or a permanent
+// one. Rate limits and server errors pass with time. So does 404, which a
+// local server returns while its model is still downloading; Ping keeps the
+// breaker open until the model is there. Any other 4xx means the request
+// itself is wrong and will fail the same way again.
+func classify(status int, body []byte) error {
+	if status == http.StatusOK {
+		return nil
+	}
+	// The body can echo the prompt, so only a short prefix is kept.
+	msg := strings.TrimSpace(string(body[:min(len(body), 200)]))
+	err := fmt.Errorf("model call: status %d: %s", status, msg)
+	if status == http.StatusTooManyRequests || status == http.StatusNotFound || status >= 500 {
+		return err
+	}
+	return retry.Permanent(err)
+}

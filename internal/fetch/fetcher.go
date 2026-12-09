@@ -1,5 +1,134 @@
-// Fetcher and New: an http.Client built on the guarded dialer with a 10 s timeout and no cookie jar.
-// Fetch: validate URL, check the cache, GET with a 2 MB cap and content-type allowlist, convert to text, sanitise, hash.
-// Returns cve.Document; network failures are transient, refusals by the guard are permanent.
+// Fetcher and New: an http.Client whose dialer refuses non-public addresses, with a total timeout and no cookie jar or proxy.
+// Fetch: validate URL, check the cache, GET with a size cap and content-type allowlist, convert to text, sanitise, hash.
+// Advisories: select the best references of a CVE and fetch them; a failed fetch is logged and skipped, never fatal.
 
 package fetch
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
+	"io"
+	"log/slog"
+	"mime"
+	"net"
+	"net/http"
+	"strings"
+	"time"
+
+	"cvetriage/internal/config"
+	"cvetriage/internal/cve"
+)
+
+// Fetcher downloads advisory pages.
+type Fetcher struct {
+	cfg   config.Fetch
+	http  *http.Client
+	cache *ttlCache
+	log   *slog.Logger
+	// OnFailure, when set, is called once per failed fetch (for a metric).
+	OnFailure func()
+}
+
+// New returns a Fetcher.
+func New(cfg config.Fetch, log *slog.Logger) *Fetcher {
+	dialer := &net.Dialer{Timeout: 5 * time.Second, Control: safeControl}
+	return &Fetcher{
+		cfg:   cfg,
+		cache: newCache(cfg.CacheTTL),
+		log:   log,
+		http: &http.Client{
+			Timeout:       cfg.Timeout, // covers connect, redirects and reading the body
+			CheckRedirect: checkRedirect,
+			Transport: &http.Transport{
+				DialContext: dialer.DialContext,
+				// No proxy: a proxy would make every connection go to the
+				// proxy's address and hide the real destination from the
+				// dial-time check.
+				Proxy:                  nil,
+				TLSHandshakeTimeout:    5 * time.Second,
+				ResponseHeaderTimeout:  cfg.Timeout,
+				MaxResponseHeaderBytes: 64 << 10,
+				MaxIdleConns:           16,
+				IdleConnTimeout:        30 * time.Second,
+			},
+		},
+	}
+}
+
+// Advisories fetches the most useful references of a CVE. It returns only
+// the pages it could read; with none, the caller works from the CVE's own
+// description and scores the result as lower quality.
+func (f *Fetcher) Advisories(ctx context.Context, refs []cve.Reference, vendor string) []cve.Document {
+	var docs []cve.Document
+	for i, c := range rank(refs, vendor) {
+		if i == f.cfg.MaxRefs || ctx.Err() != nil {
+			break
+		}
+		doc, err := f.Fetch(ctx, c.url)
+		if err != nil {
+			f.log.Warn("advisory fetch failed", "url", c.url, "err", err)
+			if f.OnFailure != nil {
+				f.OnFailure()
+			}
+			continue
+		}
+		doc.VendorDomain = c.vendor
+		docs = append(docs, doc)
+	}
+	return docs
+}
+
+// Fetch downloads one page and returns its sanitised text.
+func (f *Fetcher) Fetch(ctx context.Context, rawURL string) (cve.Document, error) {
+	u, err := validateURL(rawURL)
+	if err != nil {
+		return cve.Document{}, err
+	}
+	if doc, ok := f.cache.get(rawURL); ok {
+		return doc, nil
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
+	if err != nil {
+		return cve.Document{}, err
+	}
+	req.Header.Set("User-Agent", f.cfg.UserAgent)
+	req.Header.Set("Accept", "text/html, text/plain")
+	resp, err := f.http.Do(req)
+	if err != nil {
+		return cve.Document{}, fmt.Errorf("fetch %s: %w", u.Hostname(), err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return cve.Document{}, fmt.Errorf("fetch %s: status %d", u.Hostname(), resp.StatusCode)
+	}
+	mediaType, _, _ := mime.ParseMediaType(resp.Header.Get("Content-Type"))
+	if mediaType != "text/html" && mediaType != "text/plain" {
+		// shortcut: PDFs and other formats are skipped, add a PDF-to-text step when vendors that publish PDF advisories matter.
+		return cve.Document{}, fmt.Errorf("fetch %s: unsupported content type %q", u.Hostname(), mediaType)
+	}
+	// A page larger than the cap is cut, not rejected: the advisory text is
+	// near the top and the rest is usually boilerplate.
+	body := io.LimitReader(resp.Body, f.cfg.MaxBytes)
+	var text string
+	if mediaType == "text/html" {
+		text, err = HTMLToText(body)
+	} else {
+		var b []byte
+		b, err = io.ReadAll(body)
+		text = string(b)
+	}
+	if err != nil {
+		return cve.Document{}, fmt.Errorf("fetch %s: read body: %w", u.Hostname(), err)
+	}
+	text = Sanitize(text, f.cfg.MaxChars)
+	if strings.TrimSpace(text) == "" {
+		// Usually a page that only renders with JavaScript.
+		return cve.Document{}, fmt.Errorf("fetch %s: page has no readable text", u.Hostname())
+	}
+	sum := sha256.Sum256([]byte(text))
+	doc := cve.Document{URL: rawURL, Text: text, Hash: hex.EncodeToString(sum[:]), FetchedAt: time.Now().UTC()}
+	f.cache.put(rawURL, doc)
+	return doc, nil
+}

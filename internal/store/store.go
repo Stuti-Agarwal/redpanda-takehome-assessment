@@ -7,6 +7,7 @@ package store
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -18,6 +19,10 @@ type Store struct {
 
 // New opens a connection pool and checks the database answers.
 func New(ctx context.Context, dsn string) (*Store, error) {
+	// Bounded, so a database that accepts connections but never answers
+	// fails startup instead of hanging it.
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
 	pool, err := pgxpool.New(ctx, dsn)
 	if err != nil {
 		// pgx can echo parts of the DSN; the caller logs only this message.

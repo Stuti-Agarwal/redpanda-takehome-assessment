@@ -34,6 +34,9 @@ type LLM struct {
 	APIKey    string
 	Timeout   time.Duration
 	MaxTokens int
+	// ReasoningEffort is sent as-is when set. "none" turns off the thinking
+	// phase of models that have one, which structured extraction does not need.
+	ReasoningEffort string
 }
 
 // Fetch limits what the advisory fetcher will download.
@@ -111,18 +114,20 @@ func LoadWorker(getenv func(string) string) (Worker, error) {
 			SASLPassword: e.str("KAFKA_SASL_PASSWORD", ""),
 		},
 		LLM: LLM{
-			BaseURL:   e.str("LLM_BASE_URL", "http://ollama:11434/v1"),
-			Model:     e.required("LLM_MODEL"),
-			APIKey:    e.str("LLM_API_KEY", ""),
-			Timeout:   e.duration("LLM_TIMEOUT", 120*time.Second),
-			MaxTokens: e.integer("LLM_MAX_TOKENS", 1024),
+			BaseURL:         e.str("LLM_BASE_URL", "http://ollama:11434/v1"),
+			Model:           e.required("LLM_MODEL"),
+			APIKey:          e.str("LLM_API_KEY", ""),
+			Timeout:         e.duration("LLM_TIMEOUT", 120*time.Second),
+			MaxTokens:       e.integer("LLM_MAX_TOKENS", 1024),
+			ReasoningEffort: e.str("LLM_REASONING_EFFORT", ""),
 		},
 		Verify: LLM{
-			BaseURL:   e.str("VERIFY_BASE_URL", ""),
-			Model:     e.str("VERIFY_MODEL", ""),
-			APIKey:    e.str("VERIFY_API_KEY", ""),
-			Timeout:   e.duration("LLM_TIMEOUT", 120*time.Second),
-			MaxTokens: e.integer("LLM_MAX_TOKENS", 1024),
+			BaseURL:         e.str("VERIFY_BASE_URL", ""),
+			Model:           e.str("VERIFY_MODEL", ""),
+			APIKey:          e.str("VERIFY_API_KEY", ""),
+			Timeout:         e.duration("LLM_TIMEOUT", 120*time.Second),
+			MaxTokens:       e.integer("LLM_MAX_TOKENS", 1024),
+			ReasoningEffort: e.str("LLM_REASONING_EFFORT", ""),
 		},
 		Fetch: Fetch{
 			Timeout:   e.duration("FETCH_TIMEOUT", 10*time.Second),

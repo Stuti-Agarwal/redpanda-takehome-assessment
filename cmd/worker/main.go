@@ -1,8 +1,142 @@
 // Entry point for the triage worker; one binary serves either lane via LANE_TOPIC and GROUP_ID.
 // run(): load and validate config, build adapters (kafka, llm, fetch, store), the pipeline and the handler, then start the ops server and consumer.
-// On SIGTERM: stop polling, finish in-flight records, commit, close clients, exit non-zero only on error.
+// On SIGTERM: stop polling, abandon the in-flight record uncommitted (it is replayed), commit finished work, close clients.
 
 package main
 
-// main is filled in with the LLM workflow in the next phase.
-func main() {}
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"os/signal"
+	"syscall"
+
+	"github.com/prometheus/client_golang/prometheus"
+	"golang.org/x/sync/errgroup"
+
+	"cvetriage/internal/config"
+	"cvetriage/internal/fetch"
+	"cvetriage/internal/kafka"
+	"cvetriage/internal/llm"
+	"cvetriage/internal/match"
+	"cvetriage/internal/ops"
+	"cvetriage/internal/retry"
+	"cvetriage/internal/store"
+	"cvetriage/internal/triage"
+	"cvetriage/internal/worker"
+)
+
+func main() {
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+	if err := run(ctx, os.Getenv); err != nil {
+		fmt.Fprintln(os.Stderr, "worker:", err)
+		os.Exit(1)
+	}
+}
+
+func run(ctx context.Context, getenv func(string) string) error {
+	cfg, err := config.LoadWorker(getenv)
+	if err != nil {
+		return fmt.Errorf("config: %w", err)
+	}
+	log := ops.NewLogger(os.Stdout, cfg.LogLevel, "worker").With("lane", cfg.Kafka.InputTopic)
+	log.Info("starting", "config", cfg.Redacted())
+	metrics := ops.NewMetrics(prometheus.DefaultRegisterer)
+
+	inventory, err := match.Load(cfg.InventoryPath)
+	if err != nil {
+		return err
+	}
+	db, err := store.New(ctx, cfg.DSN)
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	client, err := kafka.NewClient(cfg.Kafka)
+	if err != nil {
+		return err
+	}
+	defer client.Close()
+
+	// One breaker guards the model endpoint. While it is open the consumer
+	// waits instead of failing records, so an outage grows consumer lag
+	// rather than the dead-letter topic.
+	breaker := &llm.Breaker{
+		Failures: cfg.BreakerFailures,
+		Cooldown: cfg.BreakerCooldown,
+		OnChange: func(open bool) {
+			log.Warn("model circuit breaker changed", "open", open)
+			if open {
+				metrics.BreakerOpen.Set(1)
+			} else {
+				metrics.BreakerOpen.Set(0)
+			}
+		},
+	}
+	model := llm.New(cfg.LLM, breaker)
+	verifier := model
+	if cfg.Verify.Model != "" {
+		if cfg.Verify.BaseURL == "" {
+			cfg.Verify.BaseURL = cfg.LLM.BaseURL
+		}
+		// A separate endpoint gets no breaker: its failures must not pause
+		// the main lane, and a failed verify is simply retried.
+		verifier = llm.New(cfg.Verify, nil)
+	}
+
+	fetcher := fetch.New(cfg.Fetch, log)
+	fetcher.OnFailure = metrics.FetchFailures.Inc
+
+	pipeline := triage.New(triage.Deps{
+		LLM: model, Verifier: verifier, Fetcher: fetcher, KEV: db, Seen: db, Inventory: inventory,
+	}, triage.Options{
+		Weights:    cfg.Weights,
+		Thresholds: cfg.Thresholds,
+		MaxRepairs: cfg.MaxRepairs,
+		Model:      cfg.LLM.Model,
+		Observe: func(c triage.Call) {
+			switch {
+			case c.Outcome != triage.OutcomeCalled:
+				log.Warn("model answer rejected", "step", c.Step, "outcome", c.Outcome)
+			case c.Err != nil:
+				metrics.LLMErrors.WithLabelValues(c.Step).Inc()
+			default:
+				metrics.LLMSeconds.WithLabelValues(c.Step).Observe(c.Duration.Seconds())
+				if c.Step == "repair" {
+					metrics.Repairs.Inc()
+				}
+			}
+		},
+	})
+
+	handler := &worker.Handler{
+		Pipeline: pipeline,
+		Topics:   worker.Topics{Results: cfg.Kafka.ResultsTopic, Alerts: cfg.Kafka.AlertsTopic},
+		Metrics:  metrics,
+	}
+	consumer := &kafka.Consumer{
+		Client:   client,
+		Handle:   handler.Handle,
+		DLQTopic: cfg.Kafka.DLQTopic,
+		Retry:    retry.Policy{Attempts: cfg.Retry.Attempts, Base: cfg.Retry.Base, Max: cfg.Retry.Max},
+		Gate:     func(ctx context.Context) error { return breaker.Wait(ctx, model.Ping) },
+		// ErrOpen is checked as well as the current state: another
+		// partition's probe can close the breaker between this record's
+		// refusal and the check.
+		Down:    func(err error) bool { return breaker.Open() || errors.Is(err, llm.ErrOpen) },
+		Log:     log,
+		Metrics: metrics,
+	}
+
+	ready := func(ctx context.Context) error {
+		return errors.Join(db.Ping(ctx), client.Ping(ctx), model.Ping(ctx))
+	}
+	g, ctx := errgroup.WithContext(ctx)
+	g.Go(func() error { return consumer.Run(ctx) })
+	g.Go(func() error {
+		return ops.ListenAndServe(ctx, cfg.OpsAddr, ops.Handler(prometheus.DefaultGatherer, ready))
+	})
+	return g.Wait()
+}

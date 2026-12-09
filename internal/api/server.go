@@ -10,6 +10,7 @@ import (
 	"html/template"
 	"log/slog"
 	"net/http"
+	"time"
 
 	"cvetriage/internal/store"
 )
@@ -21,6 +22,9 @@ type Reader interface {
 	Get(ctx context.Context, id string) (store.Detail, error)
 	History(ctx context.Context, id string) ([]store.Change, error)
 }
+
+// requestTimeout bounds one request, database time included.
+const requestTimeout = 10 * time.Second
 
 //go:embed web
 var web embed.FS
@@ -47,5 +51,9 @@ func New(r Reader, log *slog.Logger) http.Handler {
 	mux.HandleFunc("GET /cve/{id}", s.detail)
 	mux.HandleFunc("GET /static/style.css", s.style)
 	mux.HandleFunc("GET /{$}", s.index)
-	return recoverPanic(log, logRequests(log, securityHeaders(mux)))
+	// TimeoutHandler puts a deadline on each request's context, so a slow
+	// query is cancelled and its database connection returned to the pool
+	// even if the client keeps waiting.
+	timed := http.TimeoutHandler(mux, requestTimeout, `{"error":"request timed out"}`)
+	return recoverPanic(log, logRequests(log, securityHeaders(timed)))
 }

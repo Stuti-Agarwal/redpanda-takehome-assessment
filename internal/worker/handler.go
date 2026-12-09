@@ -1,5 +1,75 @@
 // Glue between Kafka and the pipeline: Handle parses the record, calls Pipeline.Run and encodes the result.
-// outputs: always `triage.results`; also `triage.alerts` for a published P1; `fix.proposals` when a non-breaking bump exists.
-// Malformed input is a permanent error (DLQ); a skip produces nothing.
+// outputs: always `triage.results`; also `triage.alerts` for every P1, whatever its status.
+// Malformed input is a permanent error (dead-lettered at once); a skip produces nothing.
 
 package worker
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+
+	"github.com/twmb/franz-go/pkg/kgo"
+
+	"cvetriage/internal/cve"
+	"cvetriage/internal/ops"
+	"cvetriage/internal/retry"
+)
+
+// Runner is the triage pipeline, as the handler sees it.
+type Runner interface {
+	Run(ctx context.Context, rec cve.Record) (res cve.Result, skip bool, err error)
+}
+
+// Topics are the output topics.
+type Topics struct {
+	Results string
+	Alerts  string
+}
+
+// Handler turns one input record into output records.
+type Handler struct {
+	Pipeline Runner
+	Topics   Topics
+	Metrics  *ops.Metrics
+}
+
+// Handle implements kafka.Handler.
+func (h *Handler) Handle(ctx context.Context, in *kgo.Record) ([]*kgo.Record, error) {
+	rec, err := cve.ParseRecord(in.Value)
+	if err != nil {
+		// Retrying cannot fix a record that does not parse.
+		return nil, retry.Permanent(err)
+	}
+	res, skip, err := h.Pipeline.Run(ctx, rec)
+	if err != nil {
+		return nil, err
+	}
+	if skip {
+		return nil, nil
+	}
+	if h.Metrics != nil {
+		h.Metrics.Results.WithLabelValues(string(res.Status), string(res.Decision.Priority)).Inc()
+		h.Metrics.Confidence.Observe(res.Decision.Confidence)
+	}
+	return outputs(res, h.Topics)
+}
+
+// outputs decides where a result goes. Every result is written to the
+// results topic, keyed by CVE so the compacted topic holds one current state
+// per CVE. Every P1 is also written to the alerts topic, which has its own
+// consumer and delivery deadline. That includes a P1 still waiting for
+// review or whose extraction failed: those are P1 because the rules say an
+// exploited flaw is in something we run, the case that must never be silent.
+func outputs(res cve.Result, t Topics) ([]*kgo.Record, error) {
+	value, err := json.Marshal(res)
+	if err != nil {
+		return nil, retry.Permanent(fmt.Errorf("encode result: %w", err))
+	}
+	key := []byte(res.CVEID)
+	out := []*kgo.Record{{Topic: t.Results, Key: key, Value: value}}
+	if res.Decision.Priority == cve.P1 {
+		out = append(out, &kgo.Record{Topic: t.Alerts, Key: key, Value: value})
+	}
+	return out, nil
+}

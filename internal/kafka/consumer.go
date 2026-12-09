@@ -34,6 +34,10 @@ type client interface {
 // committed once per poll, and each record costs several model calls.
 const maxPollRecords = 24
 
+// maxOutageRounds is how many times one record is retried across dependency
+// outages before it is dead-lettered after all.
+const maxOutageRounds = 5
+
 // Consumer runs the consume, process, produce, commit loop.
 type Consumer struct {
 	Client   client
@@ -42,7 +46,12 @@ type Consumer struct {
 	Retry    retry.Policy
 	// Gate, when set, is called before each record and blocks until
 	// processing may continue. It returns an error only when ctx ends.
-	Gate    func(ctx context.Context) error
+	Gate func(ctx context.Context) error
+	// Down, when set, reports whether a handler error was caused by an
+	// unavailable dependency. Such a record is held and tried again after
+	// the gate reopens instead of being dead-lettered: the failure says
+	// nothing about the record.
+	Down    func(err error) bool
 	Log     *slog.Logger
 	Metrics *ops.Metrics
 }
@@ -57,8 +66,18 @@ func (c *Consumer) Run(ctx context.Context) error {
 		if ctx.Err() != nil || fetches.IsClientClosed() {
 			return nil
 		}
-		for _, e := range fetches.Errors() {
-			c.Log.Error("fetch failed", "topic", e.Topic, "partition", e.Partition, "err", e.Err)
+		if errs := fetches.Errors(); len(errs) > 0 {
+			for _, e := range errs {
+				c.Log.Error("fetch failed", "topic", e.Topic, "partition", e.Partition, "err", e.Err)
+			}
+			// A persistent fetch error (bad credentials, missing topic)
+			// returns at once on every poll. Pause so it cannot spin a CPU
+			// and flood the log.
+			select {
+			case <-ctx.Done():
+				return nil
+			case <-time.After(time.Second):
+			}
 		}
 
 		// Records of one partition are handled in order, which keeps every
@@ -110,20 +129,32 @@ func (c *Consumer) Run(ctx context.Context) error {
 // outputs were acknowledged. It stops early, without error, when ctx ends.
 func (c *Consumer) processPartition(ctx context.Context, recs []*kgo.Record) (last *kgo.Record, err error) {
 	for _, rec := range recs {
-		if c.Gate != nil {
-			if err := c.Gate(ctx); err != nil {
-				return last, nil
-			}
-		}
 		start := time.Now()
 		attempts := 0
-		var out []*kgo.Record
-		herr := retry.Do(ctx, c.Retry, func(ctx context.Context) error {
-			attempts++
-			var err error
-			out, err = c.Handle(ctx, rec)
-			return err
-		})
+		var (
+			out  []*kgo.Record
+			herr error
+		)
+		for round := 1; ; round++ {
+			if c.Gate != nil {
+				if err := c.Gate(ctx); err != nil {
+					return last, nil
+				}
+			}
+			herr = retry.Do(ctx, c.Retry, func(ctx context.Context) error {
+				attempts++
+				var err error
+				out, err = c.Handle(ctx, rec)
+				return err
+			})
+			// Failed during an outage: wait at the gate and try the same
+			// record again. The round limit stops one record that itself
+			// breaks the dependency from blocking its partition forever.
+			if herr == nil || retry.IsPermanent(herr) || ctx.Err() != nil ||
+				c.Down == nil || !c.Down(herr) || round == maxOutageRounds {
+				break
+			}
+		}
 		if ctx.Err() != nil {
 			// Shutting down mid-record: leave it uncommitted so it is
 			// replayed, rather than dead-lettering a healthy record.

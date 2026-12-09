@@ -1,0 +1,96 @@
+# Tradeoffs: raw material
+
+Notes for the write-up, not the write-up. Facts only. "Measured" means it was run; everything else is reasoning.
+
+## 1. Who writes the sink: Connect or the service
+
+- **Chosen:** Connect. The worker only produces to `triage.results` (compacted, keyed by CVE). `sink_results` upserts into Postgres; `sink_alerts` posts the webhook.
+- **Alternative:** the worker writes Postgres itself, in the same step as the triage.
+- **Alternative wins when:** the write must be transactional with other state the service owns, or a reader needs to see the row the moment the worker finishes.
+- **Cost of the choice:** the table trails the topic. Two things read that table in the worker and inherit the lag: skip-if-unchanged and the "was it already P1" check. Both fail in the safe direction (an extra model call, a repeated alert).
+- **Where:** `connect/streams/sink_results.yaml` (version guard `WHERE triage.version <= EXCLUDED.version`), `internal/worker/handler.go` (`outputs`), `internal/store/queries.go` (`Prior`). The worker's database role is read-only (`worker_ro` in `db/schema.sql`).
+
+## 2. One topic with a label, or a topic per label
+
+- **Chosen:** a topic per lane on the way in (`cve.priority`, `cve.standard`, `cve.ignored`), one topic with a status field on the way out (`triage.results`), plus `triage.alerts` and `triage.dlq`.
+- **Alternative:** one `cve.enriched` topic with a `lane` field; consumers filter.
+- **Alternative wins when:** labels change often or there are many of them; a new label is then a value, not a topic, an ACL and a consumer group.
+- **Why split the input:** lanes differ in who consumes them and how fast. The worker subscribes to priority and standard; nothing subscribes to ignored (it is an audit trail), so ignored records cost no consumer work at all. Lag is per topic, so "priority is behind" is one number.
+- **Why not split the output:** every result has the same schema and the same sink. Status and priority are columns.
+- **Not done:** priority is not consumed ahead of standard. One consumer group reads both; a backlog in standard delays priority. Separate worker deployments per lane would fix that.
+- **Where:** `connect/streams/enrich_route.yaml` (output `switch`), worker topics in `internal/config`.
+
+## 3. One model call or several steps
+
+- **Chosen:** up to four kinds of call per CVE: route (class), extract (facts with quotes; up to 2 repairs), decide (priority and rationale), and a second extraction only for middling confidence.
+- **Alternative:** one prompt that returns class, facts and priority together.
+- **Alternative wins when:** the model is large enough to hold the whole task, or latency per record matters more than cost per record. Fewer calls also means fewer places for an outage to land.
+- **What the steps buy:** route can stop early (hobby project or unknown, not ours, not exploited) before the two expensive calls. Extraction is validated by code before anything depends on it. Decide never sees advisory text, only validated facts, so text from a third-party page cannot argue for a priority.
+- **Measured (8 CVEs, host Ollama, shared with another process, so noisy):** with reasoning off, nemotron-3-nano:4b 100% valid JSON / 34% passing validation / 4.5 s mean per call; qwen3.5:4b 100% / 71% / 22.7 s; gemma4:e2b 60% / 26% / 2.2 s. Not re-run after this phase's stricter validation.
+- **Where:** `internal/triage/pipeline.go` (`Run`), `route.go`, `extract.go`, `decide.go`, `verify.go`.
+
+## 4. Worker on a topic, or a service called directly
+
+- **Chosen:** the worker consumes topics. Connect never calls it.
+- **Alternative:** Connect calls the model service over HTTP inside a `branch`.
+- **Alternative wins when:** the step is one fast call and the pipeline should stay a single config file with no second deployable.
+- **Why not here:** a triage takes seconds to a minute and several calls. Inside a `branch` that time holds up the Connect pipeline, and retries, repair and confidence branching would have to be written in Bloblang. On a topic, a model outage becomes consumer lag: the breaker closes a gate, the consumer stops polling, nothing is failed or dead-lettered, and work resumes from the committed offset.
+- **Cost:** one more service to run, and results are asynchronous.
+- **Where:** `internal/kafka/consumer.go` (`Gate`, `Down`), `internal/llm/breaker.go`, `cmd/worker/main.go`.
+
+## 5. Retry invalid output in the service, or dead-letter it
+
+- **Chosen:** both, split by cause. Invalid model output is repaired in the service (the failed checks are sent back, at most `MaxRepairs` times) and, if still unusable, becomes a normal result with status `extraction_failed` and a rule-based priority. A failed dependency is retried with backoff. Only a record that cannot be parsed, or one that keeps failing while its dependencies are up, goes to `triage.dlq`.
+- **Alternative:** dead-letter on the first invalid answer and reprocess later.
+- **Alternative wins when:** invalid output is rare and a person or a bigger model handles the dead-letter topic. It keeps the hot path to one call.
+- **Why not here:** small local models fail validation often (see the numbers above). A dead-letter topic that takes a third of the traffic is a second pipeline. And a CVE that is exploited and in the inventory must produce a P1 even when extraction fails; a dead-lettered record produces nothing.
+- **Where:** `internal/triage/extract.go` (repair loop), `validate.go`, `decide.go` (`FallbackPriority`), `internal/kafka/consumer.go` and `dlq.go`.
+
+## 6. Cost control: filter in Connect, batch, or gate on confidence
+
+- **Chosen:** filter in Connect first, then confidence gating in the worker. No batching of model calls.
+- **Filter (measured on the recorded sample):** 60 records in, 25 to the priority lane, 35 ignored, 0 standard. The model never sees the 35. Lanes are fixed rules: rejected or empty, older than `MAX_AGE_DAYS` and not exploited, product in inventory, KEV plus a vendor or missing product data, EPSS, vendor match, CVSS.
+- **EPSS is now itself gated:** the lookup runs only when the lane still depends on it (measured: 5 of 11 synthetic cases made the call; by rule, none of the 25 sample records with a product hit do).
+- **Skip-if-unchanged:** a record whose input hash and prompt version match the stored result makes no model call.
+- **Confidence gating:** the second extraction runs only between the review and publish thresholds (0.5 to 0.8). Below, a person looks; above, it is published.
+- **Alternative, batching:** several CVEs per prompt. Wins with a hosted model billed per request or with a large context. Not used: one bad item spoils the whole answer, quote validation per item gets harder, and a 4096-token default context (Ollama) does not hold several advisories.
+- **Alternative, gate everything on confidence:** run a cheap model on all records and escalate. Wins when the feed cannot be filtered by rules. Here the inventory is a better filter than any model and costs nothing.
+- **Where:** `connect/streams/enrich_route.yaml`, `internal/triage/confidence.go` (`Score`, `Branch`), `pipeline.go` (`Prior` check).
+
+## Smaller choices made in this phase
+
+- **Alert only when a CVE becomes P1.** The pipeline reads the stored priority (one query that replaced the unchanged-check query, so no extra round trip) and the handler skips the alert when it was already P1. Cost: the stored priority trails the topic, so two triages in quick succession can both alert; a P1 that goes to P2 and back alerts again; a result that moves from review to published at P1 does not alert a second time.
+- **Publisher ranges confirm, never clear.** When the advisory gave no range, the publisher's structured ranges can turn "unknown" into "affected". They are not allowed to produce "not affected", because that verdict caps the priority at P4 and publisher range data is loosely filled.
+- **Evidence must name its source.** A quote found in the advisory but labelled `nvd` is rejected and costs a repair call. Effect on pass rates not measured.
+- **Range expressions are parsed in Go** (`match.Expand`), not in Bloblang: it is a pure function with a table test, and it also covers a model that copies an expression into a bound. A strict `>` is left unparsed and reported as "not known".
+
+## What surprised us
+
+- NVD re-touches very old records in bulk: 868 modifications in a 3-hour window, including CVEs first published in 2006. A "last modified" feed is not a "new CVE" feed. This is why the age rule exists.
+- The publisher's `version` field sometimes holds a whole expression (`>= 5.0.0, < 5.3.50`, `<= 2.11.0`) rather than a version.
+- The recorded sample has no KEV-flagged record, so the KEV lane rules were checked with synthetic records only.
+- Thinking models return empty `content` when reasoning is left on (nemotron, qwen): the answer budget is spent in the reasoning field. `LLM_REASONING_EFFORT` exists for this.
+- Schema-constrained output gives valid JSON, not true JSON: 100% valid, 34% passing validation for one model.
+- A substring check is not a version check: `5.3` is "in" a page that says `5.3.50`.
+- Connect's `dedupe` processor and a cursor written by a processor both lose data on a crash: the cursor or the dedupe key is stored before the output is acknowledged. The cursor is now written by an output placed after the broker write (`fan_out_sequential`).
+- A `catch` after the cursor read turned a database error into "first run" and would have skipped hours of records. The cursor row is seeded in the schema instead.
+- `kafka_franz` is deprecated and `redpanda_common` needs an enterprise licence; the plain `redpanda` input and output are the ones to use.
+- Ollama's default context is 4096 tokens. A long advisory is cut without an error.
+- Docker under colima mounts only the home directory; a bind mount from `/tmp` is an empty directory, with no error.
+- The remote repository uses SHA-256 objects, which a default `git init` cannot push to.
+
+## What would fail first in production
+
+1. **The model endpoint.** One Ollama instance, seconds per call, up to eight calls per CVE (route, extract plus two repairs, decide, second extraction plus two repairs). A bulk NVD update inside the age window fills the priority lane faster than it drains. Lag grows; nothing is lost. First fix: more workers against a model pool, and a lane-specific deployment so priority is not behind standard.
+2. **NVD rate limits.** 5 requests per 30 s without a key. A long outage is caught up in 24-hour windows, each several pages.
+3. **Inventory matching by name.** Normalised vendor and product strings plus a small alias table. A product the publisher names differently is missed in Connect and never reaches the model. This is a silent miss, the worst kind here.
+4. **Version comparison.** Dotted numbers only. Maven qualifiers, dates and build tags compare as "not known", which pushes results to review rather than to a wrong answer.
+5. **Advisory fetching.** Pages behind JavaScript, logins or bot protection return nothing; the model then reads only the NVD description and confidence drops.
+6. **The alert path.** Result and alert are two produces, not one transaction. If the alert write fails after the result was written and stored, the replay is skipped as unchanged and the alert is never sent.
+7. **Re-triage of ignored KEV entries.** A recent KEV entry whose record is rejected or has no description gets no triage row and is refetched from NVD every KEV run until it is 14 days old.
+8. **Prompt size.** With the default 4096-token context a long advisory is cut silently (set `OLLAMA_CONTEXT_LENGTH` in compose, phase 7).
+
+## Not verified
+
+- Nothing has run against a live broker or the worker's database path. Lane rules were run through Connect on the sample and on synthetic records; the re-triage SQL was run in `psql`, not through `sql_raw`.
+- No model was called in this phase, so the effect of the stricter validation on pass rates and repair counts is unknown.

@@ -25,13 +25,8 @@ type extraction struct {
 // answer seen is kept: a later attempt can be worse than an earlier one.
 //
 // The error is only ever a failed model call.
-func (p *Pipeline) extract(ctx context.Context, llm LLM, rec cve.Record, sources []source, verify bool) (extraction, error) {
+func (p *Pipeline) extract(ctx context.Context, llm LLM, rec cve.Record, sources []Source, verify bool) (extraction, error) {
 	system, user, schema := extractPrompt(rec, sources, verify)
-	texts := make([]string, len(sources))
-	for i, s := range sources {
-		texts[i] = s.text
-	}
-
 	var best extraction
 	prompt := user
 	for attempt := 0; attempt <= p.o.MaxRepairs; attempt++ {
@@ -49,7 +44,7 @@ func (p *Pipeline) extract(ctx context.Context, llm LLM, rec cve.Record, sources
 			p.observe(Call{Step: step, Outcome: OutcomeInvalidJSON})
 			problems = []string{err.Error()}
 		} else {
-			clean, coverage, errs := ValidateExtraction(parsed, texts)
+			clean, coverage, errs := ValidateExtraction(parsed, sources)
 			if clean.Product != "" && (!best.ok || coverage > best.coverage) {
 				best = extraction{ext: clean, coverage: coverage, ok: true}
 			}

@@ -27,10 +27,11 @@ var (
 	decideSchema []byte
 )
 
-// source is one piece of text the model may read and quote from.
-type source struct {
-	name string // "nvd" or "advisory"
-	text string
+// Source is one piece of text the model may read and quote from. Name is the
+// label the model sees and must repeat on each evidence entry.
+type Source struct {
+	Name string // "nvd", "publisher product list" or "advisory"
+	Text string
 }
 
 // untrustedRule is part of every system prompt. Advisory pages are written
@@ -79,19 +80,19 @@ func wrapUntrusted(label, text string) string {
 	return fmt.Sprintf("<<<SOURCE %s>>>\n%s\n<<<END SOURCE>>>", label, text)
 }
 
-func sourcesBlock(sources []source) string {
+func sourcesBlock(sources []Source) string {
 	parts := make([]string, len(sources))
 	for i, s := range sources {
-		parts[i] = wrapUntrusted(s.name, s.text)
+		parts[i] = wrapUntrusted(s.Name, s.Text)
 	}
 	return strings.Join(parts, "\n\n")
 }
 
-func routePrompt(rec cve.Record, sources []source) (system, user string, schema []byte) {
+func routePrompt(rec cve.Record, sources []Source) (system, user string, schema []byte) {
 	return routeSystem, rec.ID + "\n\n" + sourcesBlock(sources), routeSchema
 }
 
-func extractPrompt(rec cve.Record, sources []source, verify bool) (system, user string, schema []byte) {
+func extractPrompt(rec cve.Record, sources []Source, verify bool) (system, user string, schema []byte) {
 	system = extractSystem
 	if verify {
 		system = extractVerifySystem

@@ -99,8 +99,8 @@ func bench(ctx context.Context, client *llm.Client, inv *match.Inventory, record
 	s := &stats{statuses: map[string]int{}}
 	p := triage.New(triage.Deps{LLM: client, Fetcher: noFetch{}, KEV: never{}, Seen: never{}, Inventory: inv},
 		triage.Options{
-			Weights:    config.Weights{Quotes: 0.4, Model: 0.2, Agreement: 0.2, Source: 0.2},
-			Thresholds: config.Thresholds{Publish: 0.8, Review: 0.5},
+			Weights:    triage.Weights{Quotes: 0.4, Model: 0.2, Agreement: 0.2, Source: 0.2},
+			Thresholds: triage.Thresholds{Publish: 0.8, Review: 0.5},
 			MaxRepairs: 2,
 			Model:      client.Model(),
 			Observe: func(c triage.Call) {
@@ -182,8 +182,8 @@ func (noFetch) Advisories(context.Context, []cve.Reference, string) []cve.Docume
 
 type never struct{}
 
-func (never) Listed(context.Context, string) (bool, error)                    { return false, nil }
-func (never) Unchanged(context.Context, string, string, string) (bool, error) { return false, nil }
+func (never) Listed(context.Context, string) (bool, error)                  { return false, nil }
+func (never) Prior(context.Context, string) (string, string, string, error) { return "", "", "", nil }
 
 // loadSample reads a recorded NVD API response and projects its first n
 // records that name a product, the same way the enrich_route pipeline does.

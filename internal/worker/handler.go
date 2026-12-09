@@ -1,5 +1,5 @@
 // Glue between Kafka and the pipeline: Handle parses the record, calls Pipeline.Run and encodes the result.
-// outputs: always `triage.results`; also `triage.alerts` for every P1, whatever its status.
+// outputs: always `triage.results`; also `triage.alerts` when a CVE becomes P1, whatever its status.
 // Malformed input is a permanent error (dead-lettered at once); a skip produces nothing.
 
 package worker
@@ -57,10 +57,12 @@ func (h *Handler) Handle(ctx context.Context, in *kgo.Record) ([]*kgo.Record, er
 
 // outputs decides where a result goes. Every result is written to the
 // results topic, keyed by CVE so the compacted topic holds one current state
-// per CVE. Every P1 is also written to the alerts topic, which has its own
-// consumer and delivery deadline. That includes a P1 still waiting for
-// review or whose extraction failed: those are P1 because the rules say an
-// exploited flaw is in something we run, the case that must never be silent.
+// per CVE. A result that becomes P1 is also written to the alerts topic,
+// which has its own consumer and delivery deadline. That includes a P1 still
+// waiting for review or whose extraction failed: those are P1 because the
+// rules say an exploited flaw is in something we run, the case that must
+// never be silent. A re-triage that leaves a CVE at P1 raises no second
+// alert; the updated result is still in the results topic.
 func outputs(res cve.Result, t Topics) ([]*kgo.Record, error) {
 	value, err := json.Marshal(res)
 	if err != nil {
@@ -68,7 +70,7 @@ func outputs(res cve.Result, t Topics) ([]*kgo.Record, error) {
 	}
 	key := []byte(res.CVEID)
 	out := []*kgo.Record{{Topic: t.Results, Key: key, Value: value}}
-	if res.Decision.Priority == cve.P1 {
+	if res.Decision.Priority == cve.P1 && res.PreviousPriority != cve.P1 {
 		out = append(out, &kgo.Record{Topic: t.Alerts, Key: key, Value: value})
 	}
 	return out, nil

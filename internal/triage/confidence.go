@@ -7,7 +7,6 @@ package triage
 import (
 	"strings"
 
-	"cvetriage/internal/config"
 	"cvetriage/internal/cve"
 )
 
@@ -17,6 +16,20 @@ type Inputs struct {
 	Model     float64 // the model's own estimate; the least reliable input
 	Agreement float64 // does the extraction fit the route and the CVE's own product data?
 	Source    float64 // how good was the text the model read?
+}
+
+// Weights say how much each input counts. They should add up to 1.
+type Weights struct {
+	Quotes    float64
+	Model     float64
+	Agreement float64
+	Source    float64
+}
+
+// Thresholds split the score into publish, verify and review.
+type Thresholds struct {
+	Publish float64 // at or above: publish
+	Review  float64 // below: review; in between: verify
 }
 
 // Action is what happens to a result at a given confidence.
@@ -31,13 +44,13 @@ const (
 // Score combines the inputs into one number from 0 to 1. Quote coverage
 // carries the most weight because it is checked by code, not reported by
 // the model.
-func Score(in Inputs, w config.Weights) float64 {
+func Score(in Inputs, w Weights) float64 {
 	return w.Quotes*in.Coverage + w.Model*in.Model + w.Agreement*in.Agreement + w.Source*in.Source
 }
 
 // Branch maps a score to an action: publish at or above the publish
 // threshold, review below the review threshold, verify in between.
-func Branch(score float64, t config.Thresholds) Action {
+func Branch(score float64, t Thresholds) Action {
 	switch {
 	case score >= t.Publish:
 		return Publish

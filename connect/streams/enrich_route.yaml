@@ -1,5 +1,5 @@
 # Consume `cve.raw`; project each record to the fields the worker needs and stamp its offset as the version.
-# Add signals: KEV hint, EPSS score, one CVSS score chosen by rule, and whether the vendor or product is in our inventory.
+# Add signals: KEV hint, one CVSS score chosen by rule, whether the vendor or product is in our inventory, and the EPSS score when the lane depends on it.
 # `switch` output by fixed rules to `cve.priority`, `cve.standard` or `cve.ignored`; thresholds come from env. No model is involved.
 
 input:
@@ -45,12 +45,47 @@ pipeline:
         root.signals.cvss_version = if $scores.length() > 0 { $scores.index(0).cvssData.version.or("") } else { "" }
         root.signals.cvss_score = if $scores.length() > 0 { $scores.index(0).cvssData.baseScore.or(0) } else { 0 }
 
-    # 2. EPSS: probability of exploitation in the next 30 days. The API
-    #    returns numbers as strings, hence .number().
+    # 2. Inventory pre-filter and the lanes that need no EPSS score. The
+    #    inventory file is the same one the worker loads, so there is one
+    #    source of truth.
+    - mapping: |
+        root = this
+        let inv = file("${INVENTORY_PATH:/seed/sbom.json}").parse_json()
+        let vendors = $inv.assets.map_each(a -> a.vendor.or("").lowercase().re_replace_all("[^a-z0-9]", "")).filter(v -> v != "")
+        let products = $inv.assets.map_each(a -> a.product.lowercase().re_replace_all("[^a-z0-9]", ""))
+        let vendor_hit = this.affected.any(a -> $vendors.contains(a.vendor.lowercase().re_replace_all("[^a-z0-9]", "")))
+        let product_hit = this.affected.any(a -> $products.contains(a.product.lowercase().re_replace_all("[^a-z0-9]", "")))
+        let no_product_data = this.affected.all(a -> a.product == "" || a.product == "n/a")
+
+        # NVD re-touches thousands of old CVEs in bulk. A record published
+        # long ago is only worth a model call if it is known to be exploited.
+        let age_days = (now().ts_unix() - this.published.ts_parse("2006-01-02T15:04:05.000").ts_unix().catch(now().ts_unix())) / 86400
+        let stale = $age_days > ${MAX_AGE_DAYS:30} && !this.signals.kev
+
+        root.signals.vendor_hit = $vendor_hit
+        root.signals.product_hit = $product_hit
+        meta no_product_data = $no_product_data
+        # Empty means "not decided yet": the EPSS score is needed.
+        meta lane = match {
+          this.vuln_status == "Rejected" => "ignored",
+          this.description == "" => "ignored",
+          $stale && this.reason == "" => "ignored",
+          $product_hit => "priority",
+          # Exploited in the wild, and it may be ours: the vendor is one we
+          # buy from, or the publisher did not say which product it is. KEV
+          # alone is not enough; most KEV entries are for products we do
+          # not run.
+          this.signals.kev && ($vendor_hit || $no_product_data) => "priority",
+          _ => ""
+        }
+
+    # 3. EPSS: probability of exploitation in the next 30 days, asked for
+    #    only when the lane still depends on it. The API returns numbers as
+    #    strings, hence .number().
     #    shortcut: one request per CVE; batch IDs into one request when volume grows.
     - branch:
         request_map: |
-          root = if this.vuln_status == "Rejected" { deleted() } else { "" }
+          root = if @lane != "" { deleted() } else { "" }
         processors:
           - http:
               url: ${EPSS_URL:https://api.first.org/data/v1/epss}?cve=${! meta("kafka_key") }
@@ -71,32 +106,17 @@ pipeline:
             message: "EPSS lookup failed for ${! meta(\"kafka_key\") }: ${! error() }"
         - mapping: root = this
 
-    # 3. Inventory pre-filter and lane. The inventory file is the same one
-    #    the worker loads, so there is one source of truth.
+    # 4. The remaining lanes.
     - mapping: |
-        root = this
-        let inv = file("${INVENTORY_PATH:/seed/sbom.json}").parse_json()
-        let vendors = $inv.assets.map_each(a -> a.vendor.or("").lowercase().re_replace_all("[^a-z0-9]", "")).filter(v -> v != "")
-        let products = $inv.assets.map_each(a -> a.product.lowercase().re_replace_all("[^a-z0-9]", ""))
-        let vendor_hit = this.affected.any(a -> $vendors.contains(a.vendor.lowercase().re_replace_all("[^a-z0-9]", "")))
-        let product_hit = this.affected.any(a -> $products.contains(a.product.lowercase().re_replace_all("[^a-z0-9]", "")))
-        let no_product_data = this.affected.all(a -> a.product == "" || a.product == "n/a")
-
-        # NVD re-touches thousands of old CVEs in bulk. A record published
-        # long ago is only worth a model call if it is known to be exploited.
-        let age_days = (now().ts_unix() - this.published.ts_parse("2006-01-02T15:04:05.000").ts_unix().catch(now().ts_unix())) / 86400
-        let stale = $age_days > ${MAX_AGE_DAYS:30} && !this.signals.kev
-
-        root.signals.vendor_hit = $vendor_hit
-        root.signals.product_hit = $product_hit
         meta lane = match {
-          this.vuln_status == "Rejected" => "ignored",
-          this.description == "" => "ignored",
-          $stale && this.reason == "" => "ignored",
-          this.signals.kev || this.signals.epss >= ${EPSS_PRIORITY:0.1} || $product_hit => "priority",
+          @lane != "" => @lane,
+          this.signals.epss >= ${EPSS_PRIORITY:0.1} => "priority",
           # No product data at all: only the advisory can say what is
           # affected, so severe ones still get a (lower-lane) look.
-          $vendor_hit || ($no_product_data && this.signals.cvss_score >= ${CVSS_STANDARD:7.0}) => "standard",
+          this.signals.vendor_hit || (@no_product_data && this.signals.cvss_score >= ${CVSS_STANDARD:7.0}) => "standard",
+          # A record sent back for re-triage always reaches the worker, so
+          # it gets a triage row and is not sent back again every hour.
+          this.reason != "" => "standard",
           _ => "ignored"
         }
 

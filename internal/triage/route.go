@@ -20,7 +20,7 @@ type routeAnswer struct {
 // unusable: the class is then ClassUnknown because nothing was learned, not
 // because the model judged the CVE unclassifiable, and the caller must not
 // treat it as a reason to stop.
-func (p *Pipeline) route(ctx context.Context, rec cve.Record, sources []source) (class cve.AssetClass, confidence float64, answered bool, err error) {
+func (p *Pipeline) route(ctx context.Context, rec cve.Record, sources []Source) (class cve.AssetClass, confidence float64, answered bool, err error) {
 	system, user, schema := routePrompt(rec, sources)
 	raw, err := p.call(ctx, p.d.LLM, "route", system, user, schema)
 	if err != nil {

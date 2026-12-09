@@ -1,4 +1,4 @@
-// ValidateExtraction: enum and version checks, and every evidence quote and version must appear in a source text.
+// ValidateExtraction: enum and version checks; every version must appear in a source as a whole version, and every quote in the source it names.
 // Fields that fail are dropped and reported; normalizeText handles case, whitespace and unicode punctuation.
 // It also returns the evidence coverage: the share of claimed fields backed by a valid quote, the main confidence input.
 
@@ -6,6 +6,7 @@ package triage
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"unicode"
 
@@ -37,14 +38,15 @@ var evidenced = []string{"affected_ranges", "fixed_versions", "preconditions", "
 // rather than trusted:
 //   - a product or version that does not appear in any source is treated
 //     as invented;
-//   - a quote that does not appear in any source is discarded;
+//   - a quote that does not appear in the source it names is discarded,
+//     as is a version quote that contains none of the versions it backs;
 //   - a field left without a valid quote is cleared.
 //
 // coverage is the share of fields the model filled in that survived.
-func ValidateExtraction(e cve.Extraction, sources []string) (clean cve.Extraction, coverage float64, errs []FieldError) {
+func ValidateExtraction(e cve.Extraction, sources []Source) (clean cve.Extraction, coverage float64, errs []FieldError) {
 	texts := make([]string, len(sources))
 	for i, s := range sources {
-		texts[i] = normalizeText(s)
+		texts[i] = normalizeText(s.Text)
 	}
 	inSource := func(s string) bool {
 		n := normalizeText(s)
@@ -57,6 +59,25 @@ func ValidateExtraction(e cve.Extraction, sources []string) (clean cve.Extractio
 			}
 		}
 		return false
+	}
+	versionInSource := func(v string) bool {
+		for _, t := range texts {
+			if containsVersion(t, v) {
+				return true
+			}
+		}
+		return false
+	}
+	// quoteIn reports whether the named source exists and holds the quote.
+	quoteIn := func(name, quote string) (known, found bool) {
+		n := normalizeText(quote)
+		for i, s := range sources {
+			if s.Name == name {
+				known = true
+				found = found || strings.Contains(texts[i], n)
+			}
+		}
+		return known, found
 	}
 	reject := func(field, reason string, args ...any) {
 		errs = append(errs, FieldError{field, fmt.Sprintf(reason, args...)})
@@ -85,7 +106,7 @@ func ValidateExtraction(e cve.Extraction, sources []string) (clean cve.Extractio
 	// a model inventing a plausible-looking version number.
 	clean.FixedVersions = nil
 	for _, v := range e.FixedVersions {
-		if v = strings.TrimSpace(v); inSource(v) {
+		if v = strings.TrimSpace(v); versionInSource(v) {
 			clean.FixedVersions = append(clean.FixedVersions, v)
 		} else {
 			reject("fixed_versions", "version %q does not appear in the sources", v)
@@ -96,7 +117,7 @@ func ValidateExtraction(e cve.Extraction, sources []string) (clean cve.Extractio
 		r = cve.Range{From: strings.TrimSpace(r.From), ToExcl: strings.TrimSpace(r.ToExcl), ToIncl: strings.TrimSpace(r.ToIncl)}
 		ok := r != cve.Range{}
 		for _, bound := range []string{r.From, r.ToExcl, r.ToIncl} {
-			if bound != "" && !inSource(bound) {
+			if bound != "" && !versionInSource(bound) {
 				reject("affected_ranges", "version %q does not appear in the sources", bound)
 				ok = false
 			}
@@ -106,15 +127,31 @@ func ValidateExtraction(e cve.Extraction, sources []string) (clean cve.Extractio
 		}
 	}
 
-	// Quotes must be found word for word (after normalising) in a source.
+	// Quotes must be found word for word (after normalising) in the source
+	// the model names. A quote for a version field must also contain one of
+	// the versions it is evidence for; preconditions and the mitigation are
+	// paraphrased by the model, so they have no such value to look for.
+	// Both keys are always present: a version field whose values were all
+	// rejected above has nothing left for a quote to back.
+	values := map[string][]string{"fixed_versions": clean.FixedVersions, "affected_ranges": nil}
+	for _, r := range clean.AffectedRanges {
+		values["affected_ranges"] = append(values["affected_ranges"], r.From, r.ToExcl, r.ToIncl)
+	}
 	backed := map[string]bool{}
 	clean.Evidence = nil
 	for _, ev := range e.Evidence {
+		ev.Source = strings.ToLower(strings.TrimSpace(ev.Source))
+		known, found := quoteIn(ev.Source, ev.Quote)
+		vals, versioned := values[ev.Field]
 		switch {
 		case len(normalizeText(ev.Quote)) < minQuoteLen:
 			reject(ev.Field, "the quote is too short to be evidence")
-		case !inSource(ev.Quote):
-			reject(ev.Field, "the quote %q does not appear in the sources", truncate(ev.Quote, 80))
+		case !known:
+			reject(ev.Field, "%q is not one of the sources given", ev.Source)
+		case !found:
+			reject(ev.Field, "the quote %q does not appear in the %s source", truncate(ev.Quote, 80), ev.Source)
+		case versioned && !slices.ContainsFunc(vals, func(v string) bool { return containsVersion(normalizeText(ev.Quote), v) }):
+			reject(ev.Field, "the quote %q contains none of the versions given for this field", truncate(ev.Quote, 80))
 		default:
 			clean.Evidence = append(clean.Evidence, ev)
 			backed[ev.Field] = true
@@ -162,6 +199,31 @@ func ValidateExtraction(e cve.Extraction, sources []string) (clean cve.Extractio
 		coverage = float64(kept) / float64(claimed)
 	}
 	return clean, coverage, errs
+}
+
+// containsVersion reports whether the normalised text holds v as a whole
+// version: "5.3" is in "fixed in 5.3." and "v5.3", but not in "5.3.50",
+// "15.3" or "2.5.3", which are different versions.
+func containsVersion(text, v string) bool {
+	v = normalizeText(v)
+	if v == "" {
+		return false
+	}
+	digit := func(i int) bool { return i >= 0 && i < len(text) && text[i] >= '0' && text[i] <= '9' }
+	dot := func(i int) bool { return i >= 0 && i < len(text) && text[i] == '.' }
+	for from := 0; ; {
+		i := strings.Index(text[from:], v)
+		if i < 0 {
+			return false
+		}
+		start, end := from+i, from+i+len(v)
+		before := digit(start-1) || (dot(start-1) && digit(start-2))
+		after := digit(end) || (dot(end) && digit(end+1))
+		if !before && !after {
+			return true
+		}
+		from = start + 1
+	}
 }
 
 // normalizeText makes a quote and a source comparable: lowercase, one space

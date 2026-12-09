@@ -27,8 +27,9 @@ type KEV interface {
 	Listed(ctx context.Context, id string) (bool, error)
 }
 
-// Seen answers whether this exact input was already triaged with this prompt
-// version, so the model need not run again.
+// Seen returns what is stored for a CVE from its last triage: empty strings
+// when it was never triaged. The pipeline uses it to skip an unchanged input
+// and to tell a new P1 from a repeated one.
 type Seen interface {
-	Unchanged(ctx context.Context, id, inputHash, promptVersion string) (bool, error)
+	Prior(ctx context.Context, id string) (inputHash, promptVersion, priority string, err error)
 }

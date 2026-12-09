@@ -1,5 +1,5 @@
 # Consume `kev.events` and look up the CVE in Postgres.
-# Continue only if it is already triaged with kev = false; everything else is dropped.
+# Continue only if it is triaged with kev = false, or was added to KEV recently and has no triage row at all; everything else is dropped.
 # Refetch that CVE from NVD by ID, tag `reason: kev_added`, and write it to `cve.raw` so it takes the normal path.
 
 input:
@@ -18,8 +18,15 @@ pipeline:
               - sql_raw:
                   driver: postgres
                   dsn: ${CONNECT_DSN}
-                  query: SELECT 1 AS hit FROM triage WHERE cve_id = $1 AND kev = false
-                  args_mapping: root = [ this.cve_id ]
+                  # Second arm: a CVE the lanes ignored (so it has no row)
+                  # that is now known to be exploited. The age limit keeps
+                  # the first run from refetching the whole KEV list.
+                  query: |
+                    SELECT 1 AS hit
+                    WHERE EXISTS (SELECT 1 FROM triage WHERE cve_id = $1 AND kev = false)
+                       OR (NULLIF($2, '')::date >= current_date - $3::int
+                           AND NOT EXISTS (SELECT 1 FROM triage WHERE cve_id = $1))
+                  args_mapping: root = [ this.cve_id, this.date_added.or(""), ${KEV_RECENT_DAYS:14} ]
             result_map: root.stale = this.length() > 0
         - mapping: |
             root = if this.stale { this } else { deleted() }

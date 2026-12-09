@@ -1,5 +1,5 @@
 // List, Get and History for the API, with parameterised SQL and a capped limit.
-// Listed implements triage.KEV; Unchanged implements triage.Seen.
+// Listed implements triage.KEV; Prior implements triage.Seen.
 // Maps rows to small structs; no business rules.
 
 package store
@@ -140,17 +140,18 @@ func (s *Store) Listed(ctx context.Context, id string) (bool, error) {
 	return ok, nil
 }
 
-// Unchanged reports whether this exact input was already triaged with this
-// prompt version, in which case running the model again would change nothing.
-func (s *Store) Unchanged(ctx context.Context, id, inputHash, promptVersion string) (bool, error) {
+// Prior returns what is stored for a CVE from its last triage, or empty
+// strings when there is none.
+func (s *Store) Prior(ctx context.Context, id string) (inputHash, promptVersion, priority string, err error) {
 	ctx, cancel := context.WithTimeout(ctx, queryTimeout)
 	defer cancel()
-	var ok bool
-	err := s.pool.QueryRow(ctx, `
-		SELECT EXISTS (SELECT 1 FROM triage WHERE cve_id = $1 AND input_hash = $2 AND prompt_version = $3)`,
-		id, inputHash, promptVersion).Scan(&ok)
-	if err != nil {
-		return false, fmt.Errorf("unchanged lookup %s: %w", id, err)
+	err = s.pool.QueryRow(ctx, `SELECT input_hash, prompt_version, priority FROM triage WHERE cve_id = $1`, id).
+		Scan(&inputHash, &promptVersion, &priority)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", "", "", nil
 	}
-	return ok, nil
+	if err != nil {
+		return "", "", "", fmt.Errorf("prior lookup %s: %w", id, err)
+	}
+	return inputHash, promptVersion, priority, nil
 }

@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/signal"
 	"syscall"
+	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
 	"golang.org/x/sync/errgroup"
@@ -92,8 +93,8 @@ func run(ctx context.Context, getenv func(string) string) error {
 	pipeline := triage.New(triage.Deps{
 		LLM: model, Verifier: verifier, Fetcher: fetcher, KEV: db, Seen: db, Inventory: inventory,
 	}, triage.Options{
-		Weights:    cfg.Weights,
-		Thresholds: cfg.Thresholds,
+		Weights:    triage.Weights(cfg.Weights),
+		Thresholds: triage.Thresholds(cfg.Thresholds),
 		MaxRepairs: cfg.MaxRepairs,
 		Model:      cfg.LLM.Model,
 		Observe: func(c triage.Call) {
@@ -125,9 +126,12 @@ func run(ctx context.Context, getenv func(string) string) error {
 		// ErrOpen is checked as well as the current state: another
 		// partition's probe can close the breaker between this record's
 		// refusal and the check.
-		Down:    func(err error) bool { return breaker.Open() || errors.Is(err, llm.ErrOpen) },
-		Log:     log,
-		Metrics: metrics,
+		Down: func(err error) bool { return breaker.Open() || errors.Is(err, llm.ErrOpen) },
+		Observe: func(outcome string, took time.Duration) {
+			metrics.Records.WithLabelValues(outcome).Inc()
+			metrics.HandlerSeconds.Observe(took.Seconds())
+		},
+		Log: log,
 	}
 
 	ready := func(ctx context.Context) error {

@@ -7,10 +7,10 @@ package triage
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
-	"cvetriage/internal/config"
 	"cvetriage/internal/cve"
 	"cvetriage/internal/match"
 )
@@ -27,8 +27,8 @@ type Deps struct {
 
 // Options are the tunable parts of the pipeline.
 type Options struct {
-	Weights    config.Weights
-	Thresholds config.Thresholds
+	Weights    Weights
+	Thresholds Thresholds
 	MaxRepairs int
 	Model      string // recorded on every result
 	// Observe, when set, is told about every model call and every rejected
@@ -88,34 +88,38 @@ func (p *Pipeline) Run(ctx context.Context, rec cve.Record) (res cve.Result, ski
 	kev = kev || rec.Signals.KEV
 
 	hash := rec.InputHash(kev)
-	unchanged, err := p.d.Seen.Unchanged(ctx, rec.ID, hash, PromptVersion)
+	priorHash, priorPrompt, priorPriority, err := p.d.Seen.Prior(ctx, rec.ID)
 	if err != nil {
-		return cve.Result{}, false, fmt.Errorf("unchanged lookup: %w", err)
+		return cve.Result{}, false, fmt.Errorf("prior lookup: %w", err)
 	}
-	if unchanged {
+	if priorHash == hash && priorPrompt == PromptVersion {
 		return cve.Result{}, true, nil
 	}
 
 	// Enrich: the advisory text is what the feed does not include.
 	docs := p.d.Fetcher.Advisories(ctx, rec.References, firstVendor(rec))
-	sources := []source{{name: "nvd", text: rec.Description}}
+	sources := []Source{{Name: "nvd", Text: rec.Description}}
 	if listed := publisherProducts(rec); listed != "" {
-		sources = append(sources, source{name: "publisher product list", text: listed})
+		sources = append(sources, Source{Name: "publisher product list", Text: listed})
 	}
 	for _, d := range docs {
-		sources = append(sources, source{name: "advisory", text: d.Text})
+		sources = append(sources, Source{Name: "advisory", Text: d.Text})
 	}
 
 	res = cve.Result{
-		CVEID:         rec.ID,
-		Signals:       rec.Signals,
-		Sources:       docs,
-		Reason:        rec.Reason,
-		Model:         p.o.Model,
-		PromptVersion: PromptVersion,
-		InputHash:     hash,
-		TriagedAt:     p.o.Now().UTC(),
-		Version:       rec.Version,
+		CVEID:   rec.ID,
+		Signals: rec.Signals,
+		Sources: docs,
+		Reason:  rec.Reason,
+		// Read from the sink's table, which trails the topic: two triages
+		// of one CVE in quick succession can both see no previous P1 and
+		// both alert. A repeat is the safe direction to be wrong in.
+		PreviousPriority: cve.Priority(priorPriority),
+		Model:            p.o.Model,
+		PromptVersion:    PromptVersion,
+		InputHash:        hash,
+		TriagedAt:        p.o.Now().UTC(),
+		Version:          rec.Version,
 	}
 	res.Signals.KEV = kev
 	// Until extraction says otherwise, "do we run it?" is answered from the
@@ -153,6 +157,17 @@ func (p *Pipeline) Run(ctx context.Context, rec cve.Record) (res cve.Result, ski
 
 	// Steps 3 and 4: match against the inventory and suggest a fix. No model.
 	res.Match = match.Match(p.d.Inventory, got.ext)
+	// The publisher's structured ranges can confirm that a version we run
+	// is affected when the advisory text gave no range. They are never used
+	// to clear one: publishers fill these fields too loosely for a "not
+	// affected" to be trusted over the advisory.
+	if res.Match.Affected == cve.Unknown && len(got.ext.AffectedRanges) == 0 {
+		byPublisher := got.ext
+		byPublisher.AffectedRanges = p.publisherRanges(rec, res.Match.Assets)
+		if m := match.Match(p.d.Inventory, byPublisher); m.Affected == cve.Yes {
+			res.Match = m
+		}
+	}
 	res.Remediation = match.Remediate(res.Match, got.ext, class)
 	// Only a real inventory match refines the facts. If the extracted name
 	// matched nothing but the publisher's product did, "we run it, affected
@@ -180,15 +195,21 @@ func (p *Pipeline) Run(ctx context.Context, rec cve.Record) (res cve.Result, ski
 		res.Status = cve.StatusPublished
 	case Review:
 		res.Status = cve.StatusReview
+		res.ReviewReason = "confidence is below the review threshold"
 	case Verify:
 		// A failed second opinion is no reason to lose the first: the
 		// result goes to review, unless the worker is shutting down.
 		agreed, err := p.verify(ctx, rec, sources, got.ext)
-		if err != nil && ctx.Err() != nil {
+		switch {
+		case err != nil && ctx.Err() != nil:
 			return cve.Result{}, false, err
-		}
-		res.Status = cve.StatusReview
-		if agreed {
+		case err != nil:
+			res.Status = cve.StatusReview
+			res.ReviewReason = "the second extraction did not run: " + truncate(err.Error(), 200)
+		case !agreed:
+			res.Status = cve.StatusReview
+			res.ReviewReason = "the second extraction disagreed with the first"
+		default:
 			res.Status = cve.StatusPublished
 		}
 	}
@@ -222,6 +243,29 @@ func (p *Pipeline) publisherProductInInventory(rec cve.Record) bool {
 		}
 	}
 	return false
+}
+
+// publisherRanges returns the affected ranges the publisher lists for the
+// product that matched these assets; ranges of another product in the same
+// CVE are left out. A lone version with no upper bound names exactly that
+// version in the CVE record format, so it is closed rather than left open.
+func (p *Pipeline) publisherRanges(rec cve.Record, matched []cve.AssetHit) []cve.Range {
+	var out []cve.Range
+	for _, a := range rec.Affected {
+		same := slices.ContainsFunc(p.d.Inventory.Lookup(a.Vendor, a.Product), func(asset match.Asset) bool {
+			return slices.ContainsFunc(matched, func(h cve.AssetHit) bool { return h.Name == asset.Name })
+		})
+		if !same {
+			continue
+		}
+		for _, r := range a.Ranges {
+			if r.ToExcl == "" && r.ToIncl == "" && !strings.ContainsAny(r.From, "<>=") {
+				r.ToIncl = r.From
+			}
+			out = append(out, r)
+		}
+	}
+	return out
 }
 
 // publisherProducts lists the vendor and product names the CVE's publisher

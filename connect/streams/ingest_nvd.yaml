@@ -25,12 +25,15 @@ pipeline:
                   key: nvd_last_mod
             result_map: root.start = content().string()
 
-        # 2. Window = [cursor, now], capped at 24 h so a long outage is
+        # 2. Window = [cursor, a minute ago], capped at 24 h so a long outage is
         #    caught up in bounded steps (NVD allows at most 120 days).
         - mapping: |
             let start_ts = this.start.ts_parse("2006-01-02T15:04:05Z").ts_unix()
             root.start = this.start
-            root.end = [now().ts_unix(), $start_ts + 86400].min().ts_format("2006-01-02T15:04:05Z", "UTC")
+            # The window ends a minute in the past: NVD can show a record a
+            # little after the lastModified time it stamps on it, and a
+            # window that ended "now" would move the cursor past it.
+            root.end = [now().ts_unix() - 60, $start_ts + 86400].min().ts_format("2006-01-02T15:04:05Z", "UTC")
 
         # 3. Ask how many results the window holds.
         - branch:

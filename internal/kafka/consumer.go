@@ -14,7 +14,6 @@ import (
 
 	"github.com/twmb/franz-go/pkg/kgo"
 
-	"cvetriage/internal/ops"
 	"cvetriage/internal/retry"
 )
 
@@ -51,9 +50,11 @@ type Consumer struct {
 	// unavailable dependency. Such a record is held and tried again after
 	// the gate reopens instead of being dead-lettered: the failure says
 	// nothing about the record.
-	Down    func(err error) bool
+	Down func(err error) bool
+	// Observe, when set, is told the outcome of each record and how long
+	// it took, so this package needs no metrics library.
+	Observe func(outcome string, took time.Duration)
 	Log     *slog.Logger
-	Metrics *ops.Metrics
 }
 
 // Run processes records until ctx is cancelled (returns nil) or a broker
@@ -179,9 +180,8 @@ func (c *Consumer) processPartition(ctx context.Context, recs []*kgo.Record) (la
 				return last, fmt.Errorf("produce for %s[%d]@%d: %w", rec.Topic, rec.Partition, rec.Offset, perr)
 			}
 		}
-		if c.Metrics != nil {
-			c.Metrics.Records.WithLabelValues(outcome).Inc()
-			c.Metrics.HandlerSeconds.Observe(time.Since(start).Seconds())
+		if c.Observe != nil {
+			c.Observe(outcome, time.Since(start))
 		}
 		last = rec
 	}

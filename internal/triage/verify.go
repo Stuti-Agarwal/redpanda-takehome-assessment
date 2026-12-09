@@ -18,7 +18,7 @@ import (
 // With the same model this catches unstable answers, not systematic ones: a
 // model that misreads an advisory the same way twice still agrees with
 // itself. Setting VERIFY_MODEL to a different model removes that limit.
-func (p *Pipeline) verify(ctx context.Context, rec cve.Record, sources []source, first cve.Extraction) (bool, error) {
+func (p *Pipeline) verify(ctx context.Context, rec cve.Record, sources []Source, first cve.Extraction) (bool, error) {
 	second, err := p.extract(ctx, p.d.Verifier, rec, sources, true)
 	if err != nil {
 		return false, err

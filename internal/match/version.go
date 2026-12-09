@@ -1,4 +1,4 @@
-// Compare and InRange over dotted-numeric versions.
+// Compare and InRange over dotted-numeric versions; Expand turns a range expression (">= 5.0.0, < 5.3.50") into bounds.
 // Returns known=false when a version does not parse, so callers lower confidence instead of guessing.
 // shortcut: ignores Maven qualifiers and PEP 440 pre-releases; replace with per-ecosystem comparers when open-source coverage matters.
 
@@ -40,6 +40,7 @@ func Compare(a, b string) (result int, ok bool) {
 // InRange reports whether v falls inside r. Empty bounds are open. known is
 // false when a needed comparison could not be made.
 func InRange(v string, r cve.Range) (in, known bool) {
+	r = Expand(r)
 	if open(r.From) && open(r.ToExcl) && open(r.ToIncl) {
 		return true, true
 	}
@@ -71,6 +72,35 @@ func InRange(v string, r cve.Range) (in, known bool) {
 		}
 	}
 	return true, true
+}
+
+// Expand rewrites a range whose From holds a comparison expression, as some
+// publishers write them (">= 5.0.0, < 5.3.50", "<= 2.11.0"), into plain
+// bounds. A range without an expression is returned as it is. An expression
+// it cannot represent (a strict ">", an unknown operator) is also returned
+// unchanged: its From then fails to parse and InRange reports "not known".
+func Expand(r cve.Range) cve.Range {
+	if !strings.ContainsAny(r.From, "<>=") {
+		return r
+	}
+	out := cve.Range{ToExcl: r.ToExcl, ToIncl: r.ToIncl}
+	for _, part := range strings.Split(r.From, ",") {
+		part = strings.TrimSpace(part)
+		switch {
+		case strings.HasPrefix(part, ">="):
+			out.From = strings.TrimSpace(part[2:])
+		case strings.HasPrefix(part, "<="):
+			out.ToIncl = strings.TrimSpace(part[2:])
+		case strings.HasPrefix(part, "<"):
+			out.ToExcl = strings.TrimSpace(part[1:])
+		case strings.HasPrefix(part, "="):
+			v := strings.TrimSpace(strings.TrimLeft(part, "="))
+			out.From, out.ToIncl = v, v
+		default:
+			return r
+		}
+	}
+	return out
 }
 
 // open reports whether a range bound means "no limit".

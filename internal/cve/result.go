@@ -179,21 +179,26 @@ type Decision struct {
 
 // Result is the record written to triage.results.
 type Result struct {
-	CVEID         string       `json:"cve_id"`
-	AssetClass    AssetClass   `json:"asset_class"`
-	Extraction    Extraction   `json:"extraction"`
-	Match         Match        `json:"match"`
-	Remediation   *Remediation `json:"remediation"`
-	Signals       Signals      `json:"signals"`
-	Decision      Decision     `json:"decision"`
-	Status        Status       `json:"status"`
-	Sources       []Document   `json:"sources"`
-	Reason        string       `json:"reason,omitempty"`
-	Model         string       `json:"model"`
-	PromptVersion string       `json:"prompt_version"`
-	InputHash     string       `json:"input_hash"`
-	TriagedAt     time.Time    `json:"triaged_at"`
-	Version       int64        `json:"version"`
+	CVEID       string       `json:"cve_id"`
+	AssetClass  AssetClass   `json:"asset_class"`
+	Extraction  Extraction   `json:"extraction"`
+	Match       Match        `json:"match"`
+	Remediation *Remediation `json:"remediation"`
+	Signals     Signals      `json:"signals"`
+	Decision    Decision     `json:"decision"`
+	Status      Status       `json:"status"`
+	Sources     []Document   `json:"sources"`
+	Reason      string       `json:"reason,omitempty"`
+	// ReviewReason says why a result with status review was not published.
+	ReviewReason string `json:"review_reason,omitempty"`
+	// PreviousPriority is the priority stored before this triage, empty for
+	// a first triage. An alert is raised only when a CVE becomes P1.
+	PreviousPriority Priority  `json:"previous_priority,omitempty"`
+	Model            string    `json:"model"`
+	PromptVersion    string    `json:"prompt_version"`
+	InputHash        string    `json:"input_hash"`
+	TriagedAt        time.Time `json:"triaged_at"`
+	Version          int64     `json:"version"`
 }
 
 // normalizeLabel trims and lowercases a label and joins words with

@@ -64,6 +64,12 @@ CREATE TABLE IF NOT EXISTS connect_cursor (
     value text NOT NULL
 );
 
+-- First start: begin two hours back. Seeding the row here means a missing
+-- cursor is never something the poller has to guess about.
+INSERT INTO connect_cursor (key, value)
+VALUES ('nvd_last_mod', to_char((now() AT TIME ZONE 'UTC') - interval '2 hours', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'))
+ON CONFLICT (key) DO NOTHING;
+
 -- Least privilege: only Connect writes; the Go services can only read.
 -- Roles are created without login here; the container entrypoint sets their
 -- passwords from the environment so no credential lives in this file.

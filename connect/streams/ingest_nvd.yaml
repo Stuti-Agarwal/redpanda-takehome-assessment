@@ -13,8 +13,10 @@ pipeline:
     # nothing, the cursor stays where it was, and the next poll retries the
     # same window.
     - try:
-        # 1. Read the cursor. A miss (first run) is an error, handled by
-        #    starting two hours back.
+        # 1. Read the cursor. The row always exists (db/schema.sql seeds it),
+        #    so any error here is a real database failure and must fail the
+        #    poll. Treating it as "first run" would restart from a default
+        #    and silently skip everything between the cursor and that point.
         - branch:
             processors:
               - cache:
@@ -22,10 +24,7 @@ pipeline:
                   operator: get
                   key: nvd_last_mod
             result_map: root.start = content().string()
-    - catch:
-        - mapping: |
-            root.start = (now().ts_unix() - 7200).ts_format("2006-01-02T15:04:05Z", "UTC")
-    - try:
+
         # 2. Window = [cursor, now], capped at 24 h so a long outage is
         #    caught up in bounded steps (NVD allows at most 120 days).
         - mapping: |

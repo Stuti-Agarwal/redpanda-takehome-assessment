@@ -21,5 +21,7 @@ create cve.priority cve.standard -p 3 -c retention.ms=$((7 * day))
 create cve.ignored -p 12 -c retention.ms=$((30 * day))
 create triage.alerts -p 12 -c retention.ms=$((3 * day))
 create triage.dlq -p 12 -c retention.ms=$((14 * day))
+# Proposed version bumps; written only when FIX_MANIFEST_DIR is set.
+create fix.proposals -p 3 -c retention.ms=$((14 * day))
 
 rpk -X brokers="$brokers" topic list

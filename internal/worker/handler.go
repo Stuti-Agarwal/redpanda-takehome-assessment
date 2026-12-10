@@ -1,5 +1,5 @@
 // Glue between Kafka and the pipeline: Handle parses the record, calls Pipeline.Run and encodes the result.
-// outputs: always `triage.results`; also `triage.alerts` when a CVE becomes P1, whatever its status.
+// outputs: always `triage.results`; also `triage.alerts` when a CVE becomes P1, whatever its status, and `fix.proposals` when a fix diff was proposed.
 // Malformed input is a permanent error (dead-lettered at once); a skip produces nothing.
 
 package worker
@@ -26,6 +26,7 @@ type Runner interface {
 type Topics struct {
 	Results string
 	Alerts  string
+	Fixes   string
 }
 
 // Handler turns one input record into output records.
@@ -34,6 +35,9 @@ type Handler struct {
 	Topics   Topics
 	Metrics  *ops.Metrics
 	Log      *slog.Logger
+	// Fix, when set, proposes a manifest change for a result (the optional
+	// dry-run fix). Nil means the feature is off.
+	Fix func(ctx context.Context, res cve.Result) *cve.Fix
 }
 
 // Handle implements kafka.Handler.
@@ -52,6 +56,9 @@ func (h *Handler) Handle(ctx context.Context, in *kgo.Record) ([]*kgo.Record, er
 			h.Log.Info("unchanged, skipped", "cve", rec.ID, "version", rec.Version)
 		}
 		return nil, nil
+	}
+	if h.Fix != nil {
+		res.Fix = h.Fix(ctx, res)
 	}
 	if h.Log != nil {
 		// One line per record: what was decided and what it cost.
@@ -83,6 +90,18 @@ func outputs(res cve.Result, t Topics) ([]*kgo.Record, error) {
 	out := []*kgo.Record{{Topic: t.Results, Key: key, Value: value}}
 	if res.Decision.Priority == cve.P1 && res.PreviousPriority != cve.P1 {
 		out = append(out, &kgo.Record{Topic: t.Alerts, Key: key, Value: value})
+	}
+	if res.Fix != nil && t.Fixes != "" {
+		// The proposal alone, for whatever applies fixes; the result keeps
+		// its own copy for the page.
+		fixValue, err := json.Marshal(struct {
+			CVEID string `json:"cve_id"`
+			*cve.Fix
+		}{res.CVEID, res.Fix})
+		if err != nil {
+			return nil, retry.Permanent(fmt.Errorf("encode fix: %w", err))
+		}
+		out = append(out, &kgo.Record{Topic: t.Fixes, Key: key, Value: fixValue})
 	}
 	return out, nil
 }

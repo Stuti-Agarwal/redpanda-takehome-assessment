@@ -91,6 +91,13 @@ type Worker struct {
 	MaxRepairs      int
 	BreakerFailures int
 	BreakerCooldown time.Duration
+	// FixDir is a checked-out repository to propose version bumps against,
+	// read-only. Empty turns the dry-run fix off.
+	FixDir string
+	// FixRepo ("owner/name") and GitHubToken together switch on real pull
+	// requests. Either one alone does nothing.
+	FixRepo     string
+	GitHubToken string
 }
 
 // API is everything the serve layer needs.
@@ -171,6 +178,9 @@ func LoadWorker(getenv func(string) string) (Worker, error) {
 		MaxRepairs:      e.integer("MAX_REPAIRS", 2),
 		BreakerFailures: e.integer("BREAKER_FAILURES", 3),
 		BreakerCooldown: e.duration("BREAKER_COOLDOWN", 15*time.Second),
+		FixDir:          e.str("FIX_MANIFEST_DIR", ""),
+		FixRepo:         e.str("FIX_REPO", ""),
+		GitHubToken:     e.str("GITHUB_TOKEN", ""),
 	}
 	e.errs = append(e.errs, w.validate()...)
 	return w, errors.Join(e.errs...)
@@ -214,6 +224,9 @@ func (w Worker) validate() []error {
 			errs = append(errs, fmt.Errorf("%s: must be at least 1, got %d", name, n))
 		}
 	}
+	if w.FixRepo != "" && w.GitHubToken != "" && w.FixDir == "" {
+		errs = append(errs, errors.New("FIX_REPO and GITHUB_TOKEN: a pull request needs FIX_MANIFEST_DIR, the checkout the fix is proposed from"))
+	}
 	if w.MaxRepairs < 0 {
 		errs = append(errs, fmt.Errorf("MAX_REPAIRS: must not be negative, got %d", w.MaxRepairs))
 	}
@@ -226,6 +239,7 @@ func (w Worker) Redacted() Worker {
 	w.LLM.APIKey = redact(w.LLM.APIKey)
 	w.Verify.APIKey = redact(w.Verify.APIKey)
 	w.DSN = redact(w.DSN)
+	w.GitHubToken = redact(w.GitHubToken)
 	return w
 }
 

@@ -101,6 +101,17 @@ Same 16 CVEs from the recorded sample, Ollama on the host (Apple silicon, not in
 - Docker under colima mounts only the home directory; a bind mount from `/tmp` is an empty directory, with no error.
 - The remote repository uses SHA-256 objects, which a default `git init` cannot push to.
 
+## Proposed fixes: a dry run by default
+
+- **Chosen:** for a non-breaking bump the worker attaches a one-line manifest diff to the result (`fix`), shows it on the page and writes it to `fix.proposals`. It reads a checkout mounted read-only (`FIX_MANIFEST_DIR`). Opening a pull request needs `FIX_REPO` and `GITHUB_TOKEN` as well.
+- **Alternative:** open the pull request whenever a fix is known.
+- **Alternative wins when:** the fix comes from a resolver that also updates the lockfile and runs the tests (Renovate, Dependabot). Then the PR is the product.
+- **Why dry-run here:** the version pair comes from a model's reading of an advisory, checked against the text but not against a package registry. Writing to someone's repository on that evidence is an outward action a person should switch on, per repository, with a token that can do nothing else. And "same major" is semver's claim, not a test run.
+- **What a real PR needs:** both settings; a fine-grained token with contents and pull-request write on one repository; the manifest on the default branch still pinning the affected version (it is re-read there).
+- **Limits:** manifest only, top-level only, three file types, pins and `^`/`~` only; package found by the advisory's name. A failure after the branch is created leaves a branch with no pull request, and later runs skip it.
+- **Not verified:** the GitHub calls ran against a stand-in server only. Not run in the compose stack.
+- **Where:** `internal/fix`, `internal/worker/handler.go` (`Fix`), `cmd/worker/main.go`, `internal/api/web/detail.html`.
+
 ## Schema changes: a migration tool (decided 10 December 2026)
 
 - **Chosen:** goose, as a Go library inside a one-shot `migrate` binary; versioned SQL files in `db/migrations`; a `migrator` role that owns the schema.

@@ -1,0 +1,228 @@
+# CVE exposure triage
+
+Reads new and changed CVEs from NVD, keeps the ones that could touch the software we run, and has a small local model read the advisory and say what is affected. Fixed rules bound the priority the model may give. Results land in Postgres and on a board.
+
+```
+NVD, CISA KEV ──> Redpanda Connect ──> cve.raw ──> Connect: enrich + route ──> cve.priority / cve.standard / cve.ignored
+                                                                                   │
+                                              Go worker: route, extract, check quotes, decide (local model)
+                                                                                   │
+                         board + JSON API <── Postgres <── Connect sink <── triage.results      triage.alerts ──> webhook
+```
+
+## Run it
+
+Needs Docker with about 8 GB of memory for the VM (the model alone uses 5.5 GB), and `docker-compose` (or `docker compose`).
+
+```sh
+git clone git@github.com:Stuti-Agarwal/redpanda-takehome-assessment.git && cd redpanda-takehome-assessment
+make up-offline        # or: NVD_OFFLINE=1 docker-compose up -d --build
+open http://127.0.0.1:8080/
+```
+
+What to expect:
+
+- **First start:** the model download (about 3.3 GB) decides it. Measured here: every service healthy 4 min 36 s after a clean start, 4 min 30 s of which was the download at 12 MB/s. Later starts take under a minute.
+- **Offline mode** replays 8 recorded CVEs (`seed/nvd_demo.json`, one per routing path; see `seed/README.md`), so the run does not depend on NVD. Five of them reach the model; three are ignored by rule and never appear on the board. Offline mode also skips the catch-up that fetches recently exploited CVEs from NVD (`KEV_RECENT_DAYS`); the known-exploited list itself is still downloaded from CISA. `NVD_SAMPLE_PATH=/seed/nvd_sample.json make up-offline` replays the full 60-record recording instead. `make up` polls the live NVD API, starting two hours back.
+- **Speed:** the bundled model runs on CPU inside the Docker VM. That is slow: measured on a 6-CPU VM, a model call took 40 to 165 s and a CVE took 4 to 9 minutes. The first result appears about three and a half minutes after the workers start. The board fills one CVE at a time. Measured for the demo set on 10 December 2026 with the model already downloaded: first result 2 min 51 s after the workers started, four of the five triaged CVEs on the board after 7 min 3 s. The fifth was refused by the model (prompt longer than the 8k context) and dead-lettered; with advisory text capped at `FETCH_MAX_CHARS=6000`, now the compose default, it was replayed and stored 93 s later. The full set was not timed again in one clean run after that fix.
+- **Faster:** on a Mac, Docker cannot use the GPU. Run Ollama on the host (`OLLAMA_HOST=0.0.0.0 ollama serve`, `ollama pull qwen3.5:4b`) and start with `LLM_BASE_URL=http://host.docker.internal:11434/v1 LLM_MAX_CONCURRENCY=2 make up-offline`. The bundled Ollama still starts; it is simply not used. Measured the same way with the host's Ollama: five CVEs in about two and a half minutes.
+- **Container health:** a worker is `healthy` while its process is alive (`/healthz`), including while it is holding records through a model or database outage; the API is `healthy` only when it can serve (`/readyz`: database and its own listener). Dependency state for a worker is on `/readyz` on its ops port.
+- **No `.env` is needed.** Every setting and its default is listed in `.env.example`.
+
+Useful commands:
+
+| Command | What it does |
+|---|---|
+| `make ps` | Every service and its health |
+| `make logs` | Follow all logs |
+| `docker-compose logs webhook` | The P1 alerts that were sent (the default webhook is a stand-in that prints them) |
+| `curl -s http://127.0.0.1:8080/api/cves` | Results as JSON |
+| `make test` / `make lint` | Go and Connect unit tests; gofmt, vet and Connect lint |
+| `make drill-status` | Record counts per topic, backlog per lane, rows by status, and any CVE a lane handed over that has no row |
+| `make replay-dlq` | Copy every record in `triage.dlq` back to the topic it came from, once the cause is fixed |
+| `make migrate` / `make migrate-status` | Apply pending schema migrations (every start already does); list each migration as applied or pending |
+| `make down` / `make clean` | Stop; stop and delete the data and the downloaded model |
+
+## Failure drills
+
+`scripts/drills.sh` breaks one thing at a time on the running stack and prints what it expects next to what it saw. Each drill is `make drill-<name>`. The "observed" column is one run on 10 December 2026: the compose stack on colima, both workers pointed at Ollama on the host (`qwen3.5:4b`) through a TCP proxy so the model could be taken away. On the bundled CPU model the same drills pass or fail the same way but wait much longer.
+
+| Drill | Command | Expected | Observed |
+|---|---|---|---|
+| Happy path, full recorded sample (run before offline mode defaulted to the 8-record demo set and stopped fetching recent known-exploited CVEs) | `NVD_SAMPLE_PATH=/seed/nvd_sample.json make up-offline`, then `make drill-status` | Every CVE a lane hands to a worker ends as a row; board and API answer | 70 records in `cve.raw` (60 sample, 10 re-queued from the KEV list), 32 priority, 3 standard, 35 ignored. All 35 lane CVEs stored, eight of them after `make replay-dlq` (the two defects below had dead-lettered them); board 200, API 200 |
+| Live NVD poll | `make up` | One poll writes what NVD lists for the window, then moves the cursor | Cursor `00:04:53Z` to `02:34:06Z`; `cve.raw` +91; NVD's own count for that window: 91; missing: 0 |
+| Connect killed between the write and the cursor save | `make drill-connect-kill` (kills at once); the run here stopped Postgres during the page fetch so the save could not happen, then `kill -9` | Cursor unchanged after the crash; the window is polled again; no CVE missing; duplicates are fine | 2,601 records written (six pages of 500), cursor still `05:36:20Z` after the crash; restart wrote the 2,601 again and moved the cursor; 2,601 ids listed by NVD, 0 missing |
+| Worker killed mid-record | `make drill-worker-kill` | The unfinished records are processed again; no dead letters; one row per CVE | Killed with 3 records unfinished; after restart results 49 to 52, rows 44 to 47, dead letters unchanged |
+| Model unreachable | `make drill-model-down` | Breaker opens; records wait in the lane; dead-letter count does not move; work resumes by itself | Breaker open within 1 s; for 90 s results stayed at 14 and dead letters at 8; breaker closed 1 s after the model came back and results grew again |
+| Model endpoint answers 401/403 | start a worker with a refused `LLM_BASE_URL` | Same as an outage: held, not dead-lettered | Before the fix: 6 records dead-lettered in seconds. After: 45 s of 403 answers, breaker open, dead letters unchanged |
+| Postgres stopped for 30 s | `make drill-postgres-down` | API not ready, then ready; workers hold records; sink catches up; nothing lost | API `not-ready`, board 500; a record that arrived during the outage waited (lag 1) and was stored 12 s after the database returned; dead letters unchanged. Before the fix the same record was dead-lettered after three quick retries |
+| Redpanda restarted | `make drill-redpanda-restart` | Connect and workers reconnect with no manual step | A record written after the restart became a row; dead letters unchanged |
+| Poison records | `make drill-poison` | Malformed input and malformed result both land in `triage.dlq` with the reason; the good result after them is stored | Dead letters 8 to 10; `dlq-error=decode record: invalid character ...` with source topic, partition and offset; `dlq-error=... result does not match the triage schema`; the good row was stored |
+| Exploited flaw in a product we run | `make drill-p1-alert` | P1; one alert at the webhook; the same record again makes no model call; a changed record is re-triaged with no second alert; an older version never overwrites | `P1 published`, upgrade 7.4.4 to 7.4.7, 1 alert. Repeat: model calls 120 to 120, skipped 0 to 1. Changed record: version 4 to 6, still 1 alert. A version 0 result reached `triage.results`; the row stayed at 6 |
+| CVE added to the KEV list after triage | `make drill-kev` | Fetched from NVD again, re-triaged with `kev=true` and reason `kev_added` | `CVE-2026-104881`: `P4 review version=0 kev=false` to `P1 review version=7 kev=true`, reason `kev_added`, 1 alert, in 52 s |
+| Internal address in a reference URL | `make drill-ssrf` | Refused at connect time and logged; the CVE is still triaged | `https://169.254.169.254/latest/meta-data/ -> destination not allowed`, same for `localhost` (`::1`); row `P3 published`, 0 pages read |
+| Standard lane | part of the happy path | `worker-standard` consumes `cve.standard` | It triaged all its records, e.g. `CVE-2026-125160 P4 published`, 4 model calls, 71 s |
+| Profiler | `PPROF_ENABLED=true`, then `make drill-pprof` | Profiles on the ops port inside the network only | Heap profile 10,418 bytes from `worker-priority:9100`; published API port answers 404 for `/debug/pprof/`; port 9100 unreachable from the host |
+
+The model drill stops the bundled Ollama by default. To take away another endpoint, pass the two commands: `MODEL_STOP="docker stop my-proxy" MODEL_START="docker start my-proxy" make drill-model-down`.
+
+## Inventory from a repository
+
+`seed/sbom.json` is written by hand. `scan inventory` builds the same file from a repository's dependency manifests, so "do we run this?" is answered from what the code actually pins.
+
+```sh
+go run ./cmd/scan inventory -repo seed/sample-repo -merge seed/sbom.json -out seed/inventory.json
+INVENTORY_PATH=/seed/inventory.json make up-offline   # Connect and the workers read the same file
+```
+
+- **Reads:** `go.mod`, `package-lock.json` (lockfile version 2 or 3) and `requirements.txt`, anywhere up to 8 directories deep. `.git`, `node_modules` and `vendor` are skipped.
+- **Never:** runs anything from the repository, follows a symbolic link inside it, or reads a manifest over 32 MiB. A manifest it cannot read fails the command and nothing is written.
+- **Writes:** the assets of `-merge` first (deployed products that no manifest lists), then one asset per package and version with `ecosystem`, `package`, `source` and, where the manifest says, `direct`. Sorted, so two runs give the same bytes.
+- **Naming:** a CVE record is matched on vendor and product. A Go module on a code host gives both (`github.com/qax-os/excelize/v2` → `qax-os`, `excelize`). An npm or PyPI name gives only the product; the vendor is left empty and then any vendor matches.
+- **Known misses and false hits:**
+  - A package whose registry name differs from the name in the CVE record is missed (the record says the repository name, for example `contao/contao` or `next.js`, the lockfile says `next`).
+  - A package with a common word for a name (`server`, `client`, `config`) matches any CVE whose product is that word, whatever the vendor.
+  - `golang.org/x/...` modules are listed under their full path, which matches only a record that names them that way; Go standard library CVEs are not covered.
+  - Not read: `replace` directives in `go.mod`, npm lockfile version 1, `-r` includes and URL or VCS requirements in `requirements.txt`, and every other ecosystem (Maven, Cargo, Composer, container images).
+- **Sample:** `seed/sample-repo/` holds manifests only, with versions chosen against the recorded CVEs; its README lists what each should produce.
+
+## Reachability check (optional)
+
+The inventory says "we run this product". For Go code, a second check can say whether our code
+actually calls the vulnerable function. It is off unless `REACH_PATH` is set.
+
+```sh
+go run ./cmd/scan reach -repo /path/to/go/module -out reach.json   # writes the report
+REACH_PATH=reach.json go run ./cmd/worker                           # the worker reads it at start
+```
+
+`scan reach` runs the pinned `govulncheck` (v1.11.0) with `-format json` and reduces its output to
+one finding per CVE and module:
+
+| Reachable | When |
+|---|---|
+| `yes` | govulncheck found a call path from the repository's code to a vulnerable function; the functions are listed. |
+| `no` | the module is required, or its package imported, at a vulnerable version, and no call path was found. |
+| `unknown` | the scan could not look for call paths (not a source scan at symbol level). |
+
+A CVE the scan says nothing about has no finding, and a scan that fails writes no report. Neither
+is ever read as "no".
+
+In the worker, a finding for a CVE that matched the inventory is stored on the result and shown on
+the detail page. One rule uses it: **`no` lowers the highest allowed priority by one level** (P1
+becomes P2), and the rationale says so. It never lowers a known-exploited CVE, which stays P1.
+`yes` and `unknown` change nothing. The verdict is part of the input hash, so a changed scan
+result is triaged again the next time the CVE arrives.
+
+Limits:
+
+- Go only. CVEs in other ecosystems get no finding.
+- The repository must build; the scan needs the Go toolchain and network access (the module proxy,
+  and https://vuln.go.dev unless `GOVULNDB` points elsewhere).
+- Run it on trusted repositories only: the Go toolchain loads and type-checks the code, and cgo
+  packages invoke the C compiler. It does not run tests, binaries or `go:generate`.
+- Static analysis misses calls made through reflection, and code that was not scanned.
+- One report, one repository. The verdict is tied to the CVE, not to one inventory asset: set
+  `REACH_PATH` only when the scanned repository is the code behind the assets in the inventory.
+  If the same module also runs in a service that was not scanned, a `no` would lower its ceiling too.
+- The compose stack does not mount a report; set `REACH_PATH` and mount the file to use it there.
+
+## Schema migrations
+
+The schema is versioned with [goose](https://github.com/pressly/goose) (used as a Go library, so the version is pinned in `go.mod` and no extra image is pulled). The files are in `db/migrations`, are compiled into the image, and are applied by the one-shot `migrate` service on every start. Starting with nothing pending is a no-op.
+
+- **To change the schema:** add the next numbered file, for example `db/migrations/0002_add_index.sql`, with a `-- +goose Up` and a `-- +goose Down` part. Never edit a file that has been applied. Then `make up` (or `docker-compose build api && make migrate` on a running stack). `make migrate-status` shows what is applied.
+- **Roll back one step:** `docker-compose run --rm migrate down`. Rolling back the first migration drops every table and its data; that is what "down" means for the file that creates them.
+- **Who may change the schema:** only the `migrator` role, which owns it and is neither a superuser nor able to create roles. `connect_rw` can read and write rows; `worker_ro` and `api_ro` can only read. None of the three can create, alter or drop anything.
+- **Where roles and grants live:** roles and passwords are cluster-wide and secret, so `db/roles.sh` creates them from the environment on every start, as the superuser. Grants name tables, so they are in the migrations and change with the tables.
+- **A data volume from before migrations existed** is adopted on the next start: `db-roles` hands the existing tables to `migrator`, and the first migration, whose statements are all "if not exists", records version 1 and leaves the rows alone.
+- **Limit:** a migration runs while the old services are stopped, because compose starts them after it. Under an orchestrator that rolls services one at a time, each migration must also work with the previous version of the code.
+
+## Proposed fixes (optional, off by default)
+
+When a result's remediation is a non-breaking bump (same major version), the worker can show the one-line change it would make to a dependency file. It is a dry run: nothing is sent anywhere and the checkout is only read.
+
+Switch it on by giving the workers a checked-out repository, mounted read-only:
+
+```yaml
+# docker-compose.override.yml
+services:
+  worker-priority: &fix
+    volumes: ["/path/to/your/checkout:/repo:ro"]
+    environment: { FIX_MANIFEST_DIR: /repo }
+  worker-standard: *fix
+```
+
+The worker looks at `go.mod`, `package.json` and `requirements.txt` at the top of that directory. The diff is stored on the result (field `fix`), shown on the CVE's page, and written to `fix.proposals`.
+
+A proposal is made only when all of these hold:
+
+- the fix keeps the major version, and is above the version in use;
+- the package is declared exactly once, and its line holds the affected version;
+- the line is a pin, or a `^`/`~` range that does not already allow the fix. `^1.2.3` already allows any later 1.x and `~1.2.3` any later 1.2.x; then the installed version comes from the lockfile, which this does not touch.
+
+Lockfiles are out of scope, `go.sum` included (run `go mod tidy` after applying a `go.mod` diff); Renovate or Dependabot do that properly. A CVE triaged before the setting was switched on gets its diff the next time it is triaged, not at once: an unchanged record is skipped. The package is looked up under the advisory's product name, `vendor/product` and `github.com/vendor/product`, so a package whose registry name differs from the advisory's (`protobuf.js` and `protobufjs`) gets no proposal.
+
+**Real pull requests** need two more settings, and both must be set: `FIX_REPO=owner/name` and `GITHUB_TOKEN`. Use a fine-grained token limited to that one repository with "Contents: read and write" and "Pull requests: read and write". The worker then opens one pull request per CVE on branch `cve-fix/<cve_id>`; if that branch exists it does nothing, so a re-triage cannot open a second one. The change is recomputed from the default branch, not copied from the local checkout. A failed pull request is logged and the triage result is unaffected. This path is tested against a stand-in server only; it has never been run against GitHub.
+
+## Services
+
+| Service | Job | Reads | Writes |
+|---|---|---|---|
+| `redpanda` | Broker | | |
+| `topic-init` | Creates the topics, then exits | | |
+| `postgres` | Results, history, KEV list, NVD cursor | | |
+| `db-roles` | Creates the four database roles and sets their passwords, then exits. The only thing that connects as the superuser | | Postgres roles |
+| `migrate` | Applies pending schema migrations with goose as the `migrator` role, then exits. Connect, the workers and the API wait for it | `db/migrations` | Postgres schema |
+| `ollama`, `model-pull` | Local model server; downloads the model once, then exits | | |
+| `connect` | Six pipelines in streams mode: NVD and KEV ingest, enrich and route, re-triage, results sink, alerts sink | NVD, KEV, EPSS, topics | topics, Postgres, webhook |
+| `worker-priority`, `worker-standard` | The model workflow, one process per lane | `cve.priority` / `cve.standard` | `triage.results`, `triage.alerts`, `triage.dlq` |
+| `api` | Board and JSON API, read-only | Postgres | |
+| `webhook` | Stand-in alert receiver | | its log |
+
+## Topics
+
+| Topic | Partitions | Kept | Holds |
+|---|---|---|---|
+| `cve.raw` | 12 | compacted | Latest NVD record per CVE |
+| `cve.priority`, `cve.standard` | 3 | 7 days | Work for the model. Three, because the model is the limit, not the broker |
+| `cve.ignored` | 12 | 30 days | Records the rules skipped, for audit |
+| `kev.events` | 12 | compacted | CISA known-exploited entries |
+| `triage.results` | 12 | compacted | Latest result per CVE |
+| `triage.alerts` | 12 | 3 days | A record each time a CVE becomes P1 |
+| `triage.dlq` | 12 | 14 days | Records that failed, with the reason in headers |
+| `fix.proposals` | 3 | 14 days | Proposed version bumps; written only when `FIX_MANIFEST_DIR` is set |
+
+## Write-up
+
+_These three sections are written by the author._
+
+### Two tradeoffs
+
+_(placeholder; raw notes are in `docs/tradeoffs.md`)_
+
+### What surprised me, and what would fail first in production
+
+_(placeholder)_
+
+### Why this matters for Redpanda's customers
+
+_(placeholder)_
+
+## Repository layout
+
+| Folder | What it contains |
+|---|---|
+| `cmd/` | One folder per binary (`worker`, `api`, `migrate`, `eval`, `scan`). Each `main.go` only loads config and wires packages together. |
+| `internal/` | All Go packages. Each has a `doc.go` stating its single job. Types in `cve`; pure logic in `triage` and `match`; one adapter per external system in `llm`, `fetch`, `kafka`, `store`; the repository manifest reader in `scan`; shared plumbing in `config`, `ops`, `retry`; glue in `worker` and `api`. |
+| `internal/ops` | Health (`/healthz`: the process is alive), readiness (`/readyz`: its dependencies answer), metrics and (with `PPROF_ENABLED=true`) Go's profiler, all on the internal ops port only. Grab a CPU profile with `go tool pprof "http://127.0.0.1:<ops port>/debug/pprof/profile?seconds=20"`; `heap`, `goroutine`, `block` and `mutex` are under the same path. |
+| `connect/` | Redpanda Connect configuration. `resources.yaml` holds shared caches and rate limits. |
+| `connect/streams/` | One file per pipeline: two ingest pipelines, enrich-and-route, re-triage and two sinks. Run together in streams mode. |
+| `connect/offline/` | Replacement ingest pipeline that replays the recorded NVD sample when NVD is unreachable. |
+| `connect/tools/` | One-shot Connect configs that are not streams: `replay_dlq.yaml`, behind `make replay-dlq`. |
+| `scripts/` | `drills.sh`, the failure drills; `lib.sh`, its helpers; `fixtures/`, two made-up CVE records the drills send. |
+| `connect/tests/` | Unit tests for the Bloblang mappings. |
+| `db/` | `migrations/`: the versioned Postgres schema (tables, history trigger, grants), applied by goose on every start. `roles.sh`: the four database roles and their passwords. |
+| `eval/` | The labelled evaluation set (`labels.json`, a draft until its status says reviewed) and its review sheet. Scored with `go run ./cmd/eval score`. |
+| `seed/` | Data shipped with the repo: the software inventory, a recorded NVD sample for offline runs, the demo fixtures and `sample-repo/`, manifests for `scan inventory`. |
+| `.github/workflows/` | CI: vet, tests, vulnerability scan, Connect lint and the evaluation gate. |

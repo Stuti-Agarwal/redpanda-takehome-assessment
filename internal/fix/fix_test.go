@@ -3,3 +3,415 @@
 // With no token set, no HTTP request is made.
 
 package fix
+
+import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"cvetriage/internal/cve"
+)
+
+const (
+	goMod = "module example.com/app\n\ngo 1.27\n\nrequire (\n\tgithub.com/acme/lib v1.4.2\n\tgithub.com/other/dep v0.3.1 // indirect\n)\n"
+	npm   = "{\n  \"name\": \"web-app\",\n  \"version\": \"1.4.2\",\n  \"dependencies\": {\n    \"css-what\": \"6.1.0\",\n    \"lodash\": \"^4.17.20\",\n    \"tiny\": \"~0.2.3\",\n    \"zero\": \"^0.2.3\"\n  }\n}\n"
+	pip   = "# pinned\nDjango==4.2.1\nrequests>=2.31.0\ntyping_extensions==4.9.0 ; python_version < \"3.12\"\n"
+)
+
+func TestProposeChangesExactlyOneLine(t *testing.T) {
+	for name, c := range map[string]struct {
+		manifest, kind, pkg, from, to string
+		minus, plus                   string
+	}{
+		"go.mod":             {goMod, "go.mod", "github.com/acme/lib", "1.4.2", "1.4.9", "-\tgithub.com/acme/lib v1.4.2", "+\tgithub.com/acme/lib v1.4.9"},
+		"go.mod, v prefixes": {goMod, "go.mod", "github.com/other/dep", "v0.3.1", "v0.3.2", "-\tgithub.com/other/dep v0.3.1 // indirect", "+\tgithub.com/other/dep v0.3.2 // indirect"},
+		"package.json pin":   {npm, "package.json", "css-what", "6.1.0", "6.2.2", `-    "css-what": "6.1.0",`, `+    "css-what": "6.2.2",`},
+		"tilde keeps prefix": {npm, "package.json", "tiny", "0.2.3", "0.3.0", `-    "tiny": "~0.2.3",`, `+    "tiny": "~0.3.0",`},
+		"caret on 0.x":       {npm, "package.json", "zero", "0.2.3", "0.3.0", `-    "zero": "^0.2.3"`, `+    "zero": "^0.3.0"`},
+		"requirements pin":   {pip, "requirements.txt", "django", "4.2.1", "4.2.17", "-Django==4.2.1", "+Django==4.2.17"},
+		"pep 503 name":       {pip, "requirements.txt", "typing-extensions", "4.9.0", "4.12.2", `-typing_extensions==4.9.0 ; python_version < "3.12"`, `+typing_extensions==4.12.2 ; python_version < "3.12"`},
+	} {
+		diff, ok := Propose([]byte(c.manifest), c.kind, c.pkg, c.from, c.to)
+		if !ok {
+			t.Errorf("%s: no proposal", name)
+			continue
+		}
+		var minus, plus []string
+		for _, line := range strings.Split(diff, "\n")[2:] { // skip the two file headers
+			switch {
+			case strings.HasPrefix(line, "-"):
+				minus = append(minus, line)
+			case strings.HasPrefix(line, "+"):
+				plus = append(plus, line)
+			}
+		}
+		if len(minus) != 1 || len(plus) != 1 || minus[0] != c.minus || plus[0] != c.plus {
+			t.Errorf("%s: diff removes %q and adds %q\n%s", name, minus, plus, diff)
+		}
+		if !strings.HasPrefix(diff, "--- a/"+c.kind+"\n+++ b/"+c.kind+"\n@@ -") {
+			t.Errorf("%s: not a unified diff:\n%s", name, diff)
+		}
+		// The whole file differs from the original in that one line only.
+		p, _ := propose([]byte(c.manifest), c.kind, c.pkg, c.from, c.to)
+		before, after := strings.Split(c.manifest, "\n"), strings.Split(string(p.After), "\n")
+		changed := 0
+		for i := range before {
+			if len(after) != len(before) || before[i] != after[i] {
+				changed++
+			}
+		}
+		if changed != 1 {
+			t.Errorf("%s: %d lines of the manifest changed, want 1", name, changed)
+		}
+	}
+}
+
+func TestNoProposal(t *testing.T) {
+	twice := strings.Replace(npm, `"dependencies": {`, "\"devDependencies\": {\n    \"css-what\": \"6.1.0\"\n  },\n  \"dependencies\": {", 1)
+	for name, c := range map[string]struct{ manifest, kind, pkg, from, to string }{
+		"breaking bump":                    {npm, "package.json", "css-what", "6.1.0", "7.0.0"},
+		"package absent":                   {npm, "package.json", "left-pad", "1.0.0", "1.0.1"},
+		"line holds another version":       {npm, "package.json", "css-what", "6.0.0", "6.2.2"},
+		"not an upgrade":                   {npm, "package.json", "css-what", "6.1.0", "6.1.0"},
+		"downgrade":                        {npm, "package.json", "css-what", "6.1.0", "6.0.9"},
+		"caret already admits the fix":     {npm, "package.json", "lodash", "4.17.20", "4.17.21"},
+		"tilde already admits the fix":     {npm, "package.json", "tiny", "0.2.3", "0.2.9"},
+		"0.x caret admits the same minor":  {npm, "package.json", "zero", "0.2.3", "0.2.9"},
+		"range is never rewritten":         {pip, "requirements.txt", "requests", "2.31.0", "2.32.3"},
+		"version that cannot be ordered":   {npm, "package.json", "css-what", "6.1.0", "latest"},
+		"listed twice":                     {twice, "package.json", "css-what", "6.1.0", "6.2.2"},
+		"pinned twice":                     {pip + "django==4.2.1\n", "requirements.txt", "django", "4.2.1", "4.2.17"},
+		"broken json":                      {npm[:40], "package.json", "css-what", "6.1.0", "6.2.2"},
+		"go.mod without a module line":     {"require github.com/acme/lib v1.4.2\n", "go.mod", "github.com/acme/lib", "1.4.2", "1.4.9"},
+		"unknown kind (a lockfile)":        {npm, "package-lock.json", "css-what", "6.1.0", "6.2.2"},
+		"name is a prefix of another":      {goMod, "go.mod", "github.com/acme", "1.4.2", "1.4.9"},
+		"the app's own version is not hit": {npm, "package.json", "version", "1.4.2", "1.4.9"},
+		"empty package name":               {npm, "package.json", "", "6.1.0", "6.2.2"},
+	} {
+		if diff, ok := Propose([]byte(c.manifest), c.kind, c.pkg, c.from, c.to); ok {
+			t.Errorf("%s: proposed\n%s", name, diff)
+		}
+	}
+}
+
+func TestFindReadsOnlyInsideTheDirectory(t *testing.T) {
+	dir, outside := t.TempDir(), t.TempDir()
+	write := func(path, content string) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	names := []string{"css-what"}
+
+	if _, ok := Find(dir, names, "6.1.0", "6.2.2"); ok {
+		t.Error("proposal from an empty directory")
+	}
+	if _, ok := Find(filepath.Join(dir, "missing"), names, "6.1.0", "6.2.2"); ok {
+		t.Error("proposal from a directory that does not exist")
+	}
+
+	// A manifest that is a symlink to a file outside the checkout is not read.
+	write(filepath.Join(outside, "package.json"), npm)
+	if err := os.Symlink(filepath.Join(outside, "package.json"), filepath.Join(dir, "package.json")); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := Find(dir, names, "6.1.0", "6.2.2"); ok {
+		t.Error("followed a symlink out of the checkout")
+	}
+
+	// Nor is one that points at another file inside it: only a regular file is a manifest.
+	os.Remove(filepath.Join(dir, "package.json"))
+	write(filepath.Join(dir, "other.json"), npm)
+	if err := os.Symlink("other.json", filepath.Join(dir, "package.json")); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := Find(dir, names, "6.1.0", "6.2.2"); ok {
+		t.Error("read a manifest that is a symlink")
+	}
+
+	os.Remove(filepath.Join(dir, "package.json"))
+	write(filepath.Join(dir, "package.json"), npm+strings.Repeat(" ", maxManifest))
+	if _, ok := Find(dir, names, "6.1.0", "6.2.2"); ok {
+		t.Error("read a manifest over the size cap")
+	}
+
+	write(filepath.Join(dir, "package.json"), npm)
+	p, ok := Find(dir, []string{"nope", "css-what"}, "6.1.0", "6.2.2")
+	if !ok || p.File != "package.json" || p.Package != "css-what" || !bytes.Contains(p.After, []byte(`"css-what": "6.2.2"`)) {
+		t.Errorf("Find = %+v, %v", p, ok)
+	}
+	if after, _ := os.ReadFile(filepath.Join(dir, "package.json")); string(after) != npm {
+		t.Error("Find changed the checkout")
+	}
+}
+
+// github is a stand-in for the GitHub REST API. It records every request
+// and serves the manifest it was given.
+type github struct {
+	t        *testing.T
+	manifest string
+	exists   bool // the fix branch is already there
+	failPut  bool
+	calls    []string
+	bodies   map[string]map[string]string
+}
+
+func (g *github) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	call := r.Method + " " + r.URL.RequestURI()
+	g.calls = append(g.calls, call)
+	if r.Header.Get("Authorization") != "Bearer "+token {
+		g.t.Errorf("%s: Authorization = %q", call, r.Header.Get("Authorization"))
+	}
+	if r.Body != nil {
+		var body map[string]string
+		if json.NewDecoder(r.Body).Decode(&body) == nil {
+			g.bodies[call] = body
+		}
+	}
+	reply := func(status int, v any) {
+		w.WriteHeader(status)
+		json.NewEncoder(w).Encode(v)
+	}
+	switch call {
+	case "GET /repos/acme/web-app/git/ref/heads/cve-fix/CVE-2026-10001":
+		if g.exists {
+			reply(200, map[string]any{"ref": "refs/heads/cve-fix/CVE-2026-10001"})
+		} else {
+			reply(404, map[string]string{"message": "Not Found"})
+		}
+	case "GET /repos/acme/web-app":
+		reply(200, map[string]string{"default_branch": "trunk"})
+	case "GET /repos/acme/web-app/git/ref/heads/trunk":
+		reply(200, map[string]any{"object": map[string]string{"sha": "base-sha"}})
+	case "GET /repos/acme/web-app/contents/package.json?ref=trunk":
+		// GitHub wraps base64 content at 60 characters.
+		enc := base64.StdEncoding.EncodeToString([]byte(g.manifest))
+		reply(200, map[string]string{"sha": "file-sha", "content": enc[:60] + "\n" + enc[60:] + "\n"})
+	case "POST /repos/acme/web-app/git/refs":
+		reply(201, map[string]string{})
+	case "PUT /repos/acme/web-app/contents/package.json":
+		if g.failPut {
+			reply(403, map[string]string{"message": "Resource not accessible by personal access token " + token})
+		} else {
+			reply(200, map[string]string{})
+		}
+	case "POST /repos/acme/web-app/pulls":
+		reply(201, map[string]string{"html_url": "https://github.example/acme/web-app/pull/7"})
+	default:
+		g.t.Errorf("unexpected request %s", call)
+		reply(500, nil)
+	}
+}
+
+const token = "github_pat_SECRET123"
+
+func newGitHub(t *testing.T, g *github) (GitHub, Proposal) {
+	t.Helper()
+	g.t, g.bodies = t, map[string]map[string]string{}
+	if g.manifest == "" {
+		g.manifest = npm
+	}
+	srv := httptest.NewServer(g)
+	t.Cleanup(srv.Close)
+	p, ok := propose([]byte(npm), "package.json", "css-what", "6.1.0", "6.2.2")
+	if !ok {
+		t.Fatal("no proposal to open a pull request for")
+	}
+	return GitHub{API: srv.URL, Repo: "acme/web-app", Token: token, Client: srv.Client()}, p
+}
+
+func TestOpenPRRequestSequence(t *testing.T) {
+	g := &github{}
+	gh, p := newGitHub(t, g)
+	url, err := gh.OpenPR(context.Background(), "CVE-2026-10001", p)
+	if err != nil || url != "https://github.example/acme/web-app/pull/7" {
+		t.Fatalf("OpenPR = %q, %v", url, err)
+	}
+	want := []string{
+		"GET /repos/acme/web-app/git/ref/heads/cve-fix/CVE-2026-10001",
+		"GET /repos/acme/web-app",
+		"GET /repos/acme/web-app/git/ref/heads/trunk",
+		"GET /repos/acme/web-app/contents/package.json?ref=trunk",
+		"POST /repos/acme/web-app/git/refs",
+		"PUT /repos/acme/web-app/contents/package.json",
+		"POST /repos/acme/web-app/pulls",
+	}
+	if strings.Join(g.calls, "\n") != strings.Join(want, "\n") {
+		t.Errorf("requests:\n%s", strings.Join(g.calls, "\n"))
+	}
+	if b := g.bodies[want[4]]; b["ref"] != "refs/heads/cve-fix/CVE-2026-10001" || b["sha"] != "base-sha" {
+		t.Errorf("branch request %v", b)
+	}
+	put := g.bodies[want[5]]
+	content, _ := base64.StdEncoding.DecodeString(put["content"])
+	if put["branch"] != "cve-fix/CVE-2026-10001" || put["sha"] != "file-sha" || string(content) != string(p.After) {
+		t.Errorf("file update %v", put)
+	}
+	if b := g.bodies[want[6]]; b["head"] != "cve-fix/CVE-2026-10001" || b["base"] != "trunk" || !strings.Contains(b["title"], "CVE-2026-10001") {
+		t.Errorf("pull request %v", b)
+	}
+}
+
+func TestOpenPRDoesNothingUnlessBothSettingsAreGiven(t *testing.T) {
+	for name, change := range map[string]func(*GitHub){
+		"no token":       func(g *GitHub) { g.Token = "" },
+		"no repository":  func(g *GitHub) { g.Repo = "" },
+		"neither is set": func(g *GitHub) { g.Token, g.Repo = "", "" },
+	} {
+		g := &github{}
+		gh, p := newGitHub(t, g)
+		change(&gh)
+		if url, err := gh.OpenPR(context.Background(), "CVE-2026-10001", p); url != "" || err != nil || len(g.calls) != 0 {
+			t.Errorf("%s: url %q, err %v, %d requests", name, url, err, len(g.calls))
+		}
+	}
+}
+
+func TestOpenPRStopsBeforeWriting(t *testing.T) {
+	writes := func(g *github) (n int) {
+		for _, c := range g.calls {
+			if !strings.HasPrefix(c, "GET ") {
+				n++
+			}
+		}
+		return n
+	}
+
+	// The branch exists: an earlier triage already proposed this fix.
+	g := &github{exists: true}
+	gh, p := newGitHub(t, g)
+	if url, err := gh.OpenPR(context.Background(), "CVE-2026-10001", p); url != "" || err != nil || len(g.calls) != 1 {
+		t.Errorf("existing branch: url %q, err %v, requests %v", url, err, g.calls)
+	}
+
+	// The repository has moved on from the local checkout.
+	g = &github{manifest: strings.Replace(npm, `"css-what": "6.1.0"`, `"css-what": "6.2.2"`, 1)}
+	gh, p = newGitHub(t, g)
+	if _, err := gh.OpenPR(context.Background(), "CVE-2026-10001", p); err == nil || writes(g) != 0 {
+		t.Errorf("stale checkout: err %v, requests %v", err, g.calls)
+	}
+
+	for name, bad := range map[string][2]string{
+		"repository with a path": {"acme/web-app/../other", "CVE-2026-10001"},
+		"repository that climbs": {"../user", "CVE-2026-10001"},
+		"malformed CVE id":       {"acme/web-app", "CVE-2026-1/../../main"},
+	} {
+		g = &github{}
+		gh, p = newGitHub(t, g)
+		gh.Repo = bad[0]
+		if _, err := gh.OpenPR(context.Background(), bad[1], p); err == nil || len(g.calls) != 0 {
+			t.Errorf("%s: err %v, requests %v", name, err, g.calls)
+		}
+	}
+}
+
+func TestTokenNeverAppearsInErrorsOrLogs(t *testing.T) {
+	var logged bytes.Buffer
+	log := slog.New(slog.NewTextHandler(&logged, nil))
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "package.json"), []byte(npm), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	res := cve.Result{
+		CVEID:       "CVE-2026-10001",
+		Extraction:  cve.Extraction{Vendor: "fb55", Product: "css-what"},
+		Remediation: &cve.Remediation{Action: cve.ActionBump, From: "6.1.0", To: "6.2.2"},
+	}
+
+	// A refused write, whose answer even echoes the token.
+	g := &github{failPut: true}
+	gh, p := newGitHub(t, g)
+	_, err := gh.OpenPR(context.Background(), "CVE-2026-10001", p)
+	if err == nil || !strings.Contains(err.Error(), "status 403") {
+		t.Fatalf("refused write: %v", err)
+	}
+	fix := Fixer{Dir: dir, GitHub: gh, Log: log}.For(context.Background(), res)
+	if fix == nil || fix.Diff == "" || fix.PullRequest != "" {
+		t.Errorf("a failed pull request must leave the diff on the result: %+v", fix)
+	}
+
+	// The server is gone: the transport error carries the URL.
+	gh.API = "http://127.0.0.1:1"
+	gh.Client = &http.Client{}
+	_, err2 := gh.OpenPR(context.Background(), "CVE-2026-10001", p)
+	Fixer{Dir: dir, GitHub: gh, Log: log}.For(context.Background(), res)
+
+	for _, text := range []string{err.Error(), err2.Error(), logged.String()} {
+		if strings.Contains(text, token) || strings.Contains(text, "SECRET") {
+			t.Errorf("token leaked: %s", text)
+		}
+	}
+	if logged.Len() == 0 {
+		t.Error("a failed pull request was not logged")
+	}
+}
+
+func TestFixerOnlyForNonBreakingBumps(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte(goMod), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f := Fixer{Dir: dir, Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	res := func(r *cve.Remediation) cve.Result {
+		return cve.Result{CVEID: "CVE-2026-10001", Extraction: cve.Extraction{Vendor: "acme", Product: "lib"}, Remediation: r}
+	}
+	// Found under "github.com/<vendor>/<product>".
+	got := f.For(context.Background(), res(&cve.Remediation{Action: cve.ActionBump, From: "1.4.2", To: "1.4.9"}))
+	if got == nil || got.File != "go.mod" || got.Package != "github.com/acme/lib" || got.From != "1.4.2" || got.To != "1.4.9" ||
+		!strings.Contains(got.Diff, "+\tgithub.com/acme/lib v1.4.9") || got.PullRequest != "" {
+		t.Errorf("bump: %+v", got)
+	}
+	for name, r := range map[string]*cve.Remediation{
+		"no remediation":   nil,
+		"breaking bump":    {Action: cve.ActionBump, From: "1.4.2", To: "2.0.0", Breaking: true},
+		"flagged breaking": {Action: cve.ActionBump, From: "1.4.2", To: "1.4.9", Breaking: true},
+		"upgrade":          {Action: cve.ActionUpgrade, From: "1.4.2", To: "1.4.9"},
+		"mitigate":         {Action: cve.ActionMitigate, From: "1.4.2"},
+		"not in the repo":  {Action: cve.ActionBump, From: "9.9.9", To: "9.9.10"},
+	} {
+		if got := f.For(context.Background(), res(r)); got != nil {
+			t.Errorf("%s: proposed %+v", name, got)
+		}
+	}
+}
+
+// The diff is in the format git reads: applying it gives exactly After.
+func TestDiffAppliesWithGit(t *testing.T) {
+	git, err := exec.LookPath("git")
+	if err != nil {
+		t.Skip("git not installed")
+	}
+	for kind, c := range map[string][4]string{
+		"go.mod":           {goMod, "github.com/acme/lib", "1.4.2", "1.4.9"},
+		"package.json":     {strings.TrimSuffix(npm, "\n"), "css-what", "6.1.0", "6.2.2"}, // no final newline
+		"requirements.txt": {"Django==4.2.1", "django", "4.2.1", "4.2.17"},                // one line, no newline
+	} {
+		p, ok := propose([]byte(c[0]), kind, c[1], c[2], c[3])
+		if !ok {
+			t.Fatalf("%s: no proposal", kind)
+		}
+		dir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, kind), []byte(c[0]), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		cmd := exec.Command(git, "apply", "-")
+		cmd.Dir, cmd.Stdin = dir, strings.NewReader(p.Diff)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("%s: git apply: %v\n%s\n%s", kind, err, out, p.Diff)
+		}
+		if got, _ := os.ReadFile(filepath.Join(dir, kind)); string(got) != string(p.After) {
+			t.Errorf("%s: applied file differs from After:\n%s", kind, got)
+		}
+	}
+}

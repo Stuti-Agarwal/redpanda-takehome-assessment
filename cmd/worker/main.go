@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"os/signal"
 	"syscall"
@@ -18,6 +19,7 @@ import (
 
 	"cvetriage/internal/config"
 	"cvetriage/internal/fetch"
+	"cvetriage/internal/fix"
 	"cvetriage/internal/kafka"
 	"cvetriage/internal/llm"
 	"cvetriage/internal/match"
@@ -155,9 +157,17 @@ func run(ctx context.Context, getenv func(string) string) error {
 
 	handler := &worker.Handler{
 		Pipeline: pipeline,
-		Topics:   worker.Topics{Results: cfg.Kafka.ResultsTopic, Alerts: cfg.Kafka.AlertsTopic},
+		Topics:   worker.Topics{Results: cfg.Kafka.ResultsTopic, Alerts: cfg.Kafka.AlertsTopic, Fixes: cfg.Kafka.FixTopic},
 		Metrics:  metrics,
 		Log:      log,
+	}
+	if cfg.FixDir != "" {
+		// Dry run unless FIX_REPO and GITHUB_TOKEN are both set: the diff is
+		// attached to the result and nothing is sent anywhere.
+		handler.Fix = fix.Fixer{Dir: cfg.FixDir, Log: log, GitHub: fix.GitHub{
+			API: "https://api.github.com", Repo: cfg.FixRepo, Token: cfg.GitHubToken,
+			Client: &http.Client{Timeout: 15 * time.Second},
+		}}.For
 	}
 	consumer := &kafka.Consumer{
 		Client:   client,

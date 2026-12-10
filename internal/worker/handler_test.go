@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/prometheus/client_golang/prometheus"
@@ -116,5 +117,53 @@ func TestHandle(t *testing.T) {
 		if _, ok := fields[name]; !ok {
 			t.Errorf("result JSON lacks %q", name)
 		}
+	}
+}
+
+// The optional fix: a proposal is attached to the result and also written
+// to the fix topic; without one the outputs are unchanged.
+func TestFixProposalIsAttachedAndPublished(t *testing.T) {
+	in := &kgo.Record{Value: []byte(`{"id":"CVE-2026-10001","description":"A flaw.","version":42}`)}
+	all := Topics{Results: "triage.results", Alerts: "triage.alerts", Fixes: "fix.proposals"}
+	proposal := &cve.Fix{File: "package.json", Package: "css-what", From: "6.1.0", To: "6.2.2", Diff: "--- a/package.json\n"}
+	bump := cve.Result{CVEID: "CVE-2026-10001", Decision: cve.Decision{Priority: cve.P3},
+		Remediation: &cve.Remediation{Action: cve.ActionBump, From: "6.1.0", To: "6.2.2"}}
+
+	var asked []cve.Result
+	h := &Handler{Pipeline: &fakeRunner{res: bump}, Topics: all, Fix: func(_ context.Context, res cve.Result) *cve.Fix {
+		asked = append(asked, res)
+		if res.Remediation != nil && res.Remediation.Action == cve.ActionBump {
+			return proposal
+		}
+		return nil
+	}}
+	out, err := h.Handle(context.Background(), in)
+	if err != nil || len(out) != 2 || out[1].Topic != "fix.proposals" || string(out[1].Key) != "CVE-2026-10001" {
+		t.Fatalf("bump: %d records, err %v", len(out), err)
+	}
+	var stored cve.Result
+	var published struct {
+		CVEID string `json:"cve_id"`
+		cve.Fix
+	}
+	if json.Unmarshal(out[0].Value, &stored) != nil || stored.Fix == nil || *stored.Fix != *proposal {
+		t.Errorf("the result does not carry the proposal: %s", out[0].Value)
+	}
+	if json.Unmarshal(out[1].Value, &published) != nil || published.CVEID != "CVE-2026-10001" || published.Fix != *proposal {
+		t.Errorf("fix record: %s", out[1].Value)
+	}
+
+	// A mitigation has nothing to propose: one record, no "fix" field.
+	h.Pipeline = &fakeRunner{res: cve.Result{CVEID: "CVE-2026-10001", Decision: cve.Decision{Priority: cve.P3},
+		Remediation: &cve.Remediation{Action: cve.ActionMitigate, From: "6.1.0"}}}
+	out, err = h.Handle(context.Background(), in)
+	if err != nil || len(out) != 1 || strings.Contains(string(out[0].Value), `"fix"`) || len(asked) != 2 {
+		t.Errorf("mitigate: %d records, err %v, value %s", len(out), err, out[0].Value)
+	}
+
+	// Feature off (no Fix func): the result is untouched.
+	h = &Handler{Pipeline: &fakeRunner{res: bump}, Topics: all}
+	if out, err := h.Handle(context.Background(), in); err != nil || len(out) != 1 || strings.Contains(string(out[0].Value), `"fix"`) {
+		t.Errorf("off: %d records, err %v", len(out), err)
 	}
 }

@@ -51,12 +51,14 @@ func withScan(m cve.Match, hits []cve.AssetHit) cve.Match {
 		}
 		if !found {
 			m.Assets = append(m.Assets, h)
+			// Nothing is known about the new asset's deployment. An asset
+			// that was already matched keeps its own precondition answer.
+			if m.PreconditionMet != cve.Yes {
+				m.PreconditionMet = cve.Unknown
+			}
 		}
 	}
 	m.InInventory, m.Affected = true, cve.Yes
-	if m.PreconditionMet == "" || m.PreconditionMet == cve.No {
-		m.PreconditionMet = cve.Unknown
-	}
 	m.Reachable = cve.No
 	for _, a := range m.Assets {
 		switch {

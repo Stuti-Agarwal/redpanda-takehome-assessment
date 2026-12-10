@@ -225,7 +225,7 @@ func (p *Pipeline) Run(ctx context.Context, rec cve.Record) (res cve.Result, ski
 		facts.Precondition = res.Match.PreconditionMet
 		facts.Reachable = res.Match.Reachable
 		if len(hits) > 0 {
-			res.Match.ReachSymbols, res.Match.ReachRepo = scan.Symbols, scan.Repo
+			res.Match.ReachSymbols, res.Match.ReachRepo = scan.Symbols, hits[0].Repo
 		}
 	}
 
@@ -233,7 +233,7 @@ func (p *Pipeline) Run(ctx context.Context, rec cve.Record) (res cve.Result, ski
 	res.Decision = p.decide(ctx, rec, got.ext, res.Match, res.Remediation, facts)
 	if facts.Reachable == cve.No && !kev && facts.Affected != cve.No {
 		// The rule moved the ceiling, so the result must say so.
-		res.Decision.Rationale += " Priority ceiling lowered one level: a scan of " + scan.Repo +
+		res.Decision.Rationale += " Priority ceiling lowered one level: a scan of " + res.Match.ReachRepo +
 			" found no call path to the vulnerable code."
 	}
 

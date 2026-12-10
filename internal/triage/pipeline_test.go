@@ -526,6 +526,26 @@ func TestScanVerdictAppliesOnlyToTheScannedAsset(t *testing.T) {
 	}
 }
 
+// A scan confirms an asset is affected; it says nothing about how the asset
+// is deployed, so "the precondition does not hold" still caps the priority.
+func TestScanKeepsThePreconditionAnswer(t *testing.T) {
+	withNote := scanned
+	withNote.Notes = map[string]string{"ldap_enabled": "no"}
+	llm := goodLLM(0.9, "P1")
+	var e cve.Extraction
+	if err := json.Unmarshal([]byte(extractionJSON("Acme Server", 0.9, "5.3.50")), &e); err != nil {
+		t.Fatal(err)
+	}
+	e.Preconditions = []string{"LDAP enabled"}
+	e.Evidence = append(e.Evidence, cve.Evidence{Field: "preconditions", Quote: quoteAffected, Source: "nvd"})
+	b, _ := json.Marshal(e)
+	llm.answers["extract"] = []string{string(b)}
+	res := run(t, setup{llm: llm, reach: finding(acme.ID, "billing", cve.Yes), assets: []match.Asset{withNote}}, acme)
+	if res.Match.PreconditionMet != cve.No || res.Decision.Priority != cve.P3 {
+		t.Errorf("precondition %s, priority %s; want no and P3", res.Match.PreconditionMet, res.Decision.Priority)
+	}
+}
+
 // The CVE record names a product the inventory does not list, but the scan
 // found the CVE in a module we build: it is ours, with the scanner's fix.
 func TestScanFindingSurfacesACVETheNamesMissed(t *testing.T) {

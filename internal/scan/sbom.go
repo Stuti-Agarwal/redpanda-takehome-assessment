@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -71,6 +72,8 @@ func CycloneDX(b []byte, label, source string) ([]Asset, error) {
 	}
 	walk(doc.Components)
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	// A tool can list one package once per place it found it.
+	out = slices.CompactFunc(out, func(a, b Asset) bool { return a.Name == b.Name })
 	return out, errors.Join(errs...)
 }
 

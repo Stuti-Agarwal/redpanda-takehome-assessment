@@ -413,6 +413,7 @@ func TestCycloneDX(t *testing.T) {
 			{"type": "library", "group": "org.apache.logging.log4j", "name": "log4j-core", "version": "2.17.1", "purl": "pkg:maven/org.apache.logging.log4j/log4j-core@2.17.1?type=jar"},
 			{"type": "library", "name": "core", "version": "17.3.1", "purl": "pkg:npm/%40angular/core@17.3.1"},
 			{"type": "library", "name": "css-what", "version": "6.1.0", "purl": "pkg:npm/css-what@6.1.0"},
+			{"type": "library", "name": "css-what", "version": "6.1.0", "purl": "pkg:npm/css-what@6.1.0"},
 			{"type": "library", "name": "django", "version": "4.2.11", "purl": "pkg:pypi/django@4.2.11"},
 			{"type": "library", "name": "excelize", "purl": "pkg:golang/github.com/qax-os/excelize/v2@v2.9.0#cell"},
 			{"type": "library", "name": "contao", "version": "5.3.10", "purl": "pkg:composer/contao/contao@5.3.10"},

@@ -128,13 +128,21 @@ Built as the most cautious version of each; none of them is settled.
 
 | Alternative | Wins when | Cost |
 |---|---|---|
-| Match by ecosystem and package against OSV instead of by name | accuracy matters more than staying offline | package names and versions leave the network; one more dependency to be down |
+| Match by ecosystem and package against OSV instead of by name | accuracy matters more than staying offline | package names and versions leave the network; one more dependency to be down. **Built as an addition** (`scan vulns`): an OSV entry lifts the rule; the rule stays where OSV has no entry |
 | Require a vendor on every asset (a maintained package-to-vendor table) | the dependency list is short and stable | a table to keep; an unmapped package is silently never matched |
 | Leave name matches as they are | the review queue is the scarcer resource | a wrong P1 from a common-word package is possible |
 
 **3. A scanner finding adds the asset to the match.** Built: a govulncheck finding marks the scanned asset affected and supplies the fix version, even when the CVE record's product name matches nothing. The alternative is to treat it as a hint and still require a name match, which loses exactly the CVEs whose records are badly named (the sample's `golang.org/x/text` one is "n/a" in NVD).
 
-- **Where:** `internal/triage/scan.go` (`scanHits`, `withScan`, `nameOnlyMatch`), `internal/triage/decide.go` (`Bounds`), `connect/streams/enrich_route.yaml` (`scan_hit`).
+**4. OSV as corroboration, not as the matcher.** Built: name matching stays on for everything; an OSV entry for the exact package version makes a match authoritative and adds matches the names miss. OSV having no entry changes nothing.
+
+| Alternative | Wins when | Cost |
+|---|---|---|
+| OSV only for scanned packages, no name matching for them | the review queue from name-only hits is too long | a package OSV does not cover (or a day OSV is unreachable) is silently unmatched |
+| A local OSV mirror (the database is downloadable per ecosystem) | package lists must not leave the network | storage, a sync job, and version matching done here instead of by OSV |
+| trivy or grype instead of syft plus OSV | one tool for images end to end is preferred | a second vulnerability database whose verdicts differ from OSV's in places |
+
+- **Where:** `internal/triage/scan.go` (`scanHits`, `withScan`, `nameOnlyMatch`), `internal/triage/decide.go` (`Bounds`), `internal/osv`, `cmd/scan/vulns.go`, `cmd/scan/image.go`, `connect/streams/enrich_route.yaml` (`scan_hit`).
 
 ## Schema changes: a migration tool (decided 10 December 2026)
 

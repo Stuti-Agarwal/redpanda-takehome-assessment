@@ -24,6 +24,7 @@ import (
 	"cvetriage/internal/llm"
 	"cvetriage/internal/match"
 	"cvetriage/internal/ops"
+	"cvetriage/internal/osv"
 	"cvetriage/internal/reach"
 	"cvetriage/internal/retry"
 	"cvetriage/internal/store"
@@ -82,6 +83,13 @@ func run(ctx context.Context, getenv func(string) string) error {
 			return err
 		}
 	}
+	// Optional: an OSV report (`scan vulns`). Unset means no report.
+	var vulns *osv.Index
+	if cfg.VulnsPath != "" {
+		if vulns, err = osv.Load(cfg.VulnsPath); err != nil {
+			return err
+		}
+	}
 	db, err := store.New(ctx, cfg.DSN)
 	if err != nil {
 		return err
@@ -124,7 +132,7 @@ func run(ctx context.Context, getenv func(string) string) error {
 	fetcher.OnFailure = metrics.FetchFailures.Inc
 
 	pipeline := triage.New(triage.Deps{
-		LLM: model, Verifier: verifier, Fetcher: fetcher, KEV: db, Seen: db, Inventory: inventory, Reach: scans,
+		LLM: model, Verifier: verifier, Fetcher: fetcher, KEV: db, Seen: db, Inventory: inventory, Reach: scans, Vulns: vulns,
 	}, triage.Options{
 		Weights:    triage.Weights(cfg.Weights),
 		Thresholds: triage.Thresholds(cfg.Thresholds),

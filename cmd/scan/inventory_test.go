@@ -31,6 +31,10 @@ func TestBuildMergesAndLoads(t *testing.T) {
 	if string(first) != string(second) {
 		t.Error("output must be identical on every run")
 	}
+	// The same scan given twice (an image SBOM passed under two file names) lists each package once.
+	if twice, _ := build(append(append([]scan.Asset{}, assets...), assets...), merge); string(twice) != string(first) {
+		t.Error("repeated assets must be dropped")
+	}
 	if !strings.Contains(string(first), `"owner": "netops"`) {
 		t.Error("a field this tool does not know must survive the merge")
 	}

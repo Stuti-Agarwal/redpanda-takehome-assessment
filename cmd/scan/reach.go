@@ -50,6 +50,7 @@ func runReach(args []string) error {
 	// not build is named and left out: it then has no findings, which the
 	// worker reads as "not scanned", never as "nothing reachable".
 	report := reach.Report{Repo: *name, Scanner: govulncheck, Findings: []reach.Finding{}}
+	scanned := 0
 	err = filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -68,6 +69,7 @@ func runReach(args []string) error {
 			report.Skipped = append(report.Skipped, source)
 			return nil
 		}
+		scanned++
 		for _, f := range findings {
 			f.Repo, f.Source = *name, source
 			report.Findings = append(report.Findings, f)
@@ -77,6 +79,11 @@ func runReach(args []string) error {
 	})
 	if err != nil {
 		return err
+	}
+	if scanned == 0 && len(report.Skipped) > 0 {
+		// Nothing was looked at: writing an empty report here would look
+		// like a clean scan to whoever runs the next step.
+		return fmt.Errorf("no Go module under %s could be scanned (%d skipped); no report written", root, len(report.Skipped))
 	}
 	if len(report.Findings) == 0 && len(report.Skipped) == 0 {
 		fmt.Fprintf(os.Stderr, "scan: no Go module under %s; reachability skipped\n", root)
@@ -94,8 +101,9 @@ func runReach(args []string) error {
 	return nil
 }
 
-// scanModule runs govulncheck in one module directory.
-func scanModule(ctx context.Context, dir string) ([]reach.Finding, error) {
+// scanModule runs govulncheck in one module directory. A variable so a test
+// can stand in for the scanner.
+var scanModule = func(ctx context.Context, dir string) ([]reach.Finding, error) {
 	// What this starts: the go command downloads the scanner and the
 	// module's missing dependencies (module proxy), loads and type-checks
 	// its packages (cgo packages invoke the C compiler), and the scanner

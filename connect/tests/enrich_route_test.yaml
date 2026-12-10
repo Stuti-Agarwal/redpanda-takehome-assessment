@@ -244,17 +244,23 @@ tests:
     target_processors: '../streams/enrich_route.yaml#/pipeline/processors'
     environment:
       REACH_PATH: /c/tests/reach_fixture.json
+      VULNS_PATH: /c/tests/vulns_fixture.json
     mocks: *epss
     input_batch:
       - metadata: {kafka_offset: 1, kafka_key: a}
         json_content: {id: CVE-2021-38561, published: "2020-01-01T00:00:00.000", descriptions: [{lang: en, value: "A flaw."}], affected: [{affectedData: [{vendor: n/a, product: n/a}]}]}
       - metadata: {kafka_offset: 2, kafka_key: b}
         json_content: {id: CVE-2021-38562, published: "2020-01-01T00:00:00.000", descriptions: [{lang: en, value: "A flaw."}], affected: [{affectedData: [{vendor: n/a, product: n/a}]}]}
+      # Listed by OSV against a package version we scanned.
+      - metadata: {kafka_offset: 3, kafka_key: c}
+        json_content: {id: CVE-2024-22195, published: "2020-01-01T00:00:00.000", descriptions: [{lang: en, value: "A flaw."}], affected: [{affectedData: [{vendor: n/a, product: n/a}]}]}
     output_batches:
       - - metadata_equals: {lane: standard}
           json_contains: {signals: {product_hit: true}}
         - metadata_equals: {lane: ignored}
           json_contains: {signals: {product_hit: false}}
+        - metadata_equals: {lane: standard}
+          json_contains: {signals: {product_hit: true}}
 
   - name: lane rule - a vendor hit alone needs a signal
     target_processors: '../streams/enrich_route.yaml#/pipeline/processors'

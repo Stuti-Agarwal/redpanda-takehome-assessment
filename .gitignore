@@ -49,3 +49,5 @@ graphify-out/
 # Written by `make inventory` and `make repo-check`; built from a repository, not kept in this one.
 seed/inventory.json
 seed/reach.json
+seed/vulns.json
+seed/images/

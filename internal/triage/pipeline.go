@@ -13,6 +13,7 @@ import (
 
 	"cvetriage/internal/cve"
 	"cvetriage/internal/match"
+	"cvetriage/internal/osv"
 	"cvetriage/internal/reach"
 )
 
@@ -26,6 +27,8 @@ type Deps struct {
 	Inventory *match.Inventory
 	// Reach is an optional code-scan report (REACH_PATH); nil means none.
 	Reach *reach.Index
+	// Vulns is an optional OSV report (VULNS_PATH); nil means none.
+	Vulns *osv.Index
 }
 
 // Options are the tunable parts of the pipeline.
@@ -103,6 +106,9 @@ func (p *Pipeline) Run(ctx context.Context, rec cve.Record) (res cve.Result, ski
 	if scanned {
 		hash += "+reach:" + string(scan.Reachable)
 	}
+	for _, v := range p.d.Vulns.ByCVE(rec.ID) {
+		hash += "+osv:" + v.ID + "@" + v.Repo + "/" + v.Package + "@" + v.Version
+	}
 	priorHash, priorPrompt, priorPriority, err := p.d.Seen.Prior(ctx, rec.ID)
 	if err != nil {
 		return cve.Result{}, false, fmt.Errorf("prior lookup: %w", err)
@@ -142,7 +148,7 @@ func (p *Pipeline) Run(ctx context.Context, rec cve.Record) (res cve.Result, ski
 	// keeps its P1 even if extraction fails.
 	// A code scan that found this CVE in a module we build is the same
 	// answer from better evidence: the module path and version, not a name.
-	hits, scanFix := p.scanHits(rec.ID)
+	hits, scanFix, ordered := p.scanHits(rec.ID)
 	known := p.publisherProductInInventory(rec) || len(hits) > 0
 	facts := Facts{KEV: kev, InInventory: known, EPSS: rec.Signals.EPSS, CVSS: rec.Signals.CVSSScore,
 		Affected: cve.Unknown, Precondition: cve.Unknown}
@@ -170,7 +176,7 @@ func (p *Pipeline) Run(ctx context.Context, rec cve.Record) (res cve.Result, ski
 		// What the scan found does not depend on the model.
 		if len(hits) > 0 {
 			res.Match = withScan(cve.Match{}, hits)
-			res.Remediation = scanRemediation(hits, scanFix)
+			res.Remediation = scanRemediation(hits, scanFix, ordered)
 			facts.Affected, facts.Reachable = cve.Yes, res.Match.Reachable
 		}
 		res.Decision = cve.Decision{Priority: FallbackPriority(facts), DecidedBy: "rules",
@@ -216,7 +222,7 @@ func (p *Pipeline) Run(ctx context.Context, rec cve.Record) (res cve.Result, ski
 		res.Remediation = match.Remediate(res.Match, cve.Extraction{Mitigation: got.ext.Mitigation}, class)
 	}
 	res.Match = withScan(res.Match, hits)
-	if fix := scanRemediation(hits, scanFix); fix != nil && (res.Remediation == nil || res.Remediation.Action != cve.ActionBump) {
+	if fix := scanRemediation(hits, scanFix, ordered); fix != nil && (res.Remediation == nil || res.Remediation.Action != cve.ActionBump) {
 		res.Remediation = fix
 	}
 	if res.Match.InInventory {

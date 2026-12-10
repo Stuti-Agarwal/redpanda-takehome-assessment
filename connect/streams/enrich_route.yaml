@@ -55,7 +55,9 @@ pipeline:
         # counts as a product we run, whatever name the record gives it. The
         # default file holds no findings.
         let id = this.id
-        let scan_hit = file("${REACH_PATH:/seed/reach.none.json}").parse_json().findings.or([]).any(f -> f.cve == $id)
+        # The same holds for a CVE that OSV lists against an exact package
+        # version we scanned (`scan vulns`).
+        let scan_hit = file("${REACH_PATH:/seed/reach.none.json}").parse_json().findings.or([]).any(f -> f.cve == $id) || file("${VULNS_PATH:/seed/vulns.none.json}").parse_json().vulns.or([]).any(v -> v.cves.or([]).contains($id))
         let vendors = $inv.assets.map_each(a -> a.vendor.or("").lowercase().re_replace_all("[^a-z0-9]", "")).filter(v -> v != "")
         let products = $inv.assets.map_each(a -> a.product.lowercase().re_replace_all("[^a-z0-9]", ""))
         let vendor_hit = this.affected.any(a -> $vendors.contains(a.vendor.lowercase().re_replace_all("[^a-z0-9]", "")))

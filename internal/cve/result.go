@@ -165,6 +165,12 @@ type AssetHit struct {
 	// Reachable is a code scan's verdict for this asset; empty means the
 	// scan did not cover it.
 	Reachable Tri `json:"reachable,omitempty"`
+	// ReachNote says why Reachable is unknown when no scanner could answer.
+	ReachNote string `json:"reach_note,omitempty"`
+	// ConfirmedBy names the check that tied this exact package version to
+	// the CVE: "govulncheck", or "osv:<advisory id>". Empty means the asset
+	// matched on names only.
+	ConfirmedBy string `json:"confirmed_by,omitempty"`
 }
 
 // Match is the answer to "does this affect us?".

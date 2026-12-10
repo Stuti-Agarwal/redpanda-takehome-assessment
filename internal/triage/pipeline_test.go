@@ -14,6 +14,7 @@ import (
 
 	"cvetriage/internal/cve"
 	"cvetriage/internal/match"
+	"cvetriage/internal/osv"
 	"cvetriage/internal/reach"
 )
 
@@ -131,6 +132,7 @@ type setup struct {
 	kev      fakeKEV
 	seen     fakeSeen
 	reach    *reach.Index
+	vulns    *osv.Index
 	assets   []match.Asset // the inventory; nil means the one hand-written asset below
 }
 
@@ -143,7 +145,7 @@ func (s setup) pipeline(t *testing.T) *Pipeline {
 	if err != nil {
 		t.Fatal(err)
 	}
-	d := Deps{LLM: s.llm, Fetcher: s.docs, KEV: s.kev, Seen: s.seen, Inventory: inv, Reach: s.reach}
+	d := Deps{LLM: s.llm, Fetcher: s.docs, KEV: s.kev, Seen: s.seen, Inventory: inv, Reach: s.reach, Vulns: s.vulns}
 	if s.verifier != nil {
 		d.Verifier = s.verifier
 	}
@@ -593,5 +595,91 @@ func TestNameOnlyMatchNeedsReview(t *testing.T) {
 		if res := run(t, s, acme); res.Status != cve.StatusPublished {
 			t.Errorf("%s: status %s (%s)", name, res.Status, res.ReviewReason)
 		}
+	}
+}
+
+// bare is a scanned PyPI-style package: no vendor, so by name alone its
+// match would go to review.
+var bare = match.Asset{Name: "shop/api/poetry.lock:acme-server@5.3.10", Product: "Acme Server", Version: "5.3.10", Ecosystem: "pypi",
+	Package: "acme-server", Source: "api/poetry.lock", Repo: "shop"}
+
+func osvEntry(id string, change func(*osv.Vuln)) *osv.Index {
+	v := osv.Vuln{Repo: "shop", Source: "api/poetry.lock", Package: "acme-server", Version: "5.3.10", Ecosystem: "PyPI", Name: "acme-server",
+		ID: "GHSA-aaaa-bbbb-cccc", CVEs: []string{id}, Fixed: "5.3.50"}
+	if change != nil {
+		change(&v)
+	}
+	return osv.NewIndex([]osv.Vuln{v})
+}
+
+// OSV confirming the exact package version makes the match authoritative:
+// published, affected, with OSV's fixed version. OSV having no entry (or an
+// entry for another version, manifest or repository) leaves the name-only
+// rule in force.
+func TestOSVConfirmationReplacesTheNameOnlyRule(t *testing.T) {
+	res := run(t, setup{llm: goodLLM(0.9, "P1"), assets: []match.Asset{bare}, vulns: osvEntry(acme.ID, nil)}, acme)
+	a := res.Match.Assets[0]
+	if res.Status != cve.StatusPublished || a.NameOnly || a.Affected != cve.Yes || a.ConfirmedBy != "osv:GHSA-aaaa-bbbb-cccc" {
+		t.Errorf("confirmed: status %s (%s), asset %+v", res.Status, res.ReviewReason, a)
+	}
+	// No call-path scanner for Python: unknown, with the reason, and it lowers nothing.
+	if a.Reachable != cve.Unknown || !strings.Contains(a.ReachNote, "pypi") || res.Match.Reachable != cve.Unknown || res.Decision.Priority != cve.P1 {
+		t.Errorf("reachability: %+v, match %q, priority %s", a, res.Match.Reachable, res.Decision.Priority)
+	}
+	if res.InputHash == acme.InputHash(false) {
+		t.Error("the OSV entry must be part of the input hash")
+	}
+	for name, ix := range map[string]*osv.Index{
+		"no report":            nil,
+		"no entry for the CVE": osvEntry("CVE-2000-0001", nil),
+		"another version":      osvEntry(acme.ID, func(v *osv.Vuln) { v.Version = "5.3.9" }),
+		"another manifest":     osvEntry(acme.ID, func(v *osv.Vuln) { v.Source = "ml/uv.lock" }),
+		"another repository":   osvEntry(acme.ID, func(v *osv.Vuln) { v.Repo = "other" }),
+	} {
+		res := run(t, setup{llm: goodLLM(0.9, "P1"), assets: []match.Asset{bare}, vulns: ix}, acme)
+		// The name match is kept, as before: OSV saying nothing never clears it.
+		if res.Status != cve.StatusReview || !res.Match.InInventory || res.Match.Affected != cve.Yes || res.Match.Assets[0].ConfirmedBy != "" {
+			t.Errorf("%s: status %s, match %+v", name, res.Status, res.Match)
+		}
+	}
+}
+
+// A CVE whose record names nothing we list is found by its id in the OSV
+// report: this is how an image's packages and Maven artifacts are linked.
+func TestOSVEntryLinksACVEByID(t *testing.T) {
+	image := match.Asset{Name: "image:alpine:3.14.0@sha256:ad:libcrypto1.1@1.1.1k-r0", Product: "libcrypto1.1", Version: "1.1.1k-r0", Ecosystem: "apk",
+		Package: "libcrypto1.1", Source: "image:alpine:3.14.0@sha256:ad", Repo: "alpine:3.14.0"}
+	ix := osv.NewIndex([]osv.Vuln{{Repo: image.Repo, Source: image.Source, Package: "libcrypto1.1", Version: "1.1.1k-r0",
+		Ecosystem: "Alpine:v3.14", Name: "openssl", ID: "ALPINE-CVE-2021-3711", CVEs: []string{other.ID}, Fixed: "1.1.1l-r0"}})
+	res := run(t, setup{llm: goodLLM(0.9, "P2"), assets: []match.Asset{image}, vulns: ix}, other)
+	if !res.Match.InInventory || len(res.Match.Assets) != 1 || res.Match.Assets[0].Name != image.Name || res.Decision.Priority == cve.P4 {
+		t.Fatalf("match %+v priority %s", res.Match, res.Decision.Priority)
+	}
+	if a := res.Match.Assets[0]; a.ConfirmedBy != "osv:ALPINE-CVE-2021-3711" || !strings.Contains(a.ReachNote, "image scan") {
+		t.Errorf("asset %+v", a)
+	}
+	// A distribution version is passed on, never compared: 1.1.1l-r0 against
+	// 1.1.1k-r0 is not dotted numbers.
+	if r := res.Remediation; r == nil || r.Action != cve.ActionUpgrade || r.From != "1.1.1k-r0" || r.To != "1.1.1l-r0" {
+		t.Errorf("remediation %+v", r)
+	}
+	// A language package gets a bump from OSV's fixed version.
+	res = run(t, setup{llm: goodLLM(0.9, "P2"), assets: []match.Asset{bare}, vulns: osvEntry(other.ID, nil)}, other)
+	if r := res.Remediation; r == nil || r.Action != cve.ActionBump || r.To != "5.3.50" {
+		t.Errorf("language package: remediation %+v", r)
+	}
+	// Without the report the CVE is not ours.
+	if res := run(t, setup{llm: goodLLM(0.9, "P2"), assets: []match.Asset{image}}, other); res.Match.InInventory {
+		t.Errorf("no report: %+v", res.Match)
+	}
+}
+
+// govulncheck and OSV both name the asset: the code scan's verdict stands.
+func TestCodeScanVerdictWinsOverOSV(t *testing.T) {
+	ix := osv.NewIndex([]osv.Vuln{{Repo: "billing", Source: "go.mod", Package: "acme.example/server", Version: "5.3.10", Ecosystem: "Go",
+		Name: "acme.example/server", ID: "GO-2026-0001", CVEs: []string{acme.ID}}})
+	res := run(t, setup{llm: goodLLM(0.9, "P1"), assets: []match.Asset{scanned}, reach: finding(acme.ID, "billing", cve.No), vulns: ix}, acme)
+	if a := res.Match.Assets[0]; len(res.Match.Assets) != 1 || a.Reachable != cve.No || a.ConfirmedBy != "govulncheck" || res.Decision.Priority != cve.P2 {
+		t.Errorf("assets %+v priority %s", res.Match.Assets, res.Decision.Priority)
 	}
 }

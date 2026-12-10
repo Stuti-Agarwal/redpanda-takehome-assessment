@@ -1,4 +1,4 @@
-// Repository checks, run by hand or in CI: `scan inventory` builds the inventory from dependency manifests, `scan reach` records which CVEs the code can call into.
+// Repository checks, run by hand or in CI: `scan inventory` builds the inventory from dependency manifests, `scan reach` records which CVEs the code can call into, `scan image` lists an image's packages, `scan vulns` asks OSV about the exact versions found.
 // main only picks the subcommand; each subcommand lives in its own file and parses its own flags.
 // `inventory` only reads files; `reach` builds the repository with the Go toolchain, so run it on trusted code only.
 
@@ -15,6 +15,8 @@ import (
 var commands = map[string]func(args []string) error{
 	"inventory": inventory,
 	"reach":     runReach,
+	"image":     image,
+	"vulns":     vulns,
 }
 
 func main() {

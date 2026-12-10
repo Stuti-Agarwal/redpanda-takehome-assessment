@@ -17,9 +17,10 @@ x-worker-env: &worker-env
   # worker_ro can only read the two tables the worker looks things up in.
   DATABASE_URL: postgres://worker_ro:${WORKER_DB_PASSWORD:-dev-worker}@postgres:5432/triage?sslmode=disable
   INVENTORY_PATH: ${INVENTORY_PATH:-/gen/inventory.json}
-  # Both optional and off when empty: a report from `scan reach`, and a
+  # All optional and off when empty: reports from `scan reach` and `scan vulns`, and a
   # checkout to propose one-line fix diffs against (see `make repo-check`).
   REACH_PATH: ${REACH_PATH:-}
+  VULNS_PATH: ${VULNS_PATH:-}
   FIX_MANIFEST_DIR: ${FIX_MANIFEST_DIR:-}
   LLM_BASE_URL: ${LLM_BASE_URL:-http://ollama:11434/v1}
   LLM_MODEL: ${LLM_MODEL:-qwen3.5:4b}
@@ -232,6 +233,7 @@ services:
       # The router reads the same report as the workers; with none, a file
       # that holds no findings.
       REACH_PATH: ${REACH_PATH:-/seed/reach.none.json}
+      VULNS_PATH: ${VULNS_PATH:-/seed/vulns.none.json}
     volumes:
       - ./connect:/connect:ro
       - ./seed:/seed:ro

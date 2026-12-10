@@ -13,10 +13,19 @@ import (
 	"cvetriage/internal/match"
 )
 
+// osvEcosystems maps this package's ecosystem names to the strings OSV
+// defines. Distribution packages are set in sbom.go: their ecosystem
+// carries the release.
+var osvEcosystems = map[string]string{"go": "Go", "npm": "npm", "pypi": "PyPI", "maven": "Maven", "composer": "Packagist"}
+
 func asset(ecosystem, vendor, product, pkg, version string) Asset {
-	return Asset{
+	a := Asset{
 		Asset: match.Asset{Vendor: vendor, Product: product, Version: version, Ecosystem: ecosystem, Package: pkg},
 	}
+	if eco := osvEcosystems[ecosystem]; eco != "" {
+		a.OSVEcosystem, a.OSVName = eco, pkg
+	}
+	return a
 }
 
 // parseGoMod reads the require directives of a go.mod.

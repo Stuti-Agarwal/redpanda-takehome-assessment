@@ -24,6 +24,11 @@ type Asset struct {
 	// Direct is set only where the manifest says: false means pulled in by
 	// another dependency.
 	Direct *bool `json:"direct,omitempty"`
+	// OSVEcosystem and OSVName identify the package to the OSV database
+	// (https://ossf.github.io/osv-schema/#affectedpackage-field). Empty
+	// when OSV has no ecosystem for it; `scan vulns` then skips the asset.
+	OSVEcosystem string `json:"osv_ecosystem,omitempty"`
+	OSVName      string `json:"osv_name,omitempty"`
 }
 
 const (
@@ -39,6 +44,9 @@ var parsers = map[string]func([]byte) ([]Asset, error){
 	"package-lock.json": parsePackageLock,
 	"requirements.txt":  parseRequirements,
 	"composer.lock":     parseComposerLock,
+	"poetry.lock":       parseTOMLLock,
+	"uv.lock":           parseTOMLLock,
+	"Pipfile.lock":      parsePipfileLock,
 }
 
 // Scan returns one asset per pinned dependency found under root, sorted. A
@@ -106,6 +114,17 @@ func Scan(root string) ([]Asset, error) {
 				// not what a build was verified against.
 				for i := range found {
 					found[i].Notes = map[string]string{"go_sum": "missing"}
+				}
+			}
+		}
+		if d.Name() == "poetry.lock" || d.Name() == "uv.lock" {
+			// The lockfile lists every package alike; pyproject.toml beside
+			// it says which ones the project asked for.
+			if pp, err := readBounded(filepath.Join(filepath.Dir(path), "pyproject.toml")); err == nil {
+				direct := pyprojectDirect(pp)
+				for i := range found {
+					is := direct[pep503(found[i].Package)]
+					found[i].Direct = &is
 				}
 			}
 		}

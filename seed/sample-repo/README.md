@@ -14,6 +14,8 @@ versions are chosen against the recorded CVEs in `seed/nvd_sample.json` and `see
 | `web/package-lock.json` | `protobufjs` | 7.2.4 | CVE-2026-137192 (`>= 8.2.0, < 8.8.0`) | not affected |
 | `web/package-lock.json` | `mongoose` | 8.9.0 | CVE-2026-142597 (`< 6.13.14`, `>= 7.0.0-rc0, < 7.8.14`) | not affected |
 | `cms/composer.lock` | `contao/contao` | 5.3.10 | CVE-2026-104883 (`>= 5.0.0, < 5.3.50`) | affected |
+| `api/poetry.lock` | `jinja2` | 3.1.2 | CVE-2024-22195 (fixed in 3.1.3) | affected, confirmed by OSV; direct (named in `api/pyproject.toml`); `markupsafe` beside it is transitive |
+| `ml/uv.lock` | `pyyaml` | 5.3.1 | CVE-2020-14343 (fixed in 5.4), not in the recorded sets | listed; OSV reports it |
 | `jobs/requirements.txt` | `ray` | 2.40.0 | CVE-2026-126195 (`< 2.57.0`) | affected |
 | `jobs/requirements.txt` | `django-cms` | 5.1.1 | CVE-2026-137007 (`< 5.0.10`, `>= 5.1.0, < 5.1.1`) | not affected |
 | `jobs/requirements.txt` | `requests` | not pinned | none | listed with no version |

@@ -31,7 +31,9 @@ func CycloneDX(b []byte, label, source string) ([]Asset, error) {
 		BOMFormat string `json:"bomFormat"`
 		Metadata  struct {
 			Component struct {
-				Name string `json:"name"`
+				Type    string `json:"type"`
+				Name    string `json:"name"`
+				Version string `json:"version"`
 			} `json:"component"`
 		} `json:"metadata"`
 		Components []component `json:"components"`
@@ -42,8 +44,13 @@ func CycloneDX(b []byte, label, source string) ([]Asset, error) {
 	if doc.BOMFormat != "CycloneDX" {
 		return nil, fmt.Errorf("%s: bomFormat is %q, want \"CycloneDX\"", source, doc.BOMFormat)
 	}
-	if n := doc.Metadata.Component.Name; n != "" && validName(n) {
-		label = n
+	image := false
+	if c := doc.Metadata.Component; c.Type == "container" && validName(c.Name) && validName(c.Version) && c.Name != "" {
+		// An image SBOM (`scan image` names it by reference and image id).
+		// The source says which image, so a package is told apart per image.
+		label, source, image = c.Name, "image:"+c.Name+"@"+c.Version, true
+	} else if c.Name != "" && validName(c.Name) {
+		label = c.Name
 	}
 	var (
 		out  []Asset
@@ -64,6 +71,9 @@ func CycloneDX(b []byte, label, source string) ([]Asset, error) {
 			}
 			a.Source, a.Repo = source, label
 			a.Name = label + "/" + source + ":" + a.Package
+			if image {
+				a.Name = source + ":" + a.Package
+			}
 			if a.Version != "" {
 				a.Name += "@" + a.Version
 			}
@@ -89,7 +99,8 @@ func fromComponent(c component) (Asset, error) {
 		return Asset{}, errors.New("not a package URL")
 	}
 	rest, _, _ = strings.Cut(rest, "#")
-	rest, _, _ = strings.Cut(rest, "?")
+	rest, query, _ := strings.Cut(rest, "?")
+	qualifiers, _ := url.ParseQuery(query)
 	version := c.Version
 	if i := strings.LastIndex(rest, "@"); i > 0 {
 		rest, version = rest[:i], rest[i+1:]
@@ -126,5 +137,23 @@ func fromComponent(c component) (Asset, error) {
 	}
 	// Distribution packages and the rest: the namespace is the distribution
 	// (debian, alpine), not who wrote the software, so it is no vendor.
-	return asset(kind, "", name, name, version), nil
+	a := asset(kind, "", name, name, version)
+	// OSV lists distribution advisories under the source package and a
+	// release-scoped ecosystem: "Alpine:v3.14", "Debian:12". The SBOM tool
+	// gives both as qualifiers: upstream=openssl, distro=alpine-3.14.0.
+	distro, release, _ := strings.Cut(qualifiers.Get("distro"), "-")
+	parts := strings.Split(release, ".")
+	switch {
+	case kind == "apk" && distro == "alpine" && len(parts) >= 2:
+		a.OSVEcosystem = "Alpine:v" + parts[0] + "." + parts[1]
+	case kind == "deb" && distro == "debian" && parts[0] != "":
+		a.OSVEcosystem = "Debian:" + parts[0]
+	}
+	if a.OSVEcosystem != "" {
+		a.OSVName = name
+		if up := qualifiers.Get("upstream"); up != "" {
+			a.OSVName = up
+		}
+	}
+	return a, nil
 }

@@ -10,6 +10,8 @@ CONNECT = docker run --rm -v "$(CURDIR)/connect:/c:ro" -v "$(CURDIR)/seed:/seed:
 
 SAMPLE_REPO ?= seed/sample-repo
 SCAN = go run ./cmd/scan
+# The image `make repo-check` scans. It must already be in the local Docker daemon; nothing is pulled for you.
+IMAGE ?= alpine:3.14.0
 
 .PHONY: up up-offline down clean logs ps migrate migrate-status test test-go test-connect lint replay-dlq inventory repo-check
 
@@ -42,17 +44,25 @@ migrate:
 migrate-status:
 	$(COMPOSE) run --rm migrate status
 
-# Writes seed/inventory.json: packages from the repository's lockfiles and its SBOM, plus the declared infrastructure.
-# Compose builds the same file for itself at start; this copy is for reading, for lint and for the eval commands.
+# Writes seed/inventory.json: packages from the repository's lockfiles, its SBOM and any image scanned so far (seed/images/), plus the declared infrastructure.
+# Compose builds the repository part of this file for itself at start; this copy is for reading, for lint, for the eval commands and for a stack that should also know the images.
 inventory:
-	$(SCAN) inventory -repo $(SAMPLE_REPO) -sbom $(SAMPLE_REPO)/billing/bom.cdx.json -merge seed/infrastructure.json -out seed/inventory.json
+	$(SCAN) inventory -repo $(SAMPLE_REPO) -sbom $(SAMPLE_REPO)/billing/bom.cdx.json $(foreach f,$(wildcard seed/images/*.cdx.json),-sbom $(f)) -merge seed/infrastructure.json -out seed/inventory.json
 
-# The whole repository check: the inventory, then which known vulnerabilities the Go code can actually call into (seed/reach.json).
-# A module that does not build is named and skipped. The reach step needs the Go toolchain and the network (module proxy, vuln.go.dev).
-repo-check: inventory
+# The whole check, on the sample repository and one image that is already in the local Docker daemon:
+#   image     -> seed/images/<image>.cdx.json  (syft, pinned, in a container with no network)
+#   inventory -> seed/inventory.json
+#   reach     -> seed/reach.json               (Go modules; needs the Go toolchain, the module proxy and vuln.go.dev)
+#   vulns     -> seed/vulns.json               (sends ecosystem, package name and version of each scanned package to api.osv.dev; OSV_OFFLINE=1 skips it)
+# A step that cannot run says so and writes no file; a missing file means "not checked" to the stack, never "nothing found".
+repo-check:
+	mkdir -p seed/images
+	$(SCAN) image -ref $(IMAGE) -out seed/images/$(subst /,_,$(subst :,_,$(IMAGE))).cdx.json
+	$(MAKE) inventory
 	$(SCAN) reach -repo $(SAMPLE_REPO) -out seed/reach.json
+	$(SCAN) vulns -inventory seed/inventory.json -out seed/vulns.json
 	@echo "start the stack with the results:"
-	@echo "  REACH_PATH=/seed/reach.json FIX_MANIFEST_DIR=/$(SAMPLE_REPO) make up-offline"
+	@echo "  INVENTORY_PATH=/seed/inventory.json REACH_PATH=/seed/reach.json VULNS_PATH=/seed/vulns.json FIX_MANIFEST_DIR=/$(SAMPLE_REPO) make up-offline"
 
 test: test-go test-connect
 

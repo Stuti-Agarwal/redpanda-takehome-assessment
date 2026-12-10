@@ -68,18 +68,30 @@ The model drill stops the bundled Ollama by default. To take away another endpoi
 
 ## The repository check
 
-"Do we run this?" is answered from what the code pins, not from a hand-written list. Three steps, one command:
+"Do we run this?" is answered from what the code and the images hold, not from a hand-written list. One command runs every step:
 
 ```sh
-make repo-check    # writes seed/inventory.json and seed/reach.json (both git-ignored)
-REACH_PATH=/seed/reach.json FIX_MANIFEST_DIR=/seed/sample-repo make up-offline
+docker pull alpine:3.14.0   # the demo image must be in the local daemon; nothing is pulled for you
+make repo-check             # writes seed/images/, seed/inventory.json, seed/reach.json, seed/vulns.json (all git-ignored)
+INVENTORY_PATH=/seed/inventory.json REACH_PATH=/seed/reach.json VULNS_PATH=/seed/vulns.json FIX_MANIFEST_DIR=/seed/sample-repo make up-offline
 ```
 
-1. **Inventory** (`scan inventory`): one asset per package and version, read from lockfiles or from an SBOM tool's output.
-2. **Reachability** (`scan reach`): for every Go module in the repository, does our code call the vulnerable function?
-3. **Fix diff** (in the worker): for a non-breaking bump, the one-line change to the manifest that pins the package. See "Proposed fixes".
+| Step | Command | What it proves | What it does not |
+|---|---|---|---|
+| Image packages | `scan image` | which OS and language packages an image holds, at which version | whether any of them runs |
+| Inventory | `scan inventory` | which package versions the lockfiles pin | that the lockfile is what is deployed |
+| Reachability | `scan reach` | for Go: our code has, or has no, call path to the vulnerable function | anything for other languages; calls through reflection |
+| Known vulnerabilities | `scan vulns` | OSV lists this exact ecosystem, package and version under this CVE | that the vulnerable code is used; that a package with no entry is safe |
+| Fix diff | in the worker | the one manifest line a non-breaking bump would change | that the bump builds or passes tests |
 
-Step 1 needs nothing but the files and also runs inside compose at every start (the one-shot `inventory` service), so a bare `docker-compose up` uses the scanned inventory with no manual step. Steps 2 and 3 are off until their setting is given.
+Two ways tie a CVE to an asset, and they are kept apart on every result:
+
+- **By name** (always on): the CVE record's vendor and product against the inventory. Works for appliances and well-named packages; misses badly named records and false-hits on common words.
+- **By exact package version** (when a report is given): govulncheck or OSV says this package at this version is affected. The asset then shows `confirmed_by` (`govulncheck` or `osv:<advisory id>`), is marked affected whatever the record calls the product, and gets the scanner's fixed version. This is the main link for image packages and Maven artifacts, whose names rarely match NVD's.
+
+The inventory step needs nothing but the files and also runs inside compose at every start (the one-shot `inventory` service), so a bare `docker-compose up` uses the scanned repository with no manual step and no extra network. Everything else is off until its setting is given.
+
+**What leaves the machine:** `scan vulns` sends the ecosystem, package name and version of each scanned package to `https://api.osv.dev`, and nothing else: no repository name, path or asset name. `OSV_OFFLINE=1` (or `-offline`) sends nothing; no report is written, so no package counts as checked. `scan reach` downloads modules from the Go module proxy and asks `vuln.go.dev`. `scan image` runs with no network.
 
 ### Where the inventory comes from
 
@@ -95,16 +107,41 @@ go run ./cmd/scan inventory -repo <checkout> -sbom <bom.cdx.json> -merge seed/in
 INVENTORY_PATH=/seed/inventory.json make up    # the file must sit under seed/, which the containers mount
 ```
 
-- **Lockfiles read:** `go.mod`, `package-lock.json` (lockfile version 2 or 3), `requirements.txt` and `composer.lock`, anywhere up to 8 directories deep. `.git`, `node_modules` and `vendor` are skipped.
+- **Lockfiles read:** `go.mod`, `package-lock.json` (lockfile version 2 or 3), `composer.lock`, and for Python `requirements.txt`, `poetry.lock`, `uv.lock` and `Pipfile.lock`, anywhere up to 8 directories deep. Beside a `poetry.lock` or `uv.lock`, `pyproject.toml` is read only to mark which packages the project asked for itself (`direct`). `.git`, `node_modules` and `vendor` are skipped.
 - **SBOM read:** `-sbom` takes CycloneDX JSON, the format `syft`, `trivy` and `cdxgen` write. Each component's package URL gives ecosystem, package and version; nested components are read; `file` entries are not. This is the route for ecosystems with no reader here (the sample's Maven service is listed this way).
 - **Never:** runs anything from the repository, follows a symbolic link inside it, or reads a manifest over 32 MiB. A manifest it cannot read fails the command and nothing is written.
 - **Writes:** the declared assets first, then one asset per package and version with `ecosystem`, `package`, `source`, `repo` and, where the manifest says, `direct`. Sorted, so two runs give the same bytes.
 - **Naming:** a CVE record is matched on vendor and product. A Go module on a code host gives both (`github.com/qax-os/excelize/v2` → `qax-os`, `excelize`), as do a Composer name (`contao/contao`) and a scoped npm name. A bare npm or PyPI name gives only the product; the vendor is left empty and then any vendor matches.
-- **Rule "name-only match needs review":** a result whose match rests only on scanned packages with no vendor is never published on its own. It goes to review with the reason; it still alerts if the rules make it P1. A code scan that names the same asset lifts it. This is the most cautious choice, pending the owner's decision (alternatives in `docs/tradeoffs.md`).
+- **Rule "name-only match needs review":** a result whose match rests only on scanned packages with no vendor is never published on its own. It goes to review with the reason; it still alerts if the rules make it P1. A scan that confirms the exact package version (govulncheck or OSV) lifts it. OSV having no entry lifts nothing and clears nothing. Pending the owner's decision (alternatives in `docs/tradeoffs.md`).
 - **Known misses:**
   - A package whose registry name differs from the name in the CVE record is missed (the record says `next.js`, the lockfile says `next`; Maven artifacts are named `log4j-core`, the record says "Apache Log4j"). For Go modules the reachability scan closes this gap, because it matches on module path and version.
   - Not read: `replace` directives in `go.mod`, npm lockfile version 1, `-r` includes and URL or VCS requirements in `requirements.txt`. Container images and other ecosystems need an SBOM.
 - **Sample:** `seed/sample-repo/` holds manifests chosen against the recorded CVEs, plus one small Go service with real code; its README lists what each should produce.
+
+### Container images
+
+```sh
+go run ./cmd/scan image -ref alpine:3.14.0 -out seed/images/alpine_3.14.0.cdx.json   # an image in the local daemon
+go run ./cmd/scan image -ref ./saved.tar   -out seed/images/saved.cdx.json           # a `docker save` tarball
+```
+
+- **Tool:** [syft](https://github.com/anchore/syft) v1.57.2, run as a container pinned by digest, with `--network none`, and either the Docker socket or the one tarball mounted read-only. It was chosen over trivy because it only lists packages, which is all this step needs; trivy would bring its own vulnerability database and a second opinion to reconcile. Nothing is pulled or pushed: an image that is not local is an error.
+- **Output:** CycloneDX JSON, read by `scan inventory -sbom`. Each package becomes an asset with `source: image:<ref>@<image id>`, so the same package in two images is two assets.
+- **Naming:** an OS package has no vendor (the namespace in its package URL is the distribution). By name it can only match a CVE record that uses the same word, and then goes to review. The real link is OSV, by the CVE's id.
+- **Limits:** OSV is asked about Alpine (`Alpine:v3.14`) and Debian (`Debian:12`) packages, under the source package name. Other distributions are listed in the inventory but not checked. Image access goes through the Docker socket, which is as powerful as the daemon: run it on a machine you would run `docker` on.
+- **Our own image** (`uc1-cvetriage:local`, distroless): 5 Debian packages (`base-files`, `ca-certificates`, `media-types`, `netbase`, `tzdata`) and the Go modules compiled into the binaries.
+
+### Known vulnerabilities (OSV)
+
+```sh
+go run ./cmd/scan vulns -inventory seed/inventory.json -out seed/vulns.json
+```
+
+One `POST /v1/querybatch` per 100 package versions, then one `GET /v1/vulns/{id}` per advisory. OSV decides whether a version is affected; nothing here compares versions to decide. Any failure fails the whole check and writes no file.
+
+- **Fixed version:** for a language package, the lowest fixed version above ours. For a distribution package, the advisory's fixed version is copied only when it names exactly one: distribution versions (`1.1.1k-r0`, `2026b-0+deb12u1`) are not dotted numbers and are never compared here.
+- **In the worker (`VULNS_PATH`):** an entry applies only to the asset with the same repository or image, manifest, package and version. A CVE arriving from NVD is looked up by its id among the entries' CVE aliases, so it reaches a worker and is tied to the asset even when the record's product name matches nothing.
+- **Python reachability:** there is no call-path scanner for Python in this build. An OSV-confirmed Python or image asset shows `reachable: unknown` with the reason, and unknown never lowers a priority. A real answer would need a call-graph tool that understands dynamic imports, plus the vulnerable symbols per advisory, which OSV has for Go and only rarely for PyPI.
 
 ### Reachability
 
@@ -122,7 +159,7 @@ It runs the pinned `govulncheck` (v1.11.0) with `-format json` in every Go modul
 | `no` | the module is required, or its package imported, at a vulnerable version, and no call path was found. |
 | `unknown` | the scan could not look for call paths (not a source scan at symbol level). |
 
-A CVE the scan says nothing about has no finding. A module that does not build is named, listed under `skipped` and has no findings. Neither is ever read as "no".
+A CVE the scan says nothing about has no finding. A module that does not build is named, listed under `skipped` and has no findings. Neither is ever read as "no". If no module at all could be scanned, the command fails and writes no report.
 
 How the worker uses a finding (`REACH_PATH`):
 

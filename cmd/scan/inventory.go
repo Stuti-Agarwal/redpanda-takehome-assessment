@@ -20,13 +20,17 @@ import (
 func inventory(args []string) error {
 	fs := flag.NewFlagSet("inventory", flag.ContinueOnError)
 	repo := fs.String("repo", "", "repository to scan")
-	sbom := fs.String("sbom", "", "CycloneDX JSON file to read (as written by syft, trivy or cdxgen)")
+	var sboms []string
+	fs.Func("sbom", "CycloneDX JSON file to read (as written by `scan image`, syft, trivy or cdxgen); may be repeated", func(v string) error {
+		sboms = append(sboms, v)
+		return nil
+	})
 	merge := fs.String("merge", "", "existing inventory to keep: its assets and aliases come first")
 	out := fs.String("out", "", "file to write (required)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	if *repo == "" && *sbom == "" || *out == "" {
+	if *repo == "" && len(sboms) == 0 || *out == "" {
 		return errors.New("inventory: -out and at least one of -repo and -sbom are required")
 	}
 	var assets []scan.Asset
@@ -37,12 +41,12 @@ func inventory(args []string) error {
 		}
 		assets = found
 	}
-	if *sbom != "" {
-		b, err := os.ReadFile(*sbom)
+	for _, sbom := range sboms {
+		b, err := os.ReadFile(sbom)
 		if err != nil {
 			return err
 		}
-		name := filepath.Base(*sbom)
+		name := filepath.Base(sbom)
 		found, err := scan.CycloneDX(b, strings.TrimSuffix(name, filepath.Ext(name)), name)
 		if err != nil {
 			return err
@@ -77,7 +81,13 @@ func build(assets []scan.Asset, mergePath string) ([]byte, error) {
 			return nil, fmt.Errorf("decode %s: %w", mergePath, err)
 		}
 	}
+	seen := map[string]bool{}
 	for _, a := range assets {
+		// The same image or SBOM given twice must not list a package twice.
+		if seen[a.Name] {
+			continue
+		}
+		seen[a.Name] = true
 		b, err := json.Marshal(a)
 		if err != nil {
 			return nil, err

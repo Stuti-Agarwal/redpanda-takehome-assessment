@@ -1,5 +1,31 @@
 [
   {
+    "name": "sample-repo/api/poetry.lock:jinja2@3.1.2",
+    "vendor": "",
+    "product": "jinja2",
+    "version": "3.1.2",
+    "ecosystem": "pypi",
+    "package": "jinja2",
+    "source": "api/poetry.lock",
+    "repo": "sample-repo",
+    "direct": true,
+    "osv_ecosystem": "PyPI",
+    "osv_name": "jinja2"
+  },
+  {
+    "name": "sample-repo/api/poetry.lock:markupsafe@2.1.3",
+    "vendor": "",
+    "product": "markupsafe",
+    "version": "2.1.3",
+    "ecosystem": "pypi",
+    "package": "markupsafe",
+    "source": "api/poetry.lock",
+    "repo": "sample-repo",
+    "direct": false,
+    "osv_ecosystem": "PyPI",
+    "osv_name": "markupsafe"
+  },
+  {
     "name": "sample-repo/cms/composer.lock:contao/contao@5.3.10",
     "vendor": "contao",
     "product": "contao",
@@ -7,7 +33,9 @@
     "ecosystem": "composer",
     "package": "contao/contao",
     "source": "cms/composer.lock",
-    "repo": "sample-repo"
+    "repo": "sample-repo",
+    "osv_ecosystem": "Packagist",
+    "osv_name": "contao/contao"
   },
   {
     "name": "sample-repo/go.mod:github.com/qax-os/excelize/v2@2.9.0",
@@ -21,7 +49,9 @@
     "notes": {
       "go_sum": "missing"
     },
-    "direct": true
+    "direct": true,
+    "osv_ecosystem": "Go",
+    "osv_name": "github.com/qax-os/excelize/v2"
   },
   {
     "name": "sample-repo/go.mod:gogs.io/gogs@0.13.2",
@@ -35,7 +65,9 @@
     "notes": {
       "go_sum": "missing"
     },
-    "direct": true
+    "direct": true,
+    "osv_ecosystem": "Go",
+    "osv_name": "gogs.io/gogs"
   },
   {
     "name": "sample-repo/go.mod:golang.org/x/net@0.30.0",
@@ -49,7 +81,9 @@
     "notes": {
       "go_sum": "missing"
     },
-    "direct": false
+    "direct": false,
+    "osv_ecosystem": "Go",
+    "osv_name": "golang.org/x/net"
   },
   {
     "name": "sample-repo/jobs/requirements.txt:Django@4.2.11",
@@ -59,7 +93,9 @@
     "ecosystem": "pypi",
     "package": "Django",
     "source": "jobs/requirements.txt",
-    "repo": "sample-repo"
+    "repo": "sample-repo",
+    "osv_ecosystem": "PyPI",
+    "osv_name": "Django"
   },
   {
     "name": "sample-repo/jobs/requirements.txt:Flask@3.0.2",
@@ -69,7 +105,9 @@
     "ecosystem": "pypi",
     "package": "Flask",
     "source": "jobs/requirements.txt",
-    "repo": "sample-repo"
+    "repo": "sample-repo",
+    "osv_ecosystem": "PyPI",
+    "osv_name": "Flask"
   },
   {
     "name": "sample-repo/jobs/requirements.txt:aiohttp@3.9.3",
@@ -79,7 +117,9 @@
     "ecosystem": "pypi",
     "package": "aiohttp",
     "source": "jobs/requirements.txt",
-    "repo": "sample-repo"
+    "repo": "sample-repo",
+    "osv_ecosystem": "PyPI",
+    "osv_name": "aiohttp"
   },
   {
     "name": "sample-repo/jobs/requirements.txt:cryptography@42.0.5",
@@ -89,7 +129,9 @@
     "ecosystem": "pypi",
     "package": "cryptography",
     "source": "jobs/requirements.txt",
-    "repo": "sample-repo"
+    "repo": "sample-repo",
+    "osv_ecosystem": "PyPI",
+    "osv_name": "cryptography"
   },
   {
     "name": "sample-repo/jobs/requirements.txt:django-cms@5.1.1",
@@ -99,7 +141,9 @@
     "ecosystem": "pypi",
     "package": "django-cms",
     "source": "jobs/requirements.txt",
-    "repo": "sample-repo"
+    "repo": "sample-repo",
+    "osv_ecosystem": "PyPI",
+    "osv_name": "django-cms"
   },
   {
     "name": "sample-repo/jobs/requirements.txt:ray@2.40.0",
@@ -109,7 +153,9 @@
     "ecosystem": "pypi",
     "package": "ray",
     "source": "jobs/requirements.txt",
-    "repo": "sample-repo"
+    "repo": "sample-repo",
+    "osv_ecosystem": "PyPI",
+    "osv_name": "ray"
   },
   {
     "name": "sample-repo/jobs/requirements.txt:requests",
@@ -122,7 +168,9 @@
     "repo": "sample-repo",
     "notes": {
       "version_spec": "\u003e=2.31"
-    }
+    },
+    "osv_ecosystem": "PyPI",
+    "osv_name": "requests"
   },
   {
     "name": "sample-repo/jobs/requirements.txt:starlette@0.37.2",
@@ -132,7 +180,22 @@
     "ecosystem": "pypi",
     "package": "starlette",
     "source": "jobs/requirements.txt",
-    "repo": "sample-repo"
+    "repo": "sample-repo",
+    "osv_ecosystem": "PyPI",
+    "osv_name": "starlette"
+  },
+  {
+    "name": "sample-repo/ml/uv.lock:pyyaml@5.3.1",
+    "vendor": "",
+    "product": "pyyaml",
+    "version": "5.3.1",
+    "ecosystem": "pypi",
+    "package": "pyyaml",
+    "source": "ml/uv.lock",
+    "repo": "sample-repo",
+    "direct": true,
+    "osv_ecosystem": "PyPI",
+    "osv_name": "pyyaml"
   },
   {
     "name": "sample-repo/svc/go.mod:golang.org/x/text@0.3.5",
@@ -143,7 +206,9 @@
     "package": "golang.org/x/text",
     "source": "svc/go.mod",
     "repo": "sample-repo",
-    "direct": true
+    "direct": true,
+    "osv_ecosystem": "Go",
+    "osv_name": "golang.org/x/text"
   },
   {
     "name": "sample-repo/web/package-lock.json:@types/node@22.10.1",
@@ -154,7 +219,9 @@
     "package": "@types/node",
     "source": "web/package-lock.json",
     "repo": "sample-repo",
-    "direct": true
+    "direct": true,
+    "osv_ecosystem": "npm",
+    "osv_name": "@types/node"
   },
   {
     "name": "sample-repo/web/package-lock.json:axios@1.6.2",
@@ -165,7 +232,9 @@
     "package": "axios",
     "source": "web/package-lock.json",
     "repo": "sample-repo",
-    "direct": true
+    "direct": true,
+    "osv_ecosystem": "npm",
+    "osv_name": "axios"
   },
   {
     "name": "sample-repo/web/package-lock.json:css-what@6.1.0",
@@ -176,7 +245,9 @@
     "package": "css-what",
     "source": "web/package-lock.json",
     "repo": "sample-repo",
-    "direct": false
+    "direct": false,
+    "osv_ecosystem": "npm",
+    "osv_name": "css-what"
   },
   {
     "name": "sample-repo/web/package-lock.json:express@4.18.2",
@@ -187,7 +258,9 @@
     "package": "express",
     "source": "web/package-lock.json",
     "repo": "sample-repo",
-    "direct": true
+    "direct": true,
+    "osv_ecosystem": "npm",
+    "osv_name": "express"
   },
   {
     "name": "sample-repo/web/package-lock.json:jsonwebtoken@9.0.0",
@@ -198,7 +271,9 @@
     "package": "jsonwebtoken",
     "source": "web/package-lock.json",
     "repo": "sample-repo",
-    "direct": true
+    "direct": true,
+    "osv_ecosystem": "npm",
+    "osv_name": "jsonwebtoken"
   },
   {
     "name": "sample-repo/web/package-lock.json:lodash@4.17.20",
@@ -209,7 +284,9 @@
     "package": "lodash",
     "source": "web/package-lock.json",
     "repo": "sample-repo",
-    "direct": true
+    "direct": true,
+    "osv_ecosystem": "npm",
+    "osv_name": "lodash"
   },
   {
     "name": "sample-repo/web/package-lock.json:mongoose@8.9.0",
@@ -220,7 +297,9 @@
     "package": "mongoose",
     "source": "web/package-lock.json",
     "repo": "sample-repo",
-    "direct": true
+    "direct": true,
+    "osv_ecosystem": "npm",
+    "osv_name": "mongoose"
   },
   {
     "name": "sample-repo/web/package-lock.json:next@14.1.0",
@@ -231,7 +310,9 @@
     "package": "next",
     "source": "web/package-lock.json",
     "repo": "sample-repo",
-    "direct": true
+    "direct": true,
+    "osv_ecosystem": "npm",
+    "osv_name": "next"
   },
   {
     "name": "sample-repo/web/package-lock.json:protobufjs@7.2.4",
@@ -242,6 +323,8 @@
     "package": "protobufjs",
     "source": "web/package-lock.json",
     "repo": "sample-repo",
-    "direct": true
+    "direct": true,
+    "osv_ecosystem": "npm",
+    "osv_name": "protobufjs"
   }
 ]

@@ -14,7 +14,10 @@ create() {
 # Compacted: the latest record per CVE is the state.
 create cve.raw kev.events triage.results -p 12 -c cleanup.policy=compact
 # Work queues and audit trails: kept for a fixed time.
-create cve.priority cve.standard -p 12 -c retention.ms=$((7 * day))
+# The lanes feed the model, which is the bottleneck: three partitions are
+# three workers' worth of parallelism, and LLM_MAX_CONCURRENCY bounds the
+# calls below that. Partitions can be added later, never removed.
+create cve.priority cve.standard -p 3 -c retention.ms=$((7 * day))
 create cve.ignored -p 12 -c retention.ms=$((30 * day))
 create triage.alerts -p 12 -c retention.ms=$((3 * day))
 create triage.dlq -p 12 -c retention.ms=$((14 * day))

@@ -37,6 +37,9 @@ type LLM struct {
 	// ReasoningEffort is sent as-is when set. "none" turns off the thinking
 	// phase of models that have one, which structured extraction does not need.
 	ReasoningEffort string
+	// MaxConcurrency caps the calls in flight to this endpoint from one
+	// process, whatever the number of partitions. Zero means no cap.
+	MaxConcurrency int
 }
 
 // Fetch limits what the advisory fetcher will download.
@@ -124,6 +127,7 @@ func LoadWorker(getenv func(string) string) (Worker, error) {
 			Timeout:         e.duration("LLM_TIMEOUT", 120*time.Second),
 			MaxTokens:       e.integer("LLM_MAX_TOKENS", 1024),
 			ReasoningEffort: e.str("LLM_REASONING_EFFORT", "none"),
+			MaxConcurrency:  e.integer("LLM_MAX_CONCURRENCY", 2),
 		},
 		Verify: LLM{
 			BaseURL:         e.str("VERIFY_BASE_URL", ""),
@@ -132,6 +136,7 @@ func LoadWorker(getenv func(string) string) (Worker, error) {
 			Timeout:         e.duration("LLM_TIMEOUT", 120*time.Second),
 			MaxTokens:       e.integer("LLM_MAX_TOKENS", 1024),
 			ReasoningEffort: e.str("LLM_REASONING_EFFORT", "none"),
+			MaxConcurrency:  e.integer("LLM_MAX_CONCURRENCY", 2),
 		},
 		Fetch: Fetch{
 			Timeout:   e.duration("FETCH_TIMEOUT", 10*time.Second),
@@ -201,6 +206,7 @@ func (w Worker) validate() []error {
 	for name, n := range map[string]int{
 		"RETRY_ATTEMPTS": w.Retry.Attempts, "BREAKER_FAILURES": w.BreakerFailures,
 		"FETCH_MAX_REFS": w.Fetch.MaxRefs, "FETCH_MAX_CHARS": w.Fetch.MaxChars, "LLM_MAX_TOKENS": w.LLM.MaxTokens,
+		"LLM_MAX_CONCURRENCY": w.LLM.MaxConcurrency,
 	} {
 		if n < 1 {
 			errs = append(errs, fmt.Errorf("%s: must be at least 1, got %d", name, n))

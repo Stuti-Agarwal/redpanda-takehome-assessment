@@ -7,6 +7,8 @@ package ops
 import (
 	"context"
 	"errors"
+	"fmt"
+	"net"
 	"net/http"
 	"net/http/pprof"
 	"runtime"
@@ -78,6 +80,26 @@ func ListenAndServe(ctx context.Context, addr string, h http.Handler) error {
 	defer cancel()
 	if err := srv.Shutdown(shutdownCtx); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		return err
+	}
+	return nil
+}
+
+// Probe asks the ops server on this machine whether the process is ready.
+// The binaries call it for `<binary> healthcheck`, because the runtime image
+// has no shell or curl for a container healthcheck to use.
+func Probe(opsAddr string) error {
+	_, port, err := net.SplitHostPort(opsAddr)
+	if err != nil {
+		return err
+	}
+	client := http.Client{Timeout: 4 * time.Second}
+	resp, err := client.Get("http://127.0.0.1:" + port + "/readyz")
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("not ready: status %d", resp.StatusCode)
 	}
 	return nil
 }

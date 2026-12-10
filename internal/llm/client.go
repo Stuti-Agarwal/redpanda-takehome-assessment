@@ -27,13 +27,21 @@ type Client struct {
 	cfg     config.LLM
 	http    *http.Client
 	breaker *Breaker
+	// slots bounds the calls in flight. One local model serves a few calls
+	// at a time; without a bound every partition's call queues inside the
+	// server and each one's timeout runs while it waits. nil means no bound.
+	slots chan struct{}
 }
 
 // New returns a Client. breaker may be shared between clients that talk to
 // the same server, and may be nil for one-off tools.
 func New(cfg config.LLM, breaker *Breaker) *Client {
 	cfg.BaseURL = strings.TrimRight(cfg.BaseURL, "/")
-	return &Client{cfg: cfg, http: &http.Client{Timeout: cfg.Timeout}, breaker: breaker}
+	c := &Client{cfg: cfg, http: &http.Client{Timeout: cfg.Timeout}, breaker: breaker}
+	if cfg.MaxConcurrency > 0 {
+		c.slots = make(chan struct{}, cfg.MaxConcurrency)
+	}
+	return c
 }
 
 // Model returns the model name, recorded on every result.
@@ -91,6 +99,17 @@ func (c *Client) Complete(ctx context.Context, system, user string, schema []byt
 	body, err := json.Marshal(req)
 	if err != nil {
 		return "", retry.Permanent(fmt.Errorf("encode model request: %w", err))
+	}
+
+	// Wait for a slot before the breaker and before the HTTP timeout start,
+	// so time spent queueing is neither a failure nor part of the call.
+	if c.slots != nil {
+		select {
+		case c.slots <- struct{}{}:
+			defer func() { <-c.slots }()
+		case <-ctx.Done():
+			return "", ctx.Err()
+		}
 	}
 
 	var text string

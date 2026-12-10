@@ -60,7 +60,8 @@ pipeline:
         let no_product_data = !this.affected.any(a -> a.product != "" && a.product != "n/a")
 
         # NVD re-touches thousands of old CVEs in bulk. A record published
-        # long ago is only worth a model call if it is known to be exploited.
+        # long ago is only worth a model call if it is known to be exploited
+        # or names a product we run (and then only in the standard lane).
         let age_days = (now().ts_unix() - this.published.ts_parse("2006-01-02T15:04:05.000").ts_unix().catch(now().ts_unix())) / 86400
         let stale = $age_days > ${MAX_AGE_DAYS:30} && !this.signals.kev
 
@@ -71,7 +72,10 @@ pipeline:
         meta lane = match {
           this.vuln_status == "Rejected" => "ignored",
           this.description == "" => "ignored",
-          $stale && this.reason == "" => "ignored",
+          $stale && this.reason == "" && !$product_hit => "ignored",
+          # Old, but it names a product we run: never dropped silently, and
+          # not urgent enough to jump the queue.
+          $stale && this.reason == "" => "standard",
           $product_hit => "priority",
           # Exploited in the wild, and it may be ours: the vendor is one we
           # buy from, or the publisher did not say which product it is. KEV

@@ -1,3 +1,211 @@
-# Services: redpanda (dev-container), console, topic-init, postgres:16, ollama + model-pull init, connect (streams mode), worker-priority, worker-standard, api, webhook-stub.
-# Healthchecks and depends_on ordering so a clean `docker compose up` needs no manual steps; only api and console publish ports, on 127.0.0.1.
-# Go services run non-root with a read-only root filesystem and dropped capabilities; all settings come from env with defaults.
+# The whole system: redpanda, topic-init, postgres, ollama + model-pull, connect (streams mode), worker-priority, worker-standard, api and a webhook stand-in.
+# Healthchecks and depends_on conditions order the start, so `docker-compose up -d` needs no manual step and no .env; only the API is published, on 127.0.0.1.
+# Every setting has a default here and is listed in .env.example. The passwords below are development defaults for a local, loopback-only database.
+
+name: uc1
+
+x-go-service: &go-service
+  image: uc1-cvetriage:local
+  build: .
+  restart: unless-stopped
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  mem_limit: 256m
+
+x-worker-env: &worker-env
+  KAFKA_BROKERS: redpanda:9092
+  # worker_ro can only read the two tables the worker looks things up in.
+  DATABASE_URL: postgres://worker_ro:${WORKER_DB_PASSWORD:-dev-worker}@postgres:5432/triage?sslmode=disable
+  INVENTORY_PATH: /seed/sbom.json
+  LLM_BASE_URL: ${LLM_BASE_URL:-http://ollama:11434/v1}
+  LLM_MODEL: ${LLM_MODEL:-qwen3.5:4b}
+  LLM_API_KEY: ${LLM_API_KEY:-}
+  LLM_REASONING_EFFORT: ${LLM_REASONING_EFFORT:-none}
+  # The bundled model runs on CPU and serves one call at a time, so each of
+  # the two workers sends one at a time and allows a slow answer. Raise the
+  # first and lower the second when pointing at a GPU or a hosted model.
+  LLM_MAX_CONCURRENCY: ${LLM_MAX_CONCURRENCY:-1}
+  LLM_TIMEOUT: ${LLM_TIMEOUT:-300s}
+  LOG_LEVEL: ${LOG_LEVEL:-info}
+  PPROF_ENABLED: ${PPROF_ENABLED:-false}
+
+x-worker: &worker
+  <<: *go-service
+  entrypoint: ["/usr/local/bin/worker"]
+  depends_on:
+    topic-init: { condition: service_completed_successfully }
+    postgres: { condition: service_healthy }
+    model-pull: { condition: service_completed_successfully }
+  healthcheck:
+    test: ["CMD", "/usr/local/bin/worker", "healthcheck"]
+    interval: 10s
+    timeout: 5s
+    retries: 6
+    start_period: 20s
+
+services:
+  redpanda:
+    image: docker.redpanda.com/redpandadata/redpanda:v26.3.2
+    command:
+      - redpanda
+      - start
+      - --mode=dev-container
+      - --smp=1
+      - --memory=1G
+      - --kafka-addr=0.0.0.0:9092
+      - --advertise-kafka-addr=redpanda:9092
+    volumes:
+      - redpanda-data:/var/lib/redpanda/data
+    mem_limit: 1500m
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "rpk", "cluster", "health", "--exit-when-healthy"]
+      interval: 5s
+      timeout: 10s
+      retries: 20
+
+  # Creates every topic with its partition count and cleanup policy, then exits.
+  topic-init:
+    image: docker.redpanda.com/redpandadata/redpanda:v26.3.2
+    depends_on:
+      redpanda: { condition: service_healthy }
+    entrypoint: ["/bin/sh", "/topics.sh"]
+    environment:
+      REDPANDA_BROKERS: redpanda:9092
+    volumes:
+      - ./dev/topics.sh:/topics.sh:ro
+
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_DB: triage
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-dev-postgres}
+      CONNECT_DB_PASSWORD: ${CONNECT_DB_PASSWORD:-dev-connect}
+      WORKER_DB_PASSWORD: ${WORKER_DB_PASSWORD:-dev-worker}
+      API_DB_PASSWORD: ${API_DB_PASSWORD:-dev-api}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ./db/schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
+      - ./db/roles.sh:/docker-entrypoint-initdb.d/02-roles.sh:ro
+    mem_limit: 512m
+    restart: unless-stopped
+    healthcheck:
+      # Checked as a least-privilege role over TCP: it only passes once the
+      # init scripts have finished and the roles can log in.
+      test: ["CMD-SHELL", "PGPASSWORD=$$API_DB_PASSWORD psql -h 127.0.0.1 -U api_ro -d triage -c 'SELECT 1 FROM triage LIMIT 1' >/dev/null"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  ollama:
+    image: ollama/ollama:0.40.21
+    environment:
+      # The default context (4k without a GPU) silently cuts a long advisory
+      # prompt. Prompts of about 3,900 tokens were seen on the sample, plus
+      # up to 1,024 for the answer.
+      OLLAMA_CONTEXT_LENGTH: ${OLLAMA_CONTEXT_LENGTH:-8192}
+      OLLAMA_KEEP_ALIVE: 30m
+    volumes:
+      - ollama-models:/root/.ollama
+    # The model with an 8k context uses about 5.5 GB.
+    mem_limit: 7g
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  # Downloads the model once (about 3.3 GB) into the ollama-models volume, then exits.
+  model-pull:
+    image: ollama/ollama:0.40.21
+    depends_on:
+      ollama: { condition: service_healthy }
+    environment:
+      OLLAMA_HOST: http://ollama:11434
+    entrypoint: ["ollama", "pull", "${LLM_MODEL:-qwen3.5:4b}"]
+
+  # Stand-in for a chat or pager webhook: prints each alert it receives.
+  # Used when ALERT_WEBHOOK_URL is not set; see `docker-compose logs webhook`.
+  webhook:
+    image: docker.redpanda.com/redpandadata/connect:4.122.0
+    command: ["run", "/stub.yaml"]
+    volumes:
+      - ./dev/webhook_stub.yaml:/stub.yaml:ro
+    mem_limit: 128m
+    restart: unless-stopped
+
+  connect:
+    image: docker.redpanda.com/redpandadata/connect:4.122.0
+    depends_on:
+      topic-init: { condition: service_completed_successfully }
+      postgres: { condition: service_healthy }
+    # Streams mode runs every file in one directory. The directory is built
+    # at start so NVD_OFFLINE=1 can put the recorded sample in place of the
+    # live NVD poll without a second compose file.
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        set -e
+        mkdir -p /tmp/streams
+        cp /connect/streams/*.yaml /tmp/streams/
+        if [ "$$NVD_OFFLINE" = "1" ]; then cp /connect/offline/ingest_nvd.yaml /tmp/streams/ingest_nvd.yaml; fi
+        exec /redpanda-connect streams -r /connect/resources.yaml /tmp/streams
+    environment:
+      REDPANDA_BROKERS: redpanda:9092
+      CONNECT_DSN: postgres://connect_rw:${CONNECT_DB_PASSWORD:-dev-connect}@postgres:5432/triage?sslmode=disable
+      ALERT_WEBHOOK_URL: ${ALERT_WEBHOOK_URL:-http://webhook:8080/}
+      NVD_OFFLINE: ${NVD_OFFLINE:-0}
+      NVD_PAGE_SIZE: ${NVD_PAGE_SIZE:-2000}
+      MAX_AGE_DAYS: ${MAX_AGE_DAYS:-30}
+    volumes:
+      - ./connect:/connect:ro
+      - ./seed:/seed:ro
+    mem_limit: 512m
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:4195/ready"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+
+  worker-priority:
+    <<: *worker
+    environment:
+      <<: *worker-env
+      LANE_TOPIC: cve.priority
+      GROUP_ID: triage-priority
+
+  worker-standard:
+    <<: *worker
+    environment:
+      <<: *worker-env
+      LANE_TOPIC: cve.standard
+      GROUP_ID: triage-standard
+
+  api:
+    <<: *go-service
+    entrypoint: ["/usr/local/bin/api"]
+    depends_on:
+      postgres: { condition: service_healthy }
+    environment:
+      # api_ro can only read the triage tables.
+      DATABASE_URL: postgres://api_ro:${API_DB_PASSWORD:-dev-api}@postgres:5432/triage?sslmode=disable
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      PPROF_ENABLED: ${PPROF_ENABLED:-false}
+    ports:
+      - "127.0.0.1:${API_PORT:-8080}:8080"
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/api", "healthcheck"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+
+volumes:
+  redpanda-data:
+  postgres-data:
+  ollama-models:

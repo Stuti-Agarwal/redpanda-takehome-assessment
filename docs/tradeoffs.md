@@ -80,6 +80,9 @@ Same 16 CVEs from the recorded sample, Ollama on the host (Apple silicon, not in
 - **Evidence must name its source.** A quote found in the advisory but labelled `nvd` is rejected and costs a repair call. Effect on pass rates not measured.
 - **Range expressions are parsed in Go** (`match.Expand`), not in Bloblang: it is a pure function with a table test, and it also covers a model that copies an expression into a bound. A strict `>` is left unparsed and reported as "not known".
 
+- **An old CVE in a product we run goes to the standard lane** (it was ignored unless exploited). Alternative: keep ignoring it. That is cheaper, and wins when NVD's bulk re-touches of old records dominate the feed. Cost of the choice: every such re-touch is a model run in the standard lane, unless the record is unchanged since its last triage (the input hash skips those). The 60-record sample has no such record (25 priority / 35 ignored before and after), so the volume on live data is not measured. `connect/streams/enrich_route.yaml`.
+- **Three partitions per lane, and a cap on model calls.** Alternative: 12 partitions and no cap. That wins with a model pool behind a load balancer. Partitions can be added later but not removed, so the small number is the reversible one. The other topics keep 12: they are read by Connect, which is not the bottleneck. `dev/topics.sh`, `internal/llm/client.go`.
+
 ## What surprised us
 
 - NVD re-touches very old records in bulk: 868 modifications in a 3-hour window, including CVEs first published in 2006. A "last modified" feed is not a "new CVE" feed. This is why the age rule exists.
@@ -92,7 +95,7 @@ Same 16 CVEs from the recorded sample, Ollama on the host (Apple silicon, not in
 - A `catch` after the cursor read turned a database error into "first run" and would have skipped hours of records. The cursor row is seeded in the schema instead.
 - `kafka_franz` is deprecated and `redpanda_common` needs an enterprise licence; the plain `redpanda` input and output are the ones to use.
 - Bloblang's `range(0, total, size)` drops a final partial step: `range(0, 178, 100)` is `[0]`. The NVD poll fetched one page of two, then saved the cursor past the 78 records it never read. No error, no log line. Found only by running against live NVD with a small page size.
-- One record alone takes 5 model calls and 16 s. With all 12 partitions in flight against one Ollama instance, calls queue and a record takes about 150 s. Throughput is the same; latency per record is not.
+- One record alone takes 5 model calls and 16 s. With all 12 partitions in flight against one Ollama instance, calls queue and a record takes about 150 s. Throughput is the same; latency per record is not. Since then: the lane topics have 3 partitions and `LLM_MAX_CONCURRENCY` (default 2, 1 per worker in compose) bounds the calls in flight per process. Time spent waiting for a slot is outside the call's timeout and is not a breaker failure.
 - A result that passed the sink's shape check but broke a table constraint was retried against Postgres forever. The shape check now repeats the table's constraints.
 - Ollama's default context is 4096 tokens. A long advisory is cut without an error.
 - Docker under colima mounts only the home directory; a bind mount from `/tmp` is an empty directory, with no error.
@@ -107,7 +110,7 @@ Same 16 CVEs from the recorded sample, Ollama on the host (Apple silicon, not in
 5. **Advisory fetching.** Pages behind JavaScript, logins or bot protection return nothing; the model then reads only the NVD description and confidence drops.
 6. **The alert path.** Result and alert are two produces, not one transaction. If the alert write fails after the result was written and stored, the replay is skipped as unchanged and the alert is never sent.
 7. **Re-triage of ignored KEV entries.** A recent KEV entry whose record is rejected or has no description gets no triage row and is refetched from NVD every KEV run until it is 14 days old.
-8. **Prompt size.** With the default 4096-token context a long advisory is cut silently (set `OLLAMA_CONTEXT_LENGTH` in compose, phase 7).
+8. **Prompt size.** Ollama's default context without a GPU is 4096 tokens and a longer prompt is cut silently. Compose sets `OLLAMA_CONTEXT_LENGTH=8192`. A different model server needs its own setting; nothing in the worker detects a cut prompt.
 
 ## Not verified
 

@@ -20,7 +20,7 @@ func TestWorkerDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if w.LLM.Model != "qwen3.5:4b" || w.LLM.ReasoningEffort != "none" {
+	if w.LLM.Model != "qwen3.5:4b" || w.LLM.ReasoningEffort != "none" || w.LLM.MaxConcurrency != 2 {
 		t.Errorf("model defaults: %q, %q", w.LLM.Model, w.LLM.ReasoningEffort)
 	}
 	if w.Thresholds != (Thresholds{Publish: 0.8, Review: 0.5}) || w.Weights != (Weights{0.4, 0.2, 0.2, 0.2}) {

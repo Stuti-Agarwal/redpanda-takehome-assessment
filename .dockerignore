@@ -1,0 +1,7 @@
+# Keep the build context to what the Dockerfile copies.
+*
+!go.mod
+!go.sum
+!cmd
+!internal
+!seed

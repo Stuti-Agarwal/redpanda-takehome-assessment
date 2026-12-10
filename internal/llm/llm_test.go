@@ -1,5 +1,6 @@
 // Complete against an httptest server: request shape, schema passed through, auth header and reasoning_effort only when set.
 // Status-code classification table (a 404 while a model downloads is transient) and Ping.
+// MaxConcurrency bounds the calls in flight and a cancelled waiter gives up without calling.
 // Breaker opens, rejects while open, stays open on a failed probe and closes after a successful one.
 
 package llm
@@ -12,6 +13,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -245,5 +248,57 @@ func TestClientStopsCallingWhenOpen(t *testing.T) {
 	}
 	if s.calls != 2 {
 		t.Errorf("server saw %d calls, want 2", s.calls)
+	}
+}
+
+func TestMaxConcurrencyBoundsCallsInFlight(t *testing.T) {
+	var inFlight, peak, calls atomic.Int32
+	release := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		calls.Add(1)
+		n := inFlight.Add(1)
+		for {
+			p := peak.Load()
+			if n <= p || peak.CompareAndSwap(p, n) {
+				break
+			}
+		}
+		<-release
+		inFlight.Add(-1)
+		io.WriteString(w, completion)
+	}))
+	defer srv.Close()
+	breaker := &Breaker{Failures: 1, Cooldown: time.Hour}
+	c := New(config.LLM{BaseURL: srv.URL, Model: "m", Timeout: 5 * time.Second, MaxTokens: 8, MaxConcurrency: 2}, breaker)
+
+	var wg sync.WaitGroup
+	for range 10 {
+		wg.Go(func() {
+			if _, err := c.Complete(context.Background(), "s", "u", nil); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	// Both slots are taken and held; a caller that gives up while waiting
+	// returns its context's error, never reaches the server and is not a
+	// failure for the breaker.
+	for inFlight.Load() < 2 {
+		time.Sleep(time.Millisecond)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel()
+	if _, err := c.Complete(ctx, "s", "u", nil); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("cancelled waiter: err = %v, want deadline exceeded", err)
+	}
+	if breaker.Open() {
+		t.Error("a caller that gave up waiting opened the breaker")
+	}
+	close(release)
+	wg.Wait()
+	if peak.Load() != 2 {
+		t.Errorf("peak calls in flight = %d, want exactly the cap of 2", peak.Load())
+	}
+	if calls.Load() != 10 {
+		t.Errorf("server saw %d calls, want 10 (the cancelled waiter must not call)", calls.Load())
 	}
 }

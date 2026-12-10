@@ -21,6 +21,19 @@ import (
 )
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "healthcheck" {
+		// OPS_ADDR is read directly: the probe must work even when the
+		// rest of the configuration is what is broken.
+		addr := os.Getenv("OPS_ADDR")
+		if addr == "" {
+			addr = ":9100"
+		}
+		if err := ops.Probe(addr); err != nil {
+			fmt.Fprintln(os.Stderr, "api:", err)
+			os.Exit(1)
+		}
+		return
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 	if err := run(ctx, os.Getenv); err != nil {

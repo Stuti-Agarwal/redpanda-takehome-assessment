@@ -1,13 +1,35 @@
-# Short aliases: test (Go and Connect unit tests) and lint (gofmt, go vet, connect lint); up, down, vuln, eval and replay-dlq arrive with the compose file.
+# Short aliases: up, up-offline, down, logs and ps for the compose stack; test (Go and Connect unit tests) and lint (gofmt, go vet, connect lint).
 # Every target is a thin wrapper over one command so the README can show either form.
 # No build logic lives here that CI does not also run.
 
-CONNECT_IMAGE ?= docker.redpanda.com/redpandadata/connect:latest
+CONNECT_IMAGE ?= docker.redpanda.com/redpandadata/connect:4.122.0
+COMPOSE ?= docker-compose
 # Lint and test only parse the configs; the DSN and webhook URL are placeholders.
 CONNECT = docker run --rm -v "$(CURDIR)/connect:/c:ro" -v "$(CURDIR)/seed:/seed:ro" \
 	-e CONNECT_DSN=postgres://x:y@pg/db -e ALERT_WEBHOOK_URL=http://stub/ $(CONNECT_IMAGE)
 
-.PHONY: test test-go test-connect lint
+.PHONY: up up-offline down clean logs ps test test-go test-connect lint
+
+# Builds the image and starts everything. The first start downloads the model (about 3.3 GB).
+up:
+	$(COMPOSE) up -d --build
+
+# Same, but replays the recorded NVD sample instead of polling NVD.
+up-offline:
+	NVD_OFFLINE=1 $(COMPOSE) up -d --build
+
+down:
+	$(COMPOSE) down
+
+# Also deletes the data volumes, including the downloaded model.
+clean:
+	$(COMPOSE) down -v
+
+logs:
+	$(COMPOSE) logs -f --tail=50
+
+ps:
+	$(COMPOSE) ps -a
 
 test: test-go test-connect
 

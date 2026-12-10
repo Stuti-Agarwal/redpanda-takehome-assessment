@@ -77,6 +77,33 @@ The schema is versioned with [goose](https://github.com/pressly/goose) (used as 
 - **A data volume from before migrations existed** is adopted on the next start: `db-roles` hands the existing tables to `migrator`, and the first migration, whose statements are all "if not exists", records version 1 and leaves the rows alone.
 - **Limit:** a migration runs while the old services are stopped, because compose starts them after it. Under an orchestrator that rolls services one at a time, each migration must also work with the previous version of the code.
 
+## Proposed fixes (optional, off by default)
+
+When a result's remediation is a non-breaking bump (same major version), the worker can show the one-line change it would make to a dependency file. It is a dry run: nothing is sent anywhere and the checkout is only read.
+
+Switch it on by giving the workers a checked-out repository, mounted read-only:
+
+```yaml
+# docker-compose.override.yml
+services:
+  worker-priority: &fix
+    volumes: ["/path/to/your/checkout:/repo:ro"]
+    environment: { FIX_MANIFEST_DIR: /repo }
+  worker-standard: *fix
+```
+
+The worker looks at `go.mod`, `package.json` and `requirements.txt` at the top of that directory. The diff is stored on the result (field `fix`), shown on the CVE's page, and written to `fix.proposals`.
+
+A proposal is made only when all of these hold:
+
+- the fix keeps the major version, and is above the version in use;
+- the package is declared exactly once, and its line holds the affected version;
+- the line is a pin, or a `^`/`~` range that does not already allow the fix. `^1.2.3` already allows any later 1.x and `~1.2.3` any later 1.2.x; then the installed version comes from the lockfile, which this does not touch.
+
+Lockfiles are out of scope, `go.sum` included (run `go mod tidy` after applying a `go.mod` diff); Renovate or Dependabot do that properly. A CVE triaged before the setting was switched on gets its diff the next time it is triaged, not at once: an unchanged record is skipped. The package is looked up under the advisory's product name, `vendor/product` and `github.com/vendor/product`, so a package whose registry name differs from the advisory's (`protobuf.js` and `protobufjs`) gets no proposal.
+
+**Real pull requests** need two more settings, and both must be set: `FIX_REPO=owner/name` and `GITHUB_TOKEN`. Use a fine-grained token limited to that one repository with "Contents: read and write" and "Pull requests: read and write". The worker then opens one pull request per CVE on branch `cve-fix/<cve_id>`; if that branch exists it does nothing, so a re-triage cannot open a second one. The change is recomputed from the default branch, not copied from the local checkout. A failed pull request is logged and the triage result is unaffected. This path is tested against a stand-in server only; it has never been run against GitHub.
+
 ## Services
 
 | Service | Job | Reads | Writes |
@@ -103,6 +130,7 @@ The schema is versioned with [goose](https://github.com/pressly/goose) (used as 
 | `triage.results` | 12 | compacted | Latest result per CVE |
 | `triage.alerts` | 12 | 3 days | A record each time a CVE becomes P1 |
 | `triage.dlq` | 12 | 14 days | Records that failed, with the reason in headers |
+| `fix.proposals` | 3 | 14 days | Proposed version bumps; written only when `FIX_MANIFEST_DIR` is set |
 
 ## Write-up
 

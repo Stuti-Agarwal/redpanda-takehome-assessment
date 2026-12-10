@@ -3,3 +3,161 @@
 // Uses a fine-grained token scoped to that one repository.
 
 package fix
+
+import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"regexp"
+	"strings"
+
+	"cvetriage/internal/cve"
+)
+
+// GitHub holds what OpenPR needs. The token should be a fine-grained
+// personal access token limited to Repo, with "Contents: read and write"
+// and "Pull requests: read and write" and nothing else: the worker then
+// cannot touch any other repository, settings, secrets or workflows.
+type GitHub struct {
+	API    string // "https://api.github.com"; tests point it at a local server
+	Repo   string // "owner/name"
+	Token  string
+	Client *http.Client
+}
+
+var repoName = regexp.MustCompile(`^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$`)
+
+// Enabled reports whether real pull requests were asked for. Both settings
+// are needed, so a token left in the environment does nothing by itself.
+func (g GitHub) Enabled() bool { return g.Token != "" && g.Repo != "" }
+
+// OpenPR opens one pull request for the proposal and returns its URL. It
+// makes no request at all unless Enabled. If the branch cve-fix/<cve_id>
+// already exists it returns "" and nil: an earlier triage of the same CVE
+// got there first, and its pull request (open, merged or closed by a person)
+// is the answer.
+//
+// The change is recomputed from the manifest as it is on the default branch,
+// not copied from the local checkout, so a checkout that is behind cannot
+// overwrite newer lines.
+//
+// No error ever contains the token: errors name the method, path and status.
+//
+// shortcut: a failure after the branch is created leaves a branch without a
+// pull request and later runs skip it; delete the branch to retry. Move to a
+// GitHub App with a check for an open pull request when this runs unattended.
+func (g GitHub) OpenPR(ctx context.Context, cveID string, p Proposal) (url string, err error) {
+	if !g.Enabled() {
+		return "", nil
+	}
+	if !repoName.MatchString(g.Repo) || strings.Contains(g.Repo, "..") || !cve.ValidID(cveID) {
+		return "", errors.New("fix: FIX_REPO must be owner/name and the CVE id well formed")
+	}
+	repo := g.API + "/repos/" + g.Repo
+	branch := "cve-fix/" + cveID
+
+	if status, err := g.call(ctx, http.MethodGet, repo+"/git/ref/heads/"+branch, nil, nil); err != nil {
+		return "", err
+	} else if status == http.StatusOK {
+		return "", nil
+	}
+
+	var meta struct {
+		DefaultBranch string `json:"default_branch"`
+	}
+	if err := g.must(ctx, http.MethodGet, repo, nil, &meta); err != nil {
+		return "", err
+	}
+	var ref struct {
+		Object struct {
+			SHA string `json:"sha"`
+		} `json:"object"`
+	}
+	if err := g.must(ctx, http.MethodGet, repo+"/git/ref/heads/"+meta.DefaultBranch, nil, &ref); err != nil {
+		return "", err
+	}
+	var file struct {
+		SHA     string `json:"sha"`
+		Content string `json:"content"`
+	}
+	if err := g.must(ctx, http.MethodGet, repo+"/contents/"+p.File+"?ref="+meta.DefaultBranch, nil, &file); err != nil {
+		return "", err
+	}
+	remote, err := base64.StdEncoding.DecodeString(strings.ReplaceAll(file.Content, "\n", ""))
+	if err != nil {
+		return "", fmt.Errorf("fix: decode %s from the repository: %w", p.File, err)
+	}
+	fresh, ok := propose(remote, p.File, p.Package, p.From, p.To)
+	if !ok {
+		return "", fmt.Errorf("fix: %s on %s no longer pins %s at %s; nothing to propose", p.File, meta.DefaultBranch, p.Package, p.From)
+	}
+
+	title := fmt.Sprintf("Bump %s from %s to %s (%s)", p.Package, p.From, p.To, cveID)
+	if err := g.must(ctx, http.MethodPost, repo+"/git/refs",
+		map[string]string{"ref": "refs/heads/" + branch, "sha": ref.Object.SHA}, nil); err != nil {
+		return "", err
+	}
+	if err := g.must(ctx, http.MethodPut, repo+"/contents/"+p.File, map[string]string{
+		"message": title, "content": base64.StdEncoding.EncodeToString(fresh.After), "sha": file.SHA, "branch": branch,
+	}, nil); err != nil {
+		return "", err
+	}
+	var pr struct {
+		URL string `json:"html_url"`
+	}
+	err = g.must(ctx, http.MethodPost, repo+"/pulls", map[string]string{
+		"title": title, "head": branch, "base": meta.DefaultBranch,
+		"body": "Proposed by CVE triage for " + cveID + ". The manifest line is changed; the lockfile is not. " +
+			"Same major version, which semantic versioning claims is non-breaking: run the tests before merging.",
+	}, &pr)
+	return pr.URL, err
+}
+
+// must is call for requests where anything but 2xx is a failure.
+func (g GitHub) must(ctx context.Context, method, url string, body, out any) error {
+	status, err := g.call(ctx, method, url, body, out)
+	if err == nil && status/100 != 2 {
+		err = fmt.Errorf("fix: %s %s: status %d", method, strings.TrimPrefix(url, g.API), status)
+	}
+	return err
+}
+
+// call sends one request and decodes a 2xx answer into out.
+func (g GitHub) call(ctx context.Context, method, url string, body, out any) (status int, err error) {
+	var payload io.Reader
+	if body != nil {
+		b, err := json.Marshal(body)
+		if err != nil {
+			return 0, err
+		}
+		payload = bytes.NewReader(b)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, url, payload)
+	if err != nil {
+		return 0, fmt.Errorf("fix: build %s request", method) // the URL is not echoed: it is built from settings
+	}
+	req.Header.Set("Authorization", "Bearer "+g.Token)
+	req.Header.Set("Accept", "application/vnd.github+json")
+	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	resp, err := g.Client.Do(req)
+	if err != nil {
+		return 0, fmt.Errorf("fix: %s %s: %w", method, strings.TrimPrefix(url, g.API), err)
+	}
+	defer resp.Body.Close()
+	limited := io.LimitReader(resp.Body, 2<<20) // a manifest is at most 1 MiB, base64 adds a third
+	if out != nil && resp.StatusCode/100 == 2 {
+		if err := json.NewDecoder(limited).Decode(out); err != nil {
+			return resp.StatusCode, fmt.Errorf("fix: %s %s: unreadable answer", method, strings.TrimPrefix(url, g.API))
+		}
+	}
+	io.Copy(io.Discard, limited)
+	return resp.StatusCode, nil
+}

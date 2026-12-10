@@ -66,6 +66,8 @@ func hostile() *fakeStore {
 		Decision: cve.Decision{Priority: cve.P1, Rationale: script + ` Patch "billing-api" now.`, DecidedBy: "model"},
 		Extraction: cve.Extraction{Product: `Acme<img src=x onerror=alert(1)>`,
 			Evidence: []cve.Evidence{{Field: "fixed_versions", Quote: `"><script>alert(2)</script>`, Source: "advisory"}}},
+		Fix: &cve.Fix{File: "package.json", Package: "acme", From: "1.2.3", To: "1.2.4",
+			Diff: "--- a/package.json\n-    \"acme\": \"1.2.3\"<script>alert(5)</script>\n"},
 		Sources: []cve.Document{
 			{URL: "https://acme.example/advisory?id=1"},
 			{URL: "javascript:alert(3)"},
@@ -169,6 +171,9 @@ func TestPagesEscapeUntrustedText(t *testing.T) {
 	}
 	if n := strings.Count(body, "<a href="); n != 2 { // the board link and the one https source
 		t.Errorf("%d links on the page, want 2", n)
+	}
+	if !strings.Contains(body, "<pre>--- a/package.json") || !strings.Contains(body, "&lt;script&gt;alert(5)&lt;/script&gt;") {
+		t.Error("the proposed diff is not shown escaped in a <pre>")
 	}
 	for _, bad := range []string{"javascript:", "data:text", "http://plain.example"} {
 		if strings.Contains(body, bad) {

@@ -167,6 +167,19 @@ type Remediation struct {
 	Workaround string `json:"workaround,omitempty"`
 }
 
+// Fix is a proposed manifest change for a non-breaking bump. It is a
+// proposal only: nothing is changed unless a person applies the diff or
+// merges the pull request.
+type Fix struct {
+	File    string `json:"file"`
+	Package string `json:"package"`
+	From    string `json:"from"`
+	To      string `json:"to"`
+	Diff    string `json:"diff"`
+	// PullRequest is set only when opening real pull requests was switched on.
+	PullRequest string `json:"pull_request,omitempty"`
+}
+
 // Decision is the final call on one CVE.
 type Decision struct {
 	Priority   Priority `json:"priority"`
@@ -184,6 +197,7 @@ type Result struct {
 	Extraction  Extraction   `json:"extraction"`
 	Match       Match        `json:"match"`
 	Remediation *Remediation `json:"remediation"`
+	Fix         *Fix         `json:"fix,omitempty"`
 	Signals     Signals      `json:"signals"`
 	Decision    Decision     `json:"decision"`
 	Status      Status       `json:"status"`

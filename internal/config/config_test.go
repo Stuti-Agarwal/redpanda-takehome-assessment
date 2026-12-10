@@ -77,15 +77,26 @@ func TestRedactedHidesSecrets(t *testing.T) {
 		"VERIFY_API_KEY":      "verifysecret",
 		"KAFKA_SASL_USER":     "svc",
 		"KAFKA_SASL_PASSWORD": "kafkasecret",
+		"GITHUB_TOKEN":        "ghsecret",
+		"FIX_REPO":            "acme/web-app",
+		"FIX_MANIFEST_DIR":    "/repo",
 	}))
 	if err != nil {
 		t.Fatal(err)
 	}
 	s := fmt.Sprintf("%+v", w.Redacted())
-	for _, secret := range []string{"dbsecret", "llmsecret", "verifysecret", "kafkasecret"} {
+	for _, secret := range []string{"dbsecret", "llmsecret", "verifysecret", "kafkasecret", "ghsecret"} {
 		if strings.Contains(s, secret) {
 			t.Errorf("redacted config contains %q", secret)
 		}
+	}
+	// A pull request needs a checkout to propose from; a token alone is inert.
+	_, err = LoadWorker(fromMap(map[string]string{"DATABASE_URL": "postgres://u:p@db/x", "GITHUB_TOKEN": "ghsecret", "FIX_REPO": "acme/web-app"}))
+	if err == nil || !strings.Contains(err.Error(), "FIX_MANIFEST_DIR") || strings.Contains(err.Error(), "ghsecret") {
+		t.Errorf("token and repository without a checkout: %v", err)
+	}
+	if _, err := LoadWorker(fromMap(map[string]string{"DATABASE_URL": "postgres://u:p@db/x", "GITHUB_TOKEN": "ghsecret"})); err != nil {
+		t.Errorf("a token alone must not stop the worker: %v", err)
 	}
 	if w.DSN != "postgres://u:dbsecret@db/x" {
 		t.Error("Redacted must not change the original")

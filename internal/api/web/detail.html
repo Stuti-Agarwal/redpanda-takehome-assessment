@@ -42,6 +42,12 @@
   <p>{{.Action}}{{if .To}} from {{.From}} to {{.To}}{{end}}{{if eq .Action "bump"}} ({{if .Breaking}}new major version{{else}}claimed non-breaking{{end}}){{end}}{{if .Workaround}} · {{.Workaround}}{{end}}</p>
   {{end}}
 
+  {{with .Result.Fix}}
+  <h2>Proposed change</h2>
+  <p>{{.Package}} from {{.From}} to {{.To}} in {{.File}}. A proposal only: the manifest line changes, the lockfile does not.{{if .PullRequest}} Pull request: {{.PullRequest}}{{end}}</p>
+  <pre>{{.Diff}}</pre>
+  {{end}}
+
   <h2>History</h2>
   <ul>{{range .History}}<li>{{.ChangedAt.Format "2006-01-02 15:04 MST"}}: {{.Priority}} ({{.Status}}){{if .Reason}}, {{.Reason}}{{end}}</li>{{end}}</ul>
 </body>

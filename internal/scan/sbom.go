@@ -151,7 +151,8 @@ func fromComponent(c component) (Asset, error) {
 	}
 	if a.OSVEcosystem != "" {
 		a.OSVName = name
-		if up := qualifiers.Get("upstream"); up != "" {
+		// Debian package URLs may carry the source version too: "openssl@3.0.11".
+		if up, _, _ := strings.Cut(qualifiers.Get("upstream"), "@"); up != "" {
 			a.OSVName = up
 		}
 	}

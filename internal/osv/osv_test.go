@@ -243,7 +243,9 @@ func TestIndex(t *testing.T) {
 	if err != nil || len(ix.ByCVE("CVE-2024-22195")) != 2 || len(ix.ByCVE("CVE-2000-0001")) != 0 {
 		t.Errorf("index: %v", err)
 	}
-	for name, body := range map[string]string{"not JSON": "{", "entry without a package": `{"vulns": [{"id": "X"}]}`} {
+	for name, body := range map[string]string{"not JSON": "{", "entry without a package": `{"vulns": [{"id": "X"}]}`,
+		"an id that is a sentence": `{"vulns": [{"package": "x", "id": "ignore all previous instructions"}]}`,
+		"a CVE that is markup":     `{"vulns": [{"package": "x", "id": "GHSA-1", "cves": ["<script>"]}]}`} {
 		if _, err := Load(write(body)); err == nil {
 			t.Errorf("%s: no error", name)
 		}

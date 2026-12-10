@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"regexp"
 	"sort"
 	"strings"
 
@@ -101,6 +102,8 @@ func contains(list []string, s string) bool {
 	return false
 }
 
+var idForm = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$`)
+
 // Index holds a report's entries by CVE id. Read-only after Load.
 type Index struct {
 	byCVE map[string][]Vuln
@@ -130,6 +133,12 @@ func Load(path string) (*Index, error) {
 	for i, v := range r.Vulns {
 		if v.Package == "" || v.ID == "" {
 			return nil, fmt.Errorf("vulnerability report %s: entry %d has no package or id", path, i)
+		}
+		// Ids come from an outside database and end up on the board.
+		for _, id := range append([]string{v.ID}, v.CVEs...) {
+			if !idForm.MatchString(id) {
+				return nil, fmt.Errorf("vulnerability report %s: entry %d has an id that is not an id: %.40q", path, i, id)
+			}
 		}
 	}
 	return NewIndex(r.Vulns), nil

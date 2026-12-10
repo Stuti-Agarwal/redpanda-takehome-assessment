@@ -143,6 +143,14 @@ func TestReachFailsWhenNothingCouldBeScanned(t *testing.T) {
 	}
 }
 
+func TestImageRejectsARefThatIsAFlag(t *testing.T) {
+	for _, ref := range []string{"--privileged", "alpine -v /:/host"} {
+		if err := image([]string{"-ref=" + ref, "-out", filepath.Join(t.TempDir(), "x.json")}); err == nil || !strings.Contains(err.Error(), "not an image reference") {
+			t.Errorf("%q: %v", ref, err)
+		}
+	}
+}
+
 func TestSyftArgs(t *testing.T) {
 	daemon := strings.Join(syftArgs("alpine:3.14.0", "sha256:ad", ""), " ")
 	tarball := strings.Join(syftArgs("x.tar", "", "/data/x.tar"), " ")

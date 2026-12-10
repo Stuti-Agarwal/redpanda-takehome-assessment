@@ -34,6 +34,9 @@ func image(args []string) error {
 	if *ref == "" || *out == "" {
 		return errors.New("image: -ref and -out are required")
 	}
+	if strings.HasPrefix(*ref, "-") || strings.ContainsAny(*ref, " \t\n") {
+		return fmt.Errorf("image: %q is not an image reference or a file", *ref)
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), *timeout)
 	defer cancel()
 

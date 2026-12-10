@@ -12,8 +12,13 @@ import (
 )
 
 // Compare returns -1, 0 or 1 as a is below, equal to or above b. ok is false
-// when either version is not purely dotted numbers.
+// when either version is not dotted numbers. A "-suffix" (0.14.4-rc.1) is
+// set aside: the numbers before it decide when they differ. When they are
+// equal and the suffixes are not, the order depends on the ecosystem (a
+// semver pre-release is lower, a Debian revision higher), so it is unknown.
 func Compare(a, b string) (result int, ok bool) {
+	a, sufA, _ := strings.Cut(strings.TrimSpace(a), "-")
+	b, sufB, _ := strings.Cut(strings.TrimSpace(b), "-")
 	pa, okA := parse(a)
 	pb, okB := parse(b)
 	if !okA || !okB {
@@ -34,7 +39,7 @@ func Compare(a, b string) (result int, ok bool) {
 			return 1, true
 		}
 	}
-	return 0, true
+	return 0, sufA == sufB
 }
 
 // InRange reports whether v falls inside r. Empty bounds are open. known is
@@ -110,6 +115,7 @@ func open(bound string) bool {
 
 // major returns the first component of v.
 func major(v string) (int, bool) {
+	v, _, _ = strings.Cut(strings.TrimSpace(v), "-")
 	p, ok := parse(v)
 	if !ok {
 		return 0, false

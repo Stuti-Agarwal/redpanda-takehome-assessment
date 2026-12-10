@@ -374,17 +374,37 @@ func TestExtractionFailure(t *testing.T) {
 	}
 }
 
-// Regression (phase 4): the model naming a product the inventory does not
-// hold must not cancel the publisher's product match, or an exploited CVE in
-// something we run is ruled down to P4.
+// Regression (phase 4, widened after CVE-2026-146739): the model naming a
+// component the inventory does not hold (WebKitGTK) must not cancel the
+// publisher's match on a product we run (RHEL 9). The asset stays in the
+// match, and the component's versions are not compared with the product's:
+// 5.3.10 against "fixed in 2.54.4" would read as "not affected" and cap an
+// exploited CVE at P4.
 func TestExtractedNameDoesNotOverridePublisherMatch(t *testing.T) {
 	rec := acme
-	rec.Description = "A flaw in the Acme Web Console allows remote code execution."
+	rec.Description = "A flaw in WebKitGTK allows remote code execution. Versions before 2.54.4 are affected. Upgrade to 2.54.4 to fix the issue."
+	rec.Affected = []cve.Affected{{Vendor: "WebKitGTK", Product: "WebKitGTK"}, {Vendor: "Acme", Product: "Acme Server"}}
+	ext := cve.Extraction{Product: "WebKitGTK", AttackVector: "network", Confidence: 0.9,
+		AffectedRanges: []cve.Range{{ToExcl: "2.54.4"}}, FixedVersions: []string{"2.54.4"},
+		Evidence: []cve.Evidence{
+			{Field: "affected_ranges", Quote: "Versions before 2.54.4 are affected", Source: "nvd"},
+			{Field: "fixed_versions", Quote: "Upgrade to 2.54.4 to fix the issue", Source: "nvd"},
+		}}
+	b, _ := json.Marshal(ext)
 	llm := &fakeLLM{answers: map[string][]string{
-		"route": {routeVendor}, "extract": {extractionJSON("Acme Web Console", 0.9)}, "decide": {decideJSON("P4")}}}
+		"route": {routeVendor}, "extract": {string(b)}, "decide": {decideJSON("P4")}}}
 	res := run(t, setup{llm: llm, kev: fakeKEV{listed: true}}, rec)
-	if res.Match.InInventory {
-		t.Fatalf("test premise broken: the extracted name matched the inventory: %+v", res.Match)
+	if res.Extraction.Product != "WebKitGTK" || len(res.Extraction.FixedVersions) != 1 {
+		t.Fatalf("test premise broken: extraction was %+v", res.Extraction)
+	}
+	if !res.Match.InInventory || len(res.Match.Assets) != 1 || res.Match.Assets[0].Name != "billing-api" {
+		t.Errorf("match lost the publisher's product: %+v", res.Match)
+	}
+	if res.Match.Affected != cve.Unknown {
+		t.Errorf("affected %s, want unknown", res.Match.Affected)
+	}
+	if res.Remediation == nil || res.Remediation.Action != cve.ActionMitigate {
+		t.Errorf("remediation: %+v", res.Remediation)
 	}
 	if res.Decision.Priority != cve.P1 {
 		t.Errorf("priority %s, want P1", res.Decision.Priority)
@@ -401,5 +421,25 @@ func TestDependencyFailureIsAnError(t *testing.T) {
 		if _, _, err := s.pipeline(t).Run(context.Background(), acme); !errors.Is(err, down) {
 			t.Errorf("%s: err = %v, want the dependency's error so the record is retried", name, err)
 		}
+	}
+}
+
+// The model clearing one product must not clear another the publisher
+// lists and we also run: the second asset joins as unknown.
+func TestMergeKeepsPublisherAssets(t *testing.T) {
+	cleared := cve.Match{InInventory: true, Affected: cve.No, PreconditionMet: cve.No,
+		Assets: []cve.AssetHit{{Name: "a", Affected: cve.No, Precondition: cve.Yes}}}
+	pub := cve.Match{InInventory: true, Affected: cve.Unknown, PreconditionMet: cve.Unknown, Assets: []cve.AssetHit{
+		{Name: "a", Affected: cve.Unknown, Precondition: cve.Unknown},
+		{Name: "b", Affected: cve.Unknown, Precondition: cve.Unknown}}}
+	got := merge(cleared, pub)
+	if len(got.Assets) != 2 || got.Assets[0].Affected != cve.No || got.Affected != cve.Unknown || got.PreconditionMet != cve.Unknown {
+		t.Errorf("merge: %+v", got)
+	}
+	if got := merge(cve.Match{Affected: cve.No, PreconditionMet: cve.No}, pub); !got.InInventory || len(got.Assets) != 2 || got.Affected != cve.Unknown {
+		t.Errorf("merge into an empty match: %+v", got)
+	}
+	if got := merge(cleared, cve.Match{}); len(got.Assets) != 1 || got.Affected != cve.No {
+		t.Errorf("merging nothing changed the match: %+v", got)
 	}
 }

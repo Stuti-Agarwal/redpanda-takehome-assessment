@@ -23,7 +23,12 @@ func TestCompare(t *testing.T) {
 		{"2.0", "10.0", -1, true},
 		{"5.3.49", "5.3.50", -1, true},
 		{"1.0.0-rc1", "1.0.0", 0, false},
-		{"2024.10-hotfix", "9.1", 0, false},
+		{"0.13.2", "0.14.4-rc.1", -1, true}, // the numbers differ, so the suffix does not matter
+		{"0.14.4-rc.1", "0.14.4-rc.1", 0, true},
+		{"0.14.4-rc.1", "0.14.4-rc.2", 0, false},
+		{"1.2-3", "1.2", 0, false}, // a Debian revision is above, a pre-release below: unknown
+		{"2024.10-hotfix", "9.1", 1, true},
+		{"build-7", "9.1", 0, false},
 		{"", "1.0", 0, false},
 		{"1..2", "1.2", 0, false},
 	} {
@@ -48,7 +53,8 @@ func TestInRange(t *testing.T) {
 		{"4.9", cve.Range{From: "5.0.0"}, false, true},
 		{"9.9", cve.Range{}, true, true}, // no bounds: every version
 		{"9.9", cve.Range{From: "0", ToExcl: "*"}, true, true},
-		{"1.0-beta", cve.Range{From: "0.9"}, false, false},
+		{"1.0-beta", cve.Range{From: "0.9"}, true, true},
+		{"1.0-beta", cve.Range{From: "1.0"}, false, false},
 		{"1.0", cve.Range{ToExcl: "build-77"}, false, false},
 	} {
 		in, known := InRange(c.v, c.r)
@@ -110,7 +116,7 @@ func TestMatch(t *testing.T) {
 		"one of two assets affected":    {cve.Extraction{Vendor: "Acme", Product: "Acme Server", AffectedRanges: before}, true, cve.Yes, cve.Yes},
 		"no asset in range":             {cve.Extraction{Product: "Acme Server", AffectedRanges: []cve.Range{{ToExcl: "5.0.0"}}}, true, cve.No, cve.No},
 		"no ranges stated":              {cve.Extraction{Product: "Acme Server"}, true, cve.Unknown, cve.Yes},
-		"our version is not comparable": {cve.Extraction{Product: "Octopus Server", AffectedRanges: []cve.Range{{ToExcl: "2024.4"}}}, true, cve.Unknown, cve.Yes},
+		"our version is not comparable": {cve.Extraction{Product: "Octopus Server", AffectedRanges: []cve.Range{{ToExcl: "2024.3"}}}, true, cve.Unknown, cve.Yes},
 		"precondition holds":            {cve.Extraction{Product: "Acme Server", AffectedRanges: before, Preconditions: []string{"LDAP auth enabled"}}, true, cve.Yes, cve.Yes},
 		"precondition known absent":     {cve.Extraction{Product: "Acme Server", AffectedRanges: before, Preconditions: []string{"ldap_auth_enabled", "internet-facing"}}, true, cve.Yes, cve.No},
 		"precondition not in notes":     {cve.Extraction{Product: "Acme Server", AffectedRanges: before, Preconditions: []string{"debug_mode"}}, true, cve.Yes, cve.Unknown},
@@ -147,8 +153,10 @@ func TestRemediate(t *testing.T) {
 			&cve.Remediation{Action: cve.ActionMitigate, From: "5.3.10", Workaround: "disable the plugin"}},
 		"fix is not above what we run: mitigate": {hit("5.3.10"), []string{"5.2.0"}, cve.ClassOSSPackage,
 			&cve.Remediation{Action: cve.ActionMitigate, From: "5.3.10", Workaround: "disable the plugin"}},
-		"fix cannot be compared: upgrade to the first listed": {hit("5.3.10"), []string{"2024.10-hotfix"}, cve.ClassVendorProduct,
-			&cve.Remediation{Action: cve.ActionUpgrade, From: "5.3.10", To: "2024.10-hotfix", Workaround: "disable the plugin"}},
+		"a release candidate is the only fix: a same-major bump": {hit("0.13.2"), []string{"0.14.4-rc.1"}, cve.ClassOSSPackage,
+			&cve.Remediation{Action: cve.ActionBump, From: "0.13.2", To: "0.14.4-rc.1"}},
+		"fix cannot be compared: upgrade to the first listed": {hit("5.3.10"), []string{"hotfix-2024"}, cve.ClassVendorProduct,
+			&cve.Remediation{Action: cve.ActionUpgrade, From: "5.3.10", To: "hotfix-2024", Workaround: "disable the plugin"}},
 		"not in inventory: nothing":              {cve.Match{}, []string{"9.9"}, cve.ClassOSSPackage, nil},
 		"in inventory but not affected: nothing": {cve.Match{InInventory: true, Affected: cve.No}, []string{"9.9"}, cve.ClassOSSPackage, nil},
 	} {

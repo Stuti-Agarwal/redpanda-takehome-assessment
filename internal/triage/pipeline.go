@@ -174,11 +174,29 @@ func (p *Pipeline) Run(ctx context.Context, rec cve.Record) (res cve.Result, ski
 			res.Match = m
 		}
 	}
-	res.Remediation = match.Remediate(res.Match, got.ext, class)
-	// Only a real inventory match refines the facts. If the extracted name
-	// matched nothing but the publisher's product did, "we run it, affected
-	// unknown" stands, so an exploited CVE is not ruled down to P4 by a
-	// model that named the product differently.
+	// The model may name a component (WebKitGTK) where the publisher names
+	// the product we run (RHEL 9), or one product of several. Its answer
+	// can add to the match, never remove the publisher's: every publisher
+	// product we run stays in, as "affected unknown" unless the publisher's
+	// own ranges confirm it. The model's versions are not applied to these
+	// assets; they belong to the name the model gave.
+	byModel := res.Match.InInventory && res.Match.Affected != cve.No
+	other := cve.Extraction{Preconditions: got.ext.Preconditions, Mitigation: got.ext.Mitigation}
+	for _, a := range rec.Affected {
+		other.Vendor, other.Product, other.AffectedRanges = a.Vendor, a.Product, nil
+		m := match.Match(p.d.Inventory, other)
+		other.AffectedRanges = p.publisherRanges(rec, m.Assets)
+		if c := match.Match(p.d.Inventory, other); c.Affected == cve.Yes {
+			m = c
+		}
+		res.Match = merge(res.Match, m)
+	}
+	// The model's fixed versions fit only an asset the model's name matched.
+	if byModel {
+		res.Remediation = match.Remediate(res.Match, got.ext, class)
+	} else {
+		res.Remediation = match.Remediate(res.Match, cve.Extraction{Mitigation: got.ext.Mitigation}, class)
+	}
 	if res.Match.InInventory {
 		facts.InInventory = true
 		facts.Affected = res.Match.Affected
@@ -251,6 +269,26 @@ func (p *Pipeline) observe(c Call) {
 	if p.o.Observe != nil {
 		p.o.Observe(c)
 	}
+}
+
+// merge adds to m the assets of add that m does not hold yet.
+func merge(m, add cve.Match) cve.Match {
+	for _, h := range add.Assets {
+		if slices.ContainsFunc(m.Assets, func(have cve.AssetHit) bool { return have.Name == h.Name }) {
+			continue
+		}
+		if !m.InInventory {
+			m.InInventory, m.Affected, m.PreconditionMet = true, cve.No, cve.No
+		}
+		m.Assets = append(m.Assets, h)
+		if h.Affected == cve.Yes || (h.Affected == cve.Unknown && m.Affected == cve.No) {
+			m.Affected = h.Affected
+		}
+		if h.Precondition == cve.Yes || (h.Precondition == cve.Unknown && m.PreconditionMet == cve.No) {
+			m.PreconditionMet = h.Precondition
+		}
+	}
+	return m
 }
 
 // publisherProductInInventory reports whether any product named by the

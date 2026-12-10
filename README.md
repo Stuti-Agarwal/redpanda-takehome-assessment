@@ -66,6 +66,26 @@ Useful commands:
 
 The model drill stops the bundled Ollama by default. To take away another endpoint, pass the two commands: `MODEL_STOP="docker stop my-proxy" MODEL_START="docker start my-proxy" make drill-model-down`.
 
+## Inventory from a repository
+
+`seed/sbom.json` is written by hand. `scan inventory` builds the same file from a repository's dependency manifests, so "do we run this?" is answered from what the code actually pins.
+
+```sh
+go run ./cmd/scan inventory -repo seed/sample-repo -merge seed/sbom.json -out seed/inventory.json
+INVENTORY_PATH=/seed/inventory.json make up-offline   # Connect and the workers read the same file
+```
+
+- **Reads:** `go.mod`, `package-lock.json` (lockfile version 2 or 3) and `requirements.txt`, anywhere up to 8 directories deep. `.git`, `node_modules` and `vendor` are skipped.
+- **Never:** runs anything from the repository, follows a symbolic link inside it, or reads a manifest over 32 MiB. A manifest it cannot read fails the command and nothing is written.
+- **Writes:** the assets of `-merge` first (deployed products that no manifest lists), then one asset per package and version with `ecosystem`, `package`, `source` and, where the manifest says, `direct`. Sorted, so two runs give the same bytes.
+- **Naming:** a CVE record is matched on vendor and product. A Go module on a code host gives both (`github.com/qax-os/excelize/v2` → `qax-os`, `excelize`). An npm or PyPI name gives only the product; the vendor is left empty and then any vendor matches.
+- **Known misses and false hits:**
+  - A package whose registry name differs from the name in the CVE record is missed (the record says the repository name, for example `contao/contao` or `next.js`, the lockfile says `next`).
+  - A package with a common word for a name (`server`, `client`, `config`) matches any CVE whose product is that word, whatever the vendor.
+  - `golang.org/x/...` modules are listed under their full path, which matches only a record that names them that way; Go standard library CVEs are not covered.
+  - Not read: `replace` directives in `go.mod`, npm lockfile version 1, `-r` includes and URL or VCS requirements in `requirements.txt`, and every other ecosystem (Maven, Cargo, Composer, container images).
+- **Sample:** `seed/sample-repo/` holds manifests only, with versions chosen against the recorded CVEs; its README lists what each should produce.
+
 ## Schema migrations
 
 The schema is versioned with [goose](https://github.com/pressly/goose) (used as a Go library, so the version is pinned in `go.mod` and no extra image is pulled). The files are in `db/migrations`, are compiled into the image, and are applied by the one-shot `migrate` service on every start. Starting with nothing pending is a no-op.
@@ -124,8 +144,8 @@ _(placeholder)_
 
 | Folder | What it contains |
 |---|---|
-| `cmd/` | One folder per binary (`worker`, `api`, `migrate`, `eval`). Each `main.go` only loads config and wires packages together. |
-| `internal/` | All Go packages. Each has a `doc.go` stating its single job. Types in `cve`; pure logic in `triage` and `match`; one adapter per external system in `llm`, `fetch`, `kafka`, `store`; shared plumbing in `config`, `ops`, `retry`; glue in `worker` and `api`. |
+| `cmd/` | One folder per binary (`worker`, `api`, `migrate`, `eval`, `scan`). Each `main.go` only loads config and wires packages together. |
+| `internal/` | All Go packages. Each has a `doc.go` stating its single job. Types in `cve`; pure logic in `triage` and `match`; one adapter per external system in `llm`, `fetch`, `kafka`, `store`; the repository manifest reader in `scan`; shared plumbing in `config`, `ops`, `retry`; glue in `worker` and `api`. |
 | `internal/ops` | Health (`/healthz`: the process is alive), readiness (`/readyz`: its dependencies answer), metrics and (with `PPROF_ENABLED=true`) Go's profiler, all on the internal ops port only. Grab a CPU profile with `go tool pprof "http://127.0.0.1:<ops port>/debug/pprof/profile?seconds=20"`; `heap`, `goroutine`, `block` and `mutex` are under the same path. |
 | `connect/` | Redpanda Connect configuration. `resources.yaml` holds shared caches and rate limits. |
 | `connect/streams/` | One file per pipeline: two ingest pipelines, enrich-and-route, re-triage and two sinks. Run together in streams mode. |
@@ -135,5 +155,5 @@ _(placeholder)_
 | `connect/tests/` | Unit tests for the Bloblang mappings. |
 | `db/` | `migrations/`: the versioned Postgres schema (tables, history trigger, grants), applied by goose on every start. `roles.sh`: the four database roles and their passwords. |
 | `eval/` | The labelled evaluation set (`labels.json`, a draft until its status says reviewed) and its review sheet. Scored with `go run ./cmd/eval score`. |
-| `seed/` | Data shipped with the repo: the software inventory, a recorded NVD sample for offline runs and the demo fixtures. |
+| `seed/` | Data shipped with the repo: the software inventory, a recorded NVD sample for offline runs, the demo fixtures and `sample-repo/`, manifests for `scan inventory`. |
 | `.github/workflows/` | CI: vet, tests, vulnerability scan, Connect lint and the evaluation gate. |

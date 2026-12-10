@@ -1,0 +1,62 @@
+// Tests for the inventory file that `scan inventory` writes.
+// The merged file's assets and aliases are kept, unknown fields included, and the result loads into match.Inventory.
+// Output is the same bytes on every run.
+
+package main
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"cvetriage/internal/match"
+	"cvetriage/internal/scan"
+)
+
+func TestBuildMergesAndLoads(t *testing.T) {
+	assets, err := scan.Scan("../../seed/sample-repo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	merge := filepath.Join(t.TempDir(), "sbom.json")
+	if err := os.WriteFile(merge, []byte(`{"assets":[{"name":"fw-edge","vendor":"Fortinet","product":"FortiOS","version":"7.4.4","owner":"netops"}],"aliases":{"fortinetinc":"fortinet"}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	first, err := build(assets, merge)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, _ := build(assets, merge)
+	if string(first) != string(second) {
+		t.Error("output must be identical on every run")
+	}
+	if !strings.Contains(string(first), `"owner": "netops"`) {
+		t.Error("a field this tool does not know must survive the merge")
+	}
+
+	out := filepath.Join(t.TempDir(), "inventory.json")
+	if err := os.WriteFile(out, first, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	inv, err := match.Load(out)
+	if err != nil {
+		t.Fatalf("the worker could not load the file: %v", err)
+	}
+	if len(inv.Lookup("Fortinet Inc", "FortiOS")) != 1 {
+		t.Error("merged asset or its alias was lost")
+	}
+	if len(inv.Lookup("fb55", "css-what")) != 1 {
+		t.Error("scanned asset was lost")
+	}
+}
+
+func TestBuildRefusesAnInventoryThatWouldNotLoad(t *testing.T) {
+	merge := filepath.Join(t.TempDir(), "sbom.json")
+	if err := os.WriteFile(merge, []byte(`{"assets":[{"name":"no-product"}]}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := build(nil, merge); err == nil {
+		t.Error("want an error for an asset the worker would reject")
+	}
+}

@@ -1,0 +1,4 @@
+# Pinned, as pip freeze writes them.
+ray==2.40.0
+django-cms==5.1.1  # the fixed release
+requests>=2.31

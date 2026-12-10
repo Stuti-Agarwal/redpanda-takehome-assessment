@@ -8,12 +8,17 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/jackc/pgx/v5/stdlib"
+	"github.com/pressly/goose/v3"
+
+	"cvetriage/db"
 )
 
 // sinkSQL returns the upsert statement exactly as the Connect sink runs it,
@@ -61,12 +66,31 @@ func open(t *testing.T) *Store {
 	}
 	s := &Store{pool: pool}
 	t.Cleanup(s.Close)
-	schema, err := os.ReadFile("../../db/schema.sql")
+	// The services' roles belong to the cluster (db/roles.sh creates them in
+	// compose); the migration only grants to them.
+	const setup = `DROP SCHEMA IF EXISTS ` + testSchema + ` CASCADE; CREATE SCHEMA ` + testSchema + `;
+DO $$ DECLARE r text; BEGIN
+  FOREACH r IN ARRAY ARRAY['connect_rw', 'worker_ro', 'api_ro'] LOOP
+    IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = r) THEN EXECUTE format('CREATE ROLE %I', r); END IF;
+  END LOOP;
+END $$;`
+	if _, err := pool.Exec(ctx, setup); err != nil {
+		t.Fatalf("prepare schema: %v", err)
+	}
+	// The same files, applied the same way, as cmd/migrate: the tests run
+	// against the schema production gets, not a copy of it.
+	files, err := fs.Sub(db.Migrations, "migrations")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := pool.Exec(ctx, "DROP SCHEMA IF EXISTS "+testSchema+" CASCADE; CREATE SCHEMA "+testSchema+";"+string(schema)); err != nil {
-		t.Fatalf("apply schema: %v", err)
+	conn := stdlib.OpenDBFromPool(pool)
+	t.Cleanup(func() { conn.Close() })
+	p, err := goose.NewProvider(goose.DialectPostgres, conn, files)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.Up(ctx); err != nil {
+		t.Fatalf("apply migrations: %v", err)
 	}
 	return s
 }

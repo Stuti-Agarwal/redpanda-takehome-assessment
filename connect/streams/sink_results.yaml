@@ -11,7 +11,7 @@ input:
 pipeline:
   processors:
     # Check the shape before the database sees it. These are the triage
-    # table's own constraints (db/schema.sql): a record that breaks one could
+    # table's own constraints (db/migrations): a record that breaks one could
     # never be inserted, so it is dead-lettered instead of retried forever.
     - mapping: |
         root = this

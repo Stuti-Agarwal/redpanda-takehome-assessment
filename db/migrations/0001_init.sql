@@ -1,7 +1,8 @@
--- Tables: triage (current state per CVE), triage_history, kev, connect_cursor; indexes on (priority, updated_at desc) and status.
--- Trigger that appends to triage_history whenever priority or status changes.
--- Roles connect_rw, worker_ro and api_ro with least-privilege grants; loaded by postgres on first start.
+-- First version of the schema: triage (current state per CVE), triage_history and its trigger, kev, connect_cursor, and the grants for the three service roles.
+-- Every statement is safe to run on a database the old first-start script already built, so adopting goose there records version 1 and changes nothing.
+-- The roles themselves and their passwords are not here: they belong to the cluster, not the schema, and db/roles.sh creates them.
 
+-- +goose Up
 -- Current triage state, one row per CVE. Written only by the Connect sink.
 CREATE TABLE IF NOT EXISTS triage (
     cve_id         text PRIMARY KEY CHECK (cve_id ~ '^CVE-[0-9]{4}-[0-9]{4,}$'),
@@ -36,6 +37,7 @@ CREATE INDEX IF NOT EXISTS triage_history_cve ON triage_history (cve_id, changed
 
 -- History is written by the database, not by a second pipeline, so it cannot
 -- drift from the triage table or be skipped by a new writer.
+-- +goose StatementBegin
 CREATE OR REPLACE FUNCTION record_triage_change() RETURNS trigger AS $$
 BEGIN
     IF TG_OP = 'INSERT' OR NEW.priority <> OLD.priority OR NEW.status <> OLD.status THEN
@@ -45,6 +47,7 @@ BEGIN
     RETURN NEW;
 END;
 $$ LANGUAGE plpgsql;
+-- +goose StatementEnd
 
 DROP TRIGGER IF EXISTS triage_change ON triage;
 CREATE TRIGGER triage_change AFTER INSERT OR UPDATE ON triage
@@ -71,18 +74,14 @@ VALUES ('nvd_last_mod', to_char((now() AT TIME ZONE 'UTC') - interval '2 hours',
 ON CONFLICT (key) DO NOTHING;
 
 -- Least privilege: only Connect writes; the Go services can only read.
--- Roles are created without login here; the container entrypoint sets their
--- passwords from the environment so no credential lives in this file.
-DO $$
-BEGIN
-    IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'connect_rw') THEN CREATE ROLE connect_rw; END IF;
-    IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'worker_ro') THEN CREATE ROLE worker_ro; END IF;
-    IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'api_ro') THEN CREATE ROLE api_ro; END IF;
-END
-$$;
-
+-- Grants are versioned with the tables they name. The roles must already
+-- exist (db/roles.sh); a missing role fails the migration loudly.
 GRANT SELECT, INSERT, UPDATE ON triage, kev, connect_cursor TO connect_rw;
 -- The history trigger runs with the privileges of the role doing the upsert.
 GRANT INSERT ON triage_history TO connect_rw;
 GRANT SELECT ON triage, kev TO worker_ro;
 GRANT SELECT ON triage, triage_history TO api_ro;
+
+-- +goose Down
+DROP TABLE IF EXISTS triage_history, triage, kev, connect_cursor;
+DROP FUNCTION IF EXISTS record_triage_change();

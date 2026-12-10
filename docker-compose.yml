@@ -1,4 +1,4 @@
-# The whole system: redpanda, topic-init, postgres, ollama + model-pull, connect (streams mode), worker-priority, worker-standard, api and a webhook stand-in.
+# The whole system: redpanda, topic-init, postgres, db-roles + migrate, ollama + model-pull, connect (streams mode), worker-priority, worker-standard, api and a webhook stand-in.
 # Healthchecks and depends_on conditions order the start, so `docker-compose up -d` needs no manual step and no .env; only the API is published, on 127.0.0.1.
 # Every setting has a default here and is listed in .env.example. The passwords below are development defaults for a local, loopback-only database.
 
@@ -37,7 +37,7 @@ x-worker: &worker
   entrypoint: ["/usr/local/bin/worker"]
   depends_on:
     topic-init: { condition: service_completed_successfully }
-    postgres: { condition: service_healthy }
+    migrate: { condition: service_completed_successfully }
     model-pull: { condition: service_completed_successfully }
   # Liveness only: a worker that is holding records through a model or
   # database outage is doing its job and must not be marked unhealthy.
@@ -87,22 +87,51 @@ services:
       POSTGRES_DB: triage
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-dev-postgres}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    mem_limit: 512m
+    restart: unless-stopped
+    healthcheck:
+      # Over TCP: the temporary server Postgres runs while it initialises
+      # an empty volume listens on the socket only.
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres", "-d", "triage"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  # Creates the four database roles and sets their passwords, then exits.
+  # The only thing that connects as the superuser; it runs on every start,
+  # so it also works on a volume from before the roles existed.
+  db-roles:
+    image: postgres:16
+    depends_on:
+      postgres: { condition: service_healthy }
+    entrypoint: ["/bin/sh", "/roles.sh"]
+    environment:
+      PGHOST: postgres
+      PGDATABASE: triage
+      PGUSER: postgres
+      PGPASSWORD: ${POSTGRES_PASSWORD:-dev-postgres}
+      MIGRATE_DB_PASSWORD: ${MIGRATE_DB_PASSWORD:-dev-migrate}
       CONNECT_DB_PASSWORD: ${CONNECT_DB_PASSWORD:-dev-connect}
       WORKER_DB_PASSWORD: ${WORKER_DB_PASSWORD:-dev-worker}
       API_DB_PASSWORD: ${API_DB_PASSWORD:-dev-api}
     volumes:
-      - postgres-data:/var/lib/postgresql/data
-      - ./db/schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
-      - ./db/roles.sh:/docker-entrypoint-initdb.d/02-roles.sh:ro
-    mem_limit: 512m
-    restart: unless-stopped
-    healthcheck:
-      # Checked as a least-privilege role over TCP: it only passes once the
-      # init scripts have finished and the roles can log in.
-      test: ["CMD-SHELL", "PGPASSWORD=$$API_DB_PASSWORD psql -h 127.0.0.1 -U api_ro -d triage -c 'SELECT 1 FROM triage LIMIT 1' >/dev/null"]
-      interval: 5s
-      timeout: 5s
-      retries: 20
+      - ./db/roles.sh:/roles.sh:ro
+
+  # Applies the pending files in db/migrations with goose, then exits; a
+  # no-op when the schema is current. Connect, the workers and the API wait
+  # for it, so none of them ever sees a half-built or older schema.
+  migrate:
+    <<: *go-service
+    restart: "no"
+    entrypoint: ["/usr/local/bin/migrate"]
+    command: ["up"]
+    depends_on:
+      db-roles: { condition: service_completed_successfully }
+    environment:
+      # migrator owns the schema; no service role can change it.
+      MIGRATE_DSN: postgres://migrator:${MIGRATE_DB_PASSWORD:-dev-migrate}@postgres:5432/triage?sslmode=disable
 
   ollama:
     image: ollama/ollama:0.40.21
@@ -146,7 +175,7 @@ services:
     image: docker.redpanda.com/redpandadata/connect:4.122.0
     depends_on:
       topic-init: { condition: service_completed_successfully }
-      postgres: { condition: service_healthy }
+      migrate: { condition: service_completed_successfully }
     # Streams mode runs every file in one directory. The directory is built
     # at start so NVD_OFFLINE=1 can put the recorded sample in place of the
     # live NVD poll without a second compose file.
@@ -206,7 +235,7 @@ services:
     build: .
     entrypoint: ["/usr/local/bin/api"]
     depends_on:
-      postgres: { condition: service_healthy }
+      migrate: { condition: service_completed_successfully }
     environment:
       # api_ro can only read the triage tables.
       DATABASE_URL: postgres://api_ro:${API_DB_PASSWORD:-dev-api}@postgres:5432/triage?sslmode=disable

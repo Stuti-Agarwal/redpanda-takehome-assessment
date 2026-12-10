@@ -8,7 +8,7 @@ COMPOSE ?= docker-compose
 CONNECT = docker run --rm -v "$(CURDIR)/connect:/c:ro" -v "$(CURDIR)/seed:/seed:ro" \
 	-e CONNECT_DSN=postgres://x:y@pg/db -e ALERT_WEBHOOK_URL=http://stub/ $(CONNECT_IMAGE)
 
-.PHONY: up up-offline down clean logs ps test test-go test-connect lint replay-dlq
+.PHONY: up up-offline down clean logs ps migrate migrate-status test test-go test-connect lint replay-dlq
 
 # Builds the image and starts everything. The first start downloads the model (about 3.3 GB).
 up:
@@ -30,6 +30,14 @@ logs:
 
 ps:
 	$(COMPOSE) ps -a
+
+# Applies pending schema migrations (db/migrations). `up` already does this; run it by hand after adding a file.
+migrate:
+	$(COMPOSE) run --rm migrate up
+
+# Lists every migration as applied or pending.
+migrate-status:
+	$(COMPOSE) run --rm migrate status
 
 test: test-go test-connect
 

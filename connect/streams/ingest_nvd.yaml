@@ -13,7 +13,7 @@ pipeline:
     # nothing, the cursor stays where it was, and the next poll retries the
     # same window.
     - try:
-        # 1. Read the cursor. The row always exists (db/schema.sql seeds it),
+        # 1. Read the cursor. The row always exists (the first migration seeds it),
         #    so any error here is a real database failure and must fail the
         #    poll. Treating it as "first run" would restart from a default
         #    and silently skip everything between the cursor and that point.

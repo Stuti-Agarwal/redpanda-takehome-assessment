@@ -8,7 +8,7 @@ Notes for the write-up, not the write-up. Facts only. "Measured" means it was ru
 - **Alternative:** the worker writes Postgres itself, in the same step as the triage.
 - **Alternative wins when:** the write must be transactional with other state the service owns, or a reader needs to see the row the moment the worker finishes.
 - **Cost of the choice:** the table trails the topic. Two things read that table in the worker and inherit the lag: skip-if-unchanged and the "was it already P1" check. Both fail in the safe direction (an extra model call, a repeated alert).
-- **Where:** `connect/streams/sink_results.yaml` (version guard `WHERE triage.version <= EXCLUDED.version`), `internal/worker/handler.go` (`outputs`), `internal/store/queries.go` (`Prior`). The worker's database role is read-only (`worker_ro` in `db/schema.sql`).
+- **Where:** `connect/streams/sink_results.yaml` (version guard `WHERE triage.version <= EXCLUDED.version`), `internal/worker/handler.go` (`outputs`), `internal/store/queries.go` (`Prior`). The worker's database role is read-only (`worker_ro`, granted in `db/migrations/0001_init.sql`).
 
 ## 2. One topic with a label, or a topic per label
 
@@ -92,7 +92,7 @@ Same 16 CVEs from the recorded sample, Ollama on the host (Apple silicon, not in
 - Schema-constrained output gives valid JSON, not true JSON: 100% valid, 34% passing validation for one model.
 - A substring check is not a version check: `5.3` is "in" a page that says `5.3.50`.
 - Connect's `dedupe` processor and a cursor written by a processor both lose data on a crash: the cursor or the dedupe key is stored before the output is acknowledged. The cursor is now written by an output placed after the broker write (`fan_out_sequential`).
-- A `catch` after the cursor read turned a database error into "first run" and would have skipped hours of records. The cursor row is seeded in the schema instead.
+- A `catch` after the cursor read turned a database error into "first run" and would have skipped hours of records. The cursor row is seeded by the first migration instead.
 - `kafka_franz` is deprecated and `redpanda_common` needs an enterprise licence; the plain `redpanda` input and output are the ones to use.
 - Bloblang's `range(0, total, size)` drops a final partial step: `range(0, 178, 100)` is `[0]`. The NVD poll fetched one page of two, then saved the cursor past the 78 records it never read. No error, no log line. Found only by running against live NVD with a small page size.
 - One record alone takes 5 model calls and 16 s. With all 12 partitions in flight against one Ollama instance, calls queue and a record takes about 150 s. Throughput is the same; latency per record is not. Since then: the lane topics have 3 partitions and `LLM_MAX_CONCURRENCY` (default 2, 1 per worker in compose) bounds the calls in flight per process. Time spent waiting for a slot is outside the call's timeout and is not a breaker failure.
@@ -100,6 +100,16 @@ Same 16 CVEs from the recorded sample, Ollama on the host (Apple silicon, not in
 - Ollama's default context is 4096 tokens. A long advisory is cut without an error.
 - Docker under colima mounts only the home directory; a bind mount from `/tmp` is an empty directory, with no error.
 - The remote repository uses SHA-256 objects, which a default `git init` cannot push to.
+
+## Schema changes: a migration tool (decided 10 December 2026)
+
+- **Chosen:** goose, as a Go library inside a one-shot `migrate` binary; versioned SQL files in `db/migrations`; a `migrator` role that owns the schema.
+- **Before:** one SQL file run by Postgres on the first start of an empty volume. Any later schema change needed the volume wiped.
+- **Alternatives:** leave it (fine for a demo, the first thing to break in real use); numbered SQL files applied by a shell loop with a version table (no dependency, about 40 lines, but no rollback, locking or status); the goose CLI in its own container (there is no official image, so it means a third-party image or a download at start).
+- **Cost:** one Go dependency and three small indirect ones; one more role and password; a superuser one-shot (`db-roles`) on every start, because roles and passwords belong to the cluster and cannot live in a versioned file.
+- **Checked:** a volume built by the old first-start script was adopted with its five rows, history and cursor intact; a second start applied nothing; a throwaway second migration was applied and rolled back; the three service roles were refused every create, alter, drop and (for the read-only two) write.
+- **Not solved:** migrations run while the services are stopped. Rolling one service at a time needs every migration to work with the previous code version, which nothing here enforces.
+- **Where:** `db/migrations`, `db/roles.sh`, `cmd/migrate`, the `db-roles` and `migrate` services in `docker-compose.yml`.
 
 ## What would fail first in production
 

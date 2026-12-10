@@ -500,6 +500,9 @@ func TestScanVerdictBoundsThePriority(t *testing.T) {
 // "Not reachable" is a statement about the code that was scanned, so it
 // lowers nothing for an asset the scan did not build.
 func TestScanVerdictAppliesOnlyToTheScannedAsset(t *testing.T) {
+	otherVersion, otherManifest := scanned, scanned
+	otherVersion.Version = "5.3.11"
+	otherManifest.Source = "tools/go.mod"
 	for name, c := range map[string]struct {
 		assets []match.Asset
 		repo   string
@@ -508,6 +511,8 @@ func TestScanVerdictAppliesOnlyToTheScannedAsset(t *testing.T) {
 		"a hand-written asset":            {[]match.Asset{handWritten}, "billing", ""},
 		"the same module in another repo": {[]match.Asset{scanned}, "payments", ""},
 		"a hand-written asset beside it":  {[]match.Asset{handWritten, scanned}, "billing", cve.Unknown},
+		"the module at another version":   {[]match.Asset{otherVersion}, "billing", ""},
+		"the module in another manifest":  {[]match.Asset{otherManifest}, "billing", ""},
 	} {
 		res := run(t, setup{llm: goodLLM(0.9, "P1"), reach: finding(acme.ID, c.repo, cve.No), assets: c.assets}, acme)
 		if res.Decision.Priority != cve.P1 || res.Match.Reachable != c.reach || strings.Contains(res.Decision.Rationale, "ceiling lowered") {

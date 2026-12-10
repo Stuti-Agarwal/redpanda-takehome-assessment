@@ -1,4 +1,4 @@
-// The three manifest readers. Each takes the file's bytes and returns assets without Name or Source, which Scan fills in.
+// The manifest readers. Each takes the file's bytes and returns assets without Name or Source, which Scan fills in.
 // A malformed file is an error, never a panic and never a silently shorter list.
 // Versions are written the way match.Compare reads them: no leading "v", no "+incompatible".
 
@@ -15,8 +15,7 @@ import (
 
 func asset(ecosystem, vendor, product, pkg, version string) Asset {
 	return Asset{
-		Asset:   match.Asset{Vendor: vendor, Product: product, Version: version, Ecosystem: ecosystem},
-		Package: pkg,
+		Asset: match.Asset{Vendor: vendor, Product: product, Version: version, Ecosystem: ecosystem, Package: pkg},
 	}
 }
 
@@ -155,6 +154,35 @@ func parseRequirements(b []byte) ([]Asset, error) {
 			a.Notes = map[string]string{"version_spec": spec}
 		}
 		out = append(out, a)
+	}
+	return out, nil
+}
+
+// parseComposerLock reads a PHP Composer lockfile: "packages" and
+// "packages-dev", each entry named "vendor/package".
+// shortcut: direct is never set, the lockfile does not say which packages composer.json asked for; read composer.json beside it when that matters.
+func parseComposerLock(b []byte) ([]Asset, error) {
+	type pkg struct {
+		Name    string `json:"name"`
+		Version string `json:"version"`
+	}
+	var lock struct {
+		Packages    []pkg `json:"packages"`
+		PackagesDev []pkg `json:"packages-dev"`
+	}
+	if err := json.Unmarshal(b, &lock); err != nil {
+		return nil, fmt.Errorf("not valid JSON: %w", err)
+	}
+	if lock.Packages == nil {
+		return nil, errors.New("no \"packages\" list")
+	}
+	var out []Asset
+	for _, p := range append(lock.Packages, lock.PackagesDev...) {
+		vendor, product, ok := strings.Cut(p.Name, "/")
+		if !ok || vendor == "" || product == "" {
+			return nil, fmt.Errorf("package name %q is not vendor/package", p.Name)
+		}
+		out = append(out, asset("composer", vendor, product, p.Name, strings.TrimPrefix(p.Version, "v")))
 	}
 	return out, nil
 }

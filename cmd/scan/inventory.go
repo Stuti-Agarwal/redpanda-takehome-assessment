@@ -1,5 +1,5 @@
-// `scan inventory -repo <path> [-merge seed/sbom.json] -out <file>`: write an inventory file from a repository's manifests.
-// The output has the shape of seed/sbom.json, so INVENTORY_PATH can point at it for Connect and the worker alike.
+// `scan inventory [-repo <path>] [-sbom <cyclonedx.json>] [-merge seed/infrastructure.json] -out <file>`: write the inventory from a repository's manifests and, or, an SBOM tool's output.
+// -merge keeps the declared infrastructure (appliances, platforms) that no repository lists; INVENTORY_PATH points Connect and the worker at the result.
 // A manifest that cannot be read fails the command and writes nothing: a short inventory would hide exposure silently.
 
 package main
@@ -10,6 +10,8 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"path/filepath"
+	"strings"
 
 	"cvetriage/internal/match"
 	"cvetriage/internal/scan"
@@ -17,18 +19,35 @@ import (
 
 func inventory(args []string) error {
 	fs := flag.NewFlagSet("inventory", flag.ContinueOnError)
-	repo := fs.String("repo", "", "repository to scan (required)")
+	repo := fs.String("repo", "", "repository to scan")
+	sbom := fs.String("sbom", "", "CycloneDX JSON file to read (as written by syft, trivy or cdxgen)")
 	merge := fs.String("merge", "", "existing inventory to keep: its assets and aliases come first")
 	out := fs.String("out", "", "file to write (required)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	if *repo == "" || *out == "" {
-		return errors.New("inventory: -repo and -out are required")
+	if *repo == "" && *sbom == "" || *out == "" {
+		return errors.New("inventory: -out and at least one of -repo and -sbom are required")
 	}
-	assets, err := scan.Scan(*repo)
-	if err != nil {
-		return err
+	var assets []scan.Asset
+	if *repo != "" {
+		found, err := scan.Scan(*repo)
+		if err != nil {
+			return err
+		}
+		assets = found
+	}
+	if *sbom != "" {
+		b, err := os.ReadFile(*sbom)
+		if err != nil {
+			return err
+		}
+		name := filepath.Base(*sbom)
+		found, err := scan.CycloneDX(b, strings.TrimSuffix(name, filepath.Ext(name)), name)
+		if err != nil {
+			return err
+		}
+		assets = append(assets, found...)
 	}
 	b, err := build(assets, *merge)
 	if err != nil {
@@ -37,7 +56,7 @@ func inventory(args []string) error {
 	if err := os.WriteFile(*out, b, 0o644); err != nil {
 		return err
 	}
-	fmt.Fprintf(os.Stderr, "scan: %d assets from %s written to %s\n", len(assets), *repo, *out)
+	fmt.Fprintf(os.Stderr, "scan: %d scanned assets written to %s\n", len(assets), *out)
 	return nil
 }
 

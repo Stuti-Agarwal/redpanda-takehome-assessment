@@ -1,0 +1,127 @@
+// CycloneDX: read the components of a CycloneDX JSON document (what syft, trivy and cdxgen write) as inventory assets.
+// Each component's package URL gives ecosystem, package and version; vendor and product come from the same naming rules the manifest readers use.
+// Read from the CycloneDX 1.6 JSON schema (components[].type, group, name, version, purl, nested components) and the purl form pkg:type/namespace/name@version?qualifiers#subpath.
+
+package scan
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/url"
+	"sort"
+	"strings"
+)
+
+type component struct {
+	Type       string      `json:"type"`
+	Group      string      `json:"group"`
+	Name       string      `json:"name"`
+	Version    string      `json:"version"`
+	PURL       string      `json:"purl"`
+	Components []component `json:"components"`
+}
+
+// CycloneDX returns one asset per component of the document, sorted. source
+// is recorded as where the assets came from; label names what the document
+// describes and is used when its metadata does not.
+func CycloneDX(b []byte, label, source string) ([]Asset, error) {
+	var doc struct {
+		BOMFormat string `json:"bomFormat"`
+		Metadata  struct {
+			Component struct {
+				Name string `json:"name"`
+			} `json:"component"`
+		} `json:"metadata"`
+		Components []component `json:"components"`
+	}
+	if err := json.Unmarshal(b, &doc); err != nil {
+		return nil, fmt.Errorf("%s: not valid JSON: %w", source, err)
+	}
+	if doc.BOMFormat != "CycloneDX" {
+		return nil, fmt.Errorf("%s: bomFormat is %q, want \"CycloneDX\"", source, doc.BOMFormat)
+	}
+	if n := doc.Metadata.Component.Name; n != "" && validName(n) {
+		label = n
+	}
+	var (
+		out  []Asset
+		errs []error
+		walk func([]component)
+	)
+	walk = func(list []component) {
+		for _, c := range list {
+			walk(c.Components)
+			// A file entry is a path inside an image, not a package.
+			if c.Type == "file" || c.Name == "" {
+				continue
+			}
+			a, err := fromComponent(c)
+			if err != nil || !validName(a.Package) || !validName(a.Version) {
+				errs = append(errs, fmt.Errorf("%s: component %.60q: package URL, name or version cannot be used", source, c.Name))
+				continue
+			}
+			a.Source, a.Repo = source, label
+			a.Name = label + "/" + source + ":" + a.Package
+			if a.Version != "" {
+				a.Name += "@" + a.Version
+			}
+			out = append(out, a)
+		}
+	}
+	walk(doc.Components)
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out, errors.Join(errs...)
+}
+
+// fromComponent names a component. With a package URL the ecosystem's own
+// rules apply; without one the document's group and name are all there is.
+func fromComponent(c component) (Asset, error) {
+	if c.PURL == "" {
+		a := asset("", c.Group, c.Name, c.Name, c.Version)
+		return a, nil
+	}
+	rest, ok := strings.CutPrefix(c.PURL, "pkg:")
+	if !ok {
+		return Asset{}, errors.New("not a package URL")
+	}
+	rest, _, _ = strings.Cut(rest, "#")
+	rest, _, _ = strings.Cut(rest, "?")
+	version := c.Version
+	if i := strings.LastIndex(rest, "@"); i > 0 {
+		rest, version = rest[:i], rest[i+1:]
+	}
+	kind, path, ok := strings.Cut(strings.Trim(rest, "/"), "/")
+	if !ok || path == "" {
+		return Asset{}, errors.New("package URL has no name")
+	}
+	path, err := url.PathUnescape(path)
+	if err != nil {
+		return Asset{}, err
+	}
+	if version, err = url.PathUnescape(version); err != nil {
+		return Asset{}, err
+	}
+	namespace, name := "", path
+	if i := strings.LastIndex(path, "/"); i >= 0 {
+		namespace, name = path[:i], path[i+1:]
+	}
+	switch kind = strings.ToLower(kind); kind {
+	case "golang":
+		vendor, product := goName(path)
+		return asset("go", vendor, product, path, strings.TrimSuffix(strings.TrimPrefix(version, "v"), "+incompatible")), nil
+	case "npm":
+		vendor, product := npmName(path)
+		return asset("npm", vendor, product, path, version), nil
+	case "pypi":
+		return asset("pypi", "", name, name, version), nil
+	case "maven":
+		// The group is the nearest thing to a publisher a Maven name has.
+		return asset("maven", namespace, name, namespace+":"+name, version), nil
+	case "composer":
+		return asset("composer", namespace, name, path, strings.TrimPrefix(version, "v")), nil
+	}
+	// Distribution packages and the rest: the namespace is the distribution
+	// (debian, alpine), not who wrote the software, so it is no vendor.
+	return asset(kind, "", name, name, version), nil
+}

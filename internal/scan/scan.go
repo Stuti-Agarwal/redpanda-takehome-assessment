@@ -21,10 +21,6 @@ import (
 // are what matching uses; the rest says where it came from.
 type Asset struct {
 	match.Asset
-	// Package is the exact module or package name as the manifest writes it.
-	Package string `json:"package,omitempty"`
-	// Source is the manifest's path relative to the scanned root.
-	Source string `json:"source,omitempty"`
 	// Direct is set only where the manifest says: false means pulled in by
 	// another dependency.
 	Direct *bool `json:"direct,omitempty"`
@@ -42,6 +38,7 @@ var parsers = map[string]func([]byte) ([]Asset, error){
 	"go.mod":            parseGoMod,
 	"package-lock.json": parsePackageLock,
 	"requirements.txt":  parseRequirements,
+	"composer.lock":     parseComposerLock,
 }
 
 // Scan returns one asset per pinned dependency found under root, sorted. A
@@ -119,7 +116,7 @@ func Scan(root string) ([]Asset, error) {
 				errs = append(errs, fmt.Errorf("%s: package name or version is too long or has spaces or control characters: %.60q", rel, a.Package+" "+a.Version))
 				continue
 			}
-			a.Source = rel
+			a.Source, a.Repo = rel, repo
 			// The version is part of the name: a lockfile can hold two
 			// versions of one package, and the pipeline tells assets apart
 			// by name.

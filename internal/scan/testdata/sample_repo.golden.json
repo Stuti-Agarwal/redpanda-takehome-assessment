@@ -1,15 +1,26 @@
 [
   {
+    "name": "sample-repo/cms/composer.lock:contao/contao@5.3.10",
+    "vendor": "contao",
+    "product": "contao",
+    "version": "5.3.10",
+    "ecosystem": "composer",
+    "package": "contao/contao",
+    "source": "cms/composer.lock",
+    "repo": "sample-repo"
+  },
+  {
     "name": "sample-repo/go.mod:github.com/qax-os/excelize/v2@2.9.0",
     "vendor": "qax-os",
     "product": "excelize",
     "version": "2.9.0",
     "ecosystem": "go",
+    "package": "github.com/qax-os/excelize/v2",
+    "source": "go.mod",
+    "repo": "sample-repo",
     "notes": {
       "go_sum": "missing"
     },
-    "package": "github.com/qax-os/excelize/v2",
-    "source": "go.mod",
     "direct": true
   },
   {
@@ -18,11 +29,12 @@
     "product": "gogs",
     "version": "0.13.2",
     "ecosystem": "go",
+    "package": "gogs.io/gogs",
+    "source": "go.mod",
+    "repo": "sample-repo",
     "notes": {
       "go_sum": "missing"
     },
-    "package": "gogs.io/gogs",
-    "source": "go.mod",
     "direct": true
   },
   {
@@ -31,12 +43,53 @@
     "product": "golang.org/x/net",
     "version": "0.30.0",
     "ecosystem": "go",
+    "package": "golang.org/x/net",
+    "source": "go.mod",
+    "repo": "sample-repo",
     "notes": {
       "go_sum": "missing"
     },
-    "package": "golang.org/x/net",
-    "source": "go.mod",
     "direct": false
+  },
+  {
+    "name": "sample-repo/jobs/requirements.txt:Django@4.2.11",
+    "vendor": "",
+    "product": "Django",
+    "version": "4.2.11",
+    "ecosystem": "pypi",
+    "package": "Django",
+    "source": "jobs/requirements.txt",
+    "repo": "sample-repo"
+  },
+  {
+    "name": "sample-repo/jobs/requirements.txt:Flask@3.0.2",
+    "vendor": "",
+    "product": "Flask",
+    "version": "3.0.2",
+    "ecosystem": "pypi",
+    "package": "Flask",
+    "source": "jobs/requirements.txt",
+    "repo": "sample-repo"
+  },
+  {
+    "name": "sample-repo/jobs/requirements.txt:aiohttp@3.9.3",
+    "vendor": "",
+    "product": "aiohttp",
+    "version": "3.9.3",
+    "ecosystem": "pypi",
+    "package": "aiohttp",
+    "source": "jobs/requirements.txt",
+    "repo": "sample-repo"
+  },
+  {
+    "name": "sample-repo/jobs/requirements.txt:cryptography@42.0.5",
+    "vendor": "",
+    "product": "cryptography",
+    "version": "42.0.5",
+    "ecosystem": "pypi",
+    "package": "cryptography",
+    "source": "jobs/requirements.txt",
+    "repo": "sample-repo"
   },
   {
     "name": "sample-repo/jobs/requirements.txt:django-cms@5.1.1",
@@ -45,7 +98,8 @@
     "version": "5.1.1",
     "ecosystem": "pypi",
     "package": "django-cms",
-    "source": "jobs/requirements.txt"
+    "source": "jobs/requirements.txt",
+    "repo": "sample-repo"
   },
   {
     "name": "sample-repo/jobs/requirements.txt:ray@2.40.0",
@@ -54,7 +108,8 @@
     "version": "2.40.0",
     "ecosystem": "pypi",
     "package": "ray",
-    "source": "jobs/requirements.txt"
+    "source": "jobs/requirements.txt",
+    "repo": "sample-repo"
   },
   {
     "name": "sample-repo/jobs/requirements.txt:requests",
@@ -62,11 +117,33 @@
     "product": "requests",
     "version": "",
     "ecosystem": "pypi",
+    "package": "requests",
+    "source": "jobs/requirements.txt",
+    "repo": "sample-repo",
     "notes": {
       "version_spec": "\u003e=2.31"
-    },
-    "package": "requests",
-    "source": "jobs/requirements.txt"
+    }
+  },
+  {
+    "name": "sample-repo/jobs/requirements.txt:starlette@0.37.2",
+    "vendor": "",
+    "product": "starlette",
+    "version": "0.37.2",
+    "ecosystem": "pypi",
+    "package": "starlette",
+    "source": "jobs/requirements.txt",
+    "repo": "sample-repo"
+  },
+  {
+    "name": "sample-repo/svc/go.mod:golang.org/x/text@0.3.5",
+    "vendor": "",
+    "product": "golang.org/x/text",
+    "version": "0.3.5",
+    "ecosystem": "go",
+    "package": "golang.org/x/text",
+    "source": "svc/go.mod",
+    "repo": "sample-repo",
+    "direct": true
   },
   {
     "name": "sample-repo/web/package-lock.json:@types/node@22.10.1",
@@ -76,6 +153,18 @@
     "ecosystem": "npm",
     "package": "@types/node",
     "source": "web/package-lock.json",
+    "repo": "sample-repo",
+    "direct": true
+  },
+  {
+    "name": "sample-repo/web/package-lock.json:axios@1.6.2",
+    "vendor": "",
+    "product": "axios",
+    "version": "1.6.2",
+    "ecosystem": "npm",
+    "package": "axios",
+    "source": "web/package-lock.json",
+    "repo": "sample-repo",
     "direct": true
   },
   {
@@ -86,7 +175,41 @@
     "ecosystem": "npm",
     "package": "css-what",
     "source": "web/package-lock.json",
+    "repo": "sample-repo",
     "direct": false
+  },
+  {
+    "name": "sample-repo/web/package-lock.json:express@4.18.2",
+    "vendor": "",
+    "product": "express",
+    "version": "4.18.2",
+    "ecosystem": "npm",
+    "package": "express",
+    "source": "web/package-lock.json",
+    "repo": "sample-repo",
+    "direct": true
+  },
+  {
+    "name": "sample-repo/web/package-lock.json:jsonwebtoken@9.0.0",
+    "vendor": "",
+    "product": "jsonwebtoken",
+    "version": "9.0.0",
+    "ecosystem": "npm",
+    "package": "jsonwebtoken",
+    "source": "web/package-lock.json",
+    "repo": "sample-repo",
+    "direct": true
+  },
+  {
+    "name": "sample-repo/web/package-lock.json:lodash@4.17.20",
+    "vendor": "",
+    "product": "lodash",
+    "version": "4.17.20",
+    "ecosystem": "npm",
+    "package": "lodash",
+    "source": "web/package-lock.json",
+    "repo": "sample-repo",
+    "direct": true
   },
   {
     "name": "sample-repo/web/package-lock.json:mongoose@8.9.0",
@@ -96,6 +219,18 @@
     "ecosystem": "npm",
     "package": "mongoose",
     "source": "web/package-lock.json",
+    "repo": "sample-repo",
+    "direct": true
+  },
+  {
+    "name": "sample-repo/web/package-lock.json:next@14.1.0",
+    "vendor": "",
+    "product": "next",
+    "version": "14.1.0",
+    "ecosystem": "npm",
+    "package": "next",
+    "source": "web/package-lock.json",
+    "repo": "sample-repo",
     "direct": true
   },
   {
@@ -106,6 +241,7 @@
     "ecosystem": "npm",
     "package": "protobufjs",
     "source": "web/package-lock.json",
+    "repo": "sample-repo",
     "direct": true
   }
 ]

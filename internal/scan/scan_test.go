@@ -381,3 +381,80 @@ func TestScannedAssetsMatchRecordedCVEs(t *testing.T) {
 		t.Fatalf("seed data has %d of the %d CVEs this test needs", seen, len(wants))
 	}
 }
+
+func TestParseComposerLock(t *testing.T) {
+	got, err := parseComposerLock([]byte(`{"packages": [{"name": "contao/contao", "version": "5.3.10"}, {"name": "symfony/console", "version": "v6.4.1"}],
+		"packages-dev": [{"name": "phpunit/phpunit", "version": "10.5.2"}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	check(t, got, []want{
+		{"contao", "contao", "contao/contao", "5.3.10", ""},
+		{"symfony", "console", "symfony/console", "6.4.1", ""},
+		{"phpunit", "phpunit", "phpunit/phpunit", "10.5.2", ""},
+	})
+	for name, in := range map[string]string{
+		"not JSON":         `{"packages": [`,
+		"no packages list": `{"name": "something else"}`,
+		"bare name":        `{"packages": [{"name": "contao", "version": "1.0.0"}]}`,
+	} {
+		if _, err := parseComposerLock([]byte(in)); err == nil {
+			t.Errorf("%s: no error", name)
+		}
+	}
+}
+
+// The shape syft and trivy write: metadata.component names the subject, each
+// component has a package URL, and components can nest.
+func TestCycloneDX(t *testing.T) {
+	got, err := CycloneDX([]byte(`{"bomFormat": "CycloneDX", "specVersion": "1.6",
+		"metadata": {"component": {"type": "application", "name": "billing-svc"}},
+		"components": [
+			{"type": "library", "group": "org.apache.logging.log4j", "name": "log4j-core", "version": "2.17.1", "purl": "pkg:maven/org.apache.logging.log4j/log4j-core@2.17.1?type=jar"},
+			{"type": "library", "name": "core", "version": "17.3.1", "purl": "pkg:npm/%40angular/core@17.3.1"},
+			{"type": "library", "name": "css-what", "version": "6.1.0", "purl": "pkg:npm/css-what@6.1.0"},
+			{"type": "library", "name": "django", "version": "4.2.11", "purl": "pkg:pypi/django@4.2.11"},
+			{"type": "library", "name": "excelize", "purl": "pkg:golang/github.com/qax-os/excelize/v2@v2.9.0#cell"},
+			{"type": "library", "name": "contao", "version": "5.3.10", "purl": "pkg:composer/contao/contao@5.3.10"},
+			{"type": "library", "name": "openssl", "version": "3.0.11-1~deb12u2", "purl": "pkg:deb/debian/openssl@3.0.11-1~deb12u2?arch=arm64&distro=debian-12",
+				"components": [{"type": "library", "name": "nested", "version": "1.0.0", "purl": "pkg:pypi/nested@1.0.0"}]},
+			{"type": "library", "group": "acme", "name": "no-purl", "version": "0.1.0"},
+			{"type": "file", "name": "/etc/passwd"}
+		]}`), "fallback", "bom.cdx.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	wanted := map[string][4]string{ // package -> ecosystem, vendor, product, version
+		"org.apache.logging.log4j:log4j-core": {"maven", "org.apache.logging.log4j", "log4j-core", "2.17.1"},
+		"@angular/core":                       {"npm", "angular", "core", "17.3.1"},
+		"css-what":                            {"npm", "", "css-what", "6.1.0"},
+		"django":                              {"pypi", "", "django", "4.2.11"},
+		"github.com/qax-os/excelize/v2":       {"go", "qax-os", "excelize", "2.9.0"},
+		"contao/contao":                       {"composer", "contao", "contao", "5.3.10"},
+		"openssl":                             {"deb", "", "openssl", "3.0.11-1~deb12u2"},
+		"nested":                              {"pypi", "", "nested", "1.0.0"},
+		"no-purl":                             {"", "acme", "no-purl", "0.1.0"},
+	}
+	if len(got) != len(wanted) {
+		t.Errorf("%d assets, want %d", len(got), len(wanted))
+	}
+	for _, a := range got {
+		w, ok := wanted[a.Package]
+		if !ok || [4]string{a.Ecosystem, a.Vendor, a.Product, a.Version} != w {
+			t.Errorf("%s: got %s %q %q %s, want %v", a.Package, a.Ecosystem, a.Vendor, a.Product, a.Version, w)
+		}
+		if a.Repo != "billing-svc" || a.Source != "bom.cdx.json" || !strings.HasPrefix(a.Name, "billing-svc/bom.cdx.json:"+a.Package+"@") {
+			t.Errorf("%s: name %q repo %q source %q", a.Package, a.Name, a.Repo, a.Source)
+		}
+	}
+	for name, in := range map[string]string{
+		"not JSON":            `{`,
+		"another format":      `{"spdxVersion": "SPDX-2.3"}`,
+		"bad purl":            `{"bomFormat": "CycloneDX", "components": [{"type": "library", "name": "x", "purl": "https://example.com/x"}]}`,
+		"name with a newline": `{"bomFormat": "CycloneDX", "components": [{"type": "library", "name": "x", "purl": "pkg:npm/a%0Ab@1.0.0"}]}`,
+	} {
+		if _, err := CycloneDX([]byte(in), "x", "bom.json"); err == nil {
+			t.Errorf("%s: no error", name)
+		}
+	}
+}

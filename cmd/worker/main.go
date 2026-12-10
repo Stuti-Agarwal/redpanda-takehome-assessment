@@ -22,6 +22,7 @@ import (
 	"cvetriage/internal/llm"
 	"cvetriage/internal/match"
 	"cvetriage/internal/ops"
+	"cvetriage/internal/reach"
 	"cvetriage/internal/retry"
 	"cvetriage/internal/store"
 	"cvetriage/internal/triage"
@@ -72,6 +73,13 @@ func run(ctx context.Context, getenv func(string) string) error {
 	if err != nil {
 		return err
 	}
+	// Optional: a code-scan report (`scan reach`). Unset means no report.
+	var scans *reach.Index
+	if cfg.ReachPath != "" {
+		if scans, err = reach.Load(cfg.ReachPath); err != nil {
+			return err
+		}
+	}
 	db, err := store.New(ctx, cfg.DSN)
 	if err != nil {
 		return err
@@ -114,7 +122,7 @@ func run(ctx context.Context, getenv func(string) string) error {
 	fetcher.OnFailure = metrics.FetchFailures.Inc
 
 	pipeline := triage.New(triage.Deps{
-		LLM: model, Verifier: verifier, Fetcher: fetcher, KEV: db, Seen: db, Inventory: inventory,
+		LLM: model, Verifier: verifier, Fetcher: fetcher, KEV: db, Seen: db, Inventory: inventory, Reach: scans,
 	}, triage.Options{
 		Weights:    triage.Weights(cfg.Weights),
 		Thresholds: triage.Thresholds(cfg.Thresholds),

@@ -24,6 +24,12 @@ func TestBounds(t *testing.T) {
 		"precondition not met":                   {Facts{InInventory: true, Affected: cve.Yes, Precondition: cve.No}, cve.P3, cve.P4},
 		"precondition unknown":                   {Facts{InInventory: true, Affected: cve.Yes, Precondition: cve.Unknown}, cve.P1, cve.P4},
 		"affected, not exploited":                {Facts{InInventory: true, Affected: cve.Yes, Precondition: cve.Yes}, cve.P1, cve.P4},
+		"code reachable changes nothing":         {Facts{InInventory: true, Affected: cve.Yes, Reachable: cve.Yes}, cve.P1, cve.P4},
+		"reachability unknown changes nothing":   {Facts{InInventory: true, Affected: cve.Yes, Reachable: cve.Unknown}, cve.P1, cve.P4},
+		"not reachable: ceiling one level lower": {Facts{InInventory: true, Affected: cve.Yes, Reachable: cve.No}, cve.P2, cve.P4},
+		"not reachable, precondition not met":    {Facts{InInventory: true, Affected: cve.Yes, Precondition: cve.No, Reachable: cve.No}, cve.P4, cve.P4},
+		"exploited beats not reachable":          {Facts{InInventory: true, KEV: true, Affected: cve.Yes, Reachable: cve.No}, cve.P1, cve.P1},
+		"not reachable but not ours":             {Facts{Reachable: cve.No}, cve.P4, cve.P4},
 	} {
 		if hi, lo := Bounds(c.f); hi != c.highest || lo != c.lowest {
 			t.Errorf("%s: Bounds = %s..%s, want %s..%s", name, hi, lo, c.highest, c.lowest)

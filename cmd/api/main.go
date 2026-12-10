@@ -62,8 +62,16 @@ func run(ctx context.Context, getenv func(string) string) error {
 	// a separate port that is never published outside the cluster.
 	g, ctx := errgroup.WithContext(ctx)
 	g.Go(func() error { return ops.ListenAndServe(ctx, cfg.Addr, api.New(db, log)) })
+	// Ready means "can serve a request": the database answers and the public
+	// listener itself responds, so a wedged API port fails the probe too.
+	ready := func(ctx context.Context) error {
+		if err := db.Ping(ctx); err != nil {
+			return fmt.Errorf("database: %w", err)
+		}
+		return ops.Get(ctx, cfg.Addr, "/static/style.css")
+	}
 	g.Go(func() error {
-		return ops.ListenAndServe(ctx, cfg.OpsAddr, ops.Handler(prometheus.DefaultGatherer, db.Ping, cfg.Pprof))
+		return ops.ListenAndServe(ctx, cfg.OpsAddr, ops.Handler(prometheus.DefaultGatherer, ready, cfg.Pprof))
 	})
 	return g.Wait()
 }

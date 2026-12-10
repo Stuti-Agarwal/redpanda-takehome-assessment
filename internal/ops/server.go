@@ -88,18 +88,29 @@ func ListenAndServe(ctx context.Context, addr string, h http.Handler) error {
 // The binaries call it for `<binary> healthcheck`, because the runtime image
 // has no shell or curl for a container healthcheck to use.
 func Probe(opsAddr string) error {
-	_, port, err := net.SplitHostPort(opsAddr)
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+	defer cancel()
+	return Get(ctx, opsAddr, "/readyz")
+}
+
+// Get requests path from the server listening on addr on this machine and
+// fails unless it answers 200.
+func Get(ctx context.Context, addr, path string) error {
+	_, port, err := net.SplitHostPort(addr)
 	if err != nil {
 		return err
 	}
-	client := http.Client{Timeout: 4 * time.Second}
-	resp, err := client.Get("http://127.0.0.1:" + port + "/readyz")
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://127.0.0.1:"+port+path, nil)
+	if err != nil {
+		return err
+	}
+	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		return err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("not ready: status %d", resp.StatusCode)
+		return fmt.Errorf("%s: status %d", path, resp.StatusCode)
 	}
 	return nil
 }

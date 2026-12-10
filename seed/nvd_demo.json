@@ -1,0 +1,1201 @@
+{
+ "resultsPerPage": 8,
+ "startIndex": 0,
+ "totalResults": 8,
+ "format": "NVD_CVE",
+ "version": "2.0",
+ "timestamp": "2026-12-09T21:00:48.953",
+ "vulnerabilities": [
+  {
+   "cve": {
+    "id": "CVE-2026-104883",
+    "sourceIdentifier": "security-advisories@github.com",
+    "published": "2026-12-07T21:17:41.467",
+    "lastModified": "2026-12-07T21:17:41.640",
+    "vulnStatus": "Deferred",
+    "cveTags": [],
+    "descriptions": [
+     {
+      "lang": "en",
+      "value": "Contao is an Open Source CMS. From 5.0.0 until 5.3.50 and 5.7.12, a non-admin back end user who can manage users or user groups can grant the theme_import permission in the themes field of tl_user and tl_user_group to their own or a managed account. The protection that prevents non-admin users from self-granting the template editor, TemplateEditorModuleVoter together with CheckTemplateEditorSaveListener, only checks the tpl_editor value of the modules field, and the themes field has no save callback or voter. Because the theme_import permission is as capable of leading to code execution as the template editor, a delegated user or group manager who adds the themes module and the theme_import permission can escalate to arbitrary PHP execution on the server and fully compromise the installation, bypassing the restriction intended to keep such users away from code execution capabilities. This issue is fixed in versions 5.3.50 and 5.7.12."
+     }
+    ],
+    "affected": [
+     {
+      "source": "security-advisories@github.com",
+      "affectedData": [
+       {
+        "vendor": "contao",
+        "product": "contao",
+        "versions": [
+         {
+          "version": ">= 5.0.0, < 5.3.50",
+          "status": "affected"
+         },
+         {
+          "version": ">= 5.4.0-RC1, < 5.7.12",
+          "status": "affected"
+         }
+        ]
+       }
+      ]
+     }
+    ],
+    "metrics": {
+     "cvssMetricV31": [
+      {
+       "source": "security-advisories@github.com",
+       "type": "Secondary",
+       "cvssData": {
+        "version": "3.1",
+        "vectorString": "CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H",
+        "baseScore": 8.8,
+        "baseSeverity": "HIGH",
+        "attackVector": "NETWORK",
+        "attackComplexity": "LOW",
+        "privilegesRequired": "LOW",
+        "userInteraction": "NONE",
+        "scope": "UNCHANGED",
+        "confidentialityImpact": "HIGH",
+        "integrityImpact": "HIGH",
+        "availabilityImpact": "HIGH"
+       },
+       "exploitabilityScore": 2.8,
+       "impactScore": 5.9
+      }
+     ]
+    },
+    "weaknesses": [
+     {
+      "source": "security-advisories@github.com",
+      "type": "Primary",
+      "description": [
+       {
+        "lang": "en",
+        "value": "CWE-94"
+       },
+       {
+        "lang": "en",
+        "value": "CWE-269"
+       }
+      ]
+     }
+    ],
+    "references": [
+     {
+      "url": "https://github.com/contao/contao/blob/a11109b60dedcbd99e32a4e8550afdadb500f2c5/CHANGELOG.md",
+      "source": "security-advisories@github.com"
+     },
+     {
+      "url": "https://github.com/contao/contao/blob/a6543f49a92187a7368f51b290179c4795386e23/CHANGELOG.md",
+      "source": "security-advisories@github.com"
+     },
+     {
+      "url": "https://github.com/contao/contao/commit/211498f28d4c86484b96eb0612c1193105b79e51",
+      "source": "security-advisories@github.com"
+     },
+     {
+      "url": "https://github.com/contao/contao/commit/a58eb71ef5a7a87da9d90980579dbeb6688448b4",
+      "source": "security-advisories@github.com"
+     },
+     {
+      "url": "https://github.com/contao/contao/security/advisories/GHSA-r9qp-pqx5-8369",
+      "source": "security-advisories@github.com"
+     }
+    ]
+   }
+  },
+  {
+   "cve": {
+    "id": "CVE-2026-137192",
+    "sourceIdentifier": "security-advisories@github.com",
+    "published": "2026-12-07T22:18:59.737",
+    "lastModified": "2026-12-08T13:19:06.107",
+    "vulnStatus": "Received",
+    "cveTags": [],
+    "descriptions": [
+     {
+      "lang": "en",
+      "value": "protobufjs compiles protobuf definitions into JavaScript (JS) functions. From 8.2.0 until 8.8.0, the optional ext/protojson and ext/textformat extensions do not bound the length of textual integer values before passing them to the native BigInt constructor. A crafted ProtoJSON or Text Format message containing an oversized integer value, or an oversized key for an integer-keyed map, can consume disproportionate CPU time during parsing and block the JavaScript event loop, degrading availability for other work handled by the same process. Exploitation requires that the application parse attacker-influenced ProtoJSON or Text Format input against a schema containing an affected integer field or integer-keyed map, that the runtime provide the native BigInt implementation, and that the application accept input large enough for parsing to consume meaningful CPU time. Binary protobuf decoding is not affected. This issue is fixed in 8.8.0."
+     }
+    ],
+    "affected": [
+     {
+      "source": "security-advisories@github.com",
+      "affectedData": [
+       {
+        "vendor": "protobufjs",
+        "product": "protobuf.js",
+        "versions": [
+         {
+          "version": ">= 8.2.0, < 8.8.0",
+          "status": "affected"
+         }
+        ]
+       }
+      ]
+     }
+    ],
+    "metrics": {
+     "cvssMetricV31": [
+      {
+       "source": "security-advisories@github.com",
+       "type": "Secondary",
+       "cvssData": {
+        "version": "3.1",
+        "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:L",
+        "baseScore": 5.3,
+        "baseSeverity": "MEDIUM",
+        "attackVector": "NETWORK",
+        "attackComplexity": "LOW",
+        "privilegesRequired": "NONE",
+        "userInteraction": "NONE",
+        "scope": "UNCHANGED",
+        "confidentialityImpact": "NONE",
+        "integrityImpact": "NONE",
+        "availabilityImpact": "LOW"
+       },
+       "exploitabilityScore": 3.9,
+       "impactScore": 1.4
+      }
+     ],
+     "ssvcV203": [
+      {
+       "source": "134c704f-9b21-4f2e-91b3-4a467353bcc0",
+       "ssvcData": {
+        "timestamp": "2026-12-08T12:36:30.234525Z",
+        "id": "CVE-2026-137192",
+        "options": [
+         {
+          "exploitation": "none"
+         },
+         {
+          "automatable": "yes"
+         },
+         {
+          "technicalImpact": "partial"
+         }
+        ],
+        "role": "CISA Coordinator",
+        "version": "2.0.3"
+       }
+      }
+     ]
+    },
+    "weaknesses": [
+     {
+      "source": "security-advisories@github.com",
+      "type": "Secondary",
+      "description": [
+       {
+        "lang": "en",
+        "value": "CWE-400"
+       }
+      ]
+     }
+    ],
+    "references": [
+     {
+      "url": "https://github.com/protobufjs/protobuf.js/commit/9f0bc7424c6ba0d636130c95aeb94d3661f13991",
+      "source": "security-advisories@github.com"
+     },
+     {
+      "url": "https://github.com/protobufjs/protobuf.js/pull/2418",
+      "source": "security-advisories@github.com"
+     },
+     {
+      "url": "https://github.com/protobufjs/protobuf.js/releases/tag/protobufjs-v8.8.0",
+      "source": "security-advisories@github.com"
+     },
+     {
+      "url": "https://github.com/protobufjs/protobuf.js/security/advisories/GHSA-v773-3wx6-qc35",
+      "source": "security-advisories@github.com"
+     }
+    ]
+   }
+  },
+  {
+   "cve": {
+    "id": "CVE-2025-59718",
+    "sourceIdentifier": "psirt@fortinet.com",
+    "published": "2025-12-09T18:15:54.983",
+    "lastModified": "2026-12-08T13:18:32.680",
+    "vulnStatus": "Analyzed",
+    "cveTags": [],
+    "descriptions": [
+     {
+      "lang": "en",
+      "value": "A improper verification of cryptographic signature vulnerability in Fortinet FortiOS 7.6.0 through 7.6.3, FortiOS 7.4.0 through 7.4.8, FortiOS 7.2.0 through 7.2.11, FortiOS 7.0.0 through 7.0.17, FortiProxy 7.6.0 through 7.6.3, FortiProxy 7.4.0 through 7.4.10, FortiProxy 7.2.0 through 7.2.14, FortiProxy 7.0.0 through 7.0.21, FortiSwitchManager 7.2.0 through 7.2.6, FortiSwitchManager 7.0.0 through 7.0.5 allows an unauthenticated attacker to bypass the FortiCloud SSO login authentication via a crafted SAML response message."
+     },
+     {
+      "lang": "es",
+      "value": "Una vulnerabilidad de verificaci\u00f3n incorrecta de firma criptogr\u00e1fica en Fortinet FortiOS 7.6.0 hasta 7.6.3, FortiOS 7.4.0 hasta 7.4.8, FortiOS 7.2.0 hasta 7.2.11, FortiOS 7.0.0 hasta 7.0.17, FortiProxy 7.6.0 hasta 7.6.3, FortiProxy 7.4.0 hasta 7.4.10, FortiProxy 7.2.0 hasta 7.2.14, FortiProxy 7.0.0 hasta 7.0.21, FortiSwitchManager 7.2.0 hasta 7.2.6, FortiSwitchManager 7.0.0 hasta 7.0.5 permite a un atacante no autenticado eludir la autenticaci\u00f3n de inicio de sesi\u00f3n SSO de FortiCloud a trav\u00e9s de un mensaje de respuesta SAML manipulado."
+     }
+    ],
+    "affected": [
+     {
+      "source": "psirt@fortinet.com",
+      "affectedData": [
+       {
+        "vendor": "Fortinet",
+        "product": "FortiSwitchManager",
+        "defaultStatus": "unaffected",
+        "cpes": [
+         "cpe:2.3:a:fortinet:fortiswitchmanager:7.2.6:*:*:*:*:*:*:*",
+         "cpe:2.3:a:fortinet:fortiswitchmanager:7.2.5:*:*:*:*:*:*:*",
+         "cpe:2.3:a:fortinet:fortiswitchmanager:7.2.4:*:*:*:*:*:*:*",
+         "cpe:2.3:a:fortinet:fortiswitchmanager:7.2.3:*:*:*:*:*:*:*",
+         "cpe:2.3:a:fortinet:fortiswitchmanager:7.2.2:*:*:*:*:*:*:*",
+         "cpe:2.3:a:fortinet:fortiswitchmanager:7.2.1:*:*:*:*:*:*:*",
+         "cpe:2.3:a:fortinet:fortiswitchmanager:7.2.0:*:*:*:*:*:*:*",
+         "cpe:2.3:a:fortinet:fortiswitchmanager:7.0.5:*:*:*:*:*:*:*",
+         "cpe:2.3:a:fortinet:fortiswitchmanager:7.0.4:*:*:*:*:*:*:*",
+         "cpe:2.3:a:fortinet:fortiswitchmanager:7.0.3:*:*:*:*:*:*:*",
+         "cpe:2.3:a:fortinet:fortiswitchmanager:7.0.2:*:*:*:*:*:*:*",
+         "cpe:2.3:a:fortinet:fortiswitchmanager:7.0.1:*:*:*:*:*:*:*",
+         "cpe:2.3:a:fortinet:fortiswitchmanager:7.0.0:*:*:*:*:*:*:*"
+        ],
+        "versions": [
+         {
+          "version": "7.2.0",
+          "lessThanOrEqual": "7.2.6",
+          "versionType": "semver",
+          "status": "affected"
+         },
+         {
+          "version": "7.0.0",
+          "lessThanOrEqual": "7.0.5",
+          "versionType": "semver",
+          "status": "affected"
+         }
+        ]
+       },
+       {
+        "vendor": "Fortinet",
+        "product": "FortiOS",
+        "defaultStatus": "unaffected",
+        "cpes": [
+         "cpe:2.3:o:fortinet:fortios:7.6.3:*:*:*:*:*:*:*",
+         "cpe:2.3:o:fortinet:fortios:7.6.2:*:*:*:*:*:*:*",
+         "cpe:2.3:o:fortinet:fortios:7.6.1:*:*:*:*:*:*:*",
+         "cpe:2.3:o:fortinet:fortios:7.6.0:*:*:*:*:*:*:*",
+         "cpe:2.3:o:fortinet:fortios:7.4.8:*:*:*:*:*:*:*",
+         "cpe:2.3:o:fortinet:fortios:7.4.7:*:*:*:*:*:*:*",
+         "cpe:2.3:o:fortinet:fortios:7.4.6:*:*:*:*:*:*:*",
+         "cpe:2.3:o:fortinet:fortios:7.4.5:*:*:*:*:*:*:*",
+         "cpe:2.3:o:fortinet:fortios:7.4.4:*:*:*:*:*:*:*",
+         "cpe:2.3:o:fortinet:fortios:7.4.3:*:*:*:*:*:*:*",
+         "cpe:2.3:o:fortinet:fortios:7.4.2:*:*:*:*:*:*:*",
+         "cpe:2.3:o:fortinet:fortios:7.4.1:*:*:*:*:*:*:*",
+         "cpe:2.3:o:fortinet:fortios:7.4.0:*:*:*:*:*:*:*",
+         "cpe:2.3:o:fortinet:fortios:7.2.11:*:*:*:*:*:*:*",
+         "cpe:2.3:o:fortinet:fortios:7.2.10:*:*:*:*:*:*:*",
+         "cpe:2.3:o:fortinet:fortios:7.2.9:*:*:*:*:*:*:*",
+         "cpe:2.3:o:fortinet:fortios:7.2.8:*:*:*:*:*:*:*",
+         "cpe:2.3:o:fortinet:fortios:7.2.7:*:*:*:*:*:*:*",
+         "cpe:2.3:o:fortinet:fortios:7.2.6:*:*:*:*:*:*:*",
+         "cpe:2.3:o:fortinet:fortios:7.2.5:*:*:*:*:*:*:*",
+         "cpe:2.3:o:fortinet:fortios:7.2.4:*:*:*:*:*:*:*",
+         "cpe:2.3:o:fortinet:fortios:7.2.3:*:*:*:*:*:*:*",
+         "cpe:2.3:o:fortinet:fortios:7.2.2:*:*:*:*:*:*:*",
+         "cpe:2.3:o:fortinet:fortios:7.2.1:*:*:*:*:*:*:*",
+         "cpe:2.3:o:fortinet:fortios:7.2.0:*:*:*:*:*:*:*",
+         "cpe:2.3:o:fortinet:fortios:7.0.17:*:*:*:*:*:*:*",
+         "cpe:2.3:o:fortinet:fortios:7.0.16:*:*:*:*:*:*:*",
+         "cpe:2.3:o:fortinet:fortios:7.0.15:*:*:*:*:*:*:*",
+         "cpe:2.3:o:fortinet:fortios:7.0.14:*:*:*:*:*:*:*",
+         "cpe:2.3:o:fortinet:fortios:7.0.13:*:*:*:*:*:*:*",
+         "cpe:2.3:o:fortinet:fortios:7.0.12:*:*:*:*:*:*:*",
+         "cpe:2.3:o:fortinet:fortios:7.0.11:*:*:*:*:*:*:*",
+         "cpe:2.3:o:fortinet:fortios:7.0.10:*:*:*:*:*:*:*",
+         "cpe:2.3:o:fortinet:fortios:7.0.9:*:*:*:*:*:*:*",
+         "cpe:2.3:o:fortinet:fortios:7.0.8:*:*:*:*:*:*:*",
+         "cpe:2.3:o:fortinet:fortios:7.0.7:*:*:*:*:*:*:*",
+         "cpe:2.3:o:fortinet:fortios:7.0.6:*:*:*:*:*:*:*",
+         "cpe:2.3:o:fortinet:fortios:7.0.5:*:*:*:*:*:*:*",
+         "cpe:2.3:o:fortinet:fortios:7.0.4:*:*:*:*:*:*:*",
+         "cpe:2.3:o:fortinet:fortios:7.0.3:*:*:*:*:*:*:*",
+         "cpe:2.3:o:fortinet:fortios:7.0.2:*:*:*:*:*:*:*",
+         "cpe:2.3:o:fortinet:fortios:7.0.1:*:*:*:*:*:*:*",
+         "cpe:2.3:o:fortinet:fortios:7.0.0:*:*:*:*:*:*:*"
+        ],
+        "versions": [
+         {
+          "version": "7.6.0",
+          "lessThanOrEqual": "7.6.3",
+          "versionType": "semver",
+          "status": "affected"
+         },
+         {
+          "version": "7.4.0",
+          "lessThanOrEqual": "7.4.8",
+          "versionType": "semver",
+          "status": "affected"
+         },
+         {
+          "version": "7.2.0",
+          "lessThanOrEqual": "7.2.11",
+          "versionType": "semver",
+          "status": "affected"
+         },
+         {
+          "version": "7.0.0",
+          "lessThanOrEqual": "7.0.17",
+          "versionType": "semver",
+          "status": "affected"
+         }
+        ]
+       },
+       {
+        "vendor": "Fortinet",
+        "product": "FortiProxy",
+        "defaultStatus": "unaffected",
+        "cpes": [
+         "cpe:2.3:a:fortinet:fortiproxy:7.6.3:*:*:*:*:*:*:*",
+         "cpe:2.3:a:fortinet:fortiproxy:7.6.2:*:*:*:*:*:*:*",
+         "cpe:2.3:a:fortinet:fortiproxy:7.6.1:*:*:*:*:*:*:*",
+         "cpe:2.3:a:fortinet:fortiproxy:7.6.0:*:*:*:*:*:*:*",
+         "cpe:2.3:a:fortinet:fortiproxy:7.4.10:*:*:*:*:*:*:*",
+         "cpe:2.3:a:fortinet:fortiproxy:7.4.9:*:*:*:*:*:*:*",
+         "cpe:2.3:a:fortinet:fortiproxy:7.4.8:*:*:*:*:*:*:*",
+         "cpe:2.3:a:fortinet:fortiproxy:7.4.7:*:*:*:*:*:*:*",
+         "cpe:2.3:a:fortinet:fortiproxy:7.4.6:*:*:*:*:*:*:*",
+         "cpe:2.3:a:fortinet:fortiproxy:7.4.5:*:*:*:*:*:*:*",
+         "cpe:2.3:a:fortinet:fortiproxy:7.4.4:*:*:*:*:*:*:*",
+         "cpe:2.3:a:fortinet:fortiproxy:7.4.3:*:*:*:*:*:*:*",
+         "cpe:2.3:a:fortinet:fortiproxy:7.4.2:*:*:*:*:*:*:*",
+         "cpe:2.3:a:fortinet:fortiproxy:7.4.1:*:*:*:*:*:*:*",
+         "cpe:2.3:a:fortinet:fortiproxy:7.4.0:*:*:*:*:*:*:*",
+         "cpe:2.3:a:fortinet:fortiproxy:7.2.14:*:*:*:*:*:*:*",
+         "cpe:2.3:a:fortinet:fortiproxy:7.2.13:*:*:*:*:*:*:*",
+         "cpe:2.3:a:fortinet:fortiproxy:7.2.12:*:*:*:*:*:*:*",
+         "cpe:2.3:a:fortinet:fortiproxy:7.2.11:*:*:*:*:*:*:*",
+         "cpe:2.3:a:fortinet:fortiproxy:7.2.10:*:*:*:*:*:*:*",
+         "cpe:2.3:a:fortinet:fortiproxy:7.2.9:*:*:*:*:*:*:*",
+         "cpe:2.3:a:fortinet:fortiproxy:7.2.8:*:*:*:*:*:*:*",
+         "cpe:2.3:a:fortinet:fortiproxy:7.2.7:*:*:*:*:*:*:*",
+         "cpe:2.3:a:fortinet:fortiproxy:7.2.6:*:*:*:*:*:*:*",
+         "cpe:2.3:a:fortinet:fortiproxy:7.2.5:*:*:*:*:*:*:*",
+         "cpe:2.3:a:fortinet:fortiproxy:7.2.4:*:*:*:*:*:*:*",
+         "cpe:2.3:a:fortinet:fortiproxy:7.2.3:*:*:*:*:*:*:*",
+         "cpe:2.3:a:fortinet:fortiproxy:7.2.2:*:*:*:*:*:*:*",
+         "cpe:2.3:a:fortinet:fortiproxy:7.2.1:*:*:*:*:*:*:*",
+         "cpe:2.3:a:fortinet:fortiproxy:7.2.0:*:*:*:*:*:*:*",
+         "cpe:2.3:a:fortinet:fortiproxy:7.0.21:*:*:*:*:*:*:*",
+         "cpe:2.3:a:fortinet:fortiproxy:7.0.20:*:*:*:*:*:*:*",
+         "cpe:2.3:a:fortinet:fortiproxy:7.0.19:*:*:*:*:*:*:*",
+         "cpe:2.3:a:fortinet:fortiproxy:7.0.18:*:*:*:*:*:*:*",
+         "cpe:2.3:a:fortinet:fortiproxy:7.0.17:*:*:*:*:*:*:*",
+         "cpe:2.3:a:fortinet:fortiproxy:7.0.16:*:*:*:*:*:*:*",
+         "cpe:2.3:a:fortinet:fortiproxy:7.0.15:*:*:*:*:*:*:*",
+         "cpe:2.3:a:fortinet:fortiproxy:7.0.14:*:*:*:*:*:*:*",
+         "cpe:2.3:a:fortinet:fortiproxy:7.0.13:*:*:*:*:*:*:*",
+         "cpe:2.3:a:fortinet:fortiproxy:7.0.12:*:*:*:*:*:*:*",
+         "cpe:2.3:a:fortinet:fortiproxy:7.0.11:*:*:*:*:*:*:*",
+         "cpe:2.3:a:fortinet:fortiproxy:7.0.10:*:*:*:*:*:*:*",
+         "cpe:2.3:a:fortinet:fortiproxy:7.0.9:*:*:*:*:*:*:*",
+         "cpe:2.3:a:fortinet:fortiproxy:7.0.8:*:*:*:*:*:*:*",
+         "cpe:2.3:a:fortinet:fortiproxy:7.0.7:*:*:*:*:*:*:*",
+         "cpe:2.3:a:fortinet:fortiproxy:7.0.6:*:*:*:*:*:*:*",
+         "cpe:2.3:a:fortinet:fortiproxy:7.0.5:*:*:*:*:*:*:*",
+         "cpe:2.3:a:fortinet:fortiproxy:7.0.4:*:*:*:*:*:*:*",
+         "cpe:2.3:a:fortinet:fortiproxy:7.0.3:*:*:*:*:*:*:*",
+         "cpe:2.3:a:fortinet:fortiproxy:7.0.2:*:*:*:*:*:*:*",
+         "cpe:2.3:a:fortinet:fortiproxy:7.0.1:*:*:*:*:*:*:*",
+         "cpe:2.3:a:fortinet:fortiproxy:7.0.0:*:*:*:*:*:*:*"
+        ],
+        "versions": [
+         {
+          "version": "7.6.0",
+          "lessThanOrEqual": "7.6.3",
+          "versionType": "semver",
+          "status": "affected"
+         },
+         {
+          "version": "7.4.0",
+          "lessThanOrEqual": "7.4.10",
+          "versionType": "semver",
+          "status": "affected"
+         },
+         {
+          "version": "7.2.0",
+          "lessThanOrEqual": "7.2.14",
+          "versionType": "semver",
+          "status": "affected"
+         },
+         {
+          "version": "7.0.0",
+          "lessThanOrEqual": "7.0.21",
+          "versionType": "semver",
+          "status": "affected"
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "source": "0b142b55-0307-4c5a-b3c9-f314f3fb7c5e",
+      "affectedData": [
+       {
+        "vendor": "Siemens",
+        "product": "Fortinet FortiOS",
+        "defaultStatus": "unknown",
+        "versions": [
+         {
+          "version": "0",
+          "lessThan": "V7.4.9",
+          "versionType": "custom",
+          "status": "affected"
+         }
+        ]
+       }
+      ]
+     }
+    ],
+    "metrics": {
+     "cvssMetricV31": [
+      {
+       "source": "psirt@fortinet.com",
+       "type": "Secondary",
+       "cvssData": {
+        "version": "3.1",
+        "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H",
+        "baseScore": 9.8,
+        "baseSeverity": "CRITICAL",
+        "attackVector": "NETWORK",
+        "attackComplexity": "LOW",
+        "privilegesRequired": "NONE",
+        "userInteraction": "NONE",
+        "scope": "UNCHANGED",
+        "confidentialityImpact": "HIGH",
+        "integrityImpact": "HIGH",
+        "availabilityImpact": "HIGH"
+       },
+       "exploitabilityScore": 3.9,
+       "impactScore": 5.9
+      }
+     ],
+     "ssvcV203": [
+      {
+       "source": "134c704f-9b21-4f2e-91b3-4a467353bcc0",
+       "ssvcData": {
+        "timestamp": "2025-12-17T04:55:21.365957Z",
+        "id": "CVE-2025-59718",
+        "options": [
+         {
+          "exploitation": "active"
+         },
+         {
+          "automatable": "yes"
+         },
+         {
+          "technicalImpact": "total"
+         }
+        ],
+        "role": "CISA Coordinator",
+        "version": "2.0.3"
+       }
+      }
+     ]
+    },
+    "cisaExploitAdd": "2025-12-16",
+    "cisaActionDue": "2025-12-23",
+    "cisaRequiredAction": "Apply mitigations per vendor instructions, follow applicable BOD 22-01 guidance for cloud services, or discontinue use of the product if mitigations are unavailable.",
+    "cisaVulnerabilityName": "Fortinet Multiple Products Improper Verification of Cryptographic Signature Vulnerability",
+    "weaknesses": [
+     {
+      "source": "psirt@fortinet.com",
+      "type": "Secondary",
+      "description": [
+       {
+        "lang": "en",
+        "value": "CWE-347"
+       }
+      ]
+     }
+    ],
+    "configurations": [
+     {
+      "nodes": [
+       {
+        "operator": "OR",
+        "negate": false,
+        "cpeMatch": [
+         {
+          "vulnerable": true,
+          "criteria": "cpe:2.3:a:fortinet:fortiproxy:*:*:*:*:*:*:*:*",
+          "versionStartIncluding": "7.0.0",
+          "versionEndExcluding": "7.0.22",
+          "matchCriteriaId": "FD1BE28E-8FDA-4DA9-9DA8-EF5266CD3C54"
+         },
+         {
+          "vulnerable": true,
+          "criteria": "cpe:2.3:a:fortinet:fortiproxy:*:*:*:*:*:*:*:*",
+          "versionStartIncluding": "7.2.0",
+          "versionEndExcluding": "7.2.15",
+          "matchCriteriaId": "4B2E82CF-00E9-4D67-B472-E54A325F87FC"
+         },
+         {
+          "vulnerable": true,
+          "criteria": "cpe:2.3:a:fortinet:fortiproxy:*:*:*:*:*:*:*:*",
+          "versionStartIncluding": "7.4.0",
+          "versionEndExcluding": "7.4.11",
+          "matchCriteriaId": "F989EFB6-A5C9-414B-A85B-786D309B41AF"
+         },
+         {
+          "vulnerable": true,
+          "criteria": "cpe:2.3:a:fortinet:fortiproxy:*:*:*:*:*:*:*:*",
+          "versionStartIncluding": "7.6.0",
+          "versionEndExcluding": "7.6.4",
+          "matchCriteriaId": "11CA0204-FD63-4614-821E-E2C4E34F7979"
+         },
+         {
+          "vulnerable": true,
+          "criteria": "cpe:2.3:a:fortinet:fortiswitchmanager:*:*:*:*:*:*:*:*",
+          "versionStartIncluding": "7.0.0",
+          "versionEndExcluding": "7.0.6",
+          "matchCriteriaId": "F1B9AA70-BB46-403B-94C1-D94C64E22334"
+         },
+         {
+          "vulnerable": true,
+          "criteria": "cpe:2.3:a:fortinet:fortiswitchmanager:*:*:*:*:*:*:*:*",
+          "versionStartIncluding": "7.2.0",
+          "versionEndExcluding": "7.2.7",
+          "matchCriteriaId": "EE22A407-02CB-4979-A38D-9EBAFEB350F6"
+         },
+         {
+          "vulnerable": true,
+          "criteria": "cpe:2.3:o:fortinet:fortios:*:*:*:*:*:*:*:*",
+          "versionStartIncluding": "7.0.0",
+          "versionEndExcluding": "7.0.18",
+          "matchCriteriaId": "BCEB8B8A-797C-4E5E-BCDB-A54EB83AD8A2"
+         },
+         {
+          "vulnerable": true,
+          "criteria": "cpe:2.3:o:fortinet:fortios:*:*:*:*:*:*:*:*",
+          "versionStartIncluding": "7.2.0",
+          "versionEndExcluding": "7.2.12",
+          "matchCriteriaId": "E8FAAA2E-7A53-4F6B-A9C7-1E2B4CB5F7EB"
+         },
+         {
+          "vulnerable": true,
+          "criteria": "cpe:2.3:o:fortinet:fortios:*:*:*:*:*:*:*:*",
+          "versionStartIncluding": "7.4.0",
+          "versionEndExcluding": "7.4.9",
+          "matchCriteriaId": "2093EFE3-4B7F-4806-9850-C42B26BC64AC"
+         },
+         {
+          "vulnerable": true,
+          "criteria": "cpe:2.3:o:fortinet:fortios:*:*:*:*:*:*:*:*",
+          "versionStartIncluding": "7.6.0",
+          "versionEndExcluding": "7.6.4",
+          "matchCriteriaId": "C1C30E0D-7F09-42D2-9EB1-E2196BD50D75"
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "operator": "AND",
+      "nodes": [
+       {
+        "operator": "OR",
+        "negate": false,
+        "cpeMatch": [
+         {
+          "vulnerable": true,
+          "criteria": "cpe:2.3:o:siemens:ruggedcom_ape1808_firmware:-:*:*:*:*:*:*:*",
+          "matchCriteriaId": "37FDCA69-9049-40B4-88AF-F476901022B6"
+         }
+        ]
+       },
+       {
+        "operator": "OR",
+        "negate": false,
+        "cpeMatch": [
+         {
+          "vulnerable": false,
+          "criteria": "cpe:2.3:h:siemens:ruggedcom_ape1808:-:*:*:*:*:*:*:*",
+          "matchCriteriaId": "B89A6863-B602-4404-8D26-337FECABFFF0"
+         }
+        ]
+       }
+      ]
+     }
+    ],
+    "references": [
+     {
+      "url": "https://fortiguard.fortinet.com/psirt/FG-IR-25-647",
+      "source": "psirt@fortinet.com",
+      "tags": [
+       "Vendor Advisory"
+      ]
+     },
+     {
+      "url": "https://arcticwolf.com/resources/blog/arctic-wolf-observes-malicious-sso-logins-following-disclosure-cve-2025-59718-cve-2025-59719/",
+      "source": "134c704f-9b21-4f2e-91b3-4a467353bcc0",
+      "tags": [
+       "Third Party Advisory"
+      ]
+     },
+     {
+      "url": "https://cert-portal.siemens.com/productcert/html/ssa-864900.html",
+      "source": "0b142b55-0307-4c5a-b3c9-f314f3fb7c5e",
+      "tags": [
+       "Third Party Advisory"
+      ]
+     },
+     {
+      "url": "https://www.cisa.gov/known-exploited-vulnerabilities-catalog?field_cve=CVE-2025-59718",
+      "source": "134c704f-9b21-4f2e-91b3-4a467353bcc0",
+      "tags": [
+       "US Government Resource"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "cve": {
+    "id": "CVE-2026-142383",
+    "sourceIdentifier": "psirt@fortinet.com",
+    "published": "2026-12-09T22:17:45.913",
+    "lastModified": "2026-12-09T22:17:45.913",
+    "vulnStatus": "Received",
+    "cveTags": [],
+    "descriptions": [
+     {
+      "lang": "en",
+      "value": "An improper limitation of a pathname to a restricted directory ('path traversal') vulnerability in Fortinet FortiWeb 8.0.2 through 8.0.5, FortiWeb 7.6.5 through 7.6.9, FortiWeb 7.4.10 through 7.4.12, FortiWeb 7.2.12 may allow a remote unauthenticated attacker to bypass the authentication and execute any requests as an administrator."
+     }
+    ],
+    "affected": [
+     {
+      "source": "psirt@fortinet.com",
+      "affectedData": [
+       {
+        "vendor": "Fortinet",
+        "product": "FortiWeb",
+        "defaultStatus": "unaffected",
+        "cpes": [
+         "cpe:2.3:a:fortinet:fortiweb:8.0.2:*:*:*:*:*:*:*",
+         "cpe:2.3:a:fortinet:fortiweb:8.0.3:*:*:*:*:*:*:*",
+         "cpe:2.3:a:fortinet:fortiweb:8.0.4:*:*:*:*:*:*:*",
+         "cpe:2.3:a:fortinet:fortiweb:8.0.5:*:*:*:*:*:*:*",
+         "cpe:2.3:a:fortinet:fortiweb:7.6.5:*:*:*:*:*:*:*",
+         "cpe:2.3:a:fortinet:fortiweb:7.6.6:*:*:*:*:*:*:*",
+         "cpe:2.3:a:fortinet:fortiweb:7.6.7:*:*:*:*:*:*:*",
+         "cpe:2.3:a:fortinet:fortiweb:7.6.8:*:*:*:*:*:*:*",
+         "cpe:2.3:a:fortinet:fortiweb:7.6.9:*:*:*:*:*:*:*",
+         "cpe:2.3:a:fortinet:fortiweb:7.4.10:*:*:*:*:*:*:*",
+         "cpe:2.3:a:fortinet:fortiweb:7.4.11:*:*:*:*:*:*:*",
+         "cpe:2.3:a:fortinet:fortiweb:7.4.12:*:*:*:*:*:*:*",
+         "cpe:2.3:a:fortinet:fortiweb:7.2.12:*:*:*:*:*:*:*"
+        ],
+        "versions": [
+         {
+          "version": "8.0.2",
+          "lessThanOrEqual": "8.0.5",
+          "versionType": "semver",
+          "status": "affected"
+         },
+         {
+          "version": "7.6.5",
+          "lessThanOrEqual": "7.6.9",
+          "versionType": "semver",
+          "status": "affected"
+         },
+         {
+          "version": "7.4.10",
+          "lessThanOrEqual": "7.4.12",
+          "versionType": "semver",
+          "status": "affected"
+         },
+         {
+          "version": "7.2.12",
+          "status": "affected"
+         }
+        ]
+       }
+      ]
+     }
+    ],
+    "metrics": {
+     "cvssMetricV31": [
+      {
+       "source": "psirt@fortinet.com",
+       "type": "Secondary",
+       "cvssData": {
+        "version": "3.1",
+        "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H",
+        "baseScore": 9.8,
+        "baseSeverity": "CRITICAL",
+        "attackVector": "NETWORK",
+        "attackComplexity": "LOW",
+        "privilegesRequired": "NONE",
+        "userInteraction": "NONE",
+        "scope": "UNCHANGED",
+        "confidentialityImpact": "HIGH",
+        "integrityImpact": "HIGH",
+        "availabilityImpact": "HIGH"
+       },
+       "exploitabilityScore": 3.9,
+       "impactScore": 5.9
+      }
+     ]
+    },
+    "weaknesses": [
+     {
+      "source": "psirt@fortinet.com",
+      "type": "Primary",
+      "description": [
+       {
+        "lang": "en",
+        "value": "CWE-22"
+       }
+      ]
+     }
+    ],
+    "references": [
+     {
+      "url": "https://fortiguard.fortinet.com/psirt/#7607",
+      "source": "psirt@fortinet.com"
+     }
+    ]
+   }
+  },
+  {
+   "cve": {
+    "id": "CVE-2026-130017",
+    "sourceIdentifier": "security@apache.org",
+    "published": "2026-12-04T21:17:50.967",
+    "lastModified": "2026-12-09T20:23:34.360",
+    "vulnStatus": "Received",
+    "cveTags": [],
+    "descriptions": [
+     {
+      "lang": "en",
+      "value": "When a table is dropped with purge, and when old metadata files are deleted after a commit (write.metadata.delete-after-commit.enabled), Polaris deleted file paths that it read from files stored in the table's own storage (the table metadata file, manifest lists and manifests) without checking that they were located under the table. In addition, the storage location used to scope the credentials of a purge task was read from the table metadata file instead of from the table recorded in Polaris. A principal able to write to a table's storage could therefore add paths belonging to other tables or buckets to those files, so that Polaris deleted them using the cleanup credentials, or widen the scope of the purge credentials.\n\n\n\nThe impact depends on the storage credentials used for the cleanup. With per-table scoped credentials (for example STS credential vending), deletes outside the table's own locations are refused by the storage service unless the credentials also cover the other data; with catalogs that do not use scoped credentials (for example\u00a0stsUnavailable), or storage roles that span several tables or buckets, objects of other tables can be deleted. Exploitation requires an authenticated principal that can write to a table's storage and either holds the privilege to drop the table with purge (the\u00a0DROP_WITH_PURGE_ENABLED\u00a0feature flag must be enabled, which is not the default since 1.0.0) or can commit to a table with\u00a0write.metadata.delete-after-commit.enabled.\n\n\n\nThis issue affects Apache Polaris: from 0.9.0 before 1.9.0.\n\n\n\nUsers are recommended to upgrade to version 1.9.0, which fixes the issue. In 1.9.0, purge tasks and metadata cleanup after a commit only delete files under the locations recorded on the table, and purge task credentials are scoped from the recorded locations. Purging a table whose metadata does not match its recorded locations is refused.\n\n\n\nTables last committed by Polaris before 1.3.0 do not have their custom write.data.path and write.metadata.path locations recorded; for these tables, purge still takes these two locations from the table metadata until the table is next committed, which validates and records all of its locations."
+     }
+    ],
+    "affected": [
+     {
+      "source": "security@apache.org",
+      "affectedData": [
+       {
+        "vendor": "Apache Software Foundation",
+        "product": "Apache Polaris",
+        "defaultStatus": "unaffected",
+        "versions": [
+         {
+          "version": "0.9.0-incubating",
+          "lessThanOrEqual": "1.8.0",
+          "versionType": "semver",
+          "status": "affected"
+         },
+         {
+          "version": "1.9.0",
+          "versionType": "semver",
+          "status": "unaffected"
+         }
+        ]
+       }
+      ]
+     }
+    ],
+    "metrics": {
+     "cvssMetricV40": [
+      {
+       "source": "security@apache.org",
+       "type": "Secondary",
+       "cvssData": {
+        "version": "4.0",
+        "vectorString": "CVSS:4.0/AV:N/AC:L/AT:P/PR:L/UI:N/VC:N/VI:H/VA:H/SC:N/SI:N/SA:N/E:X/CR:X/IR:X/AR:X/MAV:X/MAC:X/MAT:X/MPR:X/MUI:X/MVC:X/MVI:X/MVA:X/MSC:X/MSI:X/MSA:X/S:X/AU:X/R:X/V:X/RE:X/U:X",
+        "baseScore": 6.1,
+        "baseSeverity": "MEDIUM",
+        "attackVector": "NETWORK",
+        "attackComplexity": "LOW",
+        "attackRequirements": "PRESENT",
+        "privilegesRequired": "LOW",
+        "userInteraction": "NONE",
+        "vulnConfidentialityImpact": "NONE",
+        "vulnIntegrityImpact": "HIGH",
+        "vulnAvailabilityImpact": "HIGH",
+        "subConfidentialityImpact": "NONE",
+        "subIntegrityImpact": "NONE",
+        "subAvailabilityImpact": "NONE",
+        "exploitMaturity": "NOT_DEFINED",
+        "confidentialityRequirement": "NOT_DEFINED",
+        "integrityRequirement": "NOT_DEFINED",
+        "availabilityRequirement": "NOT_DEFINED",
+        "modifiedAttackVector": "NOT_DEFINED",
+        "modifiedAttackComplexity": "NOT_DEFINED",
+        "modifiedAttackRequirements": "NOT_DEFINED",
+        "modifiedPrivilegesRequired": "NOT_DEFINED",
+        "modifiedUserInteraction": "NOT_DEFINED",
+        "modifiedVulnConfidentialityImpact": "NOT_DEFINED",
+        "modifiedVulnIntegrityImpact": "NOT_DEFINED",
+        "modifiedVulnAvailabilityImpact": "NOT_DEFINED",
+        "modifiedSubConfidentialityImpact": "NOT_DEFINED",
+        "modifiedSubIntegrityImpact": "NOT_DEFINED",
+        "modifiedSubAvailabilityImpact": "NOT_DEFINED",
+        "Safety": "NOT_DEFINED",
+        "Automatable": "NOT_DEFINED",
+        "Recovery": "NOT_DEFINED",
+        "valueDensity": "NOT_DEFINED",
+        "vulnerabilityResponseEffort": "NOT_DEFINED",
+        "providerUrgency": "NOT_DEFINED"
+       }
+      }
+     ],
+     "ssvcV203": [
+      {
+       "source": "134c704f-9b21-4f2e-91b3-4a467353bcc0",
+       "ssvcData": {
+        "timestamp": "2026-12-09T16:38:41.308266Z",
+        "id": "CVE-2026-130017",
+        "options": [
+         {
+          "exploitation": "none"
+         },
+         {
+          "automatable": "no"
+         },
+         {
+          "technicalImpact": "partial"
+         }
+        ],
+        "role": "CISA Coordinator",
+        "version": "2.0.3"
+       }
+      }
+     ]
+    },
+    "weaknesses": [
+     {
+      "source": "security@apache.org",
+      "type": "Secondary",
+      "description": [
+       {
+        "lang": "en",
+        "value": "CWE-73"
+       },
+       {
+        "lang": "en",
+        "value": "CWE-863"
+       }
+      ]
+     }
+    ],
+    "references": [
+     {
+      "url": "https://github.com/apache/polaris/pull/5912",
+      "source": "security@apache.org"
+     },
+     {
+      "url": "https://github.com/apache/polaris/releases/tag/apache-polaris-1.9.0",
+      "source": "security@apache.org"
+     },
+     {
+      "url": "https://lists.apache.org/thread.html/wtvt96bq4pv2bvfh96hr79qo353b984g",
+      "source": "security@apache.org"
+     },
+     {
+      "url": "http://www.openwall.com/lists/oss-security/2026/12/04/10",
+      "source": "af854a3a-2127-422b-91ae-364da2661108"
+     }
+    ]
+   }
+  },
+  {
+   "cve": {
+    "id": "CVE-2026-119327",
+    "sourceIdentifier": "security-advisories@github.com",
+    "published": "2026-12-07T21:17:42.520",
+    "lastModified": "2026-12-07T21:17:42.520",
+    "vulnStatus": "Received",
+    "cveTags": [],
+    "descriptions": [
+     {
+      "lang": "en",
+      "value": "uv is a Python package and project manager written in Rust. Prior to 0.13.4, the default bundled certificate store trusts emSign ECC Root CA - G3, which issued intermediate CA certificates whose private keys are compromised. An attacker using those keys can issue certificates and impersonate websites during HTTPS connections that rely on the affected trust chain, enabling man-in-the-middle attacks against connection authenticity and integrity. System or custom certificate stores are affected only if they independently trust the compromised intermediates or their root. This issue is fixed in version 0.13.4."
+     }
+    ],
+    "affected": [
+     {
+      "source": "security-advisories@github.com",
+      "affectedData": [
+       {
+        "vendor": "astral-sh",
+        "product": "uv",
+        "versions": [
+         {
+          "version": "< 0.13.4",
+          "status": "affected"
+         }
+        ]
+       }
+      ]
+     }
+    ],
+    "metrics": {
+     "cvssMetricV40": [
+      {
+       "source": "security-advisories@github.com",
+       "type": "Secondary",
+       "cvssData": {
+        "version": "4.0",
+        "vectorString": "CVSS:4.0/AV:N/AC:H/AT:P/PR:N/UI:N/VC:H/VI:H/VA:N/SC:N/SI:N/SA:N/E:X/CR:X/IR:X/AR:X/MAV:X/MAC:X/MAT:X/MPR:X/MUI:X/MVC:X/MVI:X/MVA:X/MSC:X/MSI:X/MSA:X/S:X/AU:X/R:X/V:X/RE:X/U:X",
+        "baseScore": 9.1,
+        "baseSeverity": "CRITICAL",
+        "attackVector": "NETWORK",
+        "attackComplexity": "HIGH",
+        "attackRequirements": "PRESENT",
+        "privilegesRequired": "NONE",
+        "userInteraction": "NONE",
+        "vulnConfidentialityImpact": "HIGH",
+        "vulnIntegrityImpact": "HIGH",
+        "vulnAvailabilityImpact": "NONE",
+        "subConfidentialityImpact": "NONE",
+        "subIntegrityImpact": "NONE",
+        "subAvailabilityImpact": "NONE",
+        "exploitMaturity": "NOT_DEFINED",
+        "confidentialityRequirement": "NOT_DEFINED",
+        "integrityRequirement": "NOT_DEFINED",
+        "availabilityRequirement": "NOT_DEFINED",
+        "modifiedAttackVector": "NOT_DEFINED",
+        "modifiedAttackComplexity": "NOT_DEFINED",
+        "modifiedAttackRequirements": "NOT_DEFINED",
+        "modifiedPrivilegesRequired": "NOT_DEFINED",
+        "modifiedUserInteraction": "NOT_DEFINED",
+        "modifiedVulnConfidentialityImpact": "NOT_DEFINED",
+        "modifiedVulnIntegrityImpact": "NOT_DEFINED",
+        "modifiedVulnAvailabilityImpact": "NOT_DEFINED",
+        "modifiedSubConfidentialityImpact": "NOT_DEFINED",
+        "modifiedSubIntegrityImpact": "NOT_DEFINED",
+        "modifiedSubAvailabilityImpact": "NOT_DEFINED",
+        "Safety": "NOT_DEFINED",
+        "Automatable": "NOT_DEFINED",
+        "Recovery": "NOT_DEFINED",
+        "valueDensity": "NOT_DEFINED",
+        "vulnerabilityResponseEffort": "NOT_DEFINED",
+        "providerUrgency": "NOT_DEFINED"
+       }
+      }
+     ],
+     "ssvcV203": [
+      {
+       "source": "134c704f-9b21-4f2e-91b3-4a467353bcc0",
+       "ssvcData": {
+        "timestamp": "2026-12-07T20:55:48.009270Z",
+        "id": "CVE-2026-119327",
+        "options": [
+         {
+          "exploitation": "poc"
+         },
+         {
+          "automatable": "no"
+         },
+         {
+          "technicalImpact": "total"
+         }
+        ],
+        "role": "CISA Coordinator",
+        "version": "2.0.3"
+       }
+      }
+     ]
+    },
+    "weaknesses": [
+     {
+      "source": "security-advisories@github.com",
+      "type": "Primary",
+      "description": [
+       {
+        "lang": "en",
+        "value": "CWE-295"
+       }
+      ]
+     }
+    ],
+    "references": [
+     {
+      "url": "https://emudhra.we-have-a-problem.com",
+      "source": "security-advisories@github.com"
+     },
+     {
+      "url": "https://github.com/astral-sh/uv/commit/158c9d35c592747ab6e94d4e66a0bb8f1b387c0c",
+      "source": "security-advisories@github.com"
+     },
+     {
+      "url": "https://github.com/astral-sh/uv/pull/22760",
+      "source": "security-advisories@github.com"
+     },
+     {
+      "url": "https://github.com/astral-sh/uv/releases/tag/0.13.4",
+      "source": "security-advisories@github.com"
+     },
+     {
+      "url": "https://github.com/astral-sh/uv/security/advisories/GHSA-hq85-5cpj-mr62",
+      "source": "security-advisories@github.com"
+     },
+     {
+      "url": "https://github.com/rustls/webpki-roots/releases/tag/v/1.0.10",
+      "source": "security-advisories@github.com"
+     },
+     {
+      "url": "https://groups.google.com/a/mozilla.org/g/dev-security-policy/c/0R3XLJL6FuE/m/0XofdebrAAAJ",
+      "source": "security-advisories@github.com"
+     },
+     {
+      "url": "https://emudhra.we-have-a-problem.com/",
+      "source": "134c704f-9b21-4f2e-91b3-4a467353bcc0"
+     }
+    ]
+   }
+  },
+  {
+   "cve": {
+    "id": "CVE-2026-102629",
+    "sourceIdentifier": "secalert@redhat.com",
+    "published": "2026-12-09T20:20:54.790",
+    "lastModified": "2026-12-09T20:20:54.790",
+    "vulnStatus": "Rejected",
+    "cveTags": [],
+    "descriptions": [
+     {
+      "lang": "en",
+      "value": "Rejected reason: Reserved in error; this CVE ID was never assigned to a vulnerability."
+     }
+    ],
+    "metrics": {},
+    "references": []
+   }
+  },
+  {
+   "cve": {
+    "id": "CVE-2025-4437",
+    "sourceIdentifier": "secalert@redhat.com",
+    "published": "2025-08-20T13:15:28.673",
+    "lastModified": "2026-12-10T07:17:55.063",
+    "vulnStatus": "Deferred",
+    "cveTags": [],
+    "descriptions": [
+     {
+      "lang": "en",
+      "value": "There's a vulnerability in the CRI-O application where, when a container is launched with a user or group not present in the image's account files, CRI-O attempts to generate the corresponding entry, reading the container's entire /etc/passwd or /etc/group file into memory. If this file is excessively large, it can cause high memory consumption leading applications to be killed due to out-of-memory conditions. As a result, a denial of service can be achieved, possibly disrupting other pods and services running on the same host."
+     },
+     {
+      "lang": "es",
+      "value": "Hay una vulnerabilidad en la aplicaci\u00f3n CRI-O donde cuando un contenedor es lanzado con securityContext.runAsUser especificando un usuario inexistente, CRI-O intenta crear el usuario, leyendo el archivo /etc/p4ssd completo del contenedor en memoria. Si este archivo es excesivamente grande, puede causar un alto consumo de memoria, lo que lleva a que las aplicaciones sean terminadas debido a falta de memoria. Como resultado, se puede lograr una denegaci\u00f3n de servicio, posiblemente interrumpiendo otros pods y servicios que se ejecutan en el mismo host."
+     }
+    ],
+    "affected": [
+     {
+      "source": "secalert@redhat.com",
+      "affectedData": [
+       {
+        "vendor": "Red Hat",
+        "product": "Red Hat OpenShift Container Platform 4",
+        "defaultStatus": "affected",
+        "collectionURL": "https://access.redhat.com/downloads/content/package-browser/",
+        "packageName": "cri-o",
+        "cpes": [
+         "cpe:/a:redhat:openshift:4"
+        ]
+       },
+       {
+        "vendor": "Red Hat",
+        "product": "Red Hat OpenShift Container Platform 4",
+        "defaultStatus": "affected",
+        "collectionURL": "https://access.redhat.com/downloads/content/package-browser/",
+        "packageName": "openshift/ose-rhel-coreos-8",
+        "cpes": [
+         "cpe:/a:redhat:openshift:4"
+        ]
+       },
+       {
+        "vendor": "Red Hat",
+        "product": "Red Hat OpenShift Container Platform 4",
+        "defaultStatus": "affected",
+        "collectionURL": "https://access.redhat.com/downloads/content/package-browser/",
+        "packageName": "openshift/ose-rhel-coreos-9",
+        "cpes": [
+         "cpe:/a:redhat:openshift:4"
+        ]
+       }
+      ]
+     }
+    ],
+    "metrics": {
+     "cvssMetricV31": [
+      {
+       "source": "secalert@redhat.com",
+       "type": "Primary",
+       "cvssData": {
+        "version": "3.1",
+        "vectorString": "CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:N/I:N/A:H",
+        "baseScore": 6.5,
+        "baseSeverity": "MEDIUM",
+        "attackVector": "NETWORK",
+        "attackComplexity": "LOW",
+        "privilegesRequired": "LOW",
+        "userInteraction": "NONE",
+        "scope": "UNCHANGED",
+        "confidentialityImpact": "NONE",
+        "integrityImpact": "NONE",
+        "availabilityImpact": "HIGH"
+       },
+       "exploitabilityScore": 2.8,
+       "impactScore": 3.6
+      }
+     ],
+     "ssvcV203": [
+      {
+       "source": "134c704f-9b21-4f2e-91b3-4a467353bcc0",
+       "ssvcData": {
+        "timestamp": "2025-08-20T15:15:37.416280Z",
+        "id": "CVE-2025-4437",
+        "options": [
+         {
+          "exploitation": "none"
+         },
+         {
+          "automatable": "no"
+         },
+         {
+          "technicalImpact": "partial"
+         }
+        ],
+        "role": "CISA Coordinator",
+        "version": "2.0.3"
+       }
+      }
+     ]
+    },
+    "weaknesses": [
+     {
+      "source": "secalert@redhat.com",
+      "type": "Secondary",
+      "description": [
+       {
+        "lang": "en",
+        "value": "CWE-770"
+       }
+      ]
+     }
+    ],
+    "references": [
+     {
+      "url": "https://access.redhat.com/security/cve/CVE-2025-4437",
+      "source": "secalert@redhat.com"
+     },
+     {
+      "url": "https://bugzilla.redhat.com/show_bug.cgi?id=2375084",
+      "source": "secalert@redhat.com"
+     }
+    ]
+   }
+  }
+ ]
+}

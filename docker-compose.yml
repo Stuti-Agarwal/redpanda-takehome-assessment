@@ -26,6 +26,9 @@ x-worker-env: &worker-env
   # first and lower the second when pointing at a GPU or a hosted model.
   LLM_MAX_CONCURRENCY: ${LLM_MAX_CONCURRENCY:-1}
   LLM_TIMEOUT: ${LLM_TIMEOUT:-300s}
+  # Two advisory pages at the 12,000-character default overflowed the
+  # bundled model's 8k context and it refused the prompt (status 400).
+  FETCH_MAX_CHARS: ${FETCH_MAX_CHARS:-6000}
   LOG_LEVEL: ${LOG_LEVEL:-info}
   PPROF_ENABLED: ${PPROF_ENABLED:-false}
 
@@ -151,7 +154,9 @@ services:
         set -e
         mkdir -p /tmp/streams
         cp /connect/streams/*.yaml /tmp/streams/
-        if [ "$$NVD_OFFLINE" = "1" ]; then cp /connect/offline/ingest_nvd.yaml /tmp/streams/ingest_nvd.yaml; fi
+        # Offline also turns off the catch-up for recent known-exploited
+        # CVEs we never triaged: it would fetch a dozen or more from NVD.
+        if [ "$$NVD_OFFLINE" = "1" ]; then cp /connect/offline/ingest_nvd.yaml /tmp/streams/ingest_nvd.yaml; export KEV_RECENT_DAYS=0; fi
         exec /redpanda-connect streams -r /connect/resources.yaml /tmp/streams
     environment:
       REDPANDA_BROKERS: redpanda:9092
@@ -160,6 +165,10 @@ services:
       NVD_OFFLINE: ${NVD_OFFLINE:-0}
       NVD_PAGE_SIZE: ${NVD_PAGE_SIZE:-2000}
       MAX_AGE_DAYS: ${MAX_AGE_DAYS:-30}
+      KEV_RECENT_DAYS: ${KEV_RECENT_DAYS:-14}
+      CVSS_STANDARD: ${CVSS_STANDARD:-7.0}
+      EPSS_PRIORITY: ${EPSS_PRIORITY:-0.1}
+      NVD_SAMPLE_PATH: ${NVD_SAMPLE_PATH:-/seed/nvd_demo.json}
     volumes:
       - ./connect:/connect:ro
       - ./seed:/seed:ro

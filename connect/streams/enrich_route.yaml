@@ -114,17 +114,26 @@ pipeline:
 
     # 4. The remaining lanes.
     - mapping: |
-        meta lane = match {
+        root = this
+        let lane = match {
           @lane != "" => @lane,
           this.signals.epss >= ${EPSS_PRIORITY:0.1} => "priority",
-          # No product data at all: only the advisory can say what is
-          # affected, so severe ones still get a (lower-lane) look.
-          this.signals.vendor_hit || (@no_product_data && this.signals.cvss_score >= ${CVSS_STANDARD:7.0}) => "standard",
+          # Not a product we list. A vendor we buy from is a weak link (one
+          # vendor's monthly batch is hundreds of CVEs), and with no product
+          # data only the advisory can say what is affected: both need a
+          # severe score to earn a model call. Exploited or likely-exploited
+          # ones were already sent to priority above.
+          (this.signals.vendor_hit || @no_product_data) && this.signals.cvss_score >= ${CVSS_STANDARD:7.0} => "standard",
           # A record sent back for re-triage always reaches the worker, so
           # it gets a triage row and is not sent back again every hour.
           this.reason != "" => "standard",
           _ => "ignored"
         }
+        # Why a record from one of our vendors was not triaged, kept on the
+        # record in cve.ignored so it can be found and replayed. Only for
+        # records this step decided: rejected and old ones have their own cause.
+        root.ignored_reason = if @lane == "" && $lane == "ignored" && this.signals.vendor_hit { "vendor_only_no_signal" } else { deleted() }
+        meta lane = $lane
 
 output:
   switch:

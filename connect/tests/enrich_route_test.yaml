@@ -150,9 +150,12 @@ tests:
       - metadata: {kafka_offset: 4, kafka_key: d, test_epss: "0.09"}
         json_content: {id: CVE-2026-10013, published: "2099-01-01T00:00:00.000", descriptions: [{lang: en, value: "A flaw."}], affected: [{affectedData: [{vendor: Initech, product: Portal}]}], metrics: {cvssMetricV31: [{type: Primary, cvssData: {version: "3.1", baseScore: 9.8}}]}}
     output_batches:
+      # The vendor reason is only for records the vendor rule ignored.
       - - metadata_equals: {lane: ignored}
+          bloblang: '!this.exists("ignored_reason")'
         - metadata_equals: {lane: ignored}
         - metadata_equals: {lane: ignored}
+          bloblang: '!this.exists("ignored_reason")'
         - metadata_equals: {lane: ignored}
           json_contains: {signals: {epss: 0.09, vendor_hit: false, product_hit: false}}
 
@@ -196,13 +199,13 @@ tests:
         - metadata_equals: {lane: priority}
           json_contains: {signals: {epss: 0.1}}
 
-  - name: lane standard - our vendor, severe with no product data, re-queued, or an old CVE in a product we run
+  - name: lane standard - our vendor with a severe score, severe with no product data, re-queued, or an old CVE in a product we run
     target_processors: '../streams/enrich_route.yaml#/pipeline/processors'
     mocks: *epss
     input_batch:
-      # A vendor we buy from, a product we do not list.
-      - metadata: {kafka_offset: 1, kafka_key: a}
-        json_content: {id: CVE-2026-10040, published: "2099-01-01T00:00:00.000", descriptions: [{lang: en, value: "A flaw."}], affected: [{affectedData: [{vendor: Red Hat, product: Something New}]}]}
+      # A vendor we buy from, a product we do not list, CVSS at the threshold.
+      - metadata: {kafka_offset: 1, kafka_key: a, test_epss: "0.09"}
+        json_content: {id: CVE-2026-10040, published: "2099-01-01T00:00:00.000", descriptions: [{lang: en, value: "A flaw."}], affected: [{affectedData: [{vendor: Red Hat, product: Something New}]}], metrics: {cvssMetricV31: [{type: Primary, cvssData: {version: "3.1", baseScore: 7.0}}]}}
       # No product data and CVSS at the threshold.
       - metadata: {kafka_offset: 2, kafka_key: b}
         json_content: {id: CVE-2026-10041, published: "2099-01-01T00:00:00.000", descriptions: [{lang: en, value: "A flaw."}], metrics: {cvssMetricV31: [{type: Primary, cvssData: {version: "3.1", baseScore: 7.0}}]}}
@@ -213,9 +216,9 @@ tests:
       # priority and not ignored. Decided without EPSS, so the score stays 0.
       - metadata: {kafka_offset: 5, kafka_key: e, test_epss: "0.9"}
         json_content: {id: CVE-2020-10044, published: "2020-01-01T00:00:00.000", descriptions: [{lang: en, value: "A flaw."}], affected: [{affectedData: [{vendor: Fortinet, product: FortiOS}]}]}
-      # EPSS is down: triage carries on with a score of 0.
+      # EPSS is down: triage carries on with a score of 0, and CVSS still routes.
       - metadata: {kafka_offset: 4, kafka_key: d, test_epss: down}
-        json_content: {id: CVE-2026-10043, published: "2099-01-01T00:00:00.000", descriptions: [{lang: en, value: "A flaw."}], affected: [{affectedData: [{vendor: Red Hat, product: Something New}]}]}
+        json_content: {id: CVE-2026-10043, published: "2099-01-01T00:00:00.000", descriptions: [{lang: en, value: "A flaw."}], affected: [{affectedData: [{vendor: Red Hat, product: Something New}]}], metrics: {cvssMetricV31: [{type: Primary, cvssData: {version: "3.1", baseScore: 8.1}}]}}
     output_batches:
       - - metadata_equals: {lane: standard}
         - metadata_equals: {lane: standard}
@@ -234,3 +237,29 @@ tests:
         json_content: {id: CVE-2026-10050, published: "2099-01-01T00:00:00.000", descriptions: [{lang: en, value: "A flaw."}], metrics: {cvssMetricV31: [{type: Primary, cvssData: {version: "3.1", baseScore: 6.9}}]}}
     output_batches:
       - - metadata_equals: {lane: ignored}
+
+  - name: lane rule - a vendor hit alone needs a signal
+    target_processors: '../streams/enrich_route.yaml#/pipeline/processors'
+    mocks: *epss
+    input_batch:
+      # Our vendor, a product we do not list, CVSS just under the threshold,
+      # EPSS just under its threshold, not exploited: kept, with the reason.
+      - metadata: {kafka_offset: 1, kafka_key: a, test_epss: "0.09"}
+        json_content: {id: CVE-2026-10060, published: "2099-01-01T00:00:00.000", descriptions: [{lang: en, value: "A flaw."}], affected: [{affectedData: [{vendor: Red Hat, product: Something New}]}], metrics: {cvssMetricV31: [{type: Primary, cvssData: {version: "3.1", baseScore: 6.9}}]}}
+      # The same record at the EPSS threshold: likely to be exploited.
+      - metadata: {kafka_offset: 2, kafka_key: b, test_epss: "0.1"}
+        json_content: {id: CVE-2026-10061, published: "2099-01-01T00:00:00.000", descriptions: [{lang: en, value: "A flaw."}], affected: [{affectedData: [{vendor: Red Hat, product: Something New}]}], metrics: {cvssMetricV31: [{type: Primary, cvssData: {version: "3.1", baseScore: 6.9}}]}}
+      # The same record, known exploited.
+      - metadata: {kafka_offset: 3, kafka_key: c}
+        json_content: {id: CVE-2026-10062, published: "2099-01-01T00:00:00.000", cisaExploitAdd: "2026-12-01", descriptions: [{lang: en, value: "A flaw."}], affected: [{affectedData: [{vendor: Red Hat, product: Something New}]}], metrics: {cvssMetricV31: [{type: Primary, cvssData: {version: "3.1", baseScore: 6.9}}]}}
+      # Not our vendor: ignored without the vendor reason.
+      - metadata: {kafka_offset: 4, kafka_key: d, test_epss: "0.09"}
+        json_content: {id: CVE-2026-10063, published: "2099-01-01T00:00:00.000", descriptions: [{lang: en, value: "A flaw."}], affected: [{affectedData: [{vendor: Initech, product: Portal}]}]}
+    output_batches:
+      - - metadata_equals: {lane: ignored}
+          json_contains: {ignored_reason: vendor_only_no_signal, signals: {epss: 0.09, vendor_hit: true, product_hit: false}}
+        - metadata_equals: {lane: priority}
+          bloblang: '!this.exists("ignored_reason")'
+        - metadata_equals: {lane: priority}
+        - metadata_equals: {lane: ignored}
+          bloblang: '!this.exists("ignored_reason")'

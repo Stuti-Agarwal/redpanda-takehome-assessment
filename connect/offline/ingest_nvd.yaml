@@ -1,12 +1,12 @@
 # Offline replacement for streams/ingest_nvd.yaml, used when NVD_OFFLINE=1.
-# Replays the recorded NVD page in seed/nvd_sample.json once per database, so a demo does not depend on NVD being reachable.
+# Replays a recorded NVD page once per database, so a demo does not depend on NVD being reachable: the 8-record seed/nvd_demo.json by default, the 60-record seed/nvd_sample.json with NVD_SAMPLE_PATH.
 # Writes the same raw CVE objects to `cve.raw`; everything downstream is unchanged.
 
 input:
   generate:
     count: 1
     interval: ""
-    mapping: root = file("${NVD_SAMPLE_PATH:/seed/nvd_sample.json}").parse_json().vulnerabilities.map_each(v -> v.cve)
+    mapping: root = file("${NVD_SAMPLE_PATH:/seed/nvd_demo.json}").parse_json().vulnerabilities.map_each(v -> v.cve)
 
 pipeline:
   processors:

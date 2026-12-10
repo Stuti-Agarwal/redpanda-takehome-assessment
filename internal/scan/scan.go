@@ -1,0 +1,182 @@
+// Scan: walk a repository and turn every dependency manifest into inventory assets.
+// Bounded depth and file size; symlinks are never followed; .git, node_modules and vendor are skipped.
+// naming.go decides the vendor and product each package is listed under, which is what CVE records are matched on.
+
+package scan
+
+import (
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+
+	"cvetriage/internal/match"
+)
+
+// Asset is an inventory asset that came from a manifest. The embedded fields
+// are what matching uses; the rest says where it came from.
+type Asset struct {
+	match.Asset
+	// Package is the exact module or package name as the manifest writes it.
+	Package string `json:"package,omitempty"`
+	// Source is the manifest's path relative to the scanned root.
+	Source string `json:"source,omitempty"`
+	// Direct is set only where the manifest says: false means pulled in by
+	// another dependency.
+	Direct *bool `json:"direct,omitempty"`
+}
+
+const (
+	maxDepth = 8        // directories below the root
+	maxBytes = 32 << 20 // per manifest; a lockfile of a large app is a few MiB
+)
+
+var skipDirs = map[string]bool{".git": true, "node_modules": true, "vendor": true}
+
+// parsers maps a manifest file name to the function that reads it.
+var parsers = map[string]func([]byte) ([]Asset, error){
+	"go.mod":            parseGoMod,
+	"package-lock.json": parsePackageLock,
+	"requirements.txt":  parseRequirements,
+}
+
+// Scan returns one asset per pinned dependency found under root, sorted. A
+// manifest that cannot be read is an error naming the file; the assets of the
+// other manifests are still returned, so the caller decides whether a partial
+// inventory is acceptable.
+func Scan(root string) ([]Asset, error) {
+	// The root is the caller's choice, so a link there is followed; WalkDir
+	// would otherwise treat a linked root as a single file and find nothing.
+	root, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		return nil, fmt.Errorf("scan: %w", err)
+	}
+	info, err := os.Stat(root)
+	if err != nil {
+		return nil, fmt.Errorf("scan: %w", err)
+	}
+	if !info.IsDir() {
+		return nil, fmt.Errorf("scan: %s is not a directory", root)
+	}
+	abs, err := filepath.Abs(root)
+	if err != nil {
+		return nil, fmt.Errorf("scan: %w", err)
+	}
+	repo := filepath.Base(abs)
+
+	var (
+		assets []Asset
+		errs   []error
+	)
+	// WalkDir does not follow symbolic links, so a link cannot lead the walk
+	// outside root.
+	walkErr := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			errs = append(errs, fmt.Errorf("scan: %w", err))
+			return nil
+		}
+		rel, _ := filepath.Rel(root, path)
+		if d.IsDir() {
+			if skipDirs[d.Name()] || rel != "." && strings.Count(rel, string(filepath.Separator)) >= maxDepth {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		parse := parsers[d.Name()]
+		// A manifest that is a link (or a device, or a pipe) is not opened:
+		// its target may be anywhere on the machine.
+		if parse == nil || !d.Type().IsRegular() {
+			return nil
+		}
+		rel = filepath.ToSlash(rel)
+		b, err := readBounded(path)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", rel, err))
+			return nil
+		}
+		found, err := parse(b)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", rel, err))
+			return nil
+		}
+		if d.Name() == "go.mod" {
+			if _, err := os.Lstat(filepath.Join(filepath.Dir(path), "go.sum")); err != nil {
+				// Without go.sum the versions are what go.mod asks for,
+				// not what a build was verified against.
+				for i := range found {
+					found[i].Notes = map[string]string{"go_sum": "missing"}
+				}
+			}
+		}
+		for _, a := range found {
+			// Names end up on the board and in model prompts, and a
+			// manifest is text anyone with commit access can write.
+			if !validName(a.Package) || !validName(a.Version) {
+				errs = append(errs, fmt.Errorf("%s: package name or version is too long or has spaces or control characters: %.60q", rel, a.Package+" "+a.Version))
+				continue
+			}
+			a.Source = rel
+			// The version is part of the name: a lockfile can hold two
+			// versions of one package, and the pipeline tells assets apart
+			// by name.
+			a.Name = repo + "/" + rel + ":" + a.Package
+			if a.Version != "" {
+				a.Name += "@" + a.Version
+			}
+			assets = append(assets, a)
+		}
+		return nil
+	})
+	if walkErr != nil {
+		errs = append(errs, fmt.Errorf("scan: %w", walkErr))
+	}
+
+	sort.Slice(assets, func(i, j int) bool { return assets[i].Name < assets[j].Name })
+	// A lockfile lists a package once per place it is installed. One entry
+	// is kept, and it is direct if any copy was.
+	out := assets[:0]
+	for _, a := range assets {
+		if n := len(out); n > 0 && a.Name == out[n-1].Name {
+			if a.Direct != nil && *a.Direct {
+				out[n-1].Direct = a.Direct
+			}
+			continue
+		}
+		out = append(out, a)
+	}
+	return out, errors.Join(errs...)
+}
+
+// validName accepts what a registry would: short, printable, no spaces.
+func validName(s string) bool {
+	if len(s) > 256 {
+		return false
+	}
+	for _, r := range s {
+		if r <= ' ' || r == 0x7f {
+			return false
+		}
+	}
+	return true
+}
+
+// readBounded reads a manifest, refusing one larger than maxBytes.
+func readBounded(path string) ([]byte, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	b, err := io.ReadAll(io.LimitReader(f, maxBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(b) > maxBytes {
+		return nil, fmt.Errorf("larger than %d bytes, not read", maxBytes)
+	}
+	return b, nil
+}

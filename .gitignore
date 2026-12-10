@@ -46,3 +46,5 @@ go.work.sum
 graphify-out/
 # Scratch space for local dry runs.
 .tmp/
+# Written by `scan inventory`; built from a repository, not kept in this one.
+seed/inventory.json

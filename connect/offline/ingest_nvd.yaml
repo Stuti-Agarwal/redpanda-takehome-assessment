@@ -1,5 +1,5 @@
 # Offline replacement for streams/ingest_nvd.yaml, used when NVD_OFFLINE=1.
-# Replays the recorded NVD page in seed/nvd_sample.json once, so a demo does not depend on NVD being reachable.
+# Replays the recorded NVD page in seed/nvd_sample.json once per database, so a demo does not depend on NVD being reachable.
 # Writes the same raw CVE objects to `cve.raw`; everything downstream is unchanged.
 
 input:
@@ -10,11 +10,35 @@ input:
 
 pipeline:
   processors:
+    # Once, not on every restart of Connect: a marker next to the NVD cursor
+    # records that the sample was written. A failed read counts as "not yet",
+    # because a second replay is harmless (unchanged records are skipped).
+    - branch:
+        request_map: root = ""
+        processors:
+          - cache:
+              resource: cursors
+              operator: get
+              key: nvd_offline_loaded
+          - catch:
+              - mapping: root = ""
+        result_map: meta loaded = content().string()
+    - mapping: |
+        root = if @loaded != "" { deleted() }
     - unarchive:
         format: json_array
 
 output:
-  redpanda:
-    seed_brokers: ["${REDPANDA_BROKERS:redpanda:9092}"]
-    topic: cve.raw
-    key: ${! this.id }
+  broker:
+    # The marker is saved only after Redpanda has acknowledged the record.
+    pattern: fan_out_sequential
+    outputs:
+      - redpanda:
+          seed_brokers: ["${REDPANDA_BROKERS:redpanda:9092}"]
+          topic: cve.raw
+          key: ${! this.id }
+      - cache:
+          target: cursors
+          key: nvd_offline_loaded
+        processors:
+          - mapping: root = "1"

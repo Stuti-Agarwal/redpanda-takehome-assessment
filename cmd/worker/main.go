@@ -90,6 +90,7 @@ func run(ctx context.Context, getenv func(string) string) error {
 		},
 	}
 	model := llm.New(cfg.LLM, breaker)
+	model.OnWait = func(d time.Duration) { metrics.LLMWait.Observe(d.Seconds()) }
 	verifier := model
 	if cfg.Verify.Model != "" {
 		if cfg.Verify.BaseURL == "" {
@@ -125,21 +126,50 @@ func run(ctx context.Context, getenv func(string) string) error {
 		},
 	})
 
+	// The worker reads the database at the start of every record (KEV and
+	// the previous result). Like a model outage, a database outage says
+	// nothing about the record, so records wait for it instead of being
+	// dead-lettered after a few seconds of retries.
+	dbUp := func(ctx context.Context) bool {
+		ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+		defer cancel()
+		return db.Ping(ctx) == nil
+	}
+
 	handler := &worker.Handler{
 		Pipeline: pipeline,
 		Topics:   worker.Topics{Results: cfg.Kafka.ResultsTopic, Alerts: cfg.Kafka.AlertsTopic},
 		Metrics:  metrics,
+		Log:      log,
 	}
 	consumer := &kafka.Consumer{
 		Client:   client,
 		Handle:   handler.Handle,
 		DLQTopic: cfg.Kafka.DLQTopic,
 		Retry:    retry.Policy{Attempts: cfg.Retry.Attempts, Base: cfg.Retry.Base, Max: cfg.Retry.Max},
-		Gate:     func(ctx context.Context) error { return breaker.Wait(ctx, model.Ping) },
+		Gate: func(ctx context.Context) error {
+			if err := breaker.Wait(ctx, model.Ping); err != nil {
+				return err
+			}
+			for warned := false; !dbUp(ctx); {
+				if !warned {
+					log.Warn("database unreachable, holding records")
+					warned = true
+				}
+				select {
+				case <-ctx.Done():
+					return ctx.Err()
+				case <-time.After(2 * time.Second):
+				}
+			}
+			return nil
+		},
 		// ErrOpen is checked as well as the current state: another
 		// partition's probe can close the breaker between this record's
 		// refusal and the check.
-		Down: func(err error) bool { return breaker.Open() || errors.Is(err, llm.ErrOpen) },
+		Down: func(err error) bool {
+			return breaker.Open() || errors.Is(err, llm.ErrOpen) || !dbUp(context.Background())
+		},
 		Observe: func(outcome string, took time.Duration) {
 			metrics.Records.WithLabelValues(outcome).Inc()
 			metrics.HandlerSeconds.Observe(took.Seconds())

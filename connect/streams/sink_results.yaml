@@ -33,6 +33,13 @@ output:
             seed_brokers: ["${REDPANDA_BROKERS:redpanda:9092}"]
             topic: triage.dlq
             key: ${! meta("kafka_key") }
+            # Same header the worker's dead letters carry, so one look at
+            # the topic says why a record is there.
+            metadata:
+              include_patterns: ["^dlq-error$"]
+          processors:
+            - mapping: |
+                meta "dlq-error" = error()
       - output:
           sql_raw:
             driver: postgres

@@ -1,6 +1,6 @@
 // Client for any OpenAI-compatible endpoint (Ollama by default): Complete posts to /chat/completions with temperature 0 and a JSON schema.
 // Ping for readiness and the breaker's probe; request timeout and max tokens from config.
-// classify maps 429, 5xx and network failures to transient errors and other 4xx to permanent ones.
+// classify maps 429, 5xx, 401, 403, 404 and network failures to transient errors and other 4xx to permanent ones.
 
 package llm
 
@@ -13,6 +13,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"time"
 
 	"cvetriage/internal/config"
 	"cvetriage/internal/retry"
@@ -31,6 +32,8 @@ type Client struct {
 	// at a time; without a bound every partition's call queues inside the
 	// server and each one's timeout runs while it waits. nil means no bound.
 	slots chan struct{}
+	// OnWait, when set, is told how long each call waited for a slot.
+	OnWait func(time.Duration)
 }
 
 // New returns a Client. breaker may be shared between clients that talk to
@@ -104,9 +107,13 @@ func (c *Client) Complete(ctx context.Context, system, user string, schema []byt
 	// Wait for a slot before the breaker and before the HTTP timeout start,
 	// so time spent queueing is neither a failure nor part of the call.
 	if c.slots != nil {
+		start := time.Now()
 		select {
 		case c.slots <- struct{}{}:
 			defer func() { <-c.slots }()
+			if c.OnWait != nil {
+				c.OnWait(time.Since(start))
+			}
 		case <-ctx.Done():
 			return "", ctx.Err()
 		}
@@ -197,8 +204,11 @@ func (c *Client) Ping(ctx context.Context) error {
 // classify turns an HTTP status into nil, a transient error or a permanent
 // one. Rate limits and server errors pass with time. So does 404, which a
 // local server returns while its model is still downloading; Ping keeps the
-// breaker open until the model is there. Any other 4xx means the request
-// itself is wrong and will fail the same way again.
+// breaker open until the model is there. 401 and 403 are about the endpoint
+// or the key, not the record: treated as permanent they dead-letter every
+// record within seconds of a bad key or a proxy that refuses us, so they
+// open the breaker and hold the records instead. Any other 4xx means the
+// request itself is wrong and will fail the same way again.
 func classify(status int, body []byte) error {
 	if status == http.StatusOK {
 		return nil
@@ -206,7 +216,11 @@ func classify(status int, body []byte) error {
 	// The body can echo the prompt, so only a short prefix is kept.
 	msg := strings.TrimSpace(string(body[:min(len(body), 200)]))
 	err := fmt.Errorf("model call: status %d: %s", status, msg)
-	if status == http.StatusTooManyRequests || status == http.StatusNotFound || status >= 500 {
+	switch status {
+	case http.StatusTooManyRequests, http.StatusNotFound, http.StatusUnauthorized, http.StatusForbidden:
+		return err
+	}
+	if status >= 500 {
 		return err
 	}
 	return retry.Permanent(err)

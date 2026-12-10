@@ -110,8 +110,8 @@ func TestCompleteErrors(t *testing.T) {
 		"gateway error":                {503, "", false},
 		"model still downloading":      {404, `{"error":"model 'qwen3.5:4b' not found"}`, false},
 		"bad request":                  {400, "schema too deep", true},
-		"bad key":                      {401, "unauthorized", true},
-		"forbidden":                    {403, "", true},
+		"bad key":                      {401, "unauthorized", false},
+		"refused by a proxy":           {403, "", false},
 		"200 that is not a completion": {200, "<html>proxy error</html>", false},
 		"200 with no choices":          {200, `{"choices":[]}`, false},
 	} {

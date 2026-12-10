@@ -1,0 +1,34 @@
+# One-shot tool, not a stream: copies every record in `triage.dlq` back to the topic it came from (header `dlq-topic`), then exits.
+# Run it with `make replay-dlq` after the cause of the failures is fixed; its consumer group remembers what was already replayed.
+# A record with no `dlq-topic` header (a malformed result from the sink) has no input to replay and is skipped with a log line.
+
+input:
+  read_until:
+    # Stop once the topic has been quiet for a few seconds.
+    idle_timeout: 5s
+    input:
+      redpanda:
+        seed_brokers: ["${REDPANDA_BROKERS:redpanda:9092}"]
+        topics: [triage.dlq]
+        consumer_group: replay-dlq
+
+pipeline:
+  processors:
+    - switch:
+        - check: meta("dlq-topic").or("") == ""
+          processors:
+            - log:
+                level: WARN
+                message: "not replayed, no source topic: ${! meta(\"kafka_key\") }"
+            - mapping: root = deleted()
+    - log:
+        message: "replaying ${! meta(\"kafka_key\") } to ${! meta(\"dlq-topic\") } (was: ${! meta(\"dlq-error\") })"
+
+output:
+  redpanda:
+    seed_brokers: ["${REDPANDA_BROKERS:redpanda:9092}"]
+    topic: ${! meta("dlq-topic") }
+    key: ${! meta("kafka_key") }
+    # The dlq-* headers describe the old failure; they must not travel with the retry.
+    metadata:
+      include_patterns: []

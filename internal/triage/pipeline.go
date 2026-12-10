@@ -79,6 +79,12 @@ func New(d Deps, o Options) *Pipeline {
 // the record should be retried. Bad model output is never an error: it
 // produces a result with status extraction_failed or review.
 func (p *Pipeline) Run(ctx context.Context, rec cve.Record) (res cve.Result, skip bool, err error) {
+	// One record is handled by one goroutine, so the tally needs no lock.
+	cost := &tally{}
+	ctx = context.WithValue(ctx, tallyKey{}, cost)
+	defer func() {
+		res.ModelCalls, res.ModelSeconds = cost.calls, cost.took.Seconds()
+	}()
 	// The KEV table is read here, at decision time. The flag on the record
 	// was stamped earlier and can predate a KEV addition.
 	kev, err := p.d.KEV.Listed(ctx, rec.ID)
@@ -216,11 +222,25 @@ func (p *Pipeline) Run(ctx context.Context, rec cve.Record) (res cve.Result, ski
 	return res, false, nil
 }
 
+// tally adds up what one record cost in model calls. It travels in the
+// context so the steps need no extra parameter.
+type tally struct {
+	calls int
+	took  time.Duration
+}
+
+type tallyKey struct{}
+
 // call runs one model call and reports it to the Observe hook.
 func (p *Pipeline) call(ctx context.Context, llm LLM, step, system, user string, schema []byte) (string, error) {
 	start := p.o.Now()
 	raw, err := llm.Complete(ctx, system, user, schema)
-	p.observe(Call{Step: step, Outcome: OutcomeCalled, Duration: p.o.Now().Sub(start), Err: err})
+	took := p.o.Now().Sub(start)
+	if t, ok := ctx.Value(tallyKey{}).(*tally); ok {
+		t.calls++
+		t.took += took
+	}
+	p.observe(Call{Step: step, Outcome: OutcomeCalled, Duration: took, Err: err})
 	if err != nil {
 		return "", fmt.Errorf("%s: %w", step, err)
 	}

@@ -8,7 +8,7 @@ COMPOSE ?= docker-compose
 CONNECT = docker run --rm -v "$(CURDIR)/connect:/c:ro" -v "$(CURDIR)/seed:/seed:ro" \
 	-e CONNECT_DSN=postgres://x:y@pg/db -e ALERT_WEBHOOK_URL=http://stub/ $(CONNECT_IMAGE)
 
-.PHONY: up up-offline down clean logs ps test test-go test-connect lint
+.PHONY: up up-offline down clean logs ps test test-go test-connect lint replay-dlq
 
 # Builds the image and starts everything. The first start downloads the model (about 3.3 GB).
 up:
@@ -44,4 +44,12 @@ test-connect:
 lint:
 	@test -z "$$(gofmt -l .)" || (gofmt -l . && exit 1)
 	go vet ./...
-	$(CONNECT) lint --deprecated -r /c/resources.yaml '/c/streams/*.yaml' /c/offline/ingest_nvd.yaml
+	$(CONNECT) lint --deprecated -r /c/resources.yaml '/c/streams/*.yaml' /c/offline/ingest_nvd.yaml /c/tools/replay_dlq.yaml
+
+# Copies every record in triage.dlq back to the topic it came from. Run it once the cause is fixed.
+replay-dlq:
+	$(COMPOSE) run --rm --no-deps --entrypoint /redpanda-connect connect run /connect/tools/replay_dlq.yaml
+
+# Failure drills against the running stack, e.g. `make drill-status` or `make drill-poison`. See scripts/drills.sh.
+drill-%:
+	scripts/drills.sh $*

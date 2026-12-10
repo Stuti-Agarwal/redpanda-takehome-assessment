@@ -112,7 +112,27 @@ Same 16 CVEs from the recorded sample, Ollama on the host (Apple silicon, not in
 7. **Re-triage of ignored KEV entries.** A recent KEV entry whose record is rejected or has no description gets no triage row and is refetched from NVD every KEV run until it is 14 days old.
 8. **Prompt size.** Ollama's default context without a GPU is 4096 tokens and a longer prompt is cut silently. Compose sets `OLLAMA_CONTEXT_LENGTH=8192`. A different model server needs its own setting; nothing in the worker detects a cut prompt.
 
+## Found by the failure drills (10 December 2026)
+
+Run on the compose stack with the workers pointed at the host's Ollama. The drill table is in the README.
+
+- **A database outage dead-lettered healthy records.** The worker reads Postgres at the start of each record. With Postgres stopped, a new record failed three quick retries and went to `triage.dlq` (dead letters 6 to 8 in 20 s). The worker now waits for the database the way it waits for the model (`cmd/worker/main.go`, the consumer's `Gate` and `Down`).
+- **A 403 from the model endpoint dead-lettered every record.** A proxy that refused the request (Ollama rejects an unknown `Host` header with 403) was classed as a bad request: six records dead-lettered within seconds. 401 and 403 now count as the endpoint being down (`internal/llm/client.go`, `classify`).
+- **`docker-compose up --build` could fail.** Three services built the same image tag at once: `image "uc1-cvetriage:local": already exists`. Only `api` builds it now.
+- **Dead letters from the results sink had no reason.** They now carry `dlq-error`, like the worker's.
+- **There was no way to replay the dead-letter topic.** `make replay-dlq` copies each record back to the topic named in its `dlq-topic` header.
+- **Enrichment handles about 10 CVEs a second.** That is the EPSS rate limit: a recent CVE with no inventory product hit needs one EPSS request. Three 2,600-record windows in a row left a backlog of 7,500 that drained at 10 a second with Connect at 3% CPU. Normal volume (about 2,600 changed records in 21 hours) is far below that; a long catch-up is not. Batching ids into one EPSS request removes the limit.
+- **A vendor name alone fills the standard lane.** Of the first 2,245 live records, 487 went to `cve.standard`: 455 because the vendor is one we buy from, and 401 of those were Microsoft (the monthly patch batch, published the day before). 32 were old CVEs with a product hit (the "product hit wins" rule) and 6 had no product data and CVSS 7 or more. 59 went to `cve.priority`. At the measured 20 to 70 s a CVE on one local model, that one day of standard-lane records is several hours of model time. The priority lane is not held up by it (separate worker and consumer group), but in compose both workers share one model.
+- **Every Connect restart re-reads the whole KEV list.** 1,815 events and 1,815 lookups each time (`kev.events` reached 12,706 after seven restarts). Harmless, compacted, and not free.
+- **Cost per CVE with advisory pages** was 3 to 6 model calls and 6 to 71 s on the host model, with four calls in flight against a server that answers one at a time. Rejected answers ("invalid_fields") were common; the repair loop absorbed them.
+
 ## Not verified
 
-- Nothing has run against a live broker or the worker's database path. Lane rules were run through Connect on the sample and on synthetic records; the re-triage SQL was run in `psql`, not through `sql_raw`.
-- No model was called in this phase, so the effect of the stricter validation on pass rates and repair counts is unknown.
+- **Label quality.** No CVE has a human-checked answer. The drills check that results flow and survive failures, not that P2 versus P3 is right.
+- **The drills on the bundled CPU model.** They ran against the host's Ollama (4,096-token context, the host default), reached through a TCP proxy. The bundled path was started and timed in the Docker phase, not drilled.
+- **A crash in the middle of the write to `cve.raw`.** The drill covered "written, cursor not saved" (deterministic, by stopping Postgres first) and "killed after both". A kill between two records of one window was not hit.
+- **Redpanda down for a long time.** It was restarted (seconds), not held down.
+- **More than one worker per lane, and a rebalance while records are in flight.**
+- **A hosted model endpoint** (needs a key), TLS and SASL to the broker.
+- **`docker compose` (the plugin) and Docker Desktop.** Only `docker-compose` 5.8.1 on colima.
+- **CI.** The workflow file is still a header comment.

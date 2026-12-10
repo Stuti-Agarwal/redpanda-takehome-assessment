@@ -193,12 +193,17 @@ type Result struct {
 	ReviewReason string `json:"review_reason,omitempty"`
 	// PreviousPriority is the priority stored before this triage, empty for
 	// a first triage. An alert is raised only when a CVE becomes P1.
-	PreviousPriority Priority  `json:"previous_priority,omitempty"`
-	Model            string    `json:"model"`
-	PromptVersion    string    `json:"prompt_version"`
-	InputHash        string    `json:"input_hash"`
-	TriagedAt        time.Time `json:"triaged_at"`
-	Version          int64     `json:"version"`
+	PreviousPriority Priority `json:"previous_priority,omitempty"`
+	// ModelCalls and ModelSeconds are what this triage cost: every model
+	// call made for the record, failed ones included, and their total time
+	// as the worker saw it (so it includes any wait for a free model slot).
+	ModelCalls    int       `json:"model_calls"`
+	ModelSeconds  float64   `json:"model_seconds"`
+	Model         string    `json:"model"`
+	PromptVersion string    `json:"prompt_version"`
+	InputHash     string    `json:"input_hash"`
+	TriagedAt     time.Time `json:"triaged_at"`
+	Version       int64     `json:"version"`
 }
 
 // normalizeLabel trims and lowercases a label and joins words with

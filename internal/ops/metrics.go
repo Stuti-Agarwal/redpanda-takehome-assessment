@@ -11,7 +11,8 @@ import "github.com/prometheus/client_golang/prometheus"
 type Metrics struct {
 	Records        *prometheus.CounterVec   // by outcome: ok, skipped, dlq
 	HandlerSeconds prometheus.Histogram     // whole-record processing time
-	LLMSeconds     *prometheus.HistogramVec // by step: route, extract, decide, verify
+	LLMSeconds     *prometheus.HistogramVec // by step: route, extract, decide, verify; includes LLMWait
+	LLMWait        prometheus.Histogram     // time a call waited for a free slot (LLM_MAX_CONCURRENCY)
 	LLMErrors      *prometheus.CounterVec   // by step
 	Repairs        prometheus.Counter       // extraction repair attempts
 	Confidence     prometheus.Histogram     // final confidence scores
@@ -31,7 +32,9 @@ func NewMetrics(reg prometheus.Registerer) *Metrics {
 		HandlerSeconds: prometheus.NewHistogram(prometheus.HistogramOpts{
 			Name: "triage_handler_seconds", Help: "Time to process one record.", Buckets: slow}),
 		LLMSeconds: prometheus.NewHistogramVec(prometheus.HistogramOpts{
-			Name: "triage_llm_seconds", Help: "Model call latency by step.", Buckets: slow}, []string{"step"}),
+			Name: "triage_llm_seconds", Help: "Model call latency by step, including the wait for a free slot.", Buckets: slow}, []string{"step"}),
+		LLMWait: prometheus.NewHistogram(prometheus.HistogramOpts{
+			Name: "triage_llm_wait_seconds", Help: "Time a model call waited for a free slot before it was sent.", Buckets: slow}),
 		LLMErrors: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "triage_llm_errors_total", Help: "Failed model calls by step."}, []string{"step"}),
 		Repairs: prometheus.NewCounter(prometheus.CounterOpts{
@@ -45,7 +48,7 @@ func NewMetrics(reg prometheus.Registerer) *Metrics {
 		BreakerOpen: prometheus.NewGauge(prometheus.GaugeOpts{
 			Name: "triage_breaker_open", Help: "1 while the model is considered down."}),
 	}
-	reg.MustRegister(m.Records, m.HandlerSeconds, m.LLMSeconds, m.LLMErrors, m.Repairs,
+	reg.MustRegister(m.Records, m.HandlerSeconds, m.LLMSeconds, m.LLMWait, m.LLMErrors, m.Repairs,
 		m.Confidence, m.Results, m.FetchFailures, m.BreakerOpen)
 	return m
 }

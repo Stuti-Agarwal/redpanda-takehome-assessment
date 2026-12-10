@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 
 	"github.com/twmb/franz-go/pkg/kgo"
 
@@ -32,6 +33,7 @@ type Handler struct {
 	Pipeline Runner
 	Topics   Topics
 	Metrics  *ops.Metrics
+	Log      *slog.Logger
 }
 
 // Handle implements kafka.Handler.
@@ -46,7 +48,16 @@ func (h *Handler) Handle(ctx context.Context, in *kgo.Record) ([]*kgo.Record, er
 		return nil, err
 	}
 	if skip {
+		if h.Log != nil {
+			h.Log.Info("unchanged, skipped", "cve", rec.ID, "version", rec.Version)
+		}
 		return nil, nil
+	}
+	if h.Log != nil {
+		// One line per record: what was decided and what it cost.
+		h.Log.Info("triaged", "cve", res.CVEID, "version", res.Version, "priority", res.Decision.Priority,
+			"status", res.Status, "decided_by", res.Decision.DecidedBy, "confidence", res.Decision.Confidence,
+			"model_calls", res.ModelCalls, "model_seconds", res.ModelSeconds, "reason", res.Reason)
 	}
 	if h.Metrics != nil {
 		h.Metrics.Results.WithLabelValues(string(res.Status), string(res.Decision.Priority)).Inc()

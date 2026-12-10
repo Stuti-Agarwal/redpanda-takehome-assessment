@@ -6,7 +6,6 @@ name: uc1
 
 x-go-service: &go-service
   image: uc1-cvetriage:local
-  build: .
   restart: unless-stopped
   read_only: true
   cap_drop: [ALL]
@@ -189,6 +188,10 @@ services:
 
   api:
     <<: *go-service
+    # The one service that builds the image all three share. With `build` on
+    # each, compose builds the same tag three times at once and can fail
+    # with "image already exists".
+    build: .
     entrypoint: ["/usr/local/bin/api"]
     depends_on:
       postgres: { condition: service_healthy }

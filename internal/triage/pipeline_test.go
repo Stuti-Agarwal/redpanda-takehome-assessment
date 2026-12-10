@@ -179,8 +179,8 @@ func TestRunPublishes(t *testing.T) {
 		res.InputHash != acme.InputHash(false) || res.PreviousPriority != cve.P3 || res.TriagedAt.IsZero() {
 		t.Errorf("bookkeeping fields: %+v", res)
 	}
-	if s.llm.total() != 3 {
-		t.Errorf("model calls = %d, want 3 (route, extract, decide)", s.llm.total())
+	if s.llm.total() != 3 || res.ModelCalls != 3 {
+		t.Errorf("model calls = %d, recorded on the result = %d, want 3 (route, extract, decide)", s.llm.total(), res.ModelCalls)
 	}
 }
 
@@ -210,8 +210,8 @@ func TestRunUsesTheAdvisoryText(t *testing.T) {
 func TestRouterStop(t *testing.T) {
 	llm := &fakeLLM{answers: map[string][]string{"route": {routeHobby}}}
 	res := run(t, setup{llm: llm}, other)
-	if llm.total() != 1 {
-		t.Errorf("model calls = %d, want exactly 1", llm.total())
+	if llm.total() != 1 || res.ModelCalls != 1 {
+		t.Errorf("model calls = %d, recorded on the result = %d, want exactly 1", llm.total(), res.ModelCalls)
 	}
 	if res.Status != cve.StatusLowValue || res.Decision.Priority != cve.P4 || res.Decision.DecidedBy != "rules" {
 		t.Errorf("result: status %s, decision %+v", res.Status, res.Decision)

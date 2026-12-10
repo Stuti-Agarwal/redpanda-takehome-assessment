@@ -1,4 +1,9 @@
 # Pinned, as pip freeze writes them.
-ray==2.40.0
+aiohttp==3.9.3
+cryptography==42.0.5
+Django==4.2.11
 django-cms==5.1.1  # the fixed release
+Flask==3.0.2
+ray==2.40.0
+starlette==0.37.2
 requests>=2.31

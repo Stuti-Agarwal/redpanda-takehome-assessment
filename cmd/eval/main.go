@@ -47,7 +47,7 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	baseURL := fs.String("base-url", "http://localhost:11434/v1", "OpenAI-compatible endpoint")
 	apiKey := fs.String("api-key", os.Getenv("LLM_API_KEY"), "API key, if the endpoint needs one")
 	sample := fs.String("sample", "seed/nvd_sample.json", "recorded NVD response to take CVEs from")
-	inventory := fs.String("inventory", "seed/sbom.json", "software inventory")
+	inventory := fs.String("inventory", "seed/inventory.json", "software inventory")
 	n := fs.Int("n", 8, "number of CVEs")
 	effort := fs.String("reasoning-effort", "", `sent as reasoning_effort when set; "none" turns thinking off`)
 	timeout := fs.Duration("timeout", 5*time.Minute, "per-call timeout")

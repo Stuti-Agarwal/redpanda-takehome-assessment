@@ -1,0 +1,15 @@
+{
+    "_readme": [
+        "This file locks the dependencies of your project to a known state"
+    ],
+    "content-hash": "0000000000000000000000000000000000000000",
+    "packages": [
+        {
+            "name": "contao/contao",
+            "version": "5.3.10",
+            "type": "symfony-bundle"
+        }
+    ],
+    "packages-dev": [],
+    "minimum-stability": "stable"
+}

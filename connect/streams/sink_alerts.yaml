@@ -1,4 +1,4 @@
-# Consume `triage.alerts` (published P1s only).
+# Consume `triage.alerts`: every result that became P1, whatever its status (published, review or extraction failed).
 # POST a short message (CVE, product, rationale) to ALERT_WEBHOOK_URL with retries.
 # Separate from the results sink so a slow webhook never delays the database.
 

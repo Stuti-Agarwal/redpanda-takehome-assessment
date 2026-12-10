@@ -66,38 +66,55 @@ Useful commands:
 
 The model drill stops the bundled Ollama by default. To take away another endpoint, pass the two commands: `MODEL_STOP="docker stop my-proxy" MODEL_START="docker start my-proxy" make drill-model-down`.
 
-## Inventory from a repository
+## The repository check
 
-`seed/sbom.json` is written by hand. `scan inventory` builds the same file from a repository's dependency manifests, so "do we run this?" is answered from what the code actually pins.
+"Do we run this?" is answered from what the code pins, not from a hand-written list. Three steps, one command:
 
 ```sh
-go run ./cmd/scan inventory -repo seed/sample-repo -merge seed/sbom.json -out seed/inventory.json
-INVENTORY_PATH=/seed/inventory.json make up-offline   # Connect and the workers read the same file
+make repo-check    # writes seed/inventory.json and seed/reach.json (both git-ignored)
+REACH_PATH=/seed/reach.json FIX_MANIFEST_DIR=/seed/sample-repo make up-offline
 ```
 
-- **Reads:** `go.mod`, `package-lock.json` (lockfile version 2 or 3) and `requirements.txt`, anywhere up to 8 directories deep. `.git`, `node_modules` and `vendor` are skipped.
+1. **Inventory** (`scan inventory`): one asset per package and version, read from lockfiles or from an SBOM tool's output.
+2. **Reachability** (`scan reach`): for every Go module in the repository, does our code call the vulnerable function?
+3. **Fix diff** (in the worker): for a non-breaking bump, the one-line change to the manifest that pins the package. See "Proposed fixes".
+
+Step 1 needs nothing but the files and also runs inside compose at every start (the one-shot `inventory` service), so a bare `docker-compose up` uses the scanned inventory with no manual step. Steps 2 and 3 are off until their setting is given.
+
+### Where the inventory comes from
+
+| What | Source | File |
+|---|---|---|
+| Packages (npm, PyPI, Go, Composer, and anything in an SBOM) | read from the repository | `seed/sample-repo/` here; your checkout with `-repo` |
+| Infrastructure (appliances, platforms, servers: FortiOS, RHEL, OpenShift, Exchange...) | declared by hand, with deployment notes | `seed/infrastructure.json` |
+
+No lockfile lists a firewall, so that half stays declared. `scan inventory -merge seed/infrastructure.json` puts both in one file, which Connect and the workers read (`INVENTORY_PATH`).
+
+```sh
+go run ./cmd/scan inventory -repo <checkout> -sbom <bom.cdx.json> -merge seed/infrastructure.json -out seed/inventory.json
+INVENTORY_PATH=/seed/inventory.json make up    # the file must sit under seed/, which the containers mount
+```
+
+- **Lockfiles read:** `go.mod`, `package-lock.json` (lockfile version 2 or 3), `requirements.txt` and `composer.lock`, anywhere up to 8 directories deep. `.git`, `node_modules` and `vendor` are skipped.
+- **SBOM read:** `-sbom` takes CycloneDX JSON, the format `syft`, `trivy` and `cdxgen` write. Each component's package URL gives ecosystem, package and version; nested components are read; `file` entries are not. This is the route for ecosystems with no reader here (the sample's Maven service is listed this way).
 - **Never:** runs anything from the repository, follows a symbolic link inside it, or reads a manifest over 32 MiB. A manifest it cannot read fails the command and nothing is written.
-- **Writes:** the assets of `-merge` first (deployed products that no manifest lists), then one asset per package and version with `ecosystem`, `package`, `source` and, where the manifest says, `direct`. Sorted, so two runs give the same bytes.
-- **Naming:** a CVE record is matched on vendor and product. A Go module on a code host gives both (`github.com/qax-os/excelize/v2` → `qax-os`, `excelize`). An npm or PyPI name gives only the product; the vendor is left empty and then any vendor matches.
-- **Known misses and false hits:**
-  - A package whose registry name differs from the name in the CVE record is missed (the record says the repository name, for example `contao/contao` or `next.js`, the lockfile says `next`).
-  - A package with a common word for a name (`server`, `client`, `config`) matches any CVE whose product is that word, whatever the vendor.
-  - `golang.org/x/...` modules are listed under their full path, which matches only a record that names them that way; Go standard library CVEs are not covered.
-  - Not read: `replace` directives in `go.mod`, npm lockfile version 1, `-r` includes and URL or VCS requirements in `requirements.txt`, and every other ecosystem (Maven, Cargo, Composer, container images).
-- **Sample:** `seed/sample-repo/` holds manifests only, with versions chosen against the recorded CVEs; its README lists what each should produce.
+- **Writes:** the declared assets first, then one asset per package and version with `ecosystem`, `package`, `source`, `repo` and, where the manifest says, `direct`. Sorted, so two runs give the same bytes.
+- **Naming:** a CVE record is matched on vendor and product. A Go module on a code host gives both (`github.com/qax-os/excelize/v2` → `qax-os`, `excelize`), as do a Composer name (`contao/contao`) and a scoped npm name. A bare npm or PyPI name gives only the product; the vendor is left empty and then any vendor matches.
+- **Rule "name-only match needs review":** a result whose match rests only on scanned packages with no vendor is never published on its own. It goes to review with the reason; it still alerts if the rules make it P1. A code scan that names the same asset lifts it. This is the most cautious choice, pending the owner's decision (alternatives in `docs/tradeoffs.md`).
+- **Known misses:**
+  - A package whose registry name differs from the name in the CVE record is missed (the record says `next.js`, the lockfile says `next`; Maven artifacts are named `log4j-core`, the record says "Apache Log4j"). For Go modules the reachability scan closes this gap, because it matches on module path and version.
+  - Not read: `replace` directives in `go.mod`, npm lockfile version 1, `-r` includes and URL or VCS requirements in `requirements.txt`. Container images and other ecosystems need an SBOM.
+- **Sample:** `seed/sample-repo/` holds manifests chosen against the recorded CVEs, plus one small Go service with real code; its README lists what each should produce.
 
-## Reachability check (optional)
+### Reachability
 
-The inventory says "we run this product". For Go code, a second check can say whether our code
-actually calls the vulnerable function. It is off unless `REACH_PATH` is set.
+The inventory says "we pin this package". For Go code, `scan reach` says whether our code calls the vulnerable function.
 
 ```sh
-go run ./cmd/scan reach -repo /path/to/go/module -out reach.json   # writes the report
-REACH_PATH=reach.json go run ./cmd/worker                           # the worker reads it at start
+go run ./cmd/scan reach -repo <checkout> -out seed/reach.json
 ```
 
-`scan reach` runs the pinned `govulncheck` (v1.11.0) with `-format json` and reduces its output to
-one finding per CVE and module:
+It runs the pinned `govulncheck` (v1.11.0) with `-format json` in every Go module of the repository and writes one finding per CVE and module:
 
 | Reachable | When |
 |---|---|
@@ -105,27 +122,22 @@ one finding per CVE and module:
 | `no` | the module is required, or its package imported, at a vulnerable version, and no call path was found. |
 | `unknown` | the scan could not look for call paths (not a source scan at symbol level). |
 
-A CVE the scan says nothing about has no finding, and a scan that fails writes no report. Neither
-is ever read as "no".
+A CVE the scan says nothing about has no finding. A module that does not build is named, listed under `skipped` and has no findings. Neither is ever read as "no".
 
-In the worker, a finding for a CVE that matched the inventory is stored on the result and shown on
-the detail page. One rule uses it: **`no` lowers the highest allowed priority by one level** (P1
-becomes P2), and the rationale says so. It never lowers a known-exploited CVE, which stays P1.
-`yes` and `unknown` change nothing. The verdict is part of the input hash, so a changed scan
-result is triaged again the next time the CVE arrives.
+How the worker uses a finding (`REACH_PATH`):
+
+- **It belongs to one asset.** A finding names a repository, a `go.mod` and a module at a version; it applies only to the inventory asset scanned from that same manifest. A declared asset, or the same module in a repository that was not scanned, is untouched.
+- **It can add a match.** govulncheck matches on module path and version, so a CVE it reports is in our code even when the CVE record uses a name the inventory does not (`golang.org/x/text` is "n/a" in its NVD record). The router sends such a CVE to a worker, the asset is listed as affected, and the fix version comes from the scanner.
+- **Proposed rule, awaiting the owner's decision:** when every asset that may be affected was scanned and none calls the vulnerable code, the highest allowed priority drops one level (P1 becomes P2) and the rationale says so. A known-exploited CVE stays P1. `yes` and `unknown` change nothing. The alternatives (show only; cap at P3; send to review) are in `docs/tradeoffs.md`.
+- The verdict is part of the input hash, so a changed scan result is triaged again the next time the CVE arrives.
 
 Limits:
 
 - Go only. CVEs in other ecosystems get no finding.
-- The repository must build; the scan needs the Go toolchain and network access (the module proxy,
-  and https://vuln.go.dev unless `GOVULNDB` points elsewhere).
-- Run it on trusted repositories only: the Go toolchain loads and type-checks the code, and cgo
-  packages invoke the C compiler. It does not run tests, binaries or `go:generate`.
+- The scan needs the Go toolchain and network access (the module proxy, and https://vuln.go.dev unless `GOVULNDB` points elsewhere), so it runs on the host or in CI, not inside compose.
+- Run it on trusted repositories only: the Go toolchain loads and type-checks the code, and cgo packages invoke the C compiler. It does not run tests, binaries or `go:generate`.
 - Static analysis misses calls made through reflection, and code that was not scanned.
-- One report, one repository. The verdict is tied to the CVE, not to one inventory asset: set
-  `REACH_PATH` only when the scanned repository is the code behind the assets in the inventory.
-  If the same module also runs in a service that was not scanned, a `no` would lower its ceiling too.
-- The compose stack does not mount a report; set `REACH_PATH` and mount the file to use it there.
+- One report file, so one repository per stack.
 
 ## Schema migrations
 
@@ -142,7 +154,7 @@ The schema is versioned with [goose](https://github.com/pressly/goose) (used as 
 
 When a result's remediation is a non-breaking bump (same major version), the worker can show the one-line change it would make to a dependency file. It is a dry run: nothing is sent anywhere and the checkout is only read.
 
-Switch it on by giving the workers a checked-out repository, mounted read-only:
+Switch it on by naming a checked-out repository the workers can read. `seed/` is already mounted, so for the sample repository `FIX_MANIFEST_DIR=/seed/sample-repo` is enough. For your own checkout, mount it read-only:
 
 ```yaml
 # docker-compose.override.yml
@@ -153,7 +165,7 @@ services:
   worker-standard: *fix
 ```
 
-The worker looks at `go.mod`, `package.json` and `requirements.txt` at the top of that directory. The diff is stored on the result (field `fix`), shown on the CVE's page, and written to `fix.proposals`.
+For an asset that came from the repository scan, the worker reads the manifest beside the lockfile the asset was found in (`web/package-lock.json` → `web/package.json`) and looks for the exact package name the scan recorded. Otherwise it looks at `go.mod`, `package.json` and `requirements.txt` at the top of that directory. The diff is stored on the result (field `fix`), shown on the CVE's page, and written to `fix.proposals`.
 
 A proposal is made only when all of these hold:
 
@@ -161,7 +173,7 @@ A proposal is made only when all of these hold:
 - the package is declared exactly once, and its line holds the affected version;
 - the line is a pin, or a `^`/`~` range that does not already allow the fix. `^1.2.3` already allows any later 1.x and `~1.2.3` any later 1.2.x; then the installed version comes from the lockfile, which this does not touch.
 
-Lockfiles are out of scope, `go.sum` included (run `go mod tidy` after applying a `go.mod` diff); Renovate or Dependabot do that properly. A CVE triaged before the setting was switched on gets its diff the next time it is triaged, not at once: an unchanged record is skipped. The package is looked up under the advisory's product name, `vendor/product` and `github.com/vendor/product`, so a package whose registry name differs from the advisory's (`protobuf.js` and `protobufjs`) gets no proposal.
+Lockfiles are out of scope, `go.sum` included (run `go mod tidy` after applying a `go.mod` diff); Renovate or Dependabot do that properly. A CVE triaged before the setting was switched on gets its diff the next time it is triaged, not at once: an unchanged record is skipped. For an asset that was not scanned, the package is looked up under the advisory's product name, `vendor/product` and `github.com/vendor/product`, so a package whose registry name differs from the advisory's (`protobuf.js` and `protobufjs`) gets a proposal only when the inventory was built by the scan.
 
 **Real pull requests** need two more settings, and both must be set: `FIX_REPO=owner/name` and `GITHUB_TOKEN`. Use a fine-grained token limited to that one repository with "Contents: read and write" and "Pull requests: read and write". The worker then opens one pull request per CVE on branch `cve-fix/<cve_id>`; if that branch exists it does nothing, so a re-triage cannot open a second one. The change is recomputed from the default branch, not copied from the local checkout. A failed pull request is logged and the triage result is unaffected. This path is tested against a stand-in server only; it has never been run against GitHub.
 

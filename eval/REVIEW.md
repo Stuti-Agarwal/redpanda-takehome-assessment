@@ -53,3 +53,16 @@ These never reach the model. The lane is not scored by `eval score`; the lane ru
 - The sample has no CVE without product data, and only one known-exploited CVE.
 - Three labels assume an EPSS score below 0.1, which the recorded data does not carry.
 - Priority is a judgement. The "also ok" column is where I think two answers are defensible.
+
+## Labels to recheck after the inventory change
+
+Code dependencies now come from the scan of `seed/sample-repo`, and a scanned asset's name carries its manifest and version. `eval/labels.json` is frozen and was not edited, so these seven labels name assets that no longer exist under that name. The scorer compares asset names, so each scores a miss on `assets` until the label is updated; every other field is unaffected.
+
+| CVE | Label says | Asset is now |
+|---|---|---|
+| CVE-2026-104883, CVE-2026-104881 | `cms-site` | `sample-repo/cms/composer.lock:contao/contao@5.3.10` |
+| CVE-2026-82401, CVE-2026-84362 | `gogs-internal` | `sample-repo/go.mod:gogs.io/gogs@0.13.2` |
+| CVE-2026-141399 | `web-app` | `sample-repo/web/package-lock.json:css-what@6.1.0` |
+| CVE-2026-137194, CVE-2026-137192 | `web-app` | `sample-repo/web/package-lock.json:protobufjs@7.2.4` |
+
+Two more things changed for these seven and need a decision when relabelling: css-what and protobufjs now have no vendor in the inventory, so under the rule "name-only match needs review" their results go to review instead of being published; and `gogs` and `cms-site` lost their deployment notes (`internet_facing`, `registration_enabled`), which a lockfile cannot supply.

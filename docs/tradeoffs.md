@@ -17,7 +17,7 @@ Notes for the write-up, not the write-up. Facts only. "Measured" means it was ru
 - **Alternative wins when:** labels change often or there are many of them; a new label is then a value, not a topic, an ACL and a consumer group.
 - **Why split the input:** lanes differ in who consumes them and how fast. The worker subscribes to priority and standard; nothing subscribes to ignored (it is an audit trail), so ignored records cost no consumer work at all. Lag is per topic, so "priority is behind" is one number.
 - **Why not split the output:** every result has the same schema and the same sink. Status and priority are columns.
-- **Not done:** priority is not consumed ahead of standard. One consumer group reads both; a backlog in standard delays priority. Separate worker deployments per lane would fix that.
+- **Each lane has its own worker:** `worker-priority` and `worker-standard` are two deployments of one binary with separate consumer groups, so a backlog in standard does not delay priority. With the bundled CPU model they still share one model server, which serves one call at a time.
 - **Where:** `connect/streams/enrich_route.yaml` (output `switch`), worker topics in `internal/config`.
 
 ## 3. One model call or several steps
@@ -26,7 +26,7 @@ Notes for the write-up, not the write-up. Facts only. "Measured" means it was ru
 - **Alternative:** one prompt that returns class, facts and priority together.
 - **Alternative wins when:** the model is large enough to hold the whole task, or latency per record matters more than cost per record. Fewer calls also means fewer places for an outage to land.
 - **What the steps buy:** route can stop early (hobby project or unknown, not ours, not exploited) before the two expensive calls. Extraction is validated by code before anything depends on it. Decide never sees advisory text, only validated facts, so text from a third-party page cannot argue for a priority.
-- **Measured (8 CVEs, host Ollama, shared with another process, so noisy):** with reasoning off, nemotron-3-nano:4b 100% valid JSON / 34% passing validation / 4.5 s mean per call; qwen3.5:4b 100% / 71% / 22.7 s; gemma4:e2b 60% / 26% / 2.2 s. Not re-run after this phase's stricter validation.
+- **Measured:** see "Model choice, measured" below.
 - **Where:** `internal/triage/pipeline.go` (`Run`), `route.go`, `extract.go`, `decide.go`, `verify.go`.
 
 ## 4. Worker on a topic, or a service called directly
@@ -70,7 +70,7 @@ Same 16 CVEs from the recorded sample, Ollama on the host (Apple silicon, not in
 | `gemma4:e2b` | 86 | 69% | 31% | 40 | 1.9 | 4.2 | 4 published, 5 review, 7 extraction failed |
 
 - With thinking left on, nemotron returned empty content and qwen returned no valid JSON at all.
-- Not measured: whether the published answers are correct. That needs the labelled set (`eval/labels.json`), which does not exist yet. "Published" here means "passed every check", not "right".
+- Not measured: whether the published answers are correct. The labelled set for that, `eval/labels.json` (20 CVEs), exists as a draft awaiting the owner's review; no score against it is reported here. "Published" here means "passed every check", not "right".
 - The stricter evidence check added in phase 5 was not re-benchmarked.
 
 ## Smaller choices made in this phase
@@ -108,9 +108,33 @@ Same 16 CVEs from the recorded sample, Ollama on the host (Apple silicon, not in
 - **Alternative wins when:** the fix comes from a resolver that also updates the lockfile and runs the tests (Renovate, Dependabot). Then the PR is the product.
 - **Why dry-run here:** the version pair comes from a model's reading of an advisory, checked against the text but not against a package registry. Writing to someone's repository on that evidence is an outward action a person should switch on, per repository, with a token that can do nothing else. And "same major" is semver's claim, not a test run.
 - **What a real PR needs:** both settings; a fine-grained token with contents and pull-request write on one repository; the manifest on the default branch still pinning the affected version (it is re-read there).
-- **Limits:** manifest only, top-level only, three file types, pins and `^`/`~` only; package found by the advisory's name. A failure after the branch is created leaves a branch with no pull request, and later runs skip it.
-- **Not verified:** the GitHub calls ran against a stand-in server only. Not run in the compose stack.
+- **Limits:** manifest only, three file types, pins and `^`/`~` only. A scanned asset is fixed in the manifest beside its lockfile under its exact package name; any other asset is looked up by the advisory's name at the top of the checkout. A failure after the branch is created leaves a branch with no pull request, and later runs skip it.
+- **Not verified:** the GitHub calls ran against a stand-in server only.
 - **Where:** `internal/fix`, `internal/worker/handler.go` (`Fix`), `cmd/worker/main.go`, `internal/api/web/detail.html`.
+
+## The repository check: three rules awaiting the owner's decision
+
+Built as the most cautious version of each; none of them is settled.
+
+**1. What "not reachable" does to priority.** Built: the ceiling drops one level (P1 becomes P2), only when every asset that may be affected was scanned and none calls the vulnerable code; never for a known-exploited CVE.
+
+| Alternative | Wins when | Cost |
+|---|---|---|
+| Show the verdict, change nothing | static analysis is not trusted yet | unreachable findings keep paging at P1 |
+| Cap at P3 | the scan covers all deployed code and reflection is rare | a missed call path hides a real P1 two levels down |
+| Send to review instead of lowering | a person should confirm each "not reachable" | review queue grows with every dependency CVE |
+
+**2. Scanned packages with no vendor (rule "name-only match needs review").** npm and PyPI names carry no publisher, so a package called `server` or `config` matches any CVE whose product is that word. Built: such a match cannot publish on its own; it goes to review, and still alerts at P1.
+
+| Alternative | Wins when | Cost |
+|---|---|---|
+| Match by ecosystem and package against OSV instead of by name | accuracy matters more than staying offline | package names and versions leave the network; one more dependency to be down |
+| Require a vendor on every asset (a maintained package-to-vendor table) | the dependency list is short and stable | a table to keep; an unmapped package is silently never matched |
+| Leave name matches as they are | the review queue is the scarcer resource | a wrong P1 from a common-word package is possible |
+
+**3. A scanner finding adds the asset to the match.** Built: a govulncheck finding marks the scanned asset affected and supplies the fix version, even when the CVE record's product name matches nothing. The alternative is to treat it as a hint and still require a name match, which loses exactly the CVEs whose records are badly named (the sample's `golang.org/x/text` one is "n/a" in NVD).
+
+- **Where:** `internal/triage/scan.go` (`scanHits`, `withScan`, `nameOnlyMatch`), `internal/triage/decide.go` (`Bounds`), `connect/streams/enrich_route.yaml` (`scan_hit`).
 
 ## Schema changes: a migration tool (decided 10 December 2026)
 

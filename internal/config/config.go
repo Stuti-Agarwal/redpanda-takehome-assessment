@@ -170,7 +170,7 @@ func LoadWorker(getenv func(string) string) (Worker, error) {
 			Max:      e.duration("RETRY_MAX", 30*time.Second),
 		},
 		DSN:             e.required("DATABASE_URL"),
-		InventoryPath:   e.str("INVENTORY_PATH", "seed/sbom.json"),
+		InventoryPath:   e.str("INVENTORY_PATH", "seed/inventory.json"),
 		ReachPath:       e.str("REACH_PATH", ""),
 		OpsAddr:         e.str("OPS_ADDR", ":9100"),
 		LogLevel:        e.str("LOG_LEVEL", "info"),

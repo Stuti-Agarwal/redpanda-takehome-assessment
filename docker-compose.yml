@@ -1,4 +1,4 @@
-# The whole system: redpanda, topic-init, postgres, db-roles + migrate, ollama + model-pull, connect (streams mode), worker-priority, worker-standard, api and a webhook stand-in.
+# The whole system: redpanda, topic-init, postgres, db-roles + migrate, inventory, ollama + model-pull, connect (streams mode), worker-priority, worker-standard, api and a webhook stand-in.
 # Healthchecks and depends_on conditions order the start, so `docker-compose up -d` needs no manual step and no .env; only the API is published, on 127.0.0.1.
 # Every setting has a default here and is listed in .env.example. The passwords below are development defaults for a local, loopback-only database.
 
@@ -16,7 +16,11 @@ x-worker-env: &worker-env
   KAFKA_BROKERS: redpanda:9092
   # worker_ro can only read the two tables the worker looks things up in.
   DATABASE_URL: postgres://worker_ro:${WORKER_DB_PASSWORD:-dev-worker}@postgres:5432/triage?sslmode=disable
-  INVENTORY_PATH: ${INVENTORY_PATH:-/seed/sbom.json}
+  INVENTORY_PATH: ${INVENTORY_PATH:-/gen/inventory.json}
+  # Both optional and off when empty: a report from `scan reach`, and a
+  # checkout to propose one-line fix diffs against (see `make repo-check`).
+  REACH_PATH: ${REACH_PATH:-}
+  FIX_MANIFEST_DIR: ${FIX_MANIFEST_DIR:-}
   LLM_BASE_URL: ${LLM_BASE_URL:-http://ollama:11434/v1}
   LLM_MODEL: ${LLM_MODEL:-qwen3.5:4b}
   LLM_API_KEY: ${LLM_API_KEY:-}
@@ -39,6 +43,7 @@ x-worker: &worker
     topic-init: { condition: service_completed_successfully }
     migrate: { condition: service_completed_successfully }
     model-pull: { condition: service_completed_successfully }
+    inventory: { condition: service_completed_successfully }
   # Liveness only: a worker that is holding records through a model or
   # database outage is doing its job and must not be marked unhealthy.
   # Dependency state is on /readyz (ops port) and in the breaker metric.
@@ -48,10 +53,11 @@ x-worker: &worker
     timeout: 5s
     retries: 6
     start_period: 20s
-  # The same seed folder Connect reads, so an inventory written by
-  # `scan inventory` reaches both without rebuilding the image.
+  # The generated inventory, and the same seed folder Connect reads, so a
+  # file written by `scan` on the host reaches both without a rebuild.
   volumes:
     - ./seed:/seed:ro
+    - generated:/gen:ro
 
 services:
   redpanda:
@@ -137,6 +143,22 @@ services:
       # migrator owns the schema; no service role can change it.
       MIGRATE_DSN: postgres://migrator:${MIGRATE_DB_PASSWORD:-dev-migrate}@postgres:5432/triage?sslmode=disable
 
+  # Builds the inventory, then exits: packages from the sample repository's
+  # lockfiles and its SBOM, plus the declared infrastructure. Runs on every
+  # start, so the inventory always matches the manifests. It is the one
+  # service that runs as root, because a new volume belongs to root; it has
+  # no capabilities and no network.
+  inventory:
+    <<: *go-service
+    restart: "no"
+    user: "0:0"
+    network_mode: none
+    entrypoint: ["/usr/local/bin/scan"]
+    command: ["inventory", "-repo", "/seed/sample-repo", "-sbom", "/seed/sample-repo/billing/bom.cdx.json", "-merge", "/seed/infrastructure.json", "-out", "/gen/inventory.json"]
+    volumes:
+      - ./seed:/seed:ro
+      - generated:/gen
+
   ollama:
     image: ollama/ollama:0.40.21
     environment:
@@ -180,6 +202,7 @@ services:
     depends_on:
       topic-init: { condition: service_completed_successfully }
       migrate: { condition: service_completed_successfully }
+      inventory: { condition: service_completed_successfully }
     # Streams mode runs every file in one directory. The directory is built
     # at start so NVD_OFFLINE=1 can put the recorded sample in place of the
     # live NVD poll without a second compose file.
@@ -205,10 +228,14 @@ services:
       CVSS_STANDARD: ${CVSS_STANDARD:-7.0}
       EPSS_PRIORITY: ${EPSS_PRIORITY:-0.1}
       NVD_SAMPLE_PATH: ${NVD_SAMPLE_PATH:-/seed/nvd_demo.json}
-      INVENTORY_PATH: ${INVENTORY_PATH:-/seed/sbom.json}
+      INVENTORY_PATH: ${INVENTORY_PATH:-/gen/inventory.json}
+      # The router reads the same report as the workers; with none, a file
+      # that holds no findings.
+      REACH_PATH: ${REACH_PATH:-/seed/reach.none.json}
     volumes:
       - ./connect:/connect:ro
       - ./seed:/seed:ro
+      - generated:/gen:ro
     mem_limit: 512m
     restart: unless-stopped
     healthcheck:
@@ -255,6 +282,7 @@ services:
       retries: 6
 
 volumes:
+  generated:
   redpanda-data:
   postgres-data:
   ollama-models:

@@ -190,7 +190,7 @@ func runScore(ctx context.Context, args []string, out io.Writer) error {
 	apiKey := fs.String("api-key", os.Getenv("LLM_API_KEY"), "API key, if the endpoint needs one")
 	labelsPath := fs.String("labels", "eval/labels.json", "labelled CVEs")
 	samples := fs.String("samples", "seed/nvd_demo.json,seed/nvd_sample.json", "recorded NVD responses holding the labelled CVEs")
-	inventory := fs.String("inventory", "seed/sbom.json", "software inventory")
+	inventory := fs.String("inventory", "seed/inventory.json", "software inventory")
 	effort := fs.String("reasoning-effort", "", `sent as reasoning_effort when set; "none" turns thinking off`)
 	timeout := fs.Duration("timeout", 5*time.Minute, "per-call timeout")
 	if err := fs.Parse(args); err != nil {

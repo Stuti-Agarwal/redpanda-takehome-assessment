@@ -1,5 +1,235 @@
-// Integration tests against real Postgres (skipped without TEST_DSN).
-// Sink upsert SQL: an older version does not overwrite, an equal version does, and the history trigger fires on a priority change.
-// List filters and limit cap.
+// Integration tests against real Postgres (skipped without TEST_DSN, which must be a role that can create schemas and roles; the tests work in their own schema).
+// Sink upsert SQL, read from connect/streams/sink_results.yaml: an older version does not overwrite, an equal or newer one does, and the history trigger fires on a priority or status change.
+// List filters and limit cap; Get, History, Listed and Prior lookups.
 
 package store
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+// sinkSQL returns the upsert statement exactly as the Connect sink runs it,
+// so this test cannot drift from the pipeline.
+func sinkSQL(t *testing.T) string {
+	t.Helper()
+	raw, err := os.ReadFile("../../connect/streams/sink_results.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, after, found := strings.Cut(string(raw), "query: |\n")
+	query, _, end := strings.Cut(after, "args_mapping:")
+	if !found || !end || !strings.Contains(query, "INSERT INTO triage") {
+		t.Fatalf("could not find the upsert query in sink_results.yaml")
+	}
+	return query
+}
+
+// testSchema keeps the tests' tables apart from any real ones, so pointing
+// TEST_DSN at a database that holds triage data cannot wipe it.
+const testSchema = "cvetriage_test"
+
+func open(t *testing.T) *Store {
+	t.Helper()
+	dsn := os.Getenv("TEST_DSN")
+	if dsn == "" {
+		t.Skip("TEST_DSN is not set")
+	}
+	ctx := context.Background()
+	// New is the production constructor; it is only checked for connecting.
+	plain, err := New(ctx, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plain.Close()
+
+	cfg, err := pgxpool.ParseConfig(dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.ConnConfig.RuntimeParams["search_path"] = testSchema
+	pool, err := pgxpool.NewWithConfig(ctx, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := &Store{pool: pool}
+	t.Cleanup(s.Close)
+	schema, err := os.ReadFile("../../db/schema.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, "DROP SCHEMA IF EXISTS "+testSchema+" CASCADE; CREATE SCHEMA "+testSchema+";"+string(schema)); err != nil {
+		t.Fatalf("apply schema: %v", err)
+	}
+	return s
+}
+
+// sink writes one result the way sink_results does: the same statement and
+// the same ten arguments in the same order.
+func sink(t *testing.T, s *Store, query, id, priority, status string, version int64, at time.Time) {
+	t.Helper()
+	payload := fmt.Sprintf(`{"cve_id":%q,"reason":"kev_added","extraction":{"product":"Acme Server"},"decision":{"priority":%q,"rationale":"v%d"}}`, id, priority, version)
+	_, err := s.pool.Exec(context.Background(), query,
+		id, priority, status, 0.9, true, fmt.Sprintf("hash-%d", version), "v2", version, payload, at.Format(time.RFC3339))
+	if err != nil {
+		t.Fatalf("sink %s v%d: %v", id, version, err)
+	}
+}
+
+func TestSinkUpsertVersionGuard(t *testing.T) {
+	s := open(t)
+	q := sinkSQL(t)
+	ctx := context.Background()
+	const id = "CVE-2026-10001"
+	at := time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC)
+	rationale := func() string {
+		t.Helper()
+		d, err := s.Get(ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return d.Priority + " " + d.Status + " " + d.Rationale
+	}
+
+	sink(t, s, q, id, "P2", "review", 10, at)
+	if got := rationale(); got != "P2 review v10" {
+		t.Fatalf("insert: %s", got)
+	}
+	sink(t, s, q, id, "P4", "published", 9, at.Add(time.Minute)) // a stale replay
+	if got := rationale(); got != "P2 review v10" {
+		t.Errorf("an older version overwrote the row: %s", got)
+	}
+	sink(t, s, q, id, "P2", "published", 10, at.Add(2*time.Minute)) // the same input, triaged again
+	if got := rationale(); got != "P2 published v10" {
+		t.Errorf("an equal version did not overwrite: %s", got)
+	}
+	sink(t, s, q, id, "P1", "published", 11, at.Add(3*time.Minute))
+	if got := rationale(); got != "P1 published v11" {
+		t.Errorf("a newer version did not win: %s", got)
+	}
+	sink(t, s, q, id, "P1", "published", 12, at.Add(4*time.Minute)) // nothing the history tracks changed
+
+	d, err := s.Get(ctx, id)
+	if err != nil || !d.KEV || d.Confidence != 0.9 || d.Product != "Acme Server" || !d.UpdatedAt.Equal(at.Add(4*time.Minute)) || len(d.Payload) == 0 {
+		t.Errorf("stored row: %+v, %v", d, err)
+	}
+
+	// One history row per change of priority or status, newest first; the
+	// rejected write and the no-change write add none.
+	history, err := s.History(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, c := range history {
+		got = append(got, c.Priority+" "+c.Status+" "+c.Reason)
+	}
+	want := "P1 published kev_added, P2 published kev_added, P2 review kev_added"
+	if strings.Join(got, ", ") != want {
+		t.Errorf("history: %s\nwant:    %s", strings.Join(got, ", "), want)
+	}
+
+	// The table's own constraints refuse what the sink's check lets through.
+	for name, args := range map[string][]any{
+		"bad id":       {"CVE-1", "P1", "published", 0.5},
+		"bad priority": {"CVE-2026-10002", "P0", "published", 0.5},
+		"bad status":   {"CVE-2026-10002", "P1", "done", 0.5},
+		"confidence":   {"CVE-2026-10002", "P1", "published", 1.5},
+	} {
+		_, err := s.pool.Exec(ctx, q, append(args, false, "h", "v2", int64(1), `{}`, at.Format(time.RFC3339))...)
+		if err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+}
+
+func TestReads(t *testing.T) {
+	s := open(t)
+	q := sinkSQL(t)
+	ctx := context.Background()
+	at := time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC)
+	sink(t, s, q, "CVE-2026-10001", "P1", "published", 1, at)
+	sink(t, s, q, "CVE-2026-10002", "P1", "review", 1, at.Add(time.Hour))
+	sink(t, s, q, "CVE-2026-10003", "P2", "published", 1, at.Add(2*time.Hour))
+
+	for name, c := range map[string]struct {
+		f    Filter
+		want string
+	}{
+		"no filter, newest first": {Filter{}, "CVE-2026-10003 CVE-2026-10002 CVE-2026-10001"},
+		"priority":                {Filter{Priority: "P1"}, "CVE-2026-10002 CVE-2026-10001"},
+		"status":                  {Filter{Status: "published"}, "CVE-2026-10003 CVE-2026-10001"},
+		"priority and status":     {Filter{Priority: "P1", Status: "published"}, "CVE-2026-10001"},
+		"since":                   {Filter{Since: at.Add(30 * time.Minute)}, "CVE-2026-10003 CVE-2026-10002"},
+		"limit":                   {Filter{Limit: 1}, "CVE-2026-10003"},
+		"no match":                {Filter{Priority: "P4"}, ""},
+		// The value is a bound parameter, so it is compared, never executed.
+		"injection attempt": {Filter{Priority: "P1' OR '1'='1"}, ""},
+	} {
+		rows, err := s.List(ctx, c.f)
+		if err != nil {
+			t.Errorf("%s: %v", name, err)
+			continue
+		}
+		var ids []string
+		for _, r := range rows {
+			ids = append(ids, r.CVEID)
+		}
+		if got := strings.Join(ids, " "); got != c.want {
+			t.Errorf("%s: %s, want %s", name, got, c.want)
+		}
+	}
+
+	// A limit of zero, a negative one and one above the cap all mean MaxLimit.
+	_, err := s.pool.Exec(ctx, `INSERT INTO triage (cve_id, priority, status, confidence, input_hash, prompt_version, version, payload)
+		SELECT 'CVE-2025-' || lpad(n::text, 5, '0'), 'P3', 'published', 0.5, 'h', 'v2', 1, '{}' FROM generate_series(1, $1) n`, MaxLimit+50)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, limit := range []int{0, -1, MaxLimit + 1, 1 << 30} {
+		if rows, err := s.List(ctx, Filter{Limit: limit}); err != nil || len(rows) != MaxLimit {
+			t.Errorf("limit %d returned %d rows (err %v), want %d", limit, len(rows), err, MaxLimit)
+		}
+	}
+
+	if _, err := s.Get(ctx, "CVE-2026-99999"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("Get of a missing CVE: %v", err)
+	}
+	if h, err := s.History(ctx, "CVE-2026-99999"); err != nil || len(h) != 0 {
+		t.Errorf("History of a missing CVE: %v, %v", h, err)
+	}
+
+	hash, prompt, priority, err := s.Prior(ctx, "CVE-2026-10002")
+	if err != nil || hash != "hash-1" || prompt != "v2" || priority != "P1" {
+		t.Errorf("Prior = %q %q %q, %v", hash, prompt, priority, err)
+	}
+	if hash, prompt, priority, err := s.Prior(ctx, "CVE-2026-99999"); err != nil || hash+prompt+priority != "" {
+		t.Errorf("Prior of a missing CVE = %q %q %q, %v", hash, prompt, priority, err)
+	}
+
+	if _, err := s.pool.Exec(ctx, `INSERT INTO kev (cve_id, entry) VALUES ('CVE-2026-10001', '{}')`); err != nil {
+		t.Fatal(err)
+	}
+	for id, want := range map[string]bool{"CVE-2026-10001": true, "CVE-2026-10002": false} {
+		if got, err := s.Listed(ctx, id); err != nil || got != want {
+			t.Errorf("Listed(%s) = %v, %v", id, got, err)
+		}
+	}
+	if err := s.Ping(ctx); err != nil {
+		t.Errorf("Ping: %v", err)
+	}
+}
+
+func TestNewDoesNotEchoTheDSN(t *testing.T) {
+	_, err := New(context.Background(), "postgres://user:hunter2@:not-a-port/db")
+	if err == nil || strings.Contains(err.Error(), "hunter2") {
+		t.Errorf("err = %v", err)
+	}
+}

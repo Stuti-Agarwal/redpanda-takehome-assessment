@@ -73,7 +73,9 @@ func isPublicIP(ip netip.Addr) bool {
 // checkRedirect limits redirect chains and applies the URL rules to every
 // hop. The dial-time check still runs for each new connection.
 func checkRedirect(req *http.Request, via []*http.Request) error {
-	if len(via) >= 3 {
+	// via holds the requests already made, so it is one longer than the
+	// number of redirects followed so far.
+	if len(via) > 3 {
 		return fmt.Errorf("%w: too many redirects", errBlocked)
 	}
 	_, err := validateURL(req.URL.String())

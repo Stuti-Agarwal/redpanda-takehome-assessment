@@ -1,5 +1,249 @@
-// Complete against an httptest server: request shape, schema passed through, auth header only when a key is set.
-// Status-code classification table.
-// Breaker opens, rejects while open, and closes after a successful probe.
+// Complete against an httptest server: request shape, schema passed through, auth header and reasoning_effort only when set.
+// Status-code classification table (a 404 while a model downloads is transient) and Ping.
+// Breaker opens, rejects while open, stays open on a failed probe and closes after a successful one.
 
 package llm
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"cvetriage/internal/config"
+	"cvetriage/internal/retry"
+)
+
+// server records the last request and answers with the given status and body.
+type server struct {
+	*httptest.Server
+	status int
+	body   string
+	path   string
+	auth   string
+	req    map[string]any
+	calls  int
+}
+
+func newServer(t *testing.T, status int, body string) *server {
+	t.Helper()
+	s := &server{status: status, body: body}
+	s.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		s.calls++
+		s.path, s.auth, s.req = r.Method+" "+r.URL.Path, r.Header.Get("Authorization"), nil
+		raw, _ := io.ReadAll(r.Body)
+		_ = json.Unmarshal(raw, &s.req)
+		w.WriteHeader(s.status)
+		io.WriteString(w, s.body)
+	}))
+	t.Cleanup(s.Close)
+	return s
+}
+
+func (s *server) cfg() config.LLM {
+	return config.LLM{BaseURL: s.URL + "/v1/", Model: "qwen3.5:4b", Timeout: 5 * time.Second, MaxTokens: 512}
+}
+
+const completion = `{"choices":[{"message":{"role":"assistant","content":"{\"ok\":true}"}}]}`
+
+func TestCompleteRequestShape(t *testing.T) {
+	s := newServer(t, 200, completion)
+	schema := `{"type":"object","properties":{"ok":{"type":"boolean"}}}`
+
+	got, err := New(s.cfg(), nil).Complete(context.Background(), "be brief", "hello", []byte(schema))
+	if err != nil || got != `{"ok":true}` {
+		t.Fatalf("Complete = %q, %v", got, err)
+	}
+	if s.path != "POST /v1/chat/completions" {
+		t.Errorf("request went to %s", s.path)
+	}
+	if s.auth != "" {
+		t.Errorf("Authorization sent without a key: %q", s.auth)
+	}
+	want := map[string]any{
+		"model": "qwen3.5:4b", "temperature": 0.0, "max_tokens": 512.0,
+		"messages": []any{
+			map[string]any{"role": "system", "content": "be brief"},
+			map[string]any{"role": "user", "content": "hello"},
+		},
+		"response_format": map[string]any{"type": "json_schema", "json_schema": map[string]any{
+			"name": "answer", "strict": true,
+			"schema": map[string]any{"type": "object", "properties": map[string]any{"ok": map[string]any{"type": "boolean"}}},
+		}},
+	}
+	gotJSON, _ := json.Marshal(s.req)
+	wantJSON, _ := json.Marshal(want)
+	if string(gotJSON) != string(wantJSON) {
+		t.Errorf("request body:\n%s\nwant:\n%s", gotJSON, wantJSON)
+	}
+
+	// Optional parts appear only when configured.
+	cfg := s.cfg()
+	cfg.APIKey, cfg.ReasoningEffort = "sk-test", "none"
+	if _, err := New(cfg, nil).Complete(context.Background(), "s", "u", nil); err != nil {
+		t.Fatal(err)
+	}
+	if s.auth != "Bearer sk-test" || s.req["reasoning_effort"] != "none" {
+		t.Errorf("auth %q, reasoning_effort %v", s.auth, s.req["reasoning_effort"])
+	}
+	if _, present := s.req["response_format"]; present {
+		t.Error("response_format sent without a schema")
+	}
+}
+
+func TestCompleteErrors(t *testing.T) {
+	for name, c := range map[string]struct {
+		status    int
+		body      string
+		permanent bool
+	}{
+		"rate limited":                 {429, "slow down", false},
+		"server error":                 {500, "oops", false},
+		"gateway error":                {503, "", false},
+		"model still downloading":      {404, `{"error":"model 'qwen3.5:4b' not found"}`, false},
+		"bad request":                  {400, "schema too deep", true},
+		"bad key":                      {401, "unauthorized", true},
+		"forbidden":                    {403, "", true},
+		"200 that is not a completion": {200, "<html>proxy error</html>", false},
+		"200 with no choices":          {200, `{"choices":[]}`, false},
+	} {
+		s := newServer(t, c.status, c.body)
+		_, err := New(s.cfg(), nil).Complete(context.Background(), "s", "u", nil)
+		if err == nil || retry.IsPermanent(err) != c.permanent {
+			t.Errorf("%s: err = %v, permanent = %v, want permanent = %v", name, err, retry.IsPermanent(err), c.permanent)
+		}
+	}
+	// The error keeps only a short prefix of the body, which can echo the prompt.
+	if err := classify(500, []byte(strings.Repeat("x", 5000))); len(err.Error()) > 300 {
+		t.Errorf("error message is %d bytes long", len(err.Error()))
+	}
+	// An endpoint that is not there at all is transient too.
+	cfg := config.LLM{BaseURL: "http://127.0.0.1:1", Model: "m", Timeout: time.Second}
+	if _, err := New(cfg, nil).Complete(context.Background(), "s", "u", nil); err == nil || retry.IsPermanent(err) {
+		t.Errorf("connection refused: err = %v, want a transient error", err)
+	}
+}
+
+func TestPing(t *testing.T) {
+	for name, c := range map[string]struct {
+		status int
+		body   string
+		ok     bool
+	}{
+		"model listed":              {200, `{"data":[{"id":"other"},{"id":"qwen3.5:4b"}]}`, true},
+		"model not there yet":       {200, `{"data":[{"id":"other"}]}`, false},
+		"no models":                 {200, `{"data":[]}`, false},
+		"server error":              {500, "", false},
+		"not a model list":          {200, "<html>", false},
+		"similar name is not a hit": {200, `{"data":[{"id":"qwen3.5:4b-instruct"}]}`, false},
+	} {
+		s := newServer(t, c.status, c.body)
+		if err := New(s.cfg(), nil).Ping(context.Background()); (err == nil) != c.ok {
+			t.Errorf("%s: err = %v", name, err)
+		}
+		if s.path != "GET /v1/models" {
+			t.Errorf("%s: ping went to %s", name, s.path)
+		}
+	}
+	// Ollama lists "name:latest" for a model asked for as "name".
+	s := newServer(t, 200, `{"data":[{"id":"llama:latest"}]}`)
+	cfg := s.cfg()
+	cfg.Model = "llama"
+	if err := New(cfg, nil).Ping(context.Background()); err != nil {
+		t.Errorf(":latest alias: %v", err)
+	}
+}
+
+func TestBreaker(t *testing.T) {
+	var changes []bool
+	b := &Breaker{Failures: 2, Cooldown: time.Millisecond, OnChange: func(open bool) { changes = append(changes, open) }}
+	ctx := context.Background()
+	down := errors.New("connection refused")
+	calls := 0
+	fail := func(context.Context) error { calls++; return down }
+	ok := func(context.Context) error { calls++; return nil }
+
+	// Permanent errors and a success in between do not open it.
+	b.Do(ctx, fail)
+	b.Do(ctx, func(context.Context) error { return retry.Permanent(errors.New("bad request")) })
+	b.Do(ctx, func(context.Context) error { return retry.Permanent(errors.New("bad request")) })
+	b.Do(ctx, ok)
+	b.Do(ctx, fail)
+	if b.Open() {
+		t.Fatal("opened without two consecutive transient failures")
+	}
+	// A caller that gave up is not a failing model.
+	cancelled, cancel := context.WithCancel(ctx)
+	cancel()
+	b.Do(cancelled, fail)
+	if b.Open() {
+		t.Fatal("a cancelled call counted as a failure")
+	}
+
+	if err := b.Do(ctx, fail); !errors.Is(err, down) || !b.Open() {
+		t.Fatalf("second consecutive failure: err %v, open %v", err, b.Open())
+	}
+	calls = 0
+	if err := b.Do(ctx, ok); !errors.Is(err, ErrOpen) || calls != 0 {
+		t.Errorf("open breaker: err %v, calls %d; want ErrOpen and no call", err, calls)
+	}
+	if retry.IsPermanent(ErrOpen) {
+		t.Error("ErrOpen must be transient, or records are dead-lettered during an outage")
+	}
+
+	// Wait probes until one succeeds: two failed probes keep it open.
+	probes := 0
+	err := b.Wait(ctx, func(context.Context) error {
+		if probes++; probes < 3 {
+			return down
+		}
+		return nil
+	})
+	if err != nil || probes != 3 || b.Open() {
+		t.Errorf("Wait: err %v, probes %d, open %v", err, probes, b.Open())
+	}
+	if err := b.Do(ctx, ok); err != nil {
+		t.Errorf("closed breaker refused a call: %v", err)
+	}
+	// The count restarts after closing: one failure does not reopen it.
+	b.Do(ctx, fail)
+	if b.Open() {
+		t.Error("reopened after a single failure")
+	}
+	if len(changes) != 2 || !changes[0] || changes[1] {
+		t.Errorf("state changes reported: %v, want [true false]", changes)
+	}
+}
+
+func TestBreakerWait(t *testing.T) {
+	b := &Breaker{Failures: 1, Cooldown: time.Hour}
+	// Closed: returns at once without probing.
+	if err := b.Wait(context.Background(), func(context.Context) error { t.Error("probed while closed"); return nil }); err != nil {
+		t.Errorf("Wait on a closed breaker: %v", err)
+	}
+	// Open: gives up when the context ends.
+	b.Do(context.Background(), func(context.Context) error { return errors.New("down") })
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel()
+	if err := b.Wait(ctx, func(context.Context) error { return nil }); !errors.Is(err, context.DeadlineExceeded) || !b.Open() {
+		t.Errorf("Wait: err %v, open %v", err, b.Open())
+	}
+}
+
+// The client and breaker together: after the breaker opens, no request
+// reaches the server.
+func TestClientStopsCallingWhenOpen(t *testing.T) {
+	s := newServer(t, 503, "loading")
+	c := New(s.cfg(), &Breaker{Failures: 2, Cooldown: time.Hour})
+	for range 5 {
+		c.Complete(context.Background(), "s", "u", nil)
+	}
+	if s.calls != 2 {
+		t.Errorf("server saw %d calls, want 2", s.calls)
+	}
+}

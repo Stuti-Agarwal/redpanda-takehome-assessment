@@ -55,7 +55,9 @@ pipeline:
         let products = $inv.assets.map_each(a -> a.product.lowercase().re_replace_all("[^a-z0-9]", ""))
         let vendor_hit = this.affected.any(a -> $vendors.contains(a.vendor.lowercase().re_replace_all("[^a-z0-9]", "")))
         let product_hit = this.affected.any(a -> $products.contains(a.product.lowercase().re_replace_all("[^a-z0-9]", "")))
-        let no_product_data = this.affected.all(a -> a.product == "" || a.product == "n/a")
+        # Written with any(): all() is false for an empty list, which would
+        # count a record with no product entries as having product data.
+        let no_product_data = !this.affected.any(a -> a.product != "" && a.product != "n/a")
 
         # NVD re-touches thousands of old CVEs in bulk. A record published
         # long ago is only worth a model call if it is known to be exploited.

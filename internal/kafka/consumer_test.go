@@ -1,5 +1,316 @@
-// Uses a fake client to assert ordering: produce ack happens before commit.
+// Uses a fake client to assert ordering: produce ack happens before commit, and a failed produce never commits.
 // A handler error after retries yields one DLQ record with the right headers and the offset still commits.
-// Pause stops polling; Resume continues from the committed offset.
+// Shutdown mid-record and a closed gate leave records uncommitted; an outage holds a record instead of dead-lettering it; a fetch error does not spin.
 
 package kafka
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/twmb/franz-go/pkg/kgo"
+
+	"cvetriage/internal/retry"
+)
+
+// fakeClient hands out queued fetches and records every produce and commit
+// in the order they happen. When the queue is empty it ends the run.
+type fakeClient struct {
+	mu         sync.Mutex
+	fetches    []kgo.Fetches
+	stop       context.CancelFunc
+	produceErr error
+	events     []string
+	produced   []*kgo.Record
+	polls      int
+}
+
+func (f *fakeClient) PollRecords(context.Context, int) kgo.Fetches {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.polls++
+	if len(f.fetches) == 0 {
+		f.stop()
+		return nil
+	}
+	next := f.fetches[0]
+	f.fetches = f.fetches[1:]
+	return next
+}
+
+func (f *fakeClient) ProduceSync(_ context.Context, rs ...*kgo.Record) kgo.ProduceResults {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var out kgo.ProduceResults
+	for _, r := range rs {
+		if f.produceErr == nil {
+			f.events = append(f.events, "produce "+r.Topic)
+			f.produced = append(f.produced, r)
+		}
+		out = append(out, kgo.ProduceResult{Record: r, Err: f.produceErr})
+	}
+	return out
+}
+
+func (f *fakeClient) CommitRecords(_ context.Context, rs ...*kgo.Record) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, r := range rs {
+		f.events = append(f.events, fmt.Sprintf("commit %d/%d", r.Partition, r.Offset))
+	}
+	return nil
+}
+
+func rec(partition int32, offset int64) *kgo.Record {
+	return &kgo.Record{Topic: "cve.priority", Partition: partition, Offset: offset,
+		Key: []byte(fmt.Sprintf("CVE-2026-%04d", offset)), Value: []byte(`{"n":1}`),
+		Headers: []kgo.RecordHeader{{Key: "trace", Value: []byte("abc")}}}
+}
+
+func fetch(recs ...*kgo.Record) kgo.Fetches {
+	byPartition := map[int32][]*kgo.Record{}
+	for _, r := range recs {
+		byPartition[r.Partition] = append(byPartition[r.Partition], r)
+	}
+	var parts []kgo.FetchPartition
+	for p, rs := range byPartition {
+		parts = append(parts, kgo.FetchPartition{Partition: p, Records: rs})
+	}
+	return kgo.Fetches{{Topics: []kgo.FetchTopic{{Topic: "cve.priority", Partitions: parts}}}}
+}
+
+// start builds a consumer over the given fetches. The returned run func
+// runs it to the end and returns the fake and Run's error.
+func start(t *testing.T, h Handler, fetches ...kgo.Fetches) (*Consumer, func() (*fakeClient, error)) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	t.Cleanup(cancel)
+	fake := &fakeClient{fetches: fetches, stop: cancel}
+	c := &Consumer{
+		Client: fake, Handle: h, DLQTopic: "triage.dlq",
+		Retry: retry.Policy{Attempts: 2, Base: time.Millisecond, Max: time.Millisecond},
+		Log:   slog.New(slog.NewTextHandler(io.Discard, nil)),
+	}
+	return c, func() (*fakeClient, error) {
+		err := c.Run(ctx)
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			t.Fatal("consumer did not finish")
+		}
+		return fake, err
+	}
+}
+
+func result(_ context.Context, in *kgo.Record) ([]*kgo.Record, error) {
+	return []*kgo.Record{{Topic: "triage.results", Key: in.Key}}, nil
+}
+
+func TestProduceIsAcknowledgedBeforeCommit(t *testing.T) {
+	_, run := start(t, result, fetch(rec(0, 5), rec(0, 6)), fetch(rec(0, 7)))
+	fake, err := run()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "produce triage.results, produce triage.results, commit 0/6, produce triage.results, commit 0/7"
+	if got := strings.Join(fake.events, ", "); got != want {
+		t.Errorf("order:\n got %s\nwant %s", got, want)
+	}
+}
+
+func TestPartitionsCommitTheirOwnOffsets(t *testing.T) {
+	_, run := start(t, result, fetch(rec(0, 5), rec(1, 9), rec(0, 6), rec(2, 1)))
+	fake, _ := run()
+	commits := map[string]bool{}
+	for _, e := range fake.events {
+		if strings.HasPrefix(e, "commit") {
+			commits[e] = true
+		}
+	}
+	if len(fake.produced) != 4 || len(commits) != 3 || !commits["commit 0/6"] || !commits["commit 1/9"] || !commits["commit 2/1"] {
+		t.Errorf("events: %v", fake.events)
+	}
+}
+
+func TestFailedProduceNeverCommits(t *testing.T) {
+	c, run := start(t, result, fetch(rec(0, 5), rec(0, 6)))
+	down := errors.New("broker unreachable")
+	c.Client.(*fakeClient).produceErr = down
+	fake, err := run()
+	if !errors.Is(err, down) {
+		t.Errorf("Run returned %v, want the produce error so the process exits and replays", err)
+	}
+	if len(fake.events) != 0 {
+		t.Errorf("events after a failed produce: %v", fake.events)
+	}
+}
+
+// A record whose own output failed is not committed, but the ones finished
+// before it in the same poll are.
+func TestFailedProduceCommitsOnlyFinishedRecords(t *testing.T) {
+	c, run := start(t, nil, fetch(rec(0, 5), rec(0, 6), rec(0, 7)))
+	fake := c.Client.(*fakeClient)
+	c.Handle = func(ctx context.Context, in *kgo.Record) ([]*kgo.Record, error) {
+		if in.Offset == 6 {
+			fake.mu.Lock()
+			fake.produceErr = errors.New("broker unreachable")
+			fake.mu.Unlock()
+		}
+		return result(ctx, in)
+	}
+	_, err := run()
+	if err == nil || strings.Join(fake.events, ", ") != "produce triage.results, commit 0/5" {
+		t.Errorf("err %v, events %v", err, fake.events)
+	}
+}
+
+func TestHandlerErrorGoesToDLQ(t *testing.T) {
+	for name, c := range map[string]struct {
+		err      error
+		attempts string
+	}{
+		"transient error is retried first": {errors.New("model timeout"), "2"},
+		"permanent error is not retried":   {retry.Permanent(errors.New("decode record: bad json")), "1"},
+	} {
+		calls := 0
+		_, run := start(t, func(context.Context, *kgo.Record) ([]*kgo.Record, error) { calls++; return nil, c.err }, fetch(rec(3, 17)))
+		fake, err := run()
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if got := strings.Join(fake.events, ", "); got != "produce triage.dlq, commit 3/17" {
+			t.Errorf("%s: events %s", name, got)
+		}
+		dlq := fake.produced[0]
+		headers := map[string]string{}
+		for _, h := range dlq.Headers {
+			headers[h.Key] = string(h.Value)
+		}
+		want := map[string]string{"trace": "abc", "dlq-error": c.err.Error(), "dlq-attempts": c.attempts,
+			"dlq-topic": "cve.priority", "dlq-partition": "3", "dlq-offset": "17"}
+		if fmt.Sprint(headers) != fmt.Sprint(want) {
+			t.Errorf("%s: headers %v, want %v", name, headers, want)
+		}
+		// Key and value unchanged, so a replay is a plain re-produce.
+		if string(dlq.Key) != "CVE-2026-0017" || string(dlq.Value) != `{"n":1}` {
+			t.Errorf("%s: dlq record key %q value %q", name, dlq.Key, dlq.Value)
+		}
+		if fmt.Sprint(calls) != c.attempts {
+			t.Errorf("%s: handler called %d times", name, calls)
+		}
+	}
+}
+
+func TestSkippedRecordStillCommits(t *testing.T) {
+	var seen []string
+	c, run := start(t, func(context.Context, *kgo.Record) ([]*kgo.Record, error) { return nil, nil }, fetch(rec(0, 5)))
+	c.Observe = func(outcome string, _ time.Duration) { seen = append(seen, outcome) }
+	fake, _ := run()
+	if strings.Join(fake.events, ", ") != "commit 0/5" || strings.Join(seen, ",") != "skipped" {
+		t.Errorf("events %v, outcomes %v", fake.events, seen)
+	}
+}
+
+func TestShutdownMidRecordLeavesItUncommitted(t *testing.T) {
+	c, run := start(t, nil, fetch(rec(0, 5), rec(0, 6), rec(0, 7)))
+	fake := c.Client.(*fakeClient)
+	c.Handle = func(ctx context.Context, in *kgo.Record) ([]*kgo.Record, error) {
+		if in.Offset == 6 {
+			fake.stop() // shutdown arrives while this record is in flight
+			return nil, ctx.Err()
+		}
+		return result(ctx, in)
+	}
+	_, err := run()
+	// Offset 5 is finished and committed; 6 is neither dead-lettered nor
+	// committed; 7 is never started.
+	if err != nil || strings.Join(fake.events, ", ") != "produce triage.results, commit 0/5" {
+		t.Errorf("err %v, events %v", err, fake.events)
+	}
+}
+
+func TestClosedGateHoldsRecords(t *testing.T) {
+	handled := 0
+	c, run := start(t, func(ctx context.Context, in *kgo.Record) ([]*kgo.Record, error) {
+		handled++
+		return result(ctx, in)
+	}, fetch(rec(0, 5)))
+	fake := c.Client.(*fakeClient)
+	c.Gate = func(ctx context.Context) error {
+		fake.stop() // the dependency never comes back before shutdown
+		<-ctx.Done()
+		return ctx.Err()
+	}
+	if _, err := run(); err != nil || len(fake.events) != 0 || handled != 0 {
+		t.Errorf("err %v, events %v, handler calls %d; want the record untouched", err, fake.events, handled)
+	}
+}
+
+func TestOutageHoldsTheRecordInsteadOfDeadLettering(t *testing.T) {
+	down := errors.New("model unavailable: circuit breaker open")
+	isDown := func(err error) bool { return errors.Is(err, down) }
+
+	// The dependency comes back on the third round: the record is processed.
+	calls, gates := 0, 0
+	c, run := start(t, func(ctx context.Context, in *kgo.Record) ([]*kgo.Record, error) {
+		if calls++; calls <= 4 { // two rounds of two attempts
+			return nil, down
+		}
+		return result(ctx, in)
+	}, fetch(rec(0, 5)))
+	c.Down = isDown
+	c.Gate = func(context.Context) error { gates++; return nil }
+	fake, err := run()
+	if err != nil || strings.Join(fake.events, ", ") != "produce triage.results, commit 0/5" || gates != 3 {
+		t.Errorf("err %v, events %v, gate waits %d", err, fake.events, gates)
+	}
+
+	// It never comes back: after maxOutageRounds the record is dead-lettered
+	// so it cannot block its partition forever.
+	calls = 0
+	c, run = start(t, func(context.Context, *kgo.Record) ([]*kgo.Record, error) { calls++; return nil, down }, fetch(rec(0, 5)))
+	c.Down = isDown
+	fake, _ = run()
+	if strings.Join(fake.events, ", ") != "produce triage.dlq, commit 0/5" || calls != maxOutageRounds*2 {
+		t.Errorf("events %v, handler calls %d", fake.events, calls)
+	}
+
+	// An error that is not an outage is dead-lettered after one round.
+	calls = 0
+	c, run = start(t, func(context.Context, *kgo.Record) ([]*kgo.Record, error) { calls++; return nil, errors.New("other") }, fetch(rec(0, 5)))
+	c.Down = isDown
+	if run(); calls != 2 {
+		t.Errorf("handler calls %d, want 2", calls)
+	}
+}
+
+func TestFetchErrorDoesNotSpin(t *testing.T) {
+	broken := kgo.Fetches{{Topics: []kgo.FetchTopic{{Topic: "cve.priority",
+		Partitions: []kgo.FetchPartition{{Partition: 0, Err: errors.New("TOPIC_AUTHORIZATION_FAILED")}}}}}}
+	fake := &errClient{fetch: broken}
+	c := &Consumer{Client: fake, Handle: result, Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	defer cancel()
+	if err := c.Run(ctx); err != nil {
+		t.Errorf("Run: %v", err)
+	}
+	if fake.polls > 2 {
+		t.Errorf("%d polls in 300ms against a persistent fetch error", fake.polls)
+	}
+}
+
+// errClient returns the same failed fetch on every poll.
+type errClient struct {
+	fakeClient
+	fetch kgo.Fetches
+}
+
+func (e *errClient) PollRecords(context.Context, int) kgo.Fetches {
+	e.polls++
+	return e.fetch
+}

@@ -1,3 +1,230 @@
-# Connect unit tests for the mappings in enrich_route.
-# Cases: CVSS choice order (4.0 > 3.1 > 3.0, Primary first), EPSS string to number, Rejected dropped, no field lost by a mapping.
-# Cases for the three lane rules, including the EPSS threshold boundary.
+# Connect unit tests for the mappings in enrich_route and the NVD page list in ingest_nvd.
+# Cases: CVSS choice order (4.0 > 3.1 > 3.0, Primary first), projection and version stamp, EPSS string to number, every lane rule.
+# Run with `connect test` (see `make test-connect`); the EPSS call is mocked, so no network is used.
+
+tests:
+  - name: page list covers a final partial page
+    target_processors: '../streams/ingest_nvd.yaml#/pipeline/processors/0/try/4'
+    environment:
+      NVD_PAGE_SIZE: "100"
+    input_batch:
+      - json_content: {start: "2026-12-01T00:00:00Z", end: "2026-12-02T00:00:00Z", total: 178}
+      - json_content: {start: "2026-12-01T00:00:00Z", end: "2026-12-02T00:00:00Z", total: 200}
+      - json_content: {start: "2026-12-01T00:00:00Z", end: "2026-12-02T00:00:00Z", total: 1}
+    output_batches:
+      - - bloblang: 'this.map_each(p -> p.index) == [0, 100] && this.all(p -> p.size == 100 && p.start == "2026-12-01T00:00:00Z" && p.end == "2026-12-02T00:00:00Z")'
+          metadata_equals: {end: "2026-12-02T00:00:00Z"}
+        - bloblang: 'this.map_each(p -> p.index) == [0, 100]'
+        - bloblang: 'this.map_each(p -> p.index) == [0]'
+
+  - name: an empty window fetches no page
+    target_processors: '../streams/ingest_nvd.yaml#/pipeline/processors/0/try/3'
+    mocks:
+      /pipeline/processors/0/try/3/switch/0/processors/0:
+        mapping: root = this
+    input_batch:
+      - json_content: {start: "2026-12-01T00:00:00Z", end: "2026-12-02T00:00:00Z", total: 0}
+      - json_content: {start: "2026-12-01T00:00:00Z", end: "2026-12-02T00:00:00Z", total: 3}
+    output_batches:
+      - - json_equals: {start: "2026-12-01T00:00:00Z", end: "2026-12-02T00:00:00Z", total: 3}
+
+  # ---- enrich_route, step 1: projection and the CVSS choice ----
+
+  - name: projection keeps every field the worker reads
+    target_processors: '../streams/enrich_route.yaml#/pipeline/processors/0'
+    input_batch:
+      - metadata: {kafka_offset: 7}
+        json_content:
+          id: CVE-2026-10001
+          sourceIdentifier: someone@example.com
+          published: "2026-12-01T10:00:00.000"
+          lastModified: "2026-12-02T10:00:00.000"
+          vulnStatus: Analyzed
+          cisaExploitAdd: "2026-12-02"
+          descriptions: [{lang: es, value: "Un fallo."}, {lang: en, value: "A flaw."}]
+          references: [{url: "https://a.example/1", tags: [Patch]}, {url: "https://b.example/2"}]
+          affected:
+            - affectedData:
+                - vendor: Fortinet
+                  product: FortiOS
+                  versions:
+                    - {version: "7.0.0", lessThan: "7.0.5", status: affected}
+                    - {version: "7.2.0", lessThanOrEqual: "7.2.3"}
+                    - {version: "7.0.5", status: unaffected}
+          metrics:
+            cvssMetricV31: [{type: Primary, cvssData: {version: "3.1", baseScore: 9.8}}]
+    output_batches:
+      - - json_equals:
+            id: CVE-2026-10001
+            description: A flaw.
+            vuln_status: Analyzed
+            last_modified: "2026-12-02T10:00:00.000"
+            published: "2026-12-01T10:00:00.000"
+            references: [{url: "https://a.example/1", tags: [Patch]}, {url: "https://b.example/2", tags: []}]
+            affected:
+              - vendor: Fortinet
+                product: FortiOS
+                ranges:
+                  - {from: "7.0.0", to_excl: "7.0.5", to_incl: ""}
+                  - {from: "7.2.0", to_excl: "", to_incl: "7.2.3"}
+            reason: ""
+            version: 7
+            signals: {kev: true, epss: 0, cvss_version: "3.1", cvss_score: 9.8}
+
+  - name: a record with nothing but an id still projects
+    target_processors: '../streams/enrich_route.yaml#/pipeline/processors/0'
+    input_batch:
+      - metadata: {kafka_offset: 0}
+        json_content: {id: CVE-2026-10002, reason: kev_added}
+    output_batches:
+      - - json_equals:
+            id: CVE-2026-10002
+            description: ""
+            vuln_status: ""
+            last_modified: ""
+            published: ""
+            references: []
+            affected: []
+            reason: kev_added
+            version: 0
+            signals: {kev: false, epss: 0, cvss_version: "", cvss_score: 0}
+
+  - name: CVSS choice prefers 4.0, then 3.1, then 3.0, and Primary inside a version
+    target_processors: '../streams/enrich_route.yaml#/pipeline/processors/0'
+    input_batch:
+      - metadata: {kafka_offset: 1}
+        json_content:
+          id: CVE-2026-10003
+          metrics:
+            cvssMetricV30: [{type: Primary, cvssData: {version: "3.0", baseScore: 3.0}}]
+            cvssMetricV31: [{type: Primary, cvssData: {version: "3.1", baseScore: 3.1}}]
+            cvssMetricV40: [{type: Secondary, cvssData: {version: "4.0", baseScore: 4.0}}]
+      - metadata: {kafka_offset: 2}
+        json_content:
+          id: CVE-2026-10004
+          metrics:
+            cvssMetricV30: [{type: Primary, cvssData: {version: "3.0", baseScore: 3.0}}]
+            cvssMetricV31:
+              - {type: Secondary, cvssData: {version: "3.1", baseScore: 5.5}}
+              - {type: Primary, cvssData: {version: "3.1", baseScore: 8.8}}
+      - metadata: {kafka_offset: 3}
+        json_content:
+          id: CVE-2026-10005
+          metrics:
+            cvssMetricV2: [{type: Primary, cvssData: {version: "2.0", baseScore: 10.0}}]
+            cvssMetricV30: [{type: Secondary, cvssData: {version: "3.0", baseScore: 6.1}}]
+      - metadata: {kafka_offset: 4}
+        json_content:
+          id: CVE-2026-10006
+          metrics:
+            cvssMetricV2: [{type: Primary, cvssData: {version: "2.0", baseScore: 10.0}}]
+    output_batches:
+      - - json_contains: {signals: {cvss_version: "4.0", cvss_score: 4.0}}
+        - json_contains: {signals: {cvss_version: "3.1", cvss_score: 8.8}}
+        - json_contains: {signals: {cvss_version: "3.0", cvss_score: 6.1}}
+        - json_contains: {signals: {cvss_version: "", cvss_score: 0}}
+
+  # ---- enrich_route, all steps: the lane each record ends up in ----
+  # The EPSS call is replaced by a mock that returns the score named in the
+  # test_epss metadata (as a string, like the real API), or fails for "down".
+  # Inventory facts used: FortiOS is a product we run, Red Hat a vendor we
+  # buy from, Initech is neither. 2099 is "recent", 2020 is "old".
+
+  - name: lane ignored - rejected, empty or old records are not triaged
+    target_processors: '../streams/enrich_route.yaml#/pipeline/processors'
+    mocks: &epss
+      /pipeline/processors/2/branch/processors/0:
+        mapping: |
+          root = if meta("test_epss") == "down" { throw("epss is down") } else { {"data": [{"epss": meta("test_epss").or("0")}]} }
+    input_batch:
+      # Rejected, even though it names a product we run.
+      - metadata: {kafka_offset: 1, kafka_key: a}
+        json_content: {id: CVE-2026-10010, published: "2099-01-01T00:00:00.000", vulnStatus: Rejected, descriptions: [{lang: en, value: "Rejected."}], affected: [{affectedData: [{vendor: Fortinet, product: FortiOS}]}]}
+      # No English description: nothing for the worker to read.
+      - metadata: {kafka_offset: 2, kafka_key: b}
+        json_content: {id: CVE-2026-10011, published: "2099-01-01T00:00:00.000", descriptions: [{lang: es, value: "Un fallo."}], affected: [{affectedData: [{vendor: Fortinet, product: FortiOS}]}]}
+      # Old and not exploited, even though it names a product we run.
+      - metadata: {kafka_offset: 3, kafka_key: c, test_epss: "0.9"}
+        json_content: {id: CVE-2020-10012, published: "2020-01-01T00:00:00.000", descriptions: [{lang: en, value: "A flaw."}], affected: [{affectedData: [{vendor: Fortinet, product: FortiOS}]}]}
+      # Recent, but nothing links it to us and it is unlikely to be exploited.
+      - metadata: {kafka_offset: 4, kafka_key: d, test_epss: "0.09"}
+        json_content: {id: CVE-2026-10013, published: "2099-01-01T00:00:00.000", descriptions: [{lang: en, value: "A flaw."}], affected: [{affectedData: [{vendor: Initech, product: Portal}]}], metrics: {cvssMetricV31: [{type: Primary, cvssData: {version: "3.1", baseScore: 9.8}}]}}
+    output_batches:
+      - - metadata_equals: {lane: ignored}
+        - metadata_equals: {lane: ignored}
+        - metadata_equals: {lane: ignored}
+        - metadata_equals: {lane: ignored}
+          json_contains: {signals: {epss: 0.09, vendor_hit: false, product_hit: false}}
+
+  - name: lane rule - known-exploited alone is not priority
+    target_processors: '../streams/enrich_route.yaml#/pipeline/processors'
+    mocks: *epss
+    input_batch:
+      # On the KEV list, but the publisher names a product and vendor we do not have.
+      - metadata: {kafka_offset: 1, kafka_key: a}
+        json_content: {id: CVE-2026-10020, published: "2099-01-01T00:00:00.000", cisaExploitAdd: "2026-12-01", descriptions: [{lang: en, value: "A flaw."}], affected: [{affectedData: [{vendor: Initech, product: Portal}]}]}
+    output_batches:
+      - - metadata_equals: {lane: ignored}
+          json_contains: {signals: {kev: true, vendor_hit: false, product_hit: false}}
+
+  - name: lane priority - a product we run, exploited and possibly ours, or likely to be exploited
+    target_processors: '../streams/enrich_route.yaml#/pipeline/processors'
+    mocks: *epss
+    input_batch:
+      # A product we run. The lane is decided without EPSS, so the score stays 0.
+      - metadata: {kafka_offset: 1, kafka_key: a, test_epss: "0.9"}
+        json_content: {id: CVE-2026-10030, published: "2099-01-01T00:00:00.000", descriptions: [{lang: en, value: "A flaw."}], affected: [{affectedData: [{vendor: "Fortinet, Inc.", product: fortios}]}]}
+      # Exploited, and from a vendor we buy from.
+      - metadata: {kafka_offset: 2, kafka_key: b}
+        json_content: {id: CVE-2026-10031, published: "2099-01-01T00:00:00.000", cisaExploitAdd: "2026-12-01", descriptions: [{lang: en, value: "A flaw."}], affected: [{affectedData: [{vendor: Red Hat, product: Something New}]}]}
+      # Exploited, and the publisher did not say which product.
+      - metadata: {kafka_offset: 3, kafka_key: c}
+        json_content: {id: CVE-2026-10032, published: "2099-01-01T00:00:00.000", cisaExploitAdd: "2026-12-01", descriptions: [{lang: en, value: "A flaw."}], affected: [{affectedData: [{vendor: n/a, product: n/a}]}]}
+      # Exploited: age does not matter.
+      - metadata: {kafka_offset: 4, kafka_key: d}
+        json_content: {id: CVE-2020-10033, published: "2020-01-01T00:00:00.000", cisaExploitAdd: "2026-12-01", descriptions: [{lang: en, value: "A flaw."}], affected: [{affectedData: [{vendor: Fortinet, product: FortiOS}]}]}
+      # Not ours as far as we know, but at the EPSS threshold.
+      - metadata: {kafka_offset: 5, kafka_key: e, test_epss: "0.1"}
+        json_content: {id: CVE-2026-10034, published: "2099-01-01T00:00:00.000", descriptions: [{lang: en, value: "A flaw."}], affected: [{affectedData: [{vendor: Initech, product: Portal}]}]}
+    output_batches:
+      - - metadata_equals: {lane: priority}
+          json_contains: {signals: {epss: 0, product_hit: true}}
+        - metadata_equals: {lane: priority}
+          json_contains: {signals: {kev: true, vendor_hit: true, product_hit: false}}
+        - metadata_equals: {lane: priority}
+        - metadata_equals: {lane: priority}
+        - metadata_equals: {lane: priority}
+          json_contains: {signals: {epss: 0.1}}
+
+  - name: lane standard - our vendor, severe with no product data, or re-queued
+    target_processors: '../streams/enrich_route.yaml#/pipeline/processors'
+    mocks: *epss
+    input_batch:
+      # A vendor we buy from, a product we do not list.
+      - metadata: {kafka_offset: 1, kafka_key: a}
+        json_content: {id: CVE-2026-10040, published: "2099-01-01T00:00:00.000", descriptions: [{lang: en, value: "A flaw."}], affected: [{affectedData: [{vendor: Red Hat, product: Something New}]}]}
+      # No product data and CVSS at the threshold.
+      - metadata: {kafka_offset: 2, kafka_key: b}
+        json_content: {id: CVE-2026-10041, published: "2099-01-01T00:00:00.000", descriptions: [{lang: en, value: "A flaw."}], metrics: {cvssMetricV31: [{type: Primary, cvssData: {version: "3.1", baseScore: 7.0}}]}}
+      # Re-queued (reason set): always reaches a worker, old or not, ours or not.
+      - metadata: {kafka_offset: 3, kafka_key: c}
+        json_content: {id: CVE-2020-10042, reason: kev_added, published: "2020-01-01T00:00:00.000", descriptions: [{lang: en, value: "A flaw."}], affected: [{affectedData: [{vendor: Initech, product: Portal}]}]}
+      # EPSS is down: triage carries on with a score of 0.
+      - metadata: {kafka_offset: 4, kafka_key: d, test_epss: down}
+        json_content: {id: CVE-2026-10043, published: "2099-01-01T00:00:00.000", descriptions: [{lang: en, value: "A flaw."}], affected: [{affectedData: [{vendor: Red Hat, product: Something New}]}]}
+    output_batches:
+      - - metadata_equals: {lane: standard}
+        - metadata_equals: {lane: standard}
+        - metadata_equals: {lane: standard}
+          json_contains: {reason: kev_added}
+        - metadata_equals: {lane: standard}
+          json_contains: {id: CVE-2026-10043, signals: {epss: 0, vendor_hit: true}}
+
+  - name: lane ignored - no product data and CVSS just under the threshold
+    target_processors: '../streams/enrich_route.yaml#/pipeline/processors'
+    mocks: *epss
+    input_batch:
+      - metadata: {kafka_offset: 1, kafka_key: a}
+        json_content: {id: CVE-2026-10050, published: "2099-01-01T00:00:00.000", descriptions: [{lang: en, value: "A flaw."}], metrics: {cvssMetricV31: [{type: Primary, cvssData: {version: "3.1", baseScore: 6.9}}]}}
+    output_batches:
+      - - metadata_equals: {lane: ignored}

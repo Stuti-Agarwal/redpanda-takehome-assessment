@@ -23,9 +23,11 @@ func ParseJSON[T any](raw string) (T, error) {
 	if !ok {
 		return out, errors.New("no JSON object found in the answer")
 	}
-	var second T // a failed first decode can leave fields half-filled
+	// A failed decode can leave fields half-filled, so each attempt gets
+	// its own value and an error never comes with one.
+	var second, zero T
 	if err := json.Unmarshal([]byte(obj), &second); err != nil {
-		return out, errors.New("the answer is not valid JSON: " + err.Error())
+		return zero, errors.New("the answer is not valid JSON: " + err.Error())
 	}
 	return second, nil
 }

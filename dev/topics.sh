@@ -1,0 +1,22 @@
+#!/bin/sh
+# Creates every topic with its partition count and cleanup policy before anything produces,
+# so none is auto-created with one partition and default retention.
+# Safe to re-run: an existing topic is reported and left as it is.
+set -u
+
+brokers="${REDPANDA_BROKERS:-redpanda:9092}"
+day=86400000
+
+create() {
+  rpk -X brokers="$brokers" topic create "$@" || true
+}
+
+# Compacted: the latest record per CVE is the state.
+create cve.raw kev.events triage.results -p 12 -c cleanup.policy=compact
+# Work queues and audit trails: kept for a fixed time.
+create cve.priority cve.standard -p 12 -c retention.ms=$((7 * day))
+create cve.ignored -p 12 -c retention.ms=$((30 * day))
+create triage.alerts -p 12 -c retention.ms=$((3 * day))
+create triage.dlq -p 12 -c retention.ms=$((14 * day))
+
+rpk -X brokers="$brokers" topic list

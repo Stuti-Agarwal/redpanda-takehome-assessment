@@ -66,7 +66,9 @@ pipeline:
         - mapping: |
             meta end = this.end
             let size = ${NVD_PAGE_SIZE:2000}
-            root = range(0, this.total, $size).map_each(i -> {"start": this.start, "end": this.end, "index": i, "size": $size})
+            # Page numbers, not range(0, total, size): range drops a final
+            # partial step, so the last page would never be fetched.
+            root = range(0, (this.total / $size).ceil()).map_each(p -> {"start": this.start, "end": this.end, "index": p * $size, "size": $size})
         - unarchive:
             format: json_array
         - http:
@@ -98,8 +100,11 @@ pipeline:
         - mapping: |
             meta cursor = this.cursor
             root = this.cve
-    - mapping: |
-        root = if errored() { deleted() }
+    - catch:
+        - log:
+            level: WARN
+            message: "NVD poll failed, the window will be retried: ${! error() }"
+        - mapping: root = deleted()
 
 output:
   broker:

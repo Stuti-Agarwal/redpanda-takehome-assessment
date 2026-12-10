@@ -116,12 +116,14 @@ func LoadWorker(getenv func(string) string) (Worker, error) {
 			SASLPassword: e.str("KAFKA_SASL_PASSWORD", ""),
 		},
 		LLM: LLM{
-			BaseURL:         e.str("LLM_BASE_URL", "http://ollama:11434/v1"),
-			Model:           e.required("LLM_MODEL"),
+			BaseURL: e.str("LLM_BASE_URL", "http://ollama:11434/v1"),
+			// The defaults are the model and setting chosen from the benchmark
+			// in docs/tradeoffs.md, so a bare `docker compose up` needs neither.
+			Model:           e.str("LLM_MODEL", "qwen3.5:4b"),
 			APIKey:          e.str("LLM_API_KEY", ""),
 			Timeout:         e.duration("LLM_TIMEOUT", 120*time.Second),
 			MaxTokens:       e.integer("LLM_MAX_TOKENS", 1024),
-			ReasoningEffort: e.str("LLM_REASONING_EFFORT", ""),
+			ReasoningEffort: e.str("LLM_REASONING_EFFORT", "none"),
 		},
 		Verify: LLM{
 			BaseURL:         e.str("VERIFY_BASE_URL", ""),
@@ -129,7 +131,7 @@ func LoadWorker(getenv func(string) string) (Worker, error) {
 			APIKey:          e.str("VERIFY_API_KEY", ""),
 			Timeout:         e.duration("LLM_TIMEOUT", 120*time.Second),
 			MaxTokens:       e.integer("LLM_MAX_TOKENS", 1024),
-			ReasoningEffort: e.str("LLM_REASONING_EFFORT", ""),
+			ReasoningEffort: e.str("LLM_REASONING_EFFORT", "none"),
 		},
 		Fetch: Fetch{
 			Timeout:   e.duration("FETCH_TIMEOUT", 10*time.Second),

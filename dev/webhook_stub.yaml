@@ -1,0 +1,11 @@
+# Stand-in for a chat or pager webhook during local runs.
+# Accepts any POST and prints the body to stdout, so `logs webhook` shows the alerts that were sent.
+# Runs on the Connect image, so the harness needs no extra image.
+
+input:
+  http_server:
+    address: 0.0.0.0:8080
+    path: /
+
+output:
+  stdout: {}

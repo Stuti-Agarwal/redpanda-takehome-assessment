@@ -44,8 +44,11 @@ pipeline:
             root.reason = "kev_added"
     # A failed lookup or fetch is dropped here; the next hourly KEV run
     # raises the same event again.
-    - mapping: |
-        root = if errored() { deleted() }
+    - catch:
+        - log:
+            level: WARN
+            message: "re-triage of ${! meta(\"kafka_key\") } failed: ${! error() }"
+        - mapping: root = deleted()
 
 output:
   redpanda:

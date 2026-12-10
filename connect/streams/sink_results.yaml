@@ -10,14 +10,19 @@ input:
 
 pipeline:
   processors:
-    # Check the shape before the database sees it. A record that could never
-    # be inserted is dead-lettered instead of being retried forever.
+    # Check the shape before the database sees it. These are the triage
+    # table's own constraints (db/schema.sql): a record that breaks one could
+    # never be inserted, so it is dead-lettered instead of retried forever.
     - mapping: |
         root = this
-        let ok = this.cve_id.type() == "string" && this.version.type() == "number" &&
+        let ok = this.cve_id.string().re_match("^CVE-[0-9]{4}-[0-9]{4,}$") && this.version.type() == "number" &&
           ["P1", "P2", "P3", "P4"].contains(this.decision.priority) &&
-          ["published", "review", "extraction_failed", "low_value"].contains(this.status)
-        root = if !$ok { throw("result does not match the triage schema") }
+          ["published", "review", "extraction_failed", "low_value"].contains(this.status) &&
+          this.decision.confidence.type() == "number" && this.decision.confidence >= 0 && this.decision.confidence <= 1 &&
+          this.signals.kev.type() == "bool" &&
+          this.input_hash.type() == "string" && this.prompt_version.type() == "string" &&
+          this.triaged_at.ts_parse("2006-01-02T15:04:05Z07:00").type() == "timestamp"
+        root = if !$ok.catch(false) { throw("result does not match the triage schema") }
 
 output:
   switch:

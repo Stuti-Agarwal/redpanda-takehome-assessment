@@ -57,6 +57,22 @@ Notes for the write-up, not the write-up. Facts only. "Measured" means it was ru
 - **Alternative, gate everything on confidence:** run a cheap model on all records and escalate. Wins when the feed cannot be filtered by rules. Here the inventory is a better filter than any model and costs nothing.
 - **Where:** `connect/streams/enrich_route.yaml`, `internal/triage/confidence.go` (`Score`, `Branch`), `pipeline.go` (`Prior` check).
 
+## Model choice, measured
+
+Default: `qwen3.5:4b` with thinking off (`LLM_REASONING_EFFORT=none`). Both are the config defaults; either can be changed by env var.
+
+Same 16 CVEs from the recorded sample, Ollama on the host (Apple silicon, not in Docker), temperature 0, thinking off, one record at a time, phase 4 code.
+
+| Model | Calls | Valid JSON | Passed validation | Repairs | Mean s/call | p95 s/call | Outcome (16 CVEs) |
+|---|---|---|---|---|---|---|---|
+| `qwen3.5:4b` | 63 | 100% | 71% | 15 | 3.3 | 7.9 | 15 published, 1 extraction failed |
+| `nemotron-3-nano:4b` | 105 | 100% | 34% | 47 | 3.9 | 7.3 | 12 published, 4 review |
+| `gemma4:e2b` | 86 | 69% | 31% | 40 | 1.9 | 4.2 | 4 published, 5 review, 7 extraction failed |
+
+- With thinking left on, nemotron returned empty content and qwen returned no valid JSON at all.
+- Not measured: whether the published answers are correct. That needs the labelled set (`eval/labels.json`), which does not exist yet. "Published" here means "passed every check", not "right".
+- The stricter evidence check added in phase 5 was not re-benchmarked.
+
 ## Smaller choices made in this phase
 
 - **Alert only when a CVE becomes P1.** The pipeline reads the stored priority (one query that replaced the unchanged-check query, so no extra round trip) and the handler skips the alert when it was already P1. Cost: the stored priority trails the topic, so two triages in quick succession can both alert; a P1 that goes to P2 and back alerts again; a result that moves from review to published at P1 does not alert a second time.
@@ -75,6 +91,9 @@ Notes for the write-up, not the write-up. Facts only. "Measured" means it was ru
 - Connect's `dedupe` processor and a cursor written by a processor both lose data on a crash: the cursor or the dedupe key is stored before the output is acknowledged. The cursor is now written by an output placed after the broker write (`fan_out_sequential`).
 - A `catch` after the cursor read turned a database error into "first run" and would have skipped hours of records. The cursor row is seeded in the schema instead.
 - `kafka_franz` is deprecated and `redpanda_common` needs an enterprise licence; the plain `redpanda` input and output are the ones to use.
+- Bloblang's `range(0, total, size)` drops a final partial step: `range(0, 178, 100)` is `[0]`. The NVD poll fetched one page of two, then saved the cursor past the 78 records it never read. No error, no log line. Found only by running against live NVD with a small page size.
+- One record alone takes 5 model calls and 16 s. With all 12 partitions in flight against one Ollama instance, calls queue and a record takes about 150 s. Throughput is the same; latency per record is not.
+- A result that passed the sink's shape check but broke a table constraint was retried against Postgres forever. The shape check now repeats the table's constraints.
 - Ollama's default context is 4096 tokens. A long advisory is cut without an error.
 - Docker under colima mounts only the home directory; a bind mount from `/tmp` is an empty directory, with no error.
 - The remote repository uses SHA-256 objects, which a default `git init` cannot push to.

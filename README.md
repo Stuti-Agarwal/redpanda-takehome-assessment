@@ -43,6 +43,36 @@ Useful commands:
 | `make migrate` / `make migrate-status` | Apply pending schema migrations (every start already does); list each migration as applied or pending |
 | `make down` / `make clean` | Stop; stop and delete the data and the downloaded model |
 
+## Hosted model, one call
+
+Off by default. `TRIAGE_MODE=single` replaces the route, extract and decide calls with one call that returns the class, the facts with their quotes, a priority and a rationale. It is meant for a model large enough to hold the whole task, which in practice means a hosted one. Any OpenAI-compatible endpoint works; there is no second client.
+
+```sh
+TRIAGE_MODE=single LLM_BASE_URL=https://<endpoint>/v1 LLM_API_KEY=<key> LLM_MODEL=<model> \
+  LLM_REASONING_EFFORT=omit LLM_MAX_CONCURRENCY=4 make up-offline
+```
+
+- **No model is named here on purpose.** `LLM_MODEL` has no hosted default.
+- **Request differences are switches, not code:** `LLM_MAX_TOKENS_FIELD=max_completion_tokens` and `LLM_OMIT_TEMPERATURE=true` for models that refuse `max_tokens` or a temperature; `LLM_REASONING_EFFORT=omit` sends no `reasoning_effort`. The key is sent as a bearer token and is replaced by `[redacted]` in the start-up log.
+- **What the code checks after the call, in order** (each is recorded on the result as `guards`):
+  1. `input`: every source is cut to a fixed length and wrapped in markers it cannot close.
+  2. `schema`: one JSON object, a known class, a known priority, a rationale.
+  3. `evidence`: every version and quote must be in the source it names (the same check multi mode uses).
+  4. `inventory_match`: the publisher's products and the model's product against what we run. The model can add a match, never remove the publisher's.
+  5. `hard_bounds`: exploited and ours is P1; not ours is P4; whatever the model said.
+  6. `recompute_compare`: the priority is worked out again by rules from the checked facts. A model priority more than one level away goes to review at the rule priority.
+  7. `confidence`: publish, or review. There is no second-opinion call in this mode.
+- **On a failed check:** the answer is sent back once with the reasons. If the second answer fails too, nothing the model wrote is stored: the status is `extraction_failed` and the rules set the priority.
+- **Switching mode re-triages:** each mode has its own prompt version, so a result stored by one is not skipped as unchanged by the other.
+
+Score it against the labels and get a cost from the tokens the endpoint reports (prices are yours to supply, per million tokens):
+
+```sh
+go run ./cmd/eval score -mode single -model <model> -base-url https://<endpoint>/v1 -price-in <in> -price-out <out>
+```
+
+Cost per CVE = (tokens in x price in + tokens out x price out) / 1,000,000. The same command with `-mode multi` gives the figure for the several-step loop. Not run against a hosted endpoint here: no key was available.
+
 ## Failure drills
 
 `scripts/drills.sh` breaks one thing at a time on the running stack and prints what it expects next to what it saw. Each drill is `make drill-<name>`. The "observed" column is one run on 10 December 2026: the compose stack on colima, both workers pointed at Ollama on the host (`qwen3.5:4b`) through a TCP proxy so the model could be taken away. On the bundled CPU model the same drills pass or fail the same way but wait much longer.

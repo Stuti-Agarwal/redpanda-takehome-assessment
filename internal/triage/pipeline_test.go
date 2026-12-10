@@ -26,7 +26,7 @@ type fakeLLM struct {
 }
 
 func (f *fakeLLM) Complete(_ context.Context, system, user string, _ []byte) (string, error) {
-	step := map[string]string{routeSystem: "route", extractSystem: "extract", extractVerifySystem: "verify", decideSystem: "decide"}[system]
+	step := map[string]string{routeSystem: "route", extractSystem: "extract", extractVerifySystem: "verify", decideSystem: "decide", singleSystem: "single"}[system]
 	if f.calls == nil {
 		f.calls = map[string]int{}
 	}
@@ -129,6 +129,7 @@ type setup struct {
 	docs     fakeFetcher
 	kev      fakeKEV
 	seen     fakeSeen
+	mode     string
 }
 
 func (s setup) pipeline(t *testing.T) *Pipeline {
@@ -145,6 +146,7 @@ func (s setup) pipeline(t *testing.T) *Pipeline {
 		Weights:    Weights{Quotes: 0.4, Model: 0.2, Agreement: 0.2, Source: 0.2},
 		Thresholds: Thresholds{Publish: 0.8, Review: 0.5},
 		MaxRepairs: 2,
+		Mode:       s.mode,
 		Model:      "test-model",
 		Now:        func() time.Time { return time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC) },
 	})

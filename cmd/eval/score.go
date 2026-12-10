@@ -15,11 +15,8 @@ import (
 	"sort"
 	"strings"
 	"text/tabwriter"
-	"time"
 
-	"cvetriage/internal/config"
 	"cvetriage/internal/cve"
-	"cvetriage/internal/llm"
 	"cvetriage/internal/match"
 	"cvetriage/internal/triage"
 )
@@ -191,13 +188,15 @@ func runScore(ctx context.Context, args []string, out io.Writer) error {
 	labelsPath := fs.String("labels", "eval/labels.json", "labelled CVEs")
 	samples := fs.String("samples", "seed/nvd_demo.json,seed/nvd_sample.json", "recorded NVD responses holding the labelled CVEs")
 	inventory := fs.String("inventory", "seed/sbom.json", "software inventory")
-	effort := fs.String("reasoning-effort", "", `sent as reasoning_effort when set; "none" turns thinking off`)
-	timeout := fs.Duration("timeout", 5*time.Minute, "per-call timeout")
+	m := modelFlags(fs)
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 	if *model == "" {
 		return fmt.Errorf("-model is required")
+	}
+	if err := m.check(); err != nil {
+		return err
 	}
 	b, err := os.ReadFile(*labelsPath)
 	if err != nil {
@@ -222,16 +221,17 @@ func runScore(ctx context.Context, args []string, out io.Writer) error {
 		}
 	}
 
-	client := llm.New(config.LLM{BaseURL: *baseURL, Model: *model, APIKey: *apiKey,
-		Timeout: *timeout, MaxTokens: 1024, ReasoningEffort: *effort}, nil)
+	client, used := m.client(*baseURL, *model, *apiKey)
 	p := triage.New(triage.Deps{LLM: client, Fetcher: noFetch{}, KEV: never{}, Seen: never{}, Inventory: inv},
 		triage.Options{
 			Weights:    triage.Weights{Quotes: 0.4, Model: 0.2, Agreement: 0.2, Source: 0.2},
 			Thresholds: triage.Thresholds{Publish: 0.8, Review: 0.5},
 			MaxRepairs: 2,
+			Mode:       *m.mode,
 			Model:      client.Model(),
 		})
 	got := map[string]outcome{}
+	calls, seconds := 0, 0.0
 	for _, l := range lf.Labels {
 		if l.Lane == "ignored" {
 			continue
@@ -242,9 +242,14 @@ func runScore(ctx context.Context, args []string, out io.Writer) error {
 		}
 		res, _, err := p.Run(ctx, rec)
 		got[l.CVEID] = outcome{res, err}
+		calls, seconds = calls+res.ModelCalls, seconds+res.ModelSeconds
 		fmt.Fprintf(os.Stderr, "%s %s %s (%d calls, %.0fs)\n", l.CVEID, res.Decision.Priority, res.Status, res.ModelCalls, res.ModelSeconds)
 	}
-	fmt.Fprintf(out, "model %s, %d labelled CVEs, %d reach the worker and are scored\n", client.Model(), len(lf.Labels), len(got))
+	fmt.Fprintf(out, "model %s, mode %s, %d labelled CVEs, %d reach the worker and are scored\n", client.Model(), *m.mode, len(lf.Labels), len(got))
+	if n := len(got); n > 0 {
+		fmt.Fprintf(out, "per CVE: %.1f calls, %d tokens in, %d tokens out, %.1f s; estimated cost per 1,000 CVEs: %s\n",
+			float64(calls)/float64(n), used.in/n, used.out/n, seconds/float64(n), m.cost(*used, n))
+	}
 	score(lf.Labels, got).print(out, lf.Status)
 	return nil
 }

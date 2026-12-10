@@ -30,7 +30,10 @@ type Options struct {
 	Weights    Weights
 	Thresholds Thresholds
 	MaxRepairs int
-	Model      string // recorded on every result
+	// Mode is ModeMulti (route, extract, decide; the default) or ModeSingle
+	// (one call, see single.go).
+	Mode  string
+	Model string // recorded on every result
 	// Observe, when set, is told about every model call and every rejected
 	// answer. Metrics and the benchmark both hang off this one hook, so
 	// this package needs no metrics library.
@@ -72,6 +75,16 @@ func New(d Deps, o Options) *Pipeline {
 	return &Pipeline{d: d, o: o}
 }
 
+// promptVersion is stored on every result and compared by the unchanged
+// check. Each mode has its own, so switching mode re-triages a CVE instead
+// of skipping it as already done.
+func (p *Pipeline) promptVersion() string {
+	if p.o.Mode == ModeSingle {
+		return SinglePromptVersion
+	}
+	return PromptVersion
+}
+
 // Run triages one record. skip is true when the same input was already
 // triaged with the current prompts, in which case there is no result.
 //
@@ -98,7 +111,7 @@ func (p *Pipeline) Run(ctx context.Context, rec cve.Record) (res cve.Result, ski
 	if err != nil {
 		return cve.Result{}, false, fmt.Errorf("prior lookup: %w", err)
 	}
-	if priorHash == hash && priorPrompt == PromptVersion {
+	if priorHash == hash && priorPrompt == p.promptVersion() {
 		return cve.Result{}, true, nil
 	}
 
@@ -122,7 +135,7 @@ func (p *Pipeline) Run(ctx context.Context, rec cve.Record) (res cve.Result, ski
 		// both alert. A repeat is the safe direction to be wrong in.
 		PreviousPriority: cve.Priority(priorPriority),
 		Model:            p.o.Model,
-		PromptVersion:    PromptVersion,
+		PromptVersion:    p.promptVersion(),
 		InputHash:        hash,
 		TriagedAt:        p.o.Now().UTC(),
 		Version:          rec.Version,
@@ -134,6 +147,10 @@ func (p *Pipeline) Run(ctx context.Context, rec cve.Record) (res cve.Result, ski
 	known := p.publisherProductInInventory(rec)
 	facts := Facts{KEV: kev, InInventory: known, EPSS: rec.Signals.EPSS, CVSS: rec.Signals.CVSSScore,
 		Affected: cve.Unknown, Precondition: cve.Unknown}
+
+	if p.o.Mode == ModeSingle {
+		return p.runSingle(ctx, rec, sources, known, facts, res)
+	}
 
 	// Step 1: route.
 	class, routeConf, answered, err := p.route(ctx, rec, sources)
@@ -162,46 +179,7 @@ func (p *Pipeline) Run(ctx context.Context, rec cve.Record) (res cve.Result, ski
 	res.Extraction = got.ext
 
 	// Steps 3 and 4: match against the inventory and suggest a fix. No model.
-	res.Match = match.Match(p.d.Inventory, got.ext)
-	// The publisher's structured ranges can confirm that a version we run
-	// is affected when the advisory text gave no range. They are never used
-	// to clear one: publishers fill these fields too loosely for a "not
-	// affected" to be trusted over the advisory.
-	if res.Match.Affected == cve.Unknown && len(got.ext.AffectedRanges) == 0 {
-		byPublisher := got.ext
-		byPublisher.AffectedRanges = p.publisherRanges(rec, res.Match.Assets)
-		if m := match.Match(p.d.Inventory, byPublisher); m.Affected == cve.Yes {
-			res.Match = m
-		}
-	}
-	// The model may name a component (WebKitGTK) where the publisher names
-	// the product we run (RHEL 9), or one product of several. Its answer
-	// can add to the match, never remove the publisher's: every publisher
-	// product we run stays in, as "affected unknown" unless the publisher's
-	// own ranges confirm it. The model's versions are not applied to these
-	// assets; they belong to the name the model gave.
-	byModel := res.Match.InInventory && res.Match.Affected != cve.No
-	other := cve.Extraction{Preconditions: got.ext.Preconditions, Mitigation: got.ext.Mitigation}
-	for _, a := range rec.Affected {
-		other.Vendor, other.Product, other.AffectedRanges = a.Vendor, a.Product, nil
-		m := match.Match(p.d.Inventory, other)
-		other.AffectedRanges = p.publisherRanges(rec, m.Assets)
-		if c := match.Match(p.d.Inventory, other); c.Affected == cve.Yes {
-			m = c
-		}
-		res.Match = merge(res.Match, m)
-	}
-	// The model's fixed versions fit only an asset the model's name matched.
-	if byModel {
-		res.Remediation = match.Remediate(res.Match, got.ext, class)
-	} else {
-		res.Remediation = match.Remediate(res.Match, cve.Extraction{Mitigation: got.ext.Mitigation}, class)
-	}
-	if res.Match.InInventory {
-		facts.InInventory = true
-		facts.Affected = res.Match.Affected
-		facts.Precondition = res.Match.PreconditionMet
-	}
+	facts = p.matchInventory(rec, got.ext, class, &res, facts)
 
 	// Step 5: decide inside the rule bounds.
 	res.Decision = p.decide(ctx, rec, got.ext, res.Match, res.Remediation, facts)
@@ -238,6 +216,53 @@ func (p *Pipeline) Run(ctx context.Context, rec cve.Record) (res cve.Result, ski
 		}
 	}
 	return res, false, nil
+}
+
+// matchInventory fills in res.Match and res.Remediation from a validated
+// extraction and the publisher's product data, and returns the facts with
+// what the match established. No model is involved, and both modes use it.
+func (p *Pipeline) matchInventory(rec cve.Record, ext cve.Extraction, class cve.AssetClass, res *cve.Result, facts Facts) Facts {
+	res.Match = match.Match(p.d.Inventory, ext)
+	// The publisher's structured ranges can confirm that a version we run
+	// is affected when the advisory text gave no range. They are never used
+	// to clear one: publishers fill these fields too loosely for a "not
+	// affected" to be trusted over the advisory.
+	if res.Match.Affected == cve.Unknown && len(ext.AffectedRanges) == 0 {
+		byPublisher := ext
+		byPublisher.AffectedRanges = p.publisherRanges(rec, res.Match.Assets)
+		if m := match.Match(p.d.Inventory, byPublisher); m.Affected == cve.Yes {
+			res.Match = m
+		}
+	}
+	// The model may name a component (WebKitGTK) where the publisher names
+	// the product we run (RHEL 9), or one product of several. Its answer
+	// can add to the match, never remove the publisher's: every publisher
+	// product we run stays in, as "affected unknown" unless the publisher's
+	// own ranges confirm it. The model's versions are not applied to these
+	// assets; they belong to the name the model gave.
+	byModel := res.Match.InInventory && res.Match.Affected != cve.No
+	other := cve.Extraction{Preconditions: ext.Preconditions, Mitigation: ext.Mitigation}
+	for _, a := range rec.Affected {
+		other.Vendor, other.Product, other.AffectedRanges = a.Vendor, a.Product, nil
+		m := match.Match(p.d.Inventory, other)
+		other.AffectedRanges = p.publisherRanges(rec, m.Assets)
+		if c := match.Match(p.d.Inventory, other); c.Affected == cve.Yes {
+			m = c
+		}
+		res.Match = merge(res.Match, m)
+	}
+	// The model's fixed versions fit only an asset the model's name matched.
+	if byModel {
+		res.Remediation = match.Remediate(res.Match, ext, class)
+	} else {
+		res.Remediation = match.Remediate(res.Match, cve.Extraction{Mitigation: ext.Mitigation}, class)
+	}
+	if res.Match.InInventory {
+		facts.InInventory = true
+		facts.Affected = res.Match.Affected
+		facts.Precondition = res.Match.PreconditionMet
+	}
+	return facts
 }
 
 // tally adds up what one record cost in model calls. It travels in the

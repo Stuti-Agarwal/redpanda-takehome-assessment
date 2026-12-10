@@ -191,6 +191,9 @@ type Result struct {
 	Reason      string       `json:"reason,omitempty"`
 	// ReviewReason says why a result with status review was not published.
 	ReviewReason string `json:"review_reason,omitempty"`
+	// Guards lists the checks the single-call mode ran on the model's
+	// answer, in order, so a reader can see which one changed the outcome.
+	Guards []Guard `json:"guards,omitempty"`
 	// PreviousPriority is the priority stored before this triage, empty for
 	// a first triage. An alert is raised only when a CVE becomes P1.
 	PreviousPriority Priority `json:"previous_priority,omitempty"`
@@ -204,6 +207,13 @@ type Result struct {
 	InputHash     string    `json:"input_hash"`
 	TriagedAt     time.Time `json:"triaged_at"`
 	Version       int64     `json:"version"`
+}
+
+// Guard is one check and what it found.
+type Guard struct {
+	Name    string `json:"name"`
+	Outcome string `json:"outcome"`
+	Detail  string `json:"detail,omitempty"`
 }
 
 // normalizeLabel trims and lowercases a label and joins words with

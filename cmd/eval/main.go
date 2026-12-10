@@ -1,5 +1,6 @@
 // Offline model benchmark: `eval bench` runs the real pipeline (route, extract, repair, decide) over CVEs from seed/nvd_sample.json.
 // It prints, per model: valid-JSON rate, validation pass rate (enums and evidence quotes), repair attempts, and mean and p95 seconds per call.
+// Both commands take -mode multi|single and report calls and tokens per CVE; -price-in and -price-out (per million tokens) turn the tokens into a cost.
 // Advisory pages are not fetched, so runs are repeatable; the labelled evaluation is `eval score`, in score.go.
 
 package main
@@ -40,7 +41,7 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 		return runScore(ctx, args[1:], out)
 	}
 	if len(args) == 0 || args[0] != "bench" {
-		return fmt.Errorf("usage: eval bench -models a,b [-base-url URL] [-n 8] | eval score -model a [-labels eval/labels.json]")
+		return fmt.Errorf("usage: eval bench -models a,b [-mode multi|single] [-base-url URL] [-n 8] | eval score -model a [-mode multi|single] [-labels eval/labels.json]")
 	}
 	fs := flag.NewFlagSet("bench", flag.ContinueOnError)
 	models := fs.String("models", "", "comma-separated model names (required)")
@@ -49,13 +50,15 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	sample := fs.String("sample", "seed/nvd_sample.json", "recorded NVD response to take CVEs from")
 	inventory := fs.String("inventory", "seed/sbom.json", "software inventory")
 	n := fs.Int("n", 8, "number of CVEs")
-	effort := fs.String("reasoning-effort", "", `sent as reasoning_effort when set; "none" turns thinking off`)
-	timeout := fs.Duration("timeout", 5*time.Minute, "per-call timeout")
+	m := modelFlags(fs)
 	if err := fs.Parse(args[1:]); err != nil {
 		return err
 	}
 	if *models == "" {
 		return fmt.Errorf("-models is required")
+	}
+	if err := m.check(); err != nil {
+		return err
 	}
 	inv, err := match.Load(*inventory)
 	if err != nil {
@@ -67,24 +70,24 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	}
 
 	tw := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(tw, "model\tcves\tcalls\terrors\tvalid JSON\tpassed validation\trepairs\tmean s\tp95 s\tstatuses")
+	fmt.Fprintln(tw, "model\tmode\tcves\tcalls\terrors\tvalid JSON\tpassed validation\trepairs\tmean s\tp95 s\ttokens in/cve\ttokens out/cve\tcost/1000 cves\tstatuses")
 	for _, name := range strings.Split(*models, ",") {
 		if name = strings.TrimSpace(name); name == "" {
 			continue
 		}
-		client := llm.New(config.LLM{BaseURL: *baseURL, Model: name, APIKey: *apiKey,
-			Timeout: *timeout, MaxTokens: 1024, ReasoningEffort: *effort}, nil)
+		client, used := m.client(*baseURL, name, *apiKey)
 		// One untimed call first, so loading the model into memory is not
 		// counted as the latency of the first CVE.
 		if _, err := client.Complete(ctx, "Answer with one word.", "Say ok.", nil); err != nil {
 			fmt.Fprintf(tw, "%s\t-\t-\twarm-up failed: %v\n", name, err)
 			continue
 		}
-		s := bench(ctx, client, inv, records)
-		fmt.Fprintf(tw, "%s\t%d\t%d\t%d\t%s\t%s\t%d\t%.1f\t%.1f\t%s\n", name, len(records), s.calls, s.errors,
+		*used = tokens{} // the warm-up is not part of the measurement
+		s := bench(ctx, client, inv, records, *m.mode)
+		fmt.Fprintf(tw, "%s\t%s\t%d\t%d\t%d\t%s\t%s\t%d\t%.1f\t%.1f\t%d\t%d\t%s\t%s\n", name, *m.mode, len(records), s.calls, s.errors,
 			pct(s.calls-s.errors-s.invalidJSON, s.calls-s.errors),
 			pct(s.calls-s.errors-s.invalidJSON-s.invalidFields, s.calls-s.errors),
-			s.repairs, s.mean(), s.p95(), s.statusSummary())
+			s.repairs, s.mean(), s.p95(), used.in/len(records), used.out/len(records), m.cost(*used, len(records)), s.statusSummary())
 		tw.Flush()
 	}
 	return tw.Flush()
@@ -98,13 +101,64 @@ type stats struct {
 	statuses                                           map[string]int
 }
 
-func bench(ctx context.Context, client *llm.Client, inv *match.Inventory, records []cve.Record) *stats {
+// tokens is what the endpoint reported for a run.
+type tokens struct{ in, out int }
+
+// flags are the settings both commands share.
+type flags struct {
+	mode, effort, tokensField *string
+	omitTemperature           *bool
+	timeout                   *time.Duration
+	priceIn, priceOut         *float64
+}
+
+func modelFlags(fs *flag.FlagSet) flags {
+	return flags{
+		mode:            fs.String("mode", triage.ModeMulti, "multi (route, extract, decide) or single (one call)"),
+		effort:          fs.String("reasoning-effort", "", `sent as reasoning_effort when set; "none" turns thinking off`),
+		tokensField:     fs.String("max-tokens-field", "max_tokens", "max_tokens, or max_completion_tokens for hosted models that require it"),
+		omitTemperature: fs.Bool("omit-temperature", false, "send no temperature, for hosted models that reject one"),
+		timeout:         fs.Duration("timeout", 5*time.Minute, "per-call timeout"),
+		priceIn:         fs.Float64("price-in", 0, "price per million input tokens, for the cost estimate"),
+		priceOut:        fs.Float64("price-out", 0, "price per million output tokens, for the cost estimate"),
+	}
+}
+
+// client returns a model client and the running token count it feeds.
+// The commands call the model one record at a time, so no lock is needed.
+func (f flags) client(baseURL, model, apiKey string) (*llm.Client, *tokens) {
+	c := llm.New(config.LLM{BaseURL: baseURL, Model: model, APIKey: apiKey, Timeout: *f.timeout, MaxTokens: 1024,
+		ReasoningEffort: *f.effort, MaxTokensField: *f.tokensField, OmitTemperature: *f.omitTemperature}, nil)
+	used := &tokens{}
+	c.OnUsage = func(in, out int) { used.in, used.out = used.in+in, used.out+out }
+	return c, used
+}
+
+// cost prices a run per 1,000 CVEs. No prices are built in: they change,
+// and which model to pay for is the operator's choice.
+func (f flags) cost(used tokens, cves int) string {
+	if *f.priceIn == 0 && *f.priceOut == 0 || cves == 0 {
+		return "-"
+	}
+	perCVE := (float64(used.in)**f.priceIn + float64(used.out)**f.priceOut) / 1e6 / float64(cves)
+	return fmt.Sprintf("%.2f", perCVE*1000)
+}
+
+func (f flags) check() error {
+	if *f.mode != triage.ModeMulti && *f.mode != triage.ModeSingle {
+		return fmt.Errorf("-mode must be multi or single, got %q", *f.mode)
+	}
+	return nil
+}
+
+func bench(ctx context.Context, client *llm.Client, inv *match.Inventory, records []cve.Record, mode string) *stats {
 	s := &stats{statuses: map[string]int{}}
 	p := triage.New(triage.Deps{LLM: client, Fetcher: noFetch{}, KEV: never{}, Seen: never{}, Inventory: inv},
 		triage.Options{
 			Weights:    triage.Weights{Quotes: 0.4, Model: 0.2, Agreement: 0.2, Source: 0.2},
 			Thresholds: triage.Thresholds{Publish: 0.8, Review: 0.5},
 			MaxRepairs: 2,
+			Mode:       mode,
 			Model:      client.Model(),
 			Observe: func(c triage.Call) {
 				s.mu.Lock()

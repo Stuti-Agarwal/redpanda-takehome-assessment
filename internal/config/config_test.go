@@ -30,6 +30,9 @@ func TestWorkerDefaults(t *testing.T) {
 		w.Fetch.MaxRefs != 2 || w.LLM.Timeout != 120*time.Second || w.Pprof {
 		t.Errorf("defaults: %+v", w)
 	}
+	if w.Mode != "multi" || w.LLM.MaxTokensField != "max_tokens" || w.LLM.OmitTemperature {
+		t.Errorf("mode and request defaults: %q %+v", w.Mode, w.LLM)
+	}
 	// The verifier is off unless a model is named.
 	if w.Verify.Model != "" {
 		t.Errorf("verify model default = %q, want empty", w.Verify.Model)
@@ -89,5 +92,20 @@ func TestRedactedHidesSecrets(t *testing.T) {
 	}
 	if w.DSN != "postgres://u:dbsecret@db/x" {
 		t.Error("Redacted must not change the original")
+	}
+}
+
+func TestHostedModelSettings(t *testing.T) {
+	w, err := LoadWorker(fromMap(map[string]string{"DATABASE_URL": "postgres://u:p@db/x", "TRIAGE_MODE": "single",
+		"LLM_REASONING_EFFORT": "omit", "LLM_MAX_TOKENS_FIELD": "max_completion_tokens", "LLM_OMIT_TEMPERATURE": "true"}))
+	if err != nil || w.Mode != "single" || w.LLM.ReasoningEffort != "" || w.Verify.ReasoningEffort != "" ||
+		w.LLM.MaxTokensField != "max_completion_tokens" || !w.LLM.OmitTemperature {
+		t.Errorf("%+v, %v", w.LLM, err)
+	}
+	_, err = LoadWorker(fromMap(map[string]string{"DATABASE_URL": "postgres://u:p@db/x", "TRIAGE_MODE": "both", "LLM_MAX_TOKENS_FIELD": "tokens"}))
+	for _, want := range []string{"TRIAGE_MODE", "LLM_MAX_TOKENS_FIELD"} {
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("error %v does not name %s", err, want)
+		}
 	}
 }

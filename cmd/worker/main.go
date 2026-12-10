@@ -100,6 +100,10 @@ func run(ctx context.Context, getenv func(string) string) error {
 	}
 	model := llm.New(cfg.LLM, breaker)
 	model.OnWait = func(d time.Duration) { metrics.LLMWait.Observe(d.Seconds()) }
+	model.OnUsage = func(prompt, completion int) {
+		metrics.LLMTokens.WithLabelValues("prompt").Add(float64(prompt))
+		metrics.LLMTokens.WithLabelValues("completion").Add(float64(completion))
+	}
 	verifier := model
 	if cfg.Verify.Model != "" {
 		if cfg.Verify.BaseURL == "" {
@@ -119,6 +123,7 @@ func run(ctx context.Context, getenv func(string) string) error {
 		Weights:    triage.Weights(cfg.Weights),
 		Thresholds: triage.Thresholds(cfg.Thresholds),
 		MaxRepairs: cfg.MaxRepairs,
+		Mode:       cfg.Mode,
 		Model:      cfg.LLM.Model,
 		Observe: func(c triage.Call) {
 			switch {

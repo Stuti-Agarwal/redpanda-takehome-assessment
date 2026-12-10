@@ -22,12 +22,14 @@ Notes for the write-up, not the write-up. Facts only. "Measured" means it was ru
 
 ## 3. One model call or several steps
 
-- **Chosen:** up to four kinds of call per CVE: route (class), extract (facts with quotes; up to 2 repairs), decide (priority and rationale), and a second extraction only for middling confidence.
-- **Alternative:** one prompt that returns class, facts and priority together.
-- **Alternative wins when:** the model is large enough to hold the whole task, or latency per record matters more than cost per record. Fewer calls also means fewer places for an outage to land.
-- **What the steps buy:** route can stop early (hobby project or unknown, not ours, not exploited) before the two expensive calls. Extraction is validated by code before anything depends on it. Decide never sees advisory text, only validated facts, so text from a third-party page cannot argue for a priority.
-- **Measured (8 CVEs, host Ollama, shared with another process, so noisy):** with reasoning off, nemotron-3-nano:4b 100% valid JSON / 34% passing validation / 4.5 s mean per call; qwen3.5:4b 100% / 71% / 22.7 s; gemma4:e2b 60% / 26% / 2.2 s. Not re-run after this phase's stricter validation.
-- **Where:** `internal/triage/pipeline.go` (`Run`), `route.go`, `extract.go`, `decide.go`, `verify.go`.
+- **Built:** both, behind `TRIAGE_MODE`. `multi` (default): route, extract with up to 2 repairs, decide, and a second extraction for middling confidence. `single`: one call returns class, facts with quotes, priority and rationale; at most one repair.
+- **What is shared:** everything after the model answers. Quote and version validation, the publisher-product merge, the inventory match, the hard bounds, the confidence score, the unchanged check and the P1 alert are the same functions in both modes.
+- **What the steps buy (multi):** route can stop early before the two expensive calls. Decide never sees advisory text, only validated facts, so a third-party page cannot argue for a priority.
+- **What single gives up, and what replaces it:** the model reads untrusted text in the same call that produces its priority. In its place the priority is recomputed by rules from the validated facts and compared: more than one level apart goes to review at the rule priority. What is left: inside the hard bounds a page can still move the priority by one level (P2 to P1 on something we run). There is no second opinion, so the verify band goes to review. A failed check gets one repair, then the rules decide and nothing from the model is stored.
+- **Single wins when:** the model is large enough to hold the whole task (a hosted model), or calls are billed and latency per record matters. One call sends the sources once; the loop sends them for route, extract and every repair.
+- **Multi wins when:** the model is small. A 4B model fails validation often (below), and a failure in one field of a single answer costs the whole answer.
+- **Measured:** multi, 16 CVEs, host Ollama, reasoning off, phase-4 code: qwen3.5:4b 100% valid JSON / 71% of calls passed validation / 15 repairs / 3.3 s mean per call; nemotron-3-nano:4b 100% / 34% / 47 / 3.9 s; gemma4:e2b 69% / 31% / 40 / 1.9 s. Single mode has not been run against a model yet: the local model server was in use by another benchmark and there is no hosted key. `eval score -mode single|multi` prints calls, tokens and seconds per CVE and a cost from `-price-in` / `-price-out`.
+- **Where:** `internal/triage/pipeline.go` (`Run`, `matchInventory`), `single.go` (`runSingle`, `ask`, `comparePriority`), `route.go`, `extract.go`, `decide.go`, `verify.go`.
 
 ## 4. Worker on a topic, or a service called directly
 

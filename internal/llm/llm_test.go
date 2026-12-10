@@ -302,3 +302,26 @@ func TestMaxConcurrencyBoundsCallsInFlight(t *testing.T) {
 		t.Errorf("server saw %d calls, want 10 (the cancelled waiter must not call)", calls.Load())
 	}
 }
+
+func TestHostedRequestSwitchesAndUsage(t *testing.T) {
+	s := newServer(t, 200, `{"choices":[{"message":{"role":"assistant","content":"ok"}}],"usage":{"prompt_tokens":120,"completion_tokens":30}}`)
+	cfg := s.cfg()
+	cfg.MaxTokensField, cfg.OmitTemperature = "max_completion_tokens", true
+	c := New(cfg, nil)
+	var in, out int
+	c.OnUsage = func(p, n int) { in, out = in+p, out+n }
+	if _, err := c.Complete(context.Background(), "s", "u", nil); err != nil {
+		t.Fatal(err)
+	}
+	if s.req["max_completion_tokens"] != 512.0 {
+		t.Errorf("max_completion_tokens = %v", s.req["max_completion_tokens"])
+	}
+	for _, absent := range []string{"max_tokens", "temperature", "reasoning_effort"} {
+		if _, present := s.req[absent]; present {
+			t.Errorf("%s was sent", absent)
+		}
+	}
+	if in != 120 || out != 30 {
+		t.Errorf("usage = %d in, %d out", in, out)
+	}
+}

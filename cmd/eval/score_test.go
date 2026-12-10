@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"flag"
 	"os"
 	"strings"
 	"testing"
@@ -106,5 +107,23 @@ func TestLabelsFileMatchesTheSeedData(t *testing.T) {
 	}
 	if r := recs["CVE-2026-104883"]; len(r.Affected) != 1 || len(r.Affected[0].Ranges) != 2 {
 		t.Errorf("CVE-2026-104883: affected = %+v, want one product with two ranges", r.Affected)
+	}
+}
+
+func TestCostAndModeFlags(t *testing.T) {
+	fs := flag.NewFlagSet("t", flag.ContinueOnError)
+	f := modelFlags(fs)
+	if err := fs.Parse([]string{"-mode", "single", "-price-in", "2", "-price-out", "10"}); err != nil || f.check() != nil {
+		t.Fatal(err, f.check())
+	}
+	// 10 CVEs, 45,000 tokens in and 6,000 out: (0.09 + 0.06) / 10 per CVE, 15.00 per 1,000.
+	if got := f.cost(tokens{in: 45000, out: 6000}, 10); got != "15.00" {
+		t.Errorf("cost = %s, want 15.00", got)
+	}
+	fs = flag.NewFlagSet("t", flag.ContinueOnError)
+	f = modelFlags(fs)
+	_ = fs.Parse([]string{"-mode", "both"})
+	if f.check() == nil || f.cost(tokens{in: 1, out: 1}, 1) != "-" {
+		t.Error("an unknown mode must be refused, and no price means no cost")
 	}
 }

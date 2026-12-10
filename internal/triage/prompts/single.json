@@ -1,0 +1,147 @@
+{
+  "type": "object",
+  "properties": {
+    "asset_class": {
+      "type": "string",
+      "enum": [
+        "oss_package",
+        "vendor_product",
+        "saas",
+        "os",
+        "hobby_project",
+        "unknown"
+      ]
+    },
+    "vendor": {
+      "type": "string"
+    },
+    "product": {
+      "type": "string"
+    },
+    "affected_ranges": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "from": {
+            "type": "string"
+          },
+          "to_excl": {
+            "type": "string"
+          },
+          "to_incl": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "from",
+          "to_excl",
+          "to_incl"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "fixed_versions": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "preconditions": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "not_affected": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "attack_vector": {
+      "type": "string",
+      "enum": [
+        "network",
+        "adjacent",
+        "local",
+        "physical",
+        "unknown"
+      ]
+    },
+    "auth_required": {
+      "type": [
+        "boolean",
+        "null"
+      ]
+    },
+    "mitigation": {
+      "type": "string"
+    },
+    "evidence": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "field": {
+            "type": "string",
+            "enum": [
+              "affected_ranges",
+              "fixed_versions",
+              "preconditions",
+              "mitigation"
+            ]
+          },
+          "quote": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "nvd",
+              "advisory"
+            ]
+          }
+        },
+        "required": [
+          "field",
+          "quote",
+          "source"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "priority": {
+      "type": "string",
+      "enum": [
+        "P1",
+        "P2",
+        "P3",
+        "P4"
+      ]
+    },
+    "rationale": {
+      "type": "string"
+    },
+    "confidence": {
+      "type": "number"
+    }
+  },
+  "required": [
+    "asset_class",
+    "vendor",
+    "product",
+    "affected_ranges",
+    "fixed_versions",
+    "preconditions",
+    "not_affected",
+    "attack_vector",
+    "auth_required",
+    "mitigation",
+    "evidence",
+    "priority",
+    "rationale",
+    "confidence"
+  ],
+  "additionalProperties": false
+}

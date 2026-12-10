@@ -21,6 +21,9 @@ x-worker-env: &worker-env
   LLM_MODEL: ${LLM_MODEL:-qwen3.5:4b}
   LLM_API_KEY: ${LLM_API_KEY:-}
   LLM_REASONING_EFFORT: ${LLM_REASONING_EFFORT:-none}
+  LLM_MAX_TOKENS_FIELD: ${LLM_MAX_TOKENS_FIELD:-max_tokens}
+  LLM_OMIT_TEMPERATURE: ${LLM_OMIT_TEMPERATURE:-false}
+  TRIAGE_MODE: ${TRIAGE_MODE:-multi}
   # The bundled model runs on CPU and serves one call at a time, so each of
   # the two workers sends one at a time and allows a slow answer. Raise the
   # first and lower the second when pointing at a GPU or a hosted model.

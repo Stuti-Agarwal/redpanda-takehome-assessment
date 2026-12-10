@@ -40,6 +40,13 @@ type LLM struct {
 	// MaxConcurrency caps the calls in flight to this endpoint from one
 	// process, whatever the number of partitions. Zero means no cap.
 	MaxConcurrency int
+	// MaxTokensField is the request field that carries MaxTokens:
+	// "max_tokens" (Ollama and most compatible servers) or
+	// "max_completion_tokens" (what OpenAI's newer models require).
+	MaxTokensField string
+	// OmitTemperature leaves temperature out of the request, for hosted
+	// models that reject any value but their default.
+	OmitTemperature bool
 }
 
 // Fetch limits what the advisory fetcher will download.
@@ -82,6 +89,7 @@ type Worker struct {
 	Weights         Weights
 	Thresholds      Thresholds
 	Retry           Retry
+	Mode            string // "multi" (route, extract, decide) or "single" (one call)
 	DSN             string
 	InventoryPath   string
 	OpsAddr         string
@@ -128,6 +136,8 @@ func LoadWorker(getenv func(string) string) (Worker, error) {
 			MaxTokens:       e.integer("LLM_MAX_TOKENS", 1024),
 			ReasoningEffort: e.str("LLM_REASONING_EFFORT", "none"),
 			MaxConcurrency:  e.integer("LLM_MAX_CONCURRENCY", 2),
+			MaxTokensField:  e.str("LLM_MAX_TOKENS_FIELD", "max_tokens"),
+			OmitTemperature: e.boolean("LLM_OMIT_TEMPERATURE", false),
 		},
 		Verify: LLM{
 			BaseURL:         e.str("VERIFY_BASE_URL", ""),
@@ -137,6 +147,8 @@ func LoadWorker(getenv func(string) string) (Worker, error) {
 			MaxTokens:       e.integer("LLM_MAX_TOKENS", 1024),
 			ReasoningEffort: e.str("LLM_REASONING_EFFORT", "none"),
 			MaxConcurrency:  e.integer("LLM_MAX_CONCURRENCY", 2),
+			MaxTokensField:  e.str("LLM_MAX_TOKENS_FIELD", "max_tokens"),
+			OmitTemperature: e.boolean("LLM_OMIT_TEMPERATURE", false),
 		},
 		Fetch: Fetch{
 			Timeout:   e.duration("FETCH_TIMEOUT", 10*time.Second),
@@ -161,6 +173,7 @@ func LoadWorker(getenv func(string) string) (Worker, error) {
 			Base:     e.duration("RETRY_BASE", time.Second),
 			Max:      e.duration("RETRY_MAX", 30*time.Second),
 		},
+		Mode:            e.str("TRIAGE_MODE", "multi"),
 		DSN:             e.required("DATABASE_URL"),
 		InventoryPath:   e.str("INVENTORY_PATH", "seed/sbom.json"),
 		OpsAddr:         e.str("OPS_ADDR", ":9100"),
@@ -170,6 +183,16 @@ func LoadWorker(getenv func(string) string) (Worker, error) {
 		BreakerFailures: e.integer("BREAKER_FAILURES", 3),
 		BreakerCooldown: e.duration("BREAKER_COOLDOWN", 15*time.Second),
 	}
+	// "omit" sends no reasoning_effort at all: an unset variable means the
+	// default, so leaving it out needs a word of its own.
+	if w.LLM.ReasoningEffort == "omit" {
+		w.LLM.ReasoningEffort = ""
+	}
+	if w.Verify.ReasoningEffort == "omit" {
+		w.Verify.ReasoningEffort = ""
+	}
+	// The verifier talks to the same kind of endpoint as the main model.
+	w.Verify.MaxTokensField, w.Verify.OmitTemperature = w.LLM.MaxTokensField, w.LLM.OmitTemperature
 	e.errs = append(e.errs, w.validate()...)
 	return w, errors.Join(e.errs...)
 }
@@ -211,6 +234,12 @@ func (w Worker) validate() []error {
 		if n < 1 {
 			errs = append(errs, fmt.Errorf("%s: must be at least 1, got %d", name, n))
 		}
+	}
+	if w.Mode != "multi" && w.Mode != "single" {
+		errs = append(errs, fmt.Errorf("TRIAGE_MODE: must be multi or single, got %q", w.Mode))
+	}
+	if f := w.LLM.MaxTokensField; f != "max_tokens" && f != "max_completion_tokens" {
+		errs = append(errs, fmt.Errorf("LLM_MAX_TOKENS_FIELD: must be max_tokens or max_completion_tokens, got %q", f))
 	}
 	if w.MaxRepairs < 0 {
 		errs = append(errs, fmt.Errorf("MAX_REPAIRS: must not be negative, got %d", w.MaxRepairs))

@@ -1,6 +1,6 @@
 // Entry point for the triage worker; one binary serves either lane via LANE_TOPIC and GROUP_ID.
 // run(): load and validate config, build adapters (kafka, llm, fetch, store), the pipeline and the handler, then start the ops server and consumer.
-// On SIGTERM: stop polling, abandon the in-flight record uncommitted (it is replayed), commit finished work, close clients.
+// On SIGTERM: stop polling and abandon the in-flight record uncommitted (it is replayed); every finished record was already committed, one commit per record. Then close clients.
 
 package main
 

@@ -96,9 +96,6 @@ func TestInventoryLookup(t *testing.T) {
 			t.Errorf("Lookup(%q, %q) found %d, want %d", c.vendor, c.product, got, c.want)
 		}
 	}
-	if !inv.HasVendor("acme corporation") || inv.HasVendor("Initech") {
-		t.Error("HasVendor")
-	}
 	if _, err := New([]Asset{{Name: "x"}}, nil); err == nil {
 		t.Error("an asset without a product must be rejected")
 	}

@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path"
 	"regexp"
 	"strconv"
 	"strings"
@@ -25,7 +26,7 @@ const maxManifest = 1 << 20
 
 // Proposal is one suggested manifest change.
 type Proposal struct {
-	File    string // manifest name, also its path in the repository
+	File    string // the manifest's path in the repository; its base name says which kind it is
 	Package string
 	From    string
 	To      string
@@ -52,7 +53,9 @@ func Propose(manifest []byte, kind, pkg, from, to string) (diff string, ok bool)
 	return p.Diff, ok
 }
 
-func propose(manifest []byte, kind, pkg, from, to string) (Proposal, bool) {
+// propose takes the manifest's path in the repository; its base name is the kind.
+func propose(manifest []byte, file, pkg, from, to string) (Proposal, bool) {
+	kind := path.Base(file)
 	from, to = strings.TrimPrefix(from, "v"), strings.TrimPrefix(to, "v")
 	if c, ok := match.Compare(to, from); !ok || c <= 0 || segment(from, 0) < 0 || segment(from, 0) != segment(to, 0) {
 		return Proposal{}, false
@@ -79,8 +82,8 @@ func propose(manifest []byte, kind, pkg, from, to string) (Proposal, bool) {
 	}
 	after := strings.Join(lines[:changed], "") + next + strings.Join(lines[changed+1:], "")
 	return Proposal{
-		File: kind, Package: pkg, From: from, To: to,
-		Diff:  unifiedDiff(kind, lines, changed, next),
+		File: file, Package: pkg, From: from, To: to,
+		Diff:  unifiedDiff(file, lines, changed, next),
 		After: []byte(after),
 	}, true
 }
@@ -218,15 +221,22 @@ func unifiedDiff(path string, lines []string, i int, next string) string {
 // repository is only read. os.Root keeps every open inside dir, and a
 // manifest that is a symlink or is larger than 1 MiB is skipped.
 //
-// shortcut: top-level manifests only, pass each workspace directory
-// separately when the repository is a monorepo.
+// Find looks at the top of the repository; FindIn looks in one directory
+// inside it, which is how a scanned asset's own manifest is reached.
 func Find(dir string, names []string, from, to string) (Proposal, bool) {
+	return FindIn(dir, ".", names, from, to)
+}
+
+// FindIn is Find for the manifests in sub, a slash-separated directory
+// inside dir. os.Root refuses a sub that leads outside dir.
+func FindIn(dir, sub string, names []string, from, to string) (Proposal, bool) {
 	root, err := os.OpenRoot(dir)
 	if err != nil {
 		return Proposal{}, false
 	}
 	defer root.Close()
 	for _, file := range Manifests {
+		file = path.Join(sub, file)
 		info, err := root.Lstat(file)
 		if err != nil || !info.Mode().IsRegular() || info.Size() > maxManifest {
 			continue

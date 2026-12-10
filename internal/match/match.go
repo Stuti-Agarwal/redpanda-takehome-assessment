@@ -23,6 +23,11 @@ func Match(inv *Inventory, ext cve.Extraction) cve.Match {
 			Version:      a.Version,
 			Affected:     affected(a.Version, ext.AffectedRanges),
 			Precondition: preconditions(ext.Preconditions, a.Notes),
+			Package:      a.Package,
+			Source:       a.Source,
+			Repo:         a.Repo,
+			// A scanned package with no publisher matched on its name alone.
+			NameOnly: a.Package != "" && a.Vendor == "",
 		}
 		m.Assets = append(m.Assets, hit)
 		m.Affected = strongest(m.Affected, hit.Affected)

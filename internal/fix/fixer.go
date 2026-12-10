@@ -7,6 +7,7 @@ package fix
 import (
 	"context"
 	"log/slog"
+	"path"
 	"time"
 
 	"cvetriage/internal/cve"
@@ -23,17 +24,29 @@ type Fixer struct {
 // remediation is not a non-breaking bump, or no manifest pins the package
 // at the affected version.
 //
-// shortcut: the package is looked up under the product name the advisory
-// uses, "vendor/product" and "github.com/vendor/product"; take the package
-// name from the inventory (a purl) when names differ, as "protobuf.js" and
-// "protobufjs" do.
+// A scanned asset knows its exact package name and which manifest pins it,
+// so that manifest's directory is read first. Only when no scanned asset
+// fits is the package guessed from the advisory's names, at the top of the
+// repository: the product, "vendor/product", "github.com/vendor/product".
 func (f Fixer) For(ctx context.Context, res cve.Result) *cve.Fix {
 	r := res.Remediation
 	if r == nil || r.Action != cve.ActionBump || r.Breaking {
 		return nil
 	}
-	vendor, product := res.Extraction.Vendor, res.Extraction.Product
-	p, ok := Find(f.Dir, []string{product, vendor + "/" + product, "github.com/" + vendor + "/" + product}, r.From, r.To)
+	var (
+		p  Proposal
+		ok bool
+	)
+	for _, a := range res.Match.Assets {
+		if ok || a.Package == "" || a.Affected == cve.No {
+			continue
+		}
+		p, ok = FindIn(f.Dir, path.Dir(a.Source), []string{a.Package}, r.From, r.To)
+	}
+	if !ok {
+		vendor, product := res.Extraction.Vendor, res.Extraction.Product
+		p, ok = Find(f.Dir, []string{product, vendor + "/" + product, "github.com/" + vendor + "/" + product}, r.From, r.To)
+	}
 	if !ok {
 		return nil
 	}

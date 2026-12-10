@@ -386,6 +386,46 @@ func TestFixerOnlyForNonBreakingBumps(t *testing.T) {
 	}
 }
 
+// The advisory says "protobuf.js"; npm says "protobufjs", in web/. The
+// scanned asset carries both facts, so the right manifest line is found.
+func TestFixerUsesTheScannedAssetsPackageAndManifest(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, "web"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	manifest := "{\n  \"dependencies\": {\n    \"protobufjs\": \"7.2.4\"\n  }\n}\n"
+	if err := os.WriteFile(filepath.Join(dir, "web", "package.json"), []byte(manifest), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f := Fixer{Dir: dir, Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	res := cve.Result{CVEID: "CVE-2026-10001", Extraction: cve.Extraction{Vendor: "protobufjs", Product: "protobuf.js"},
+		Remediation: &cve.Remediation{Action: cve.ActionBump, From: "7.2.4", To: "7.6.6"}}
+	if got := f.For(context.Background(), res); got != nil {
+		t.Fatalf("proposal from the advisory's name alone: %+v", got)
+	}
+	hit := cve.AssetHit{Name: "shop/web/package-lock.json:protobufjs@7.2.4", Version: "7.2.4", Affected: cve.Yes,
+		Package: "protobufjs", Source: "web/package-lock.json", Repo: "shop"}
+	res.Match.Assets = []cve.AssetHit{hit}
+	got := f.For(context.Background(), res)
+	if got == nil || got.File != "web/package.json" || got.Package != "protobufjs" ||
+		!strings.Contains(got.Diff, "+++ b/web/package.json") || !strings.Contains(got.Diff, `+    "protobufjs": "7.6.6"`) {
+		t.Fatalf("scanned asset: %+v", got)
+	}
+	// An asset that is not affected, or whose manifest lies outside the checkout, proposes nothing.
+	for name, change := range map[string]func(*cve.AssetHit){
+		"not affected":              func(a *cve.AssetHit) { a.Affected = cve.No },
+		"source escapes":            func(a *cve.AssetHit) { a.Source = "../web/package-lock.json" },
+		"hand-written (no package)": func(a *cve.AssetHit) { a.Package = "" },
+	} {
+		a := hit
+		change(&a)
+		res.Match.Assets = []cve.AssetHit{a}
+		if got := f.For(context.Background(), res); got != nil {
+			t.Errorf("%s: proposed %+v", name, got)
+		}
+	}
+}
+
 // The diff is in the format git reads: applying it gives exactly After.
 func TestDiffAppliesWithGit(t *testing.T) {
 	git, err := exec.LookPath("git")

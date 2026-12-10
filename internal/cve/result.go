@@ -155,6 +155,16 @@ type AssetHit struct {
 	Version      string `json:"version"`
 	Affected     Tri    `json:"affected"`
 	Precondition Tri    `json:"precondition"`
+	// Set only for an asset built from a scanned manifest.
+	Package string `json:"package,omitempty"`
+	Source  string `json:"source,omitempty"`
+	Repo    string `json:"repo,omitempty"`
+	// NameOnly: the asset has no publisher name, so it matched the CVE on
+	// its package name alone.
+	NameOnly bool `json:"name_only,omitempty"`
+	// Reachable is a code scan's verdict for this asset; empty means the
+	// scan did not cover it.
+	Reachable Tri `json:"reachable,omitempty"`
 }
 
 // Match is the answer to "does this affect us?".
@@ -165,9 +175,10 @@ type Match struct {
 	// unknown if none is but one could not be decided, otherwise no.
 	Affected        Tri `json:"affected"`
 	PreconditionMet Tri `json:"precondition_met"`
-	// Reachable is set only when a code scan of a repository reported on
-	// this CVE: does our code call the vulnerable function? Empty means no
-	// scan covered it, which is not the same as "no".
+	// Reachable summarises the assets a code scan covered: yes if our code
+	// calls the vulnerable function in any of them, no only if every asset
+	// that may be affected was scanned and none does. Empty means no scan
+	// covered this CVE, which is not the same as "no".
 	Reachable    Tri      `json:"reachable,omitempty"`
 	ReachSymbols []string `json:"reach_symbols,omitempty"` // vulnerable functions our code reaches
 	ReachRepo    string   `json:"reach_repo,omitempty"`    // the repository that was scanned

@@ -35,7 +35,7 @@
 
   <h2>Does it affect us?</h2>
   <p>In inventory: {{.Result.Match.InInventory}} · affected: {{.Result.Match.Affected}} · precondition met: {{.Result.Match.PreconditionMet}}</p>
-  <ul>{{range .Result.Match.Assets}}<li>{{.Name}} at {{.Version}}: affected {{.Affected}}</li>{{end}}</ul>
+  <ul>{{range .Result.Match.Assets}}<li>{{.Name}} at {{.Version}}: affected {{.Affected}}{{if .Reachable}}, vulnerable code reachable {{.Reachable}}{{end}}{{if .NameOnly}} (matched on the package name alone){{end}}</li>{{end}}</ul>
   {{with .Result.Match}}{{if .Reachable}}
   <p>Vulnerable code reachable from {{.ReachRepo}}: {{.Reachable}}{{if .ReachSymbols}} (calls {{range $i, $s := .ReachSymbols}}{{if $i}}, {{end}}<code>{{$s}}</code>{{end}}){{end}}.
   <span class="meta">From a govulncheck scan of the Go code; “no” means no call path was found, and lowers the highest allowed priority by one level unless the CVE is known to be exploited.</span></p>

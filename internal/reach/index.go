@@ -18,6 +18,9 @@ type Report struct {
 	Repo     string    `json:"repo"`
 	Scanner  string    `json:"scanner"` // tool and version that produced the findings
 	Findings []Finding `json:"findings"`
+	// Skipped lists the go.mod files whose module could not be built and so
+	// was not scanned.
+	Skipped []string `json:"skipped,omitempty"`
 }
 
 // Index holds a report's findings by CVE id. It is read-only after Load,
@@ -77,6 +80,14 @@ func (ix *Index) Lookup(cveID, pkg string) (best Finding, ok bool) {
 		}
 	}
 	return best, ok
+}
+
+// Findings returns every finding for a CVE, one per module and repository.
+func (ix *Index) Findings(cveID string) []Finding {
+	if ix == nil {
+		return nil
+	}
+	return ix.byCVE[cveID]
 }
 
 func strength(t cve.Tri) int {

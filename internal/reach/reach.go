@@ -33,6 +33,9 @@ type Finding struct {
 	Reachable cve.Tri  `json:"reachable"`
 	Symbols   []string `json:"symbols,omitempty"` // vulnerable functions that are reached
 	Repo      string   `json:"repo,omitempty"`
+	// Source is the scanned module's go.mod, relative to the repository
+	// root: the same path the inventory records for the asset.
+	Source string `json:"source,omitempty"`
 }
 
 // The parts of govulncheck's messages that are read here. The format is

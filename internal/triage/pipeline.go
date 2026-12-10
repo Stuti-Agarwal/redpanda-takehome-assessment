@@ -140,7 +140,10 @@ func (p *Pipeline) Run(ctx context.Context, rec cve.Record) (res cve.Result, ski
 	// Until extraction says otherwise, "do we run it?" is answered from the
 	// publisher's own product data, so an exploited CVE in a product we run
 	// keeps its P1 even if extraction fails.
-	known := p.publisherProductInInventory(rec)
+	// A code scan that found this CVE in a module we build is the same
+	// answer from better evidence: the module path and version, not a name.
+	hits, scanFix := p.scanHits(rec.ID)
+	known := p.publisherProductInInventory(rec) || len(hits) > 0
 	facts := Facts{KEV: kev, InInventory: known, EPSS: rec.Signals.EPSS, CVSS: rec.Signals.CVSSScore,
 		Affected: cve.Unknown, Precondition: cve.Unknown}
 
@@ -164,6 +167,12 @@ func (p *Pipeline) Run(ctx context.Context, rec cve.Record) (res cve.Result, ski
 	}
 	if !got.ok {
 		res.Status = cve.StatusExtractionFailed
+		// What the scan found does not depend on the model.
+		if len(hits) > 0 {
+			res.Match = withScan(cve.Match{}, hits)
+			res.Remediation = scanRemediation(hits, scanFix)
+			facts.Affected, facts.Reachable = cve.Yes, res.Match.Reachable
+		}
 		res.Decision = cve.Decision{Priority: FallbackPriority(facts), DecidedBy: "rules",
 			Rationale: "The affected product could not be extracted reliably; needs a human look."}
 		return res, false, nil
@@ -206,16 +215,17 @@ func (p *Pipeline) Run(ctx context.Context, rec cve.Record) (res cve.Result, ski
 	} else {
 		res.Remediation = match.Remediate(res.Match, cve.Extraction{Mitigation: got.ext.Mitigation}, class)
 	}
+	res.Match = withScan(res.Match, hits)
+	if fix := scanRemediation(hits, scanFix); fix != nil && (res.Remediation == nil || res.Remediation.Action != cve.ActionBump) {
+		res.Remediation = fix
+	}
 	if res.Match.InInventory {
 		facts.InInventory = true
 		facts.Affected = res.Match.Affected
 		facts.Precondition = res.Match.PreconditionMet
-		// shortcut: the scan is tied to the CVE, not to one asset, so it is
-		// shown on the whole match; link findings to the asset built from the
-		// same repository once the inventory is generated from repositories.
-		if scanned {
-			res.Match.Reachable, res.Match.ReachSymbols, res.Match.ReachRepo = scan.Reachable, scan.Symbols, scan.Repo
-			facts.Reachable = scan.Reachable
+		facts.Reachable = res.Match.Reachable
+		if len(hits) > 0 {
+			res.Match.ReachSymbols, res.Match.ReachRepo = scan.Symbols, scan.Repo
 		}
 	}
 
@@ -257,6 +267,10 @@ func (p *Pipeline) Run(ctx context.Context, rec cve.Record) (res cve.Result, ski
 		default:
 			res.Status = cve.StatusPublished
 		}
+	}
+	if res.Status == cve.StatusPublished && nameOnlyMatch(res.Match) {
+		res.Status = cve.StatusReview
+		res.ReviewReason = "matched only on a package name with no publisher; confirm it is the same software"
 	}
 	return res, false, nil
 }

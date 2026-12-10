@@ -1,4 +1,4 @@
-// Bounds: the hard rules as the most and least urgent priority allowed (KEV + in inventory is P1; not in inventory is P4; precondition not met is at most P3).
+// Bounds: the hard rules as the most and least urgent priority allowed (KEV + in inventory is P1; not in inventory is P4; precondition not met is at most P3; code not reachable lowers the ceiling one level).
 // decide: the model proposes a priority and rationale, which is clamped to the bounds.
 // FallbackPriority decides from rules alone when the model call fails; the result records decided_by.
 
@@ -18,8 +18,11 @@ type Facts struct {
 	InInventory  bool
 	Affected     cve.Tri // is a version we run in an affected range?
 	Precondition cve.Tri // do the advisory's preconditions hold for us?
-	EPSS         float64
-	CVSS         float64
+	// Reachable is a code scan's answer to "does our code call the
+	// vulnerable function?". Empty when no scan covered the CVE.
+	Reachable cve.Tri
+	EPSS      float64
+	CVSS      float64
 }
 
 // maxRationale bounds model-written text that is stored and shown on the page.
@@ -36,11 +39,21 @@ func Bounds(f Facts) (highest, lowest cve.Priority) {
 	case f.KEV:
 		// Exploited in the wild and we run it: always the top priority.
 		return cve.P1, cve.P1
-	case f.Precondition == cve.No:
-		// We run it, but not in the configuration the attack needs.
-		return cve.P3, cve.P4
 	}
-	return cve.P1, cve.P4
+	highest = cve.P1
+	if f.Precondition == cve.No {
+		// We run it, but not in the configuration the attack needs.
+		highest = cve.P3
+	}
+	if f.Reachable == cve.No {
+		// A scan of our code found no call path to the vulnerable function.
+		// That lowers the ceiling by one level and no more: static analysis
+		// misses reflection and code that was not scanned. It comes after
+		// the exploited rule above, so it can never lower that P1. Unknown
+		// and "not scanned" change nothing.
+		highest = highest.Lower()
+	}
+	return highest, cve.P4
 }
 
 // FallbackPriority decides without a model, from severity and exploitation

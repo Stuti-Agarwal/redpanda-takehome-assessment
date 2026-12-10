@@ -84,6 +84,7 @@ type Worker struct {
 	Retry           Retry
 	DSN             string
 	InventoryPath   string
+	ReachPath       string // optional code-scan report written by `scan reach`
 	OpsAddr         string
 	LogLevel        string
 	Pprof           bool // serve Go's profiler on the ops port
@@ -163,6 +164,7 @@ func LoadWorker(getenv func(string) string) (Worker, error) {
 		},
 		DSN:             e.required("DATABASE_URL"),
 		InventoryPath:   e.str("INVENTORY_PATH", "seed/sbom.json"),
+		ReachPath:       e.str("REACH_PATH", ""),
 		OpsAddr:         e.str("OPS_ADDR", ":9100"),
 		LogLevel:        e.str("LOG_LEVEL", "info"),
 		Pprof:           e.boolean("PPROF_ENABLED", false),

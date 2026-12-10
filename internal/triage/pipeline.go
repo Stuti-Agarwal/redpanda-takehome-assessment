@@ -13,6 +13,7 @@ import (
 
 	"cvetriage/internal/cve"
 	"cvetriage/internal/match"
+	"cvetriage/internal/reach"
 )
 
 // Deps are the outside systems the pipeline talks to, as interfaces.
@@ -23,6 +24,8 @@ type Deps struct {
 	KEV       KEV
 	Seen      Seen
 	Inventory *match.Inventory
+	// Reach is an optional code-scan report (REACH_PATH); nil means none.
+	Reach *reach.Index
 }
 
 // Options are the tunable parts of the pipeline.
@@ -94,6 +97,12 @@ func (p *Pipeline) Run(ctx context.Context, rec cve.Record) (res cve.Result, ski
 	kev = kev || rec.Signals.KEV
 
 	hash := rec.InputHash(kev)
+	// A scan verdict is part of the input: when it changes, the stored
+	// result no longer counts as "already triaged".
+	scan, scanned := p.d.Reach.Lookup(rec.ID, "")
+	if scanned {
+		hash += "+reach:" + string(scan.Reachable)
+	}
 	priorHash, priorPrompt, priorPriority, err := p.d.Seen.Prior(ctx, rec.ID)
 	if err != nil {
 		return cve.Result{}, false, fmt.Errorf("prior lookup: %w", err)
@@ -201,10 +210,22 @@ func (p *Pipeline) Run(ctx context.Context, rec cve.Record) (res cve.Result, ski
 		facts.InInventory = true
 		facts.Affected = res.Match.Affected
 		facts.Precondition = res.Match.PreconditionMet
+		// shortcut: the scan is tied to the CVE, not to one asset, so it is
+		// shown on the whole match; link findings to the asset built from the
+		// same repository once the inventory is generated from repositories.
+		if scanned {
+			res.Match.Reachable, res.Match.ReachSymbols, res.Match.ReachRepo = scan.Reachable, scan.Symbols, scan.Repo
+			facts.Reachable = scan.Reachable
+		}
 	}
 
 	// Step 5: decide inside the rule bounds.
 	res.Decision = p.decide(ctx, rec, got.ext, res.Match, res.Remediation, facts)
+	if facts.Reachable == cve.No && !kev && facts.Affected != cve.No {
+		// The rule moved the ceiling, so the result must say so.
+		res.Decision.Rationale += " Priority ceiling lowered one level: a scan of " + scan.Repo +
+			" found no call path to the vulnerable code."
+	}
 
 	// Step 6: score and branch.
 	res.Decision.Confidence = Score(Inputs{

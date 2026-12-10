@@ -66,6 +66,47 @@ Useful commands:
 
 The model drill stops the bundled Ollama by default. To take away another endpoint, pass the two commands: `MODEL_STOP="docker stop my-proxy" MODEL_START="docker start my-proxy" make drill-model-down`.
 
+## Reachability check (optional)
+
+The inventory says "we run this product". For Go code, a second check can say whether our code
+actually calls the vulnerable function. It is off unless `REACH_PATH` is set.
+
+```sh
+go run ./cmd/scan reach -repo /path/to/go/module -out reach.json   # writes the report
+REACH_PATH=reach.json go run ./cmd/worker                           # the worker reads it at start
+```
+
+`scan reach` runs the pinned `govulncheck` (v1.11.0) with `-format json` and reduces its output to
+one finding per CVE and module:
+
+| Reachable | When |
+|---|---|
+| `yes` | govulncheck found a call path from the repository's code to a vulnerable function; the functions are listed. |
+| `no` | the module is required, or its package imported, at a vulnerable version, and no call path was found. |
+| `unknown` | the scan could not look for call paths (not a source scan at symbol level). |
+
+A CVE the scan says nothing about has no finding, and a scan that fails writes no report. Neither
+is ever read as "no".
+
+In the worker, a finding for a CVE that matched the inventory is stored on the result and shown on
+the detail page. One rule uses it: **`no` lowers the highest allowed priority by one level** (P1
+becomes P2), and the rationale says so. It never lowers a known-exploited CVE, which stays P1.
+`yes` and `unknown` change nothing. The verdict is part of the input hash, so a changed scan
+result is triaged again the next time the CVE arrives.
+
+Limits:
+
+- Go only. CVEs in other ecosystems get no finding.
+- The repository must build; the scan needs the Go toolchain and network access (the module proxy,
+  and https://vuln.go.dev unless `GOVULNDB` points elsewhere).
+- Run it on trusted repositories only: the Go toolchain loads and type-checks the code, and cgo
+  packages invoke the C compiler. It does not run tests, binaries or `go:generate`.
+- Static analysis misses calls made through reflection, and code that was not scanned.
+- One report, one repository. The verdict is tied to the CVE, not to one inventory asset: set
+  `REACH_PATH` only when the scanned repository is the code behind the assets in the inventory.
+  If the same module also runs in a service that was not scanned, a `no` would lower its ceiling too.
+- The compose stack does not mount a report; set `REACH_PATH` and mount the file to use it there.
+
 ## Schema migrations
 
 The schema is versioned with [goose](https://github.com/pressly/goose) (used as a Go library, so the version is pinned in `go.mod` and no extra image is pulled). The files are in `db/migrations`, are compiled into the image, and are applied by the one-shot `migrate` service on every start. Starting with nothing pending is a no-op.

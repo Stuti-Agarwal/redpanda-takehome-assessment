@@ -79,6 +79,17 @@ func (p Priority) Clamp(highest, lowest Priority) Priority {
 	return p
 }
 
+// Lower returns the priority one level less urgent; P4 stays P4.
+func (p Priority) Lower() Priority {
+	switch p {
+	case P1:
+		return P2
+	case P2:
+		return P3
+	}
+	return P4
+}
+
 // Status says what happened to a triage result.
 type Status string
 
@@ -154,6 +165,12 @@ type Match struct {
 	// unknown if none is but one could not be decided, otherwise no.
 	Affected        Tri `json:"affected"`
 	PreconditionMet Tri `json:"precondition_met"`
+	// Reachable is set only when a code scan of a repository reported on
+	// this CVE: does our code call the vulnerable function? Empty means no
+	// scan covered it, which is not the same as "no".
+	Reachable    Tri      `json:"reachable,omitempty"`
+	ReachSymbols []string `json:"reach_symbols,omitempty"` // vulnerable functions our code reaches
+	ReachRepo    string   `json:"reach_repo,omitempty"`    // the repository that was scanned
 }
 
 // Remediation is a fix suggestion computed without a model.

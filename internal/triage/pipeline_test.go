@@ -14,6 +14,7 @@ import (
 
 	"cvetriage/internal/cve"
 	"cvetriage/internal/match"
+	"cvetriage/internal/reach"
 )
 
 // fakeLLM answers by step, which it recognises from the system prompt. Each
@@ -129,6 +130,7 @@ type setup struct {
 	docs     fakeFetcher
 	kev      fakeKEV
 	seen     fakeSeen
+	reach    *reach.Index
 }
 
 func (s setup) pipeline(t *testing.T) *Pipeline {
@@ -137,7 +139,7 @@ func (s setup) pipeline(t *testing.T) *Pipeline {
 	if err != nil {
 		t.Fatal(err)
 	}
-	d := Deps{LLM: s.llm, Fetcher: s.docs, KEV: s.kev, Seen: s.seen, Inventory: inv}
+	d := Deps{LLM: s.llm, Fetcher: s.docs, KEV: s.kev, Seen: s.seen, Inventory: inv, Reach: s.reach}
 	if s.verifier != nil {
 		d.Verifier = s.verifier
 	}
@@ -441,5 +443,42 @@ func TestMergeKeepsPublisherAssets(t *testing.T) {
 	}
 	if got := merge(cleared, cve.Match{}); len(got.Assets) != 1 || got.Affected != cve.No {
 		t.Errorf("merging nothing changed the match: %+v", got)
+	}
+}
+
+// A code scan that found no call path lowers the ceiling one level and says
+// so; it never lowers a known-exploited P1, and no scan changes nothing.
+func TestScanVerdictBoundsThePriority(t *testing.T) {
+	scan := func(r cve.Tri) *reach.Index {
+		return reach.NewIndex([]reach.Finding{{CVE: acme.ID, Module: "acme.example/server", Reachable: r, Symbols: []string{"Parse"}, Repo: "billing"}})
+	}
+	for name, c := range map[string]struct {
+		reach *reach.Index
+		kev   bool
+		want  cve.Priority
+		noted bool
+	}{
+		"no scan":                     {nil, false, cve.P1, false},
+		"reachable":                   {scan(cve.Yes), false, cve.P1, false},
+		"unknown":                     {scan(cve.Unknown), false, cve.P1, false},
+		"not reachable":               {scan(cve.No), false, cve.P2, true},
+		"not reachable but exploited": {scan(cve.No), true, cve.P1, false},
+	} {
+		res := run(t, setup{llm: goodLLM(0.9, "P1"), kev: fakeKEV{listed: c.kev}, reach: c.reach}, acme)
+		if res.Decision.Priority != c.want {
+			t.Errorf("%s: priority %s, want %s", name, res.Decision.Priority, c.want)
+		}
+		if noted := strings.Contains(res.Decision.Rationale, "ceiling lowered"); noted != c.noted {
+			t.Errorf("%s: rationale %q, ceiling note = %v, want %v", name, res.Decision.Rationale, noted, c.noted)
+		}
+		if c.reach == nil {
+			if res.Match.Reachable != "" || res.InputHash != acme.InputHash(c.kev) {
+				t.Errorf("%s: with no scan the result must be unchanged: %+v", name, res.Match)
+			}
+			continue
+		}
+		if res.Match.Reachable == "" || res.Match.ReachRepo != "billing" || res.InputHash == acme.InputHash(c.kev) {
+			t.Errorf("%s: the verdict must be on the match and in the input hash: %+v %s", name, res.Match, res.InputHash)
+		}
 	}
 }

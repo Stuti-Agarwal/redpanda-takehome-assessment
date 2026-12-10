@@ -1,6 +1,6 @@
 // Offline model benchmark: `eval bench` runs the real pipeline (route, extract, repair, decide) over CVEs from seed/nvd_sample.json.
 // It prints, per model: valid-JSON rate, validation pass rate (enums and evidence quotes), repair attempts, and mean and p95 seconds per call.
-// Advisory pages are not fetched, so runs are repeatable; the labelled evaluation (precision and recall) is added with seed/eval_set.jsonl.
+// Advisory pages are not fetched, so runs are repeatable; the labelled evaluation is `eval score`, in score.go.
 
 package main
 
@@ -36,8 +36,11 @@ func main() {
 }
 
 func run(ctx context.Context, args []string, out io.Writer) error {
+	if len(args) > 0 && args[0] == "score" {
+		return runScore(ctx, args[1:], out)
+	}
 	if len(args) == 0 || args[0] != "bench" {
-		return fmt.Errorf("usage: eval bench -models a,b [-base-url URL] [-n 8]")
+		return fmt.Errorf("usage: eval bench -models a,b [-base-url URL] [-n 8] | eval score -model a [-labels eval/labels.json]")
 	}
 	fs := flag.NewFlagSet("bench", flag.ContinueOnError)
 	models := fs.String("models", "", "comma-separated model names (required)")

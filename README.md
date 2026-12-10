@@ -119,5 +119,6 @@ _(placeholder)_
 | `scripts/` | `drills.sh`, the failure drills; `lib.sh`, its helpers; `fixtures/`, two made-up CVE records the drills send. |
 | `connect/tests/` | Unit tests for the Bloblang mappings. |
 | `db/` | The Postgres schema, history trigger and least-privilege roles, loaded on first start. |
-| `seed/` | Data shipped with the repo: the software inventory, the labelled evaluation set, a recorded NVD sample for offline runs and the demo fixtures. |
+| `eval/` | The labelled evaluation set (`labels.json`, a draft until its status says reviewed) and its review sheet. Scored with `go run ./cmd/eval score`. |
+| `seed/` | Data shipped with the repo: the software inventory, a recorded NVD sample for offline runs and the demo fixtures. |
 | `.github/workflows/` | CI: vet, tests, vulnerability scan, Connect lint and the evaluation gate. |

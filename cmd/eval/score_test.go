@@ -1,0 +1,110 @@
+// Tests for the scoring in `eval score`: exact and acceptable answers, failed runs, ignored labels and the draft warning.
+
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"os"
+	"strings"
+	"testing"
+
+	"cvetriage/internal/cve"
+)
+
+func TestScore(t *testing.T) {
+	labels := []label{
+		{CVEID: "CVE-2026-0001", Lane: "priority", AssetClass: "oss_package", Vendor: "Acme", Product: "Widget.js",
+			InInventory: true, Assets: []string{"web"}, Affected: "yes", FixedVersions: []string{"2.0.0", "1.5.1"},
+			Priority: "P2", Remediation: "bump", Acceptable: map[string][]string{"priority": {"P2", "P3"}}},
+		{CVEID: "CVE-2026-0002", Lane: "standard", AssetClass: "os", InInventory: true, Affected: "unknown",
+			Priority: "P3", Remediation: "mitigate"},
+		{CVEID: "CVE-2026-0003", Lane: "priority", Priority: "P1"},
+		{CVEID: "CVE-2026-0004", Lane: "ignored"},
+	}
+	got := map[string]outcome{
+		// Right on every field but the exact priority: P3 is only acceptable.
+		"CVE-2026-0001": {res: cve.Result{CVEID: "CVE-2026-0001", AssetClass: cve.ClassOSSPackage,
+			Extraction:  cve.Extraction{Vendor: "acme", Product: "widget js", FixedVersions: []string{"1.5.1", "2.0.0"}},
+			Match:       cve.Match{InInventory: true, Assets: []cve.AssetHit{{Name: "web"}}, Affected: cve.Yes},
+			Remediation: &cve.Remediation{Action: cve.ActionBump},
+			Decision:    cve.Decision{Priority: cve.P3}}},
+		// Wrong class, wrong priority, and a fix where none was expected.
+		"CVE-2026-0002": {res: cve.Result{CVEID: "CVE-2026-0002", AssetClass: cve.ClassSaaS,
+			Match:       cve.Match{InInventory: true, Affected: cve.Unknown},
+			Remediation: &cve.Remediation{Action: cve.ActionUpgrade},
+			Decision:    cve.Decision{Priority: cve.P1}}},
+		"CVE-2026-0003": {err: errors.New("model down")},
+	}
+	r := score(labels, got)
+
+	if r.scored != 3 {
+		t.Fatalf("scored %d labels, want 3: an ignored label is never scored", r.scored)
+	}
+	want := map[string]int{"asset_class": 1, "vendor": 2, "product": 2, "in_inventory": 2, "assets": 2,
+		"affected": 2, "fixed_versions": 2, "priority": 0, "priority (acceptable)": 1, "remediation": 1}
+	for _, f := range fields {
+		if r.right[f] != want[f] {
+			t.Errorf("%s: %d right, want %d", f, r.right[f], want[f])
+		}
+	}
+	for pair, n := range map[[2]string]int{{"P2", "P3"}: 1, {"P3", "P1"}: 1, {"P1", "none"}: 1} {
+		if r.confusion[pair] != n {
+			t.Errorf("confusion %v = %d, want %d", pair, r.confusion[pair], n)
+		}
+	}
+	var listed []string
+	for _, m := range r.mismatches {
+		listed = append(listed, m.id[len(m.id)-1:]+":"+m.field)
+	}
+	if got := strings.Join(listed, " "); got != "2:asset_class 2:priority 2:remediation 3:(all)" {
+		t.Errorf("mismatches = %q", got)
+	}
+}
+
+func TestReportSaysWhenLabelsAreDraft(t *testing.T) {
+	var draft, reviewed bytes.Buffer
+	report{}.print(&draft, "draft - awaiting owner review")
+	report{}.print(&reviewed, statusReviewed)
+	if !strings.HasPrefix(draft.String(), "LABELS ARE DRAFT") {
+		t.Errorf("a draft report must open with the warning, got %q", draft.String()[:40])
+	}
+	if strings.Contains(reviewed.String(), "DRAFT") {
+		t.Error("a reviewed report must not carry the draft warning")
+	}
+}
+
+func TestLabelsFileMatchesTheSeedData(t *testing.T) {
+	// Every labelled CVE must exist in the recorded data, or a run fails late.
+	// This also keeps the projection honest on the two facts the rules use.
+	recs := map[string]cve.Record{}
+	for _, path := range []string{"../../seed/nvd_demo.json", "../../seed/nvd_sample.json"} {
+		list, err := loadRecords(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, r := range list {
+			recs[r.ID] = r
+		}
+	}
+	b, err := os.ReadFile("../../eval/labels.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var lf labelFile
+	if err := json.Unmarshal(b, &lf); err != nil {
+		t.Fatal(err)
+	}
+	for _, l := range lf.Labels {
+		if _, ok := recs[l.CVEID]; !ok {
+			t.Errorf("%s is labelled but not in the seed data", l.CVEID)
+		}
+	}
+	if r := recs["CVE-2025-59718"]; !r.Signals.KEV || r.Signals.CVSSScore != 9.8 {
+		t.Errorf("CVE-2025-59718: kev=%v cvss=%v, want true and 9.8", r.Signals.KEV, r.Signals.CVSSScore)
+	}
+	if r := recs["CVE-2026-104883"]; len(r.Affected) != 1 || len(r.Affected[0].Ranges) != 2 {
+		t.Errorf("CVE-2026-104883: affected = %+v, want one product with two ranges", r.Affected)
+	}
+}

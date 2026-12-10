@@ -1,0 +1,326 @@
+// Labelled evaluation: `eval score` runs the real pipeline over the CVEs in eval/labels.json and compares each result with its label.
+// It prints accuracy per field, a priority confusion table and every mismatch. Advisory pages are not fetched, so a run is repeatable.
+// The lane label is not scored here: lanes are decided by the Connect mapping, which connect/tests/enrich_route_test.yaml covers.
+
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"slices"
+	"sort"
+	"strings"
+	"text/tabwriter"
+	"time"
+
+	"cvetriage/internal/config"
+	"cvetriage/internal/cve"
+	"cvetriage/internal/llm"
+	"cvetriage/internal/match"
+	"cvetriage/internal/triage"
+)
+
+const statusReviewed = "reviewed"
+
+// labelFile is eval/labels.json.
+type labelFile struct {
+	Status string  `json:"status"`
+	Labels []label `json:"labels"`
+}
+
+// label is what a careful reader says the right answer is for one CVE.
+// A lane of "ignored" means the worker never sees the record, so the
+// triage fields are empty and the label is not scored.
+type label struct {
+	CVEID         string   `json:"cve_id"`
+	Lane          string   `json:"lane"`
+	AssetClass    string   `json:"asset_class"`
+	Vendor        string   `json:"vendor"`
+	Product       string   `json:"product"`
+	InInventory   bool     `json:"in_inventory"`
+	Assets        []string `json:"assets"`
+	Affected      string   `json:"affected"`
+	FixedVersions []string `json:"fixed_versions"`
+	Priority      string   `json:"priority"`
+	Remediation   string   `json:"remediation"` // an action, or "none"
+	// Acceptable lists, per field, every answer that counts as right when
+	// more than one is defensible. A field not listed must equal the label.
+	Acceptable map[string][]string `json:"acceptable"`
+}
+
+// fields are scored in this order. "priority" is an exact match;
+// "priority (acceptable)" also allows the label's acceptable list.
+var fields = []string{"asset_class", "vendor", "product", "in_inventory", "assets", "affected",
+	"fixed_versions", "priority", "priority (acceptable)", "remediation"}
+
+// outcome is one pipeline run: the result, or why there is none.
+type outcome struct {
+	res cve.Result
+	err error
+}
+
+type mismatch struct{ id, field, want, got string }
+
+type report struct {
+	scored     int
+	right      map[string]int
+	confusion  map[[2]string]int // {labelled, got} -> count
+	mismatches []mismatch
+}
+
+// score compares results with labels. A CVE with no usable result (an
+// error, or a failed extraction) counts as wrong on every field.
+func score(labels []label, got map[string]outcome) report {
+	r := report{right: map[string]int{}, confusion: map[[2]string]int{}}
+	for _, l := range labels {
+		if l.Lane == "ignored" {
+			continue
+		}
+		r.scored++
+		o := got[l.CVEID]
+		if o.err != nil || o.res.Status == cve.StatusExtractionFailed || o.res.CVEID == "" {
+			why := string(o.res.Status)
+			if o.err != nil {
+				why = "error: " + o.err.Error()
+			}
+			r.confusion[[2]string{l.Priority, "none"}]++
+			r.mismatches = append(r.mismatches, mismatch{l.CVEID, "(all)", "a result", why})
+			continue
+		}
+		res := o.res
+		action := "none"
+		if res.Remediation != nil {
+			action = string(res.Remediation.Action)
+		}
+		names := make([]string, len(res.Match.Assets))
+		for i, a := range res.Match.Assets {
+			names[i] = a.Name
+		}
+		answers := map[string][2]string{ // field -> {labelled, got}
+			"asset_class":    {l.AssetClass, string(res.AssetClass)},
+			"vendor":         {norm(l.Vendor), norm(res.Extraction.Vendor)},
+			"product":        {norm(l.Product), norm(res.Extraction.Product)},
+			"in_inventory":   {fmt.Sprint(l.InInventory), fmt.Sprint(res.Match.InInventory)},
+			"assets":         {set(l.Assets), set(names)},
+			"affected":       {l.Affected, string(res.Match.Affected)},
+			"fixed_versions": {set(l.FixedVersions), set(res.Extraction.FixedVersions)},
+			"priority":       {l.Priority, string(res.Decision.Priority)},
+			"remediation":    {l.Remediation, action},
+		}
+		for field, a := range answers {
+			ok := a[0] == a[1]
+			if field != "priority" { // "priority" stays an exact match
+				ok = ok || slices.Contains(l.Acceptable[field], a[1])
+			}
+			if ok {
+				r.right[field]++
+			} else if field != "priority" {
+				r.mismatches = append(r.mismatches, mismatch{l.CVEID, field, a[0], a[1]})
+			}
+		}
+		p := answers["priority"]
+		if p[0] == p[1] || slices.Contains(l.Acceptable["priority"], p[1]) {
+			r.right["priority (acceptable)"]++
+		} else {
+			r.mismatches = append(r.mismatches, mismatch{l.CVEID, "priority", p[0], p[1]})
+		}
+		r.confusion[[2]string{p[0], p[1]}]++
+	}
+	sort.Slice(r.mismatches, func(i, j int) bool {
+		a, b := r.mismatches[i], r.mismatches[j]
+		return a.id < b.id || a.id == b.id && a.field < b.field
+	})
+	return r
+}
+
+// print writes the report. While the labels are a draft every run says so
+// before any number, so a figure cannot be quoted without the caveat.
+func (r report) print(w io.Writer, status string) {
+	if status != statusReviewed {
+		fmt.Fprintf(w, "LABELS ARE DRAFT (status: %q). These numbers are a first reading, not a result.\n\n", status)
+	}
+	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
+	fmt.Fprintln(tw, "field\tright")
+	for _, f := range fields {
+		fmt.Fprintf(tw, "%s\t%s\n", f, pct(r.right[f], r.scored))
+	}
+	fmt.Fprintln(tw, "\npriority: labelled (rows) against the pipeline's answer (columns)")
+	cols := []string{"P1", "P2", "P3", "P4", "none"}
+	fmt.Fprintln(tw, "\t"+strings.Join(cols, "\t"))
+	for _, want := range cols[:4] {
+		row := want
+		for _, got := range cols {
+			row += fmt.Sprintf("\t%d", r.confusion[[2]string{want, got}])
+		}
+		fmt.Fprintln(tw, row)
+	}
+	fmt.Fprintln(tw, "\nmismatches\ncve\tfield\tlabelled\tgot")
+	for _, m := range r.mismatches {
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", m.id, m.field, m.want, m.got)
+	}
+	tw.Flush()
+}
+
+// norm compares names the way the inventory does: case and punctuation
+// do not matter.
+func norm(s string) string {
+	return strings.Map(func(r rune) rune {
+		if r >= 'a' && r <= 'z' || r >= '0' && r <= '9' {
+			return r
+		}
+		return -1
+	}, strings.ToLower(s))
+}
+
+// set renders a list so that order and repeats do not matter.
+func set(items []string) string {
+	s := slices.Clone(items)
+	sort.Strings(s)
+	return strings.Join(slices.Compact(s), ",")
+}
+
+func runScore(ctx context.Context, args []string, out io.Writer) error {
+	fs := flag.NewFlagSet("score", flag.ContinueOnError)
+	model := fs.String("model", "", "model name (required)")
+	baseURL := fs.String("base-url", "http://localhost:11434/v1", "OpenAI-compatible endpoint")
+	apiKey := fs.String("api-key", os.Getenv("LLM_API_KEY"), "API key, if the endpoint needs one")
+	labelsPath := fs.String("labels", "eval/labels.json", "labelled CVEs")
+	samples := fs.String("samples", "seed/nvd_demo.json,seed/nvd_sample.json", "recorded NVD responses holding the labelled CVEs")
+	inventory := fs.String("inventory", "seed/sbom.json", "software inventory")
+	effort := fs.String("reasoning-effort", "", `sent as reasoning_effort when set; "none" turns thinking off`)
+	timeout := fs.Duration("timeout", 5*time.Minute, "per-call timeout")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if *model == "" {
+		return fmt.Errorf("-model is required")
+	}
+	b, err := os.ReadFile(*labelsPath)
+	if err != nil {
+		return err
+	}
+	var lf labelFile
+	if err := json.Unmarshal(b, &lf); err != nil {
+		return fmt.Errorf("decode %s: %w", *labelsPath, err)
+	}
+	inv, err := match.Load(*inventory)
+	if err != nil {
+		return err
+	}
+	records := map[string]cve.Record{}
+	for _, path := range strings.Split(*samples, ",") {
+		recs, err := loadRecords(path)
+		if err != nil {
+			return err
+		}
+		for _, rec := range recs {
+			records[rec.ID] = rec
+		}
+	}
+
+	client := llm.New(config.LLM{BaseURL: *baseURL, Model: *model, APIKey: *apiKey,
+		Timeout: *timeout, MaxTokens: 1024, ReasoningEffort: *effort}, nil)
+	p := triage.New(triage.Deps{LLM: client, Fetcher: noFetch{}, KEV: never{}, Seen: never{}, Inventory: inv},
+		triage.Options{
+			Weights:    triage.Weights{Quotes: 0.4, Model: 0.2, Agreement: 0.2, Source: 0.2},
+			Thresholds: triage.Thresholds{Publish: 0.8, Review: 0.5},
+			MaxRepairs: 2,
+			Model:      client.Model(),
+		})
+	got := map[string]outcome{}
+	for _, l := range lf.Labels {
+		if l.Lane == "ignored" {
+			continue
+		}
+		rec, ok := records[l.CVEID]
+		if !ok {
+			return fmt.Errorf("%s is labelled but not in %s", l.CVEID, *samples)
+		}
+		res, _, err := p.Run(ctx, rec)
+		got[l.CVEID] = outcome{res, err}
+		fmt.Fprintf(os.Stderr, "%s %s %s (%d calls, %.0fs)\n", l.CVEID, res.Decision.Priority, res.Status, res.ModelCalls, res.ModelSeconds)
+	}
+	fmt.Fprintf(out, "model %s, %d labelled CVEs, %d reach the worker and are scored\n", client.Model(), len(lf.Labels), len(got))
+	score(lf.Labels, got).print(out, lf.Status)
+	return nil
+}
+
+// loadRecords reads a recorded NVD API response and projects every record
+// the way the enrich_route pipeline does: product ranges, the known-exploited
+// flag and one CVSS score (4.0 before 3.1 before 3.0, primary source first).
+func loadRecords(path string) ([]cve.Record, error) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	type metric struct {
+		Type     string `json:"type"`
+		CVSSData struct {
+			Version   string  `json:"version"`
+			BaseScore float64 `json:"baseScore"`
+		} `json:"cvssData"`
+	}
+	var file struct {
+		Vulnerabilities []struct {
+			CVE struct {
+				ID             string  `json:"id"`
+				VulnStatus     string  `json:"vulnStatus"`
+				CisaExploitAdd *string `json:"cisaExploitAdd"`
+				Descriptions   []struct {
+					Lang, Value string
+				} `json:"descriptions"`
+				References []cve.Reference `json:"references"`
+				Metrics    struct {
+					V40 []metric `json:"cvssMetricV40"`
+					V31 []metric `json:"cvssMetricV31"`
+					V30 []metric `json:"cvssMetricV30"`
+				} `json:"metrics"`
+				Affected []struct {
+					AffectedData []struct {
+						Vendor, Product string
+						Versions        []struct {
+							Version, Status, LessThan, LessThanOrEqual string
+						}
+					} `json:"affectedData"`
+				} `json:"affected"`
+			} `json:"cve"`
+		} `json:"vulnerabilities"`
+	}
+	if err := json.Unmarshal(b, &file); err != nil {
+		return nil, fmt.Errorf("decode %s: %w", path, err)
+	}
+	var out []cve.Record
+	for _, v := range file.Vulnerabilities {
+		c := v.CVE
+		rec := cve.Record{ID: c.ID, VulnStatus: c.VulnStatus, References: c.References}
+		for _, d := range c.Descriptions {
+			if d.Lang == "en" {
+				rec.Description = d.Value
+			}
+		}
+		for _, a := range c.Affected {
+			for _, d := range a.AffectedData {
+				aff := cve.Affected{Vendor: d.Vendor, Product: d.Product}
+				for _, ver := range d.Versions {
+					if ver.Status == "" || ver.Status == "affected" {
+						aff.Ranges = append(aff.Ranges, cve.Range{From: ver.Version, ToExcl: ver.LessThan, ToIncl: ver.LessThanOrEqual})
+					}
+				}
+				rec.Affected = append(rec.Affected, aff)
+			}
+		}
+		rec.Signals.KEV = c.CisaExploitAdd != nil
+		for _, list := range [][]metric{c.Metrics.V40, c.Metrics.V31, c.Metrics.V30} {
+			sort.SliceStable(list, func(i, j int) bool { return list[i].Type == "Primary" && list[j].Type != "Primary" })
+			if len(list) > 0 && rec.Signals.CVSSVersion == "" {
+				rec.Signals.CVSSVersion, rec.Signals.CVSSScore = list[0].CVSSData.Version, list[0].CVSSData.BaseScore
+			}
+		}
+		out = append(out, rec)
+	}
+	return out, nil
+}

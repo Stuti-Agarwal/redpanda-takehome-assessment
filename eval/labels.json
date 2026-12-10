@@ -1,0 +1,173 @@
+{
+  "status": "draft - awaiting owner review",
+  "note": "Labelled from the NVD record, seed/sbom.json and the hard rules only, before any model output was looked at. A lane of 'ignored' means the record never reaches the worker, so it carries no triage labels.",
+  "labels": [
+    {
+      "cve_id": "CVE-2026-146739", "lane": "priority",
+      "asset_class": "os", "vendor": "Red Hat", "product": "Red Hat Enterprise Linux 9",
+      "in_inventory": true, "assets": ["rhel9-fleet"], "affected": "unknown", "fixed_versions": [],
+      "priority": "P3", "remediation": "mitigate",
+      "acceptable": {"priority": ["P3", "P4"], "asset_class": ["os", "oss_package"]},
+      "why": "Publisher lists 'Red Hat Enterprise Linux 9' with no versions; the flaw is in WebKitGTK ('Dragging and dropping javascript: URIs'), which needs a user browsing on the host.",
+      "label_confidence": "low",
+      "unsure": "The product could fairly be labelled WebKitGTK (fixed 2.54.4) instead of RHEL 9, which would change vendor, product and fixed_versions. P3 vs P4 depends on whether the fleet has desktops."
+    },
+    {
+      "cve_id": "CVE-2026-123979", "lane": "priority",
+      "asset_class": "vendor_product", "vendor": "HP Inc.", "product": "HP Linux Imaging and Printing Software (HPLIP)",
+      "in_inventory": true, "assets": ["print-hosts"], "affected": "yes", "fixed_versions": ["3.26.10"],
+      "priority": "P2", "remediation": "upgrade",
+      "acceptable": {"priority": ["P2", "P3"], "asset_class": ["vendor_product", "oss_package"], "remediation": ["upgrade", "mitigate"]},
+      "why": "Publisher data says versions below 3.26.10 are affected and we run 3.24.4; CVSS 8.7, 'elevation of privilege, buffer overflow, and denial of service'.",
+      "label_confidence": "low",
+      "unsure": "The fixed version comes only from the publisher's range bound, not from the description, and the model is not shown that bound. The description is too vague to settle P2 vs P3."
+    },
+    {
+      "cve_id": "CVE-2026-104883", "lane": "priority",
+      "asset_class": "oss_package", "vendor": "contao", "product": "contao",
+      "in_inventory": true, "assets": ["cms-site"], "affected": "yes", "fixed_versions": ["5.3.50", "5.7.12"],
+      "priority": "P2", "remediation": "bump",
+      "acceptable": {"priority": ["P2", "P3"], "asset_class": ["oss_package", "vendor_product"]},
+      "why": "We run 5.3.10, inside '>= 5.0.0, < 5.3.50'; a back end user who manages users 'can escalate to arbitrary PHP execution'; CVSS 8.8, site is internet facing, not known exploited.",
+      "label_confidence": "low",
+      "unsure": "P1 is arguable (code execution on an internet-facing site). I kept P1 for exploited or unauthenticated flaws; this one needs a privileged back end account."
+    },
+    {
+      "cve_id": "CVE-2026-82401", "lane": "priority",
+      "asset_class": "oss_package", "vendor": "gogs", "product": "gogs",
+      "in_inventory": true, "assets": ["gogs-internal"], "affected": "yes", "fixed_versions": ["0.14.4-rc.1"],
+      "priority": "P2", "remediation": "bump",
+      "acceptable": {"priority": ["P2", "P3"], "asset_class": ["oss_package", "vendor_product"], "remediation": ["bump", "upgrade"]},
+      "why": "We run 0.13.2, 'Prior to 0.14.4-rc.1'; CVSS 9.6 but needs 'an authenticated user with repository write access' and the stated impact is file overwrite and denial of service; host is internal with registration off.",
+      "label_confidence": "low",
+      "unsure": "CVSS 9.6 argues for P2, the stated impact (denial of service, insider only) for P3. The only fix is a release candidate, so 'upgrade' is as fair as 'bump'."
+    },
+    {
+      "cve_id": "CVE-2025-4437", "lane": "standard",
+      "asset_class": "vendor_product", "vendor": "Red Hat", "product": "Red Hat OpenShift Container Platform 4",
+      "in_inventory": true, "assets": ["ocp-prod"], "affected": "unknown", "fixed_versions": [],
+      "priority": "P3", "remediation": "mitigate",
+      "acceptable": {"priority": ["P3", "P4"], "asset_class": ["vendor_product", "os", "oss_package"]},
+      "why": "Published 2025-08-20 (old) but names 'Red Hat OpenShift Container Platform 4', which we run at 4.16.8; no versions given; CRI-O memory exhaustion, 'a denial of service can be achieved'; CVSS 6.5.",
+      "label_confidence": "medium",
+      "unsure": "Whether 4.16.8 is affected cannot be read from the record."
+    },
+    {
+      "cve_id": "CVE-2026-146815", "lane": "priority",
+      "asset_class": "oss_package", "vendor": "MISP", "product": "MISP",
+      "in_inventory": true, "assets": ["misp-intel"], "affected": "unknown", "fixed_versions": [],
+      "priority": "P3", "remediation": "mitigate",
+      "acceptable": {"priority": ["P3", "P4"], "asset_class": ["oss_package", "vendor_product"]},
+      "why": "Publisher version is 'unspecified'; 'reachable only by authenticated users holding an organisation administrator role'; discloses emails and can change passwords in other organisations; CVSS 5.3, host is internal.",
+      "label_confidence": "medium",
+      "unsure": "No version data, so affected is unknown rather than yes."
+    },
+    {
+      "cve_id": "CVE-2026-43954", "lane": "priority",
+      "asset_class": "os", "vendor": "Red Hat", "product": "Red Hat Enterprise Linux 9",
+      "in_inventory": true, "assets": ["ocp-prod", "rhel9-fleet"], "affected": "unknown", "fixed_versions": [],
+      "priority": "P4", "remediation": "mitigate",
+      "acceptable": {"priority": ["P3", "P4"], "asset_class": ["os", "oss_package", "vendor_product"]},
+      "why": "Publisher lists RHEL 9 and OpenShift 4 with no versions; cracklib overflow lets 'a local, authenticated attacker ... crash the process performing that check'; CVSS 5.5.",
+      "label_confidence": "medium",
+      "unsure": "The record names seven Red Hat products; either RHEL 9 or OpenShift 4 is a correct product answer, and only 'product' is scored strictly."
+    },
+    {
+      "cve_id": "CVE-2026-141399", "lane": "priority",
+      "asset_class": "oss_package", "vendor": "fb55", "product": "css-what",
+      "in_inventory": true, "assets": ["web-app"], "affected": "yes", "fixed_versions": ["8.1.0"],
+      "priority": "P3", "remediation": "bump",
+      "acceptable": {"priority": ["P3", "P4"]},
+      "why": "We run 6.1.0, inside '>= 3.0.0, < 8.1.0'; only 'applications that use stringify to serialize selector ASTs created from untrusted input' can be crashed; CVSS 5.3. The fix is a new major version.",
+      "label_confidence": "medium",
+      "unsure": "Whether web-app passes untrusted selectors to stringify is not in the inventory."
+    },
+    {
+      "cve_id": "CVE-2026-104881", "lane": "priority",
+      "asset_class": "oss_package", "vendor": "contao", "product": "contao",
+      "in_inventory": true, "assets": ["cms-site"], "affected": "yes", "fixed_versions": ["5.3.50", "5.7.12"],
+      "priority": "P3", "remediation": "bump",
+      "acceptable": {"priority": ["P3", "P4"], "asset_class": ["oss_package", "vendor_product"]},
+      "why": "We run 5.3.10, inside '>= 5.0.0, < 5.3.50'; a restricted newsletter editor can 'send mass mailings for channels that editor is not authorized to edit'; CVSS 4.3.",
+      "label_confidence": "medium"
+    },
+    {
+      "cve_id": "CVE-2026-137194", "lane": "priority",
+      "asset_class": "oss_package", "vendor": "protobufjs", "product": "protobuf.js",
+      "in_inventory": true, "assets": ["web-app"], "affected": "yes", "fixed_versions": ["7.6.6", "8.8.0"],
+      "priority": "P3", "remediation": "bump",
+      "acceptable": {"priority": ["P3", "P4"]},
+      "why": "We run 7.2.4, 'Prior to 7.6.6'; a crafted object makes Any.fromObject overflow the stack, 'which can affect the whole process if the error is not caught'; CVSS 6.9.",
+      "label_confidence": "medium"
+    },
+    {
+      "cve_id": "CVE-2026-84362", "lane": "priority",
+      "asset_class": "oss_package", "vendor": "gogs", "product": "gogs",
+      "in_inventory": true, "assets": ["gogs-internal"], "affected": "yes", "fixed_versions": ["0.14.4-rc.1"],
+      "priority": "P4", "remediation": "bump",
+      "acceptable": {"priority": ["P3", "P4"], "asset_class": ["oss_package", "vendor_product"], "remediation": ["bump", "upgrade"]},
+      "why": "We run 0.13.2, 'Prior to 0.14.4-rc.1'; only 'server-side error logs can reveal repository filesystem paths' and 'reading the information requires access to the logs'; CVSS 4.3.",
+      "label_confidence": "medium"
+    },
+    {
+      "cve_id": "CVE-2025-59718", "lane": "priority",
+      "asset_class": "vendor_product", "vendor": "Fortinet", "product": "FortiOS",
+      "in_inventory": true, "assets": ["fw-edge"], "affected": "yes", "fixed_versions": [],
+      "priority": "P1", "remediation": "mitigate",
+      "acceptable": {"asset_class": ["vendor_product", "os"], "remediation": ["mitigate", "upgrade"]},
+      "why": "On CISA's known-exploited list (added 2025-12-16) and we run FortiOS 7.4.4, inside 'FortiOS 7.4.0 through 7.4.8': the hard rule makes this P1.",
+      "label_confidence": "high",
+      "unsure": "The description names no fixed version, so fixed_versions is empty and the action is mitigate; an answer of upgrade is also accepted."
+    },
+    {
+      "cve_id": "CVE-2026-137192", "lane": "priority",
+      "asset_class": "oss_package", "vendor": "protobufjs", "product": "protobuf.js",
+      "in_inventory": true, "assets": ["web-app"], "affected": "no", "fixed_versions": ["8.8.0"],
+      "priority": "P4", "remediation": "none",
+      "why": "Affected 'From 8.2.0 until 8.8.0'; we run 7.2.4, which is outside the range, so the hard rule gives P4 and no fix is needed.",
+      "label_confidence": "high"
+    },
+    {
+      "cve_id": "CVE-2026-142383", "lane": "standard",
+      "asset_class": "vendor_product", "vendor": "Fortinet", "product": "FortiWeb",
+      "in_inventory": false, "assets": [], "affected": "no", "fixed_versions": [],
+      "priority": "P4", "remediation": "none",
+      "acceptable": {"affected": ["no", "unknown"]},
+      "why": "Fortinet is a vendor of ours and CVSS is 9.8, so it reaches the standard lane; the product is FortiWeb, which is not in the inventory, so the hard rule gives P4.",
+      "label_confidence": "high"
+    },
+    {
+      "cve_id": "CVE-2026-130017", "lane": "ignored", "in_inventory": false,
+      "why": "Apache Software Foundation is a vendor of ours but 'Apache Polaris' is not a product we run, CVSS is 6.1 and it is not known exploited: vendor_only_no_signal.",
+      "label_confidence": "medium",
+      "unsure": "Assumes the EPSS score is below 0.1, which the record does not carry."
+    },
+    {
+      "cve_id": "CVE-2026-119327", "lane": "ignored", "in_inventory": false,
+      "why": "Product 'uv' by 'astral-sh': neither vendor nor product is in the inventory.",
+      "label_confidence": "medium",
+      "unsure": "CVSS is 9.1; an EPSS score of 0.1 or more would send it to priority."
+    },
+    {
+      "cve_id": "CVE-2026-96783", "lane": "ignored", "in_inventory": false,
+      "why": "Product 'MaxKey' by 'dromara': neither vendor nor product is in the inventory.",
+      "label_confidence": "medium",
+      "unsure": "CVSS is 10.0; an EPSS score of 0.1 or more would send it to priority."
+    },
+    {
+      "cve_id": "CVE-2026-137007", "lane": "ignored", "in_inventory": false,
+      "why": "Product 'django-cms' is a different project from Django, which we run; neither its vendor nor its product is in the inventory.",
+      "label_confidence": "high"
+    },
+    {
+      "cve_id": "CVE-2026-146685", "lane": "ignored", "in_inventory": false,
+      "why": "Product 'BR-6288ACL' by 'Edimax': a router we do not run.",
+      "label_confidence": "high"
+    },
+    {
+      "cve_id": "CVE-2026-102629", "lane": "ignored", "in_inventory": false,
+      "why": "vulnStatus is 'Rejected': 'this CVE ID was never assigned to a vulnerability'.",
+      "label_confidence": "high"
+    }
+  ]
+}

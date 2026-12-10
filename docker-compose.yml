@@ -39,8 +39,11 @@ x-worker: &worker
     topic-init: { condition: service_completed_successfully }
     postgres: { condition: service_healthy }
     model-pull: { condition: service_completed_successfully }
+  # Liveness only: a worker that is holding records through a model or
+  # database outage is doing its job and must not be marked unhealthy.
+  # Dependency state is on /readyz (ops port) and in the breaker metric.
   healthcheck:
-    test: ["CMD", "/usr/local/bin/worker", "healthcheck"]
+    test: ["CMD", "/usr/local/bin/worker", "healthcheck", "/healthz"]
     interval: 10s
     timeout: 5s
     retries: 6

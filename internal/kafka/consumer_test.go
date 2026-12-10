@@ -117,7 +117,7 @@ func TestProduceIsAcknowledgedBeforeCommit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := "produce triage.results, produce triage.results, commit 0/6, produce triage.results, commit 0/7"
+	want := "produce triage.results, commit 0/5, produce triage.results, commit 0/6, produce triage.results, commit 0/7"
 	if got := strings.Join(fake.events, ", "); got != want {
 		t.Errorf("order:\n got %s\nwant %s", got, want)
 	}
@@ -132,7 +132,7 @@ func TestPartitionsCommitTheirOwnOffsets(t *testing.T) {
 			commits[e] = true
 		}
 	}
-	if len(fake.produced) != 4 || len(commits) != 3 || !commits["commit 0/6"] || !commits["commit 1/9"] || !commits["commit 2/1"] {
+	if len(fake.produced) != 4 || len(commits) != 4 || !commits["commit 0/5"] || !commits["commit 0/6"] || !commits["commit 1/9"] || !commits["commit 2/1"] {
 		t.Errorf("events: %v", fake.events)
 	}
 }
@@ -313,4 +313,26 @@ type errClient struct {
 func (e *errClient) PollRecords(context.Context, int) kgo.Fetches {
 	e.polls++
 	return e.fetch
+}
+
+// A crash while record 2 of a poll is in flight must not replay record 1:
+// its offset is committed before record 2 starts.
+func TestEachRecordIsCommittedBeforeTheNextStarts(t *testing.T) {
+	var fake *fakeClient
+	var before []string
+	c, run := start(t, func(ctx context.Context, in *kgo.Record) ([]*kgo.Record, error) {
+		if in.Offset == 6 {
+			fake.mu.Lock()
+			before = append([]string(nil), fake.events...)
+			fake.mu.Unlock()
+		}
+		return result(ctx, in)
+	}, fetch(rec(0, 5), rec(0, 6), rec(0, 7)))
+	fake = c.Client.(*fakeClient)
+	if _, err := run(); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(before, ", "); got != "produce triage.results, commit 0/5" {
+		t.Errorf("when record 2 started: %q, want record 1 produced and committed", got)
+	}
 }

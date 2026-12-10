@@ -84,13 +84,13 @@ func ListenAndServe(ctx context.Context, addr string, h http.Handler) error {
 	return nil
 }
 
-// Probe asks the ops server on this machine whether the process is ready.
-// The binaries call it for `<binary> healthcheck`, because the runtime image
-// has no shell or curl for a container healthcheck to use.
-func Probe(opsAddr string) error {
+// Probe requests path (/healthz or /readyz) from the ops server on this
+// machine. The binaries call it for `<binary> healthcheck [path]`, because the
+// runtime image has no shell or curl for a container healthcheck to use.
+func Probe(opsAddr, path string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 	defer cancel()
-	return Get(ctx, opsAddr, "/readyz")
+	return Get(ctx, opsAddr, path)
 }
 
 // Get requests path from the server listening on addr on this machine and

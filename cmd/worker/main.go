@@ -36,7 +36,13 @@ func main() {
 		if addr == "" {
 			addr = ":9100"
 		}
-		if err := ops.Probe(addr); err != nil {
+		// `healthcheck /healthz` asks only "is the process alive"; the default
+		// also asks whether its dependencies answer.
+		path := "/readyz"
+		if len(os.Args) > 2 {
+			path = os.Args[2]
+		}
+		if err := ops.Probe(addr, path); err != nil {
 			fmt.Fprintln(os.Stderr, "worker:", err)
 			os.Exit(1)
 		}
@@ -44,6 +50,9 @@ func main() {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
+	// Once shutdown has begun, give signals back their default action so a
+	// second Ctrl-C or SIGTERM ends a shutdown that is taking too long.
+	go func() { <-ctx.Done(); stop() }()
 	if err := run(ctx, os.Getenv); err != nil {
 		fmt.Fprintln(os.Stderr, "worker:", err)
 		os.Exit(1)
@@ -97,7 +106,7 @@ func run(ctx context.Context, getenv func(string) string) error {
 			cfg.Verify.BaseURL = cfg.LLM.BaseURL
 		}
 		// A separate endpoint gets no breaker: its failures must not pause
-		// the main lane, and a failed verify is simply retried.
+		// the main lane, and a failed verify sends the record to review.
 		verifier = llm.New(cfg.Verify, nil)
 	}
 

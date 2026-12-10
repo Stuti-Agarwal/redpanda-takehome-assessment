@@ -1,4 +1,4 @@
-// Consumer and Handler type: poll, process each partition in order (partitions in parallel), produce outputs, wait for acks, then commit.
+// Consumer and Handler type: poll, process each partition in order (partitions in parallel); per record: produce outputs, wait for acks, then commit.
 // Gate blocks processing while a dependency is down, so the backlog waits in Redpanda instead of flooding the DLQ.
 // Transient handler errors are retried, then sent to the DLQ; knows nothing about CVEs.
 
@@ -29,8 +29,8 @@ type client interface {
 	CommitRecords(ctx context.Context, rs ...*kgo.Record) error
 }
 
-// maxPollRecords bounds how much work is redone after a crash: offsets are
-// committed once per poll, and each record costs several model calls.
+// maxPollRecords bounds how far the worker reads ahead of a slow model.
+// Offsets are committed per record, so it does not bound replay after a crash.
 const maxPollRecords = 24
 
 // maxOutageRounds is how many times one record is retried across dependency
@@ -85,8 +85,7 @@ func (c *Consumer) Run(ctx context.Context) error {
 		// update for a CVE in sequence. Partitions run side by side.
 		var (
 			wg   sync.WaitGroup
-			mu   sync.Mutex    // guards done and errs, written by one goroutine per partition
-			done []*kgo.Record // read only after wg.Wait
+			mu   sync.Mutex // guards errs, written by one goroutine per partition
 			errs []error
 		)
 		fetches.EachPartition(func(p kgo.FetchTopicPartition) {
@@ -94,41 +93,24 @@ func (c *Consumer) Run(ctx context.Context) error {
 				return
 			}
 			wg.Go(func() {
-				last, err := c.processPartition(ctx, p.Records)
-				mu.Lock()
-				defer mu.Unlock()
-				if last != nil {
-					done = append(done, last)
-				}
-				if err != nil {
+				if err := c.processPartition(ctx, p.Records); err != nil {
+					mu.Lock()
 					errs = append(errs, err)
+					mu.Unlock()
 				}
 			})
 		})
 		wg.Wait()
-
-		if len(done) > 0 {
-			// Commit even during shutdown: this work is finished and its
-			// outputs are acknowledged, so not committing would only cause
-			// needless reprocessing.
-			commitCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
-			err := c.Client.CommitRecords(commitCtx, done...)
-			cancel()
-			if err != nil {
-				// Not fatal: the records are replayed later and the sink's
-				// version guard makes the duplicates harmless.
-				c.Log.Error("commit failed", "err", err)
-			}
-		}
 		if err := errors.Join(errs...); err != nil {
 			return err
 		}
 	}
 }
 
-// processPartition handles records in order and returns the last one whose
-// outputs were acknowledged. It stops early, without error, when ctx ends.
-func (c *Consumer) processPartition(ctx context.Context, recs []*kgo.Record) (last *kgo.Record, err error) {
+// processPartition handles records in order and commits each one as soon as
+// its outputs are acknowledged, so a crash replays at most the record in
+// flight. It stops early, without error, when ctx ends.
+func (c *Consumer) processPartition(ctx context.Context, recs []*kgo.Record) error {
 	for _, rec := range recs {
 		start := time.Now()
 		attempts := 0
@@ -139,7 +121,7 @@ func (c *Consumer) processPartition(ctx context.Context, recs []*kgo.Record) (la
 		for round := 1; ; round++ {
 			if c.Gate != nil {
 				if err := c.Gate(ctx); err != nil {
-					return last, nil
+					return nil
 				}
 			}
 			herr = retry.Do(ctx, c.Retry, func(ctx context.Context) error {
@@ -159,7 +141,7 @@ func (c *Consumer) processPartition(ctx context.Context, recs []*kgo.Record) (la
 		if ctx.Err() != nil {
 			// Shutting down mid-record: leave it uncommitted so it is
 			// replayed, rather than dead-lettering a healthy record.
-			return last, nil
+			return nil
 		}
 		outcome := "ok"
 		switch {
@@ -175,15 +157,26 @@ func (c *Consumer) processPartition(ctx context.Context, recs []*kgo.Record) (la
 		if len(out) > 0 {
 			if perr := c.Client.ProduceSync(ctx, out...).FirstErr(); perr != nil {
 				if ctx.Err() != nil {
-					return last, nil
+					return nil
 				}
-				return last, fmt.Errorf("produce for %s[%d]@%d: %w", rec.Topic, rec.Partition, rec.Offset, perr)
+				return fmt.Errorf("produce for %s[%d]@%d: %w", rec.Topic, rec.Partition, rec.Offset, perr)
 			}
 		}
 		if c.Observe != nil {
 			c.Observe(outcome, time.Since(start))
 		}
-		last = rec
+		// Commit even during shutdown: this record is finished and its
+		// outputs are acknowledged, so not committing would only cause
+		// needless reprocessing.
+		// shortcut: one commit request per record, fine while a record costs seconds of model time; batch per poll if records ever get cheap.
+		commitCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+		err := c.Client.CommitRecords(commitCtx, rec)
+		cancel()
+		if err != nil {
+			// Not fatal: the record is replayed later and the sink's version
+			// guard makes the duplicate harmless.
+			c.Log.Error("commit failed", "topic", rec.Topic, "partition", rec.Partition, "offset", rec.Offset, "err", err)
+		}
 	}
-	return last, nil
+	return nil
 }

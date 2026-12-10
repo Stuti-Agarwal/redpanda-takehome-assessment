@@ -80,7 +80,7 @@ func TestLabelsFileMatchesTheSeedData(t *testing.T) {
 	// Every labelled CVE must exist in the recorded data, or a run fails late.
 	// This also keeps the projection honest on the two facts the rules use.
 	recs := map[string]cve.Record{}
-	for _, path := range []string{"../../seed/nvd_demo.json", "../../seed/nvd_sample.json"} {
+	for _, path := range []string{"../../seed/nvd_demo.json", "../../seed/nvd_sample.json", "../../eval/nvd_eval.json"} {
 		list, err := loadRecords(path)
 		if err != nil {
 			t.Fatal(err)
@@ -101,6 +101,18 @@ func TestLabelsFileMatchesTheSeedData(t *testing.T) {
 		if _, ok := recs[l.CVEID]; !ok {
 			t.Errorf("%s is labelled but not in the seed data", l.CVEID)
 		}
+	}
+	// The set must be big enough to quote a number from, and the test
+	// split must name scored rows only.
+	_, scored, laneOnly, dev, test, err := lf.pick("all")
+	if err != nil || scored < minScored || test < 20 || dev+test != scored || test != len(lf.Split.Test) || laneOnly == 0 {
+		t.Errorf("rows: %d scored, %d lane-only, %d dev, %d test (%d named), err %v", scored, laneOnly, dev, test, len(lf.Split.Test), err)
+	}
+	if rows, _, _, _, _, _ := lf.pick("test"); len(rows) != test {
+		t.Errorf("pick(test) = %d rows, want %d", len(rows), test)
+	}
+	if _, _, _, _, _, err := lf.pick("train"); err == nil {
+		t.Error("an unknown split must be refused")
 	}
 	if r := recs["CVE-2025-59718"]; !r.Signals.KEV || r.Signals.CVSSScore != 9.8 {
 		t.Errorf("CVE-2025-59718: kev=%v cvss=%v, want true and 9.8", r.Signals.KEV, r.Signals.CVSSScore)

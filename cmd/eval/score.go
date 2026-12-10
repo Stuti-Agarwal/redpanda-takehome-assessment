@@ -27,6 +27,41 @@ const statusReviewed = "reviewed"
 type labelFile struct {
 	Status string  `json:"status"`
 	Labels []label `json:"labels"`
+	// Split names the scored rows held back as the test set. Every other
+	// scored row is dev: prompts are tuned on dev and test is run once.
+	Split struct {
+		Test []string `json:"test"`
+	} `json:"split"`
+}
+
+// minScored is the smallest evaluation set a headline accuracy is printed
+// for. Below it one CVE moves a field by more than two points.
+const minScored = 50
+
+// pick returns the labels of one split ("dev", "test" or "all") and the
+// row counts of the whole file. Lane-only rows are in no split.
+func (lf labelFile) pick(split string) (rows []label, scored, laneOnly, dev, test int, err error) {
+	if split != "all" && split != "dev" && split != "test" {
+		return nil, 0, 0, 0, 0, fmt.Errorf("-split must be all, dev or test, got %q", split)
+	}
+	for _, l := range lf.Labels {
+		if l.Lane == "ignored" {
+			laneOnly++
+			continue
+		}
+		scored++
+		in := "dev"
+		if slices.Contains(lf.Split.Test, l.CVEID) {
+			in = "test"
+			test++
+		} else {
+			dev++
+		}
+		if split == "all" || split == in {
+			rows = append(rows, l)
+		}
+	}
+	return rows, scored, laneOnly, dev, test, nil
 }
 
 // label is what a careful reader says the right answer is for one CVE.
@@ -141,9 +176,11 @@ func (r report) print(w io.Writer, status string) {
 		fmt.Fprintf(w, "LABELS ARE DRAFT (status: %q). These numbers are a first reading, not a result.\n\n", status)
 	}
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(tw, "field\tright")
-	for _, f := range fields {
-		fmt.Fprintf(tw, "%s\t%s\n", f, pct(r.right[f], r.scored))
+	if r.right != nil {
+		fmt.Fprintln(tw, "field\tright")
+		for _, f := range fields {
+			fmt.Fprintf(tw, "%s\t%s\n", f, pct(r.right[f], r.scored))
+		}
 	}
 	fmt.Fprintln(tw, "\npriority: labelled (rows) against the pipeline's answer (columns)")
 	cols := []string{"P1", "P2", "P3", "P4", "none"}
@@ -186,7 +223,8 @@ func runScore(ctx context.Context, args []string, out io.Writer) error {
 	baseURL := fs.String("base-url", "http://localhost:11434/v1", "OpenAI-compatible endpoint")
 	apiKey := fs.String("api-key", os.Getenv("LLM_API_KEY"), "API key, if the endpoint needs one")
 	labelsPath := fs.String("labels", "eval/labels.json", "labelled CVEs")
-	samples := fs.String("samples", "seed/nvd_demo.json,seed/nvd_sample.json", "recorded NVD responses holding the labelled CVEs")
+	samples := fs.String("samples", "seed/nvd_demo.json,seed/nvd_sample.json,eval/nvd_eval.json", "recorded NVD responses holding the labelled CVEs")
+	split := fs.String("split", "all", "which scored rows to run: all, dev or test")
 	inventory := fs.String("inventory", "seed/sbom.json", "software inventory")
 	m := modelFlags(fs)
 	if err := fs.Parse(args); err != nil {
@@ -206,6 +244,10 @@ func runScore(ctx context.Context, args []string, out io.Writer) error {
 	if err := json.Unmarshal(b, &lf); err != nil {
 		return fmt.Errorf("decode %s: %w", *labelsPath, err)
 	}
+	rows, scored, laneOnly, dev, test, err := lf.pick(*split)
+	if err != nil {
+		return err
+	}
 	inv, err := match.Load(*inventory)
 	if err != nil {
 		return err
@@ -222,6 +264,7 @@ func runScore(ctx context.Context, args []string, out io.Writer) error {
 	}
 
 	client, used := m.client(*baseURL, *model, *apiKey)
+	steps := &stepStats{}
 	p := triage.New(triage.Deps{LLM: client, Fetcher: noFetch{}, KEV: never{}, Seen: never{}, Inventory: inv},
 		triage.Options{
 			Weights:    triage.Weights{Quotes: 0.4, Model: 0.2, Agreement: 0.2, Source: 0.2},
@@ -229,13 +272,11 @@ func runScore(ctx context.Context, args []string, out io.Writer) error {
 			MaxRepairs: 2,
 			Mode:       *m.mode,
 			Model:      client.Model(),
+			Observe:    steps.observe,
 		})
 	got := map[string]outcome{}
 	calls, seconds := 0, 0.0
-	for _, l := range lf.Labels {
-		if l.Lane == "ignored" {
-			continue
-		}
+	for _, l := range rows {
 		rec, ok := records[l.CVEID]
 		if !ok {
 			return fmt.Errorf("%s is labelled but not in %s", l.CVEID, *samples)
@@ -245,13 +286,47 @@ func runScore(ctx context.Context, args []string, out io.Writer) error {
 		calls, seconds = calls+res.ModelCalls, seconds+res.ModelSeconds
 		fmt.Fprintf(os.Stderr, "%s %s %s (%d calls, %.0fs)\n", l.CVEID, res.Decision.Priority, res.Status, res.ModelCalls, res.ModelSeconds)
 	}
-	fmt.Fprintf(out, "model %s, mode %s, %d labelled CVEs, %d reach the worker and are scored\n", client.Model(), *m.mode, len(lf.Labels), len(got))
+	fmt.Fprintf(out, "rows: %d scored, %d lane-only, %d dev, %d test\n", scored, laneOnly, dev, test)
+	fmt.Fprintf(out, "model %s, mode %s, split %s, prompts %s: %d CVEs run\n", client.Model(), *m.mode, *split, promptVersion(*m.mode), len(got))
 	if n := len(got); n > 0 {
 		fmt.Fprintf(out, "per CVE: %.1f calls, %d tokens in, %d tokens out, %.1f s; estimated cost per 1,000 CVEs: %s\n",
 			float64(calls)/float64(n), used.in/n, used.out/n, seconds/float64(n), m.cost(*used, n))
 	}
-	score(lf.Labels, got).print(out, lf.Status)
+	fmt.Fprintf(out, "extraction: %s of first answers passed validation, %d repair calls, %d answers were not valid JSON\n",
+		pct(steps.first-steps.firstInvalid, steps.first), steps.repairs, steps.invalidJSON)
+	r := score(rows, got)
+	if scored < minScored {
+		fmt.Fprintf(out, "\nNO ACCURACY PRINTED: the label file holds %d scored rows and %d are needed.\n", scored, minScored)
+		r.right = nil
+	}
+	r.print(out, lf.Status)
 	return nil
+}
+
+// stepStats counts what the extraction step did, from the pipeline's hook.
+// eval runs one CVE at a time, so no lock is needed.
+type stepStats struct{ first, firstInvalid, repairs, invalidJSON int }
+
+func (s *stepStats) observe(c triage.Call) {
+	firstAnswer := c.Step == "extract" || c.Step == "single"
+	switch {
+	case c.Outcome == triage.OutcomeCalled && firstAnswer && c.Err == nil:
+		s.first++
+	case c.Outcome == triage.OutcomeCalled && c.Step == "repair":
+		s.repairs++
+	case c.Outcome != triage.OutcomeCalled && firstAnswer:
+		s.firstInvalid++
+	}
+	if c.Outcome == triage.OutcomeInvalidJSON {
+		s.invalidJSON++
+	}
+}
+
+func promptVersion(mode string) string {
+	if mode == triage.ModeSingle {
+		return triage.SinglePromptVersion
+	}
+	return triage.PromptVersion
 }
 
 // loadRecords reads a recorded NVD API response and projects every record

@@ -5,7 +5,10 @@
 package triage
 
 import (
+	"context"
+	"errors"
 	"math"
+	"strings"
 	"testing"
 
 	"cvetriage/internal/cve"
@@ -101,6 +104,34 @@ func TestAgree(t *testing.T) {
 		change(&b)
 		if Agree(a, b) {
 			t.Errorf("a different %s was reported as agreement", name)
+		}
+	}
+}
+
+func TestDecideHookReplacesTheModelCall(t *testing.T) {
+	// The hook's priority is used and clamped; the model is not asked to decide.
+	for name, c := range map[string]struct {
+		hook cve.Priority
+		err  error
+		kev  bool
+		want cve.Priority
+		by   string
+	}{
+		"hook decides":              {cve.P3, nil, false, cve.P3, "classifier"},
+		"hook is clamped by bounds": {cve.P4, nil, true, cve.P1, "classifier"},
+		"hook fails: rules":         {"", errors.New("down"), false, cve.P2, "rules"},
+		"hook returns nonsense":     {"P9", nil, false, cve.P2, "rules"},
+	} {
+		llm := goodLLM(0.9, "P1")
+		s := setup{llm: llm, kev: fakeKEV{listed: c.kev}}
+		p := s.pipeline(t)
+		p.o.Decide = func(context.Context, string, Facts) (cve.Priority, error) { return c.hook, c.err }
+		res, _, err := p.Run(context.Background(), acme)
+		if err != nil || res.Decision.Priority != c.want || res.Decision.DecidedBy != c.by || llm.calls["decide"] != 0 {
+			t.Errorf("%s: %+v, err %v, decide calls %d", name, res.Decision, err, llm.calls["decide"])
+		}
+		if c.by == "classifier" && !strings.Contains(res.Decision.Rationale, "billing-api") {
+			t.Errorf("%s: rationale %q does not name the asset", name, res.Decision.Rationale)
 		}
 	}
 }

@@ -5,11 +5,13 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"flag"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"slices"
 	"sort"
@@ -225,6 +227,7 @@ func runScore(ctx context.Context, args []string, out io.Writer) error {
 	labelsPath := fs.String("labels", "eval/labels.json", "labelled CVEs")
 	samples := fs.String("samples", "seed/nvd_demo.json,seed/nvd_sample.json,eval/nvd_eval.json", "recorded NVD responses holding the labelled CVEs")
 	split := fs.String("split", "all", "which scored rows to run: all, dev or test")
+	decider := fs.String("decider", "model", "who picks the priority in multi mode: model, rules, or systemone:<decision model>")
 	inventory := fs.String("inventory", "seed/sbom.json", "software inventory")
 	m := modelFlags(fs)
 	if err := fs.Parse(args); err != nil {
@@ -265,6 +268,10 @@ func runScore(ctx context.Context, args []string, out io.Writer) error {
 
 	client, used := m.client(*baseURL, *model, *apiKey)
 	steps := &stepStats{}
+	decide, err := deciderFor(*decider, *baseURL)
+	if err != nil {
+		return err
+	}
 	p := triage.New(triage.Deps{LLM: client, Fetcher: noFetch{}, KEV: never{}, Seen: never{}, Inventory: inv},
 		triage.Options{
 			Weights:    triage.Weights{Quotes: 0.4, Model: 0.2, Agreement: 0.2, Source: 0.2},
@@ -273,6 +280,7 @@ func runScore(ctx context.Context, args []string, out io.Writer) error {
 			Mode:       *m.mode,
 			Model:      client.Model(),
 			Observe:    steps.observe,
+			Decide:     decide,
 		})
 	got := map[string]outcome{}
 	calls, seconds := 0, 0.0
@@ -287,7 +295,7 @@ func runScore(ctx context.Context, args []string, out io.Writer) error {
 		fmt.Fprintf(os.Stderr, "%s %s %s (%d calls, %.0fs)\n", l.CVEID, res.Decision.Priority, res.Status, res.ModelCalls, res.ModelSeconds)
 	}
 	fmt.Fprintf(out, "rows: %d scored, %d lane-only, %d dev, %d test\n", scored, laneOnly, dev, test)
-	fmt.Fprintf(out, "model %s, mode %s, split %s, prompts %s: %d CVEs run\n", client.Model(), *m.mode, *split, promptVersion(*m.mode), len(got))
+	fmt.Fprintf(out, "model %s, mode %s, split %s, prompts %s, decider %s: %d CVEs run\n", client.Model(), *m.mode, *split, promptVersion(*m.mode), *decider, len(got))
 	if n := len(got); n > 0 {
 		fmt.Fprintf(out, "per CVE: %.1f calls, %d tokens in, %d tokens out, %.1f s; estimated cost per 1,000 CVEs: %s\n",
 			float64(calls)/float64(n), used.in/n, used.out/n, seconds/float64(n), m.cost(*used, n))
@@ -320,6 +328,63 @@ func (s *stepStats) observe(c triage.Call) {
 	if c.Outcome == triage.OutcomeInvalidJSON {
 		s.invalidJSON++
 	}
+}
+
+// deciderFor returns the hook for -decider. "rules" answers from the
+// fallback rules alone. "systemone:<model>" asks a decision model on
+// Ollama's /v1/systemone, which scores the four priorities and writes no
+// text. That endpoint is Ollama's own, not part of the OpenAI-compatible
+// API, so this variant exists here to be measured and is not wired into
+// the worker.
+func deciderFor(name, baseURL string) (func(context.Context, string, triage.Facts) (cve.Priority, error), error) {
+	model, isSystemOne := strings.CutPrefix(name, "systemone:")
+	switch {
+	case name == "model":
+		return nil, nil
+	case name == "rules":
+		return func(_ context.Context, _ string, f triage.Facts) (cve.Priority, error) {
+			return triage.FallbackPriority(f), nil
+		}, nil
+	case !isSystemOne || model == "":
+		return nil, fmt.Errorf("-decider must be model, rules or systemone:<model>, got %q", name)
+	}
+	url := strings.TrimRight(baseURL, "/") + "/systemone"
+	return func(ctx context.Context, facts string, _ triage.Facts) (cve.Priority, error) {
+		body, _ := json.Marshal(map[string]any{
+			"model": model,
+			"state": facts,
+			"questions": map[string]any{"priority": map[string]any{
+				"type":         "choice",
+				"instructions": "How urgently must the organisation act on this vulnerability?",
+				"criteria": map[string]string{
+					"P1": "Patch now: actively exploited, or trivially exploitable on an exposed system we run",
+					"P2": "Patch in the current cycle: serious and affects a version we run, but needs an account or a condition",
+					"P3": "Schedule: real but limited, such as denial of service or a narrow precondition",
+					"P4": "No action needed: not ours, not affected, or negligible",
+				},
+			}},
+		})
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
+		if err != nil {
+			return "", err
+		}
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			return "", err
+		}
+		defer resp.Body.Close()
+		var out struct {
+			Answers map[string]struct {
+				Choice string `json:"choice"`
+			} `json:"answers"`
+			Error string `json:"error"`
+		}
+		if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&out); err != nil || resp.StatusCode != http.StatusOK {
+			return "", fmt.Errorf("systemone: status %d %s", resp.StatusCode, out.Error)
+		}
+		return cve.Priority(out.Answers["priority"].Choice), nil
+	}, nil
 }
 
 func promptVersion(mode string) string {

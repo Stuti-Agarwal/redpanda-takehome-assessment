@@ -34,6 +34,12 @@ type Options struct {
 	// (one call, see single.go).
 	Mode  string
 	Model string // recorded on every result
+	// Decide, when set, replaces the decide step's model call: it is given
+	// the same checked facts (as the JSON the model would read, and as
+	// Facts) and returns a priority, which is still clamped to the rule
+	// bounds. The rationale is then written from the facts by code. It is
+	// how a classifier or the rules alone can stand in for the model.
+	Decide func(ctx context.Context, factsJSON string, f Facts) (cve.Priority, error)
 	// Observe, when set, is told about every model call and every rejected
 	// answer. Metrics and the benchmark both hang off this one hook, so
 	// this package needs no metrics library.

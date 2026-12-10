@@ -72,6 +72,15 @@ func (p *Pipeline) decide(ctx context.Context, rec cve.Record, ext cve.Extractio
 		DecidedBy: "rules",
 	}
 	system, user, schema := decidePrompt(rec, ext, m, rem, f)
+	if p.o.Decide != nil {
+		start := p.o.Now()
+		proposed, err := p.o.Decide(ctx, user, f)
+		p.observe(Call{Step: "decide", Outcome: OutcomeCalled, Duration: p.o.Now().Sub(start), Err: err})
+		if err != nil || proposed.Clamp(cve.P1, cve.P4) != proposed {
+			return fallback
+		}
+		return cve.Decision{Priority: proposed.Clamp(Bounds(f)), Rationale: factsRationale(m, rem, f), DecidedBy: "classifier"}
+	}
 	raw, err := p.call(ctx, p.d.LLM, "decide", system, user, schema)
 	if err != nil {
 		return fallback
@@ -92,4 +101,24 @@ func (p *Pipeline) decide(ctx context.Context, rec cve.Record, ext cve.Extractio
 		Confidence: min(max(ans.Confidence, 0), 1),
 		DecidedBy:  "model",
 	}
+}
+
+// factsRationale writes the rationale from checked facts when no model
+// wrote one: which assets, whether they are affected, and what to do.
+func factsRationale(m cve.Match, rem *cve.Remediation, f Facts) string {
+	if !m.InInventory {
+		return "Not a product we run."
+	}
+	names := make([]string, len(m.Assets))
+	for i, a := range m.Assets {
+		names[i] = a.Name
+	}
+	s := strings.Join(names, ", ") + ": affected " + string(m.Affected)
+	if f.KEV {
+		s += ", known to be exploited"
+	}
+	if rem != nil {
+		s += "; suggested action: " + string(rem.Action)
+	}
+	return s + "."
 }

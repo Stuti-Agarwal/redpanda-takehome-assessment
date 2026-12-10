@@ -16,7 +16,7 @@ import (
 // PromptVersion is stored on every result. Bump it whenever a prompt or
 // schema changes: results from the old prompts are then re-triaged on
 // replay instead of being skipped as unchanged.
-const PromptVersion = "v2"
+const PromptVersion = "v3"
 
 var (
 	//go:embed prompts/route.json

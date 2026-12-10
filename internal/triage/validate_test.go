@@ -181,3 +181,23 @@ func TestWrapUntrustedCannotBeClosed(t *testing.T) {
 		t.Errorf("extract prompt lets the source close its block:\n%s", user)
 	}
 }
+
+// A flaw that covers several products: the model lists them all in one
+// field. The first one a source names is kept; an invented one is not.
+func TestProductListKeepsFirstNamedProduct(t *testing.T) {
+	sources := []Source{{Name: "nvd", Text: "A flaw in Fortinet FortiOS 7.4.0 through 7.4.8, FortiProxy 7.4.0 through 7.4.10 allows a login bypass."}}
+	for _, c := range []struct {
+		product, want string
+		errs          int
+	}{
+		{"FortiOS, FortiProxy, FortiSwitchManager", "FortiOS", 0},
+		{"FortiGate and FortiProxy", "FortiProxy", 0},
+		{"FortiGate, FortiWeb", "", 1},
+		{"FortiOS", "FortiOS", 0},
+	} {
+		clean, _, errs := ValidateExtraction(cve.Extraction{Vendor: "Fortinet", Product: c.product, AttackVector: "network"}, sources)
+		if clean.Product != c.want || len(errs) != c.errs {
+			t.Errorf("product %q: got %q with %d errors, want %q with %d", c.product, clean.Product, len(errs), c.want, c.errs)
+		}
+	}
+}

@@ -6,6 +6,7 @@ package triage
 
 import (
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 	"unicode"
@@ -28,6 +29,9 @@ const minQuoteLen = 12
 
 // Package-level tables here are read-only after start-up, so they are safe to
 // share between goroutines.
+// productList splits a product field holding several names.
+var productList = regexp.MustCompile(`,|;|/|\band\b`)
+
 var attackVectors = map[string]bool{"network": true, "adjacent": true, "local": true, "physical": true, "unknown": true}
 
 // evidenced are the fields that must be backed by a quote when filled in.
@@ -98,8 +102,20 @@ func ValidateExtraction(e cve.Extraction, sources []Source) (clean cve.Extractio
 	case clean.Product == "":
 		reject("product", "product is required")
 	case !inSource(clean.Product):
-		reject("product", "product %q is not named in the sources", clean.Product)
-		clean.Vendor, clean.Product = "", ""
+		// One flaw often covers several products and the model lists them
+		// all ("FortiOS, FortiProxy"). Keep the first one the sources name:
+		// each part still has to be in a source, and the publisher's other
+		// products we run are added to the match by the pipeline.
+		first := ""
+		for _, part := range productList.Split(clean.Product, -1) {
+			if part = strings.TrimSpace(part); first == "" && inSource(part) {
+				first = part
+			}
+		}
+		if clean.Product = first; first == "" {
+			reject("product", "product %q is not named in the sources; give one product name exactly as a source writes it", e.Product)
+			clean.Vendor = ""
+		}
 	}
 
 	// Versions must be copied from a source. This is the check that catches

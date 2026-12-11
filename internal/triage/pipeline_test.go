@@ -135,6 +135,7 @@ type setup struct {
 	vulns    *osv.Index
 	notes    Fetcher       // when set, release notes are read through it
 	assets   []match.Asset // the inventory; nil means the one hand-written asset below
+	graph    Graph
 }
 
 func (s setup) pipeline(t *testing.T) *Pipeline {
@@ -149,6 +150,9 @@ func (s setup) pipeline(t *testing.T) *Pipeline {
 	d := Deps{LLM: s.llm, Fetcher: s.docs, KEV: s.kev, Seen: s.seen, Inventory: inv, Reach: s.reach, Vulns: s.vulns}
 	if s.verifier != nil {
 		d.Verifier = s.verifier
+	}
+	if s.graph != nil {
+		d.Graph = s.graph
 	}
 	if s.notes != nil {
 		d.Fetcher = s.notes

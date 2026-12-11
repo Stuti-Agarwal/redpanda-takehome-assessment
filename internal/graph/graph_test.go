@@ -217,6 +217,11 @@ func TestQueries(t *testing.T) {
 	if err != nil || len(img) != 1 || img[0].Image != "alpine:3.14.0@sha256:aa" || !reflect.DeepEqual(img[0].Services, []string{"checkout"}) || img[0].Repo != "payments" {
 		t.Errorf("image: %+v %v", img, err)
 	}
+	// service -> repository -> service is a loop over BUILT_FROM: no path goes round it.
+	steps, err := s.walk(ctx, VulnKey("CVE-2021-36159"), []string{Affects, BuiltFrom}, []string{Declares, Includes, Contains, Runs, BuiltFrom}, MaxDepth)
+	if err != nil || len(steps) != 4 {
+		t.Errorf("walk: %d steps (%v), want 4: package, image, service, repository", len(steps), err)
+	}
 	if none, err := s.BlastRadius(ctx, "CVE-1999-0001"); err != nil || len(none) != 0 {
 		t.Errorf("unknown CVE: %v %v", none, err)
 	}
@@ -307,4 +312,93 @@ func TestConnectLookup(t *testing.T) {
 			t.Errorf("%s: loaded %v vendor %v product %v", c.name, loaded, vendor, product)
 		}
 	}
+}
+
+// A synthetic graph of 100 repositories with 1,000 packages each, to time
+// the load and the three queries. Run with GRAPH_SCALE=1 and TEST_DSN set;
+// the numbers are logged, and each query must stay under a second.
+func TestScale(t *testing.T) {
+	if os.Getenv("GRAPH_SCALE") == "" {
+		t.Skip("GRAPH_SCALE is not set")
+	}
+	s := open(t)
+	ctx := context.Background()
+	const repos, perRepo, pool = 100, 1000, 5000
+	var r Result
+	for i := 0; i < repos; i++ {
+		name := fmt.Sprintf("repo-%03d", i)
+		snap := Snapshot{Name: name, Owner: "team", Service: "svc-" + name, ScannedAt: at, VulnsChecked: true}
+		pkg := func(j int) string { return fmt.Sprintf("lib-%04d", (i*37+j)%pool) }
+		for j := 0; j < perRepo-1; j++ {
+			snap.Assets = append(snap.Assets, asset(name, "package-lock.json", "npm", pkg(j), "1.0.0", j < 20))
+			// A chain (j needs j+1), a cross link (j needs j+7), and a cycle every 100.
+			snap.Deps = append(snap.Deps, scan.Dep{Source: "package-lock.json", From: pkg(j), To: pkg(j + 1)}, scan.Dep{Source: "package-lock.json", From: pkg(j), To: pkg(j + 7)})
+			if j%100 == 99 {
+				snap.Deps = append(snap.Deps, scan.Dep{Source: "package-lock.json", From: pkg(j), To: pkg(j - 50)})
+			}
+			if j%20 == 0 {
+				snap.Deps = append(snap.Deps, scan.Dep{Source: "package-lock.json", From: pkg(j), To: "hub"})
+			}
+		}
+		// Every repository holds the hub package; one CVE affects it.
+		snap.Assets = append(snap.Assets, asset(name, "package-lock.json", "npm", "hub", "1.0.0", false))
+		snap.Vulns = []osv.Vuln{{Repo: name, Source: "package-lock.json", Package: "hub", Version: "1.0.0", ID: "GHSA-hub", CVEs: []string{"CVE-2026-0001"}, Fixed: "1.0.1"}}
+		if i%10 == 0 {
+			snap.Vulns = append(snap.Vulns, osv.Vuln{Repo: name, Source: "package-lock.json", Package: pkg(5), Version: "1.0.0", ID: "GHSA-rare", CVEs: []string{fmt.Sprintf("CVE-2026-1%03d", i)}})
+		}
+		r.Sources = append(r.Sources, snap)
+	}
+	start := time.Now()
+	nodes, edges := Build(r)
+	t.Logf("build: %d nodes, %d edges in %v", len(nodes), len(edges), time.Since(start).Round(time.Millisecond))
+	start = time.Now()
+	if err := s.Load(ctx, nodes, edges, nil); err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("load: %v", time.Since(start).Round(time.Millisecond))
+	s.Pool.Exec(ctx, "ANALYZE nodes; ANALYZE edges")
+
+	timed := func(name string, f func() (int, error)) {
+		t.Helper()
+		var worst time.Duration
+		var n int
+		for i := 0; i < 5; i++ {
+			start := time.Now()
+			var err error
+			if n, err = f(); err != nil {
+				t.Fatal(err)
+			}
+			worst = max(worst, time.Since(start))
+		}
+		t.Logf("%s: %d rows, slowest of 5 runs %v", name, n, worst.Round(100*time.Microsecond))
+		if worst > time.Second {
+			t.Errorf("%s took %v", name, worst)
+		}
+	}
+	timed("blast radius of a CVE in a package every repository holds", func() (int, error) {
+		got, err := s.BlastRadius(ctx, "CVE-2026-0001")
+		if err == nil && len(got) != repos {
+			err = fmt.Errorf("%d holders, want %d", len(got), repos)
+		}
+		return len(got), err
+	})
+	timed("blast radius of a CVE in one repository", func() (int, error) {
+		got, err := s.BlastRadius(ctx, "CVE-2026-1010")
+		return len(got), err
+	})
+	timed("open CVEs of one repository", func() (int, error) {
+		got, err := s.OpenCVEs(ctx, "repo-010")
+		if err == nil && len(got) < 2 {
+			err = fmt.Errorf("open CVEs: %v", got)
+		}
+		return len(got), err
+	})
+	timed("dependents of the hub package, any lockfile", func() (int, error) {
+		got, err := s.Dependents(ctx, "pkg:npm/hub@1.0.0", "")
+		return len(got), err
+	})
+	timed("dependents of the hub package, one lockfile", func() (int, error) {
+		got, err := s.Dependents(ctx, "pkg:npm/hub@1.0.0", "repo-010/package-lock.json")
+		return len(got), err
+	})
 }

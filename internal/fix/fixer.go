@@ -7,17 +7,32 @@ package fix
 import (
 	"context"
 	"log/slog"
+	"os"
 	"path"
+	"path/filepath"
+	"slices"
 	"time"
 
 	"cvetriage/internal/cve"
 )
 
-// Fixer proposes fixes from the repository checked out at Dir.
+// Fixer proposes fixes from the repository checked out at Dir, or from the
+// repositories checked out side by side under it.
 type Fixer struct {
 	Dir    string
 	GitHub GitHub
 	Log    *slog.Logger
+}
+
+// repoDir is where a repository's files are: Dir/<repo> when Dir holds one
+// directory per repository (several were scanned), else Dir itself.
+func (f Fixer) repoDir(repo string) string {
+	if repo != "" && filepath.IsLocal(repo) {
+		if info, err := os.Stat(filepath.Join(f.Dir, repo)); err == nil && info.IsDir() {
+			return filepath.Join(f.Dir, repo)
+		}
+	}
+	return f.Dir
 }
 
 // For returns the proposal for res, or nil when there is none: the
@@ -41,7 +56,20 @@ func (f Fixer) For(ctx context.Context, res cve.Result) *cve.Fix {
 		if ok || a.Package == "" || a.Affected == cve.No {
 			continue
 		}
-		p, ok = FindIn(f.Dir, path.Dir(a.Source), []string{a.Package}, r.From, r.To)
+		p, ok = FindIn(f.repoDir(a.Repo), path.Dir(a.Source), []string{a.Package}, r.From, r.To)
+	}
+	// Every affected asset gets the change for its own repository and
+	// version, written onto the remediation next to its breaking verdict.
+	for i := range r.Assets {
+		af := &r.Assets[i]
+		j := slices.IndexFunc(res.Match.Assets, func(a cve.AssetHit) bool { return a.Name == af.Asset })
+		if j < 0 || af.Package == "" || af.Breaking == cve.BreakYes {
+			continue
+		}
+		a := res.Match.Assets[j]
+		if own, found := FindIn(f.repoDir(a.Repo), path.Dir(a.Source), []string{af.Package}, af.From, af.To); found {
+			af.File, af.Diff = own.File, own.Diff
+		}
 	}
 	if !ok {
 		vendor, product := res.Extraction.Vendor, res.Extraction.Product

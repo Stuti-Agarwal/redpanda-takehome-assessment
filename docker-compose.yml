@@ -46,6 +46,8 @@ x-worker: &worker
     migrate: { condition: service_completed_successfully }
     model-pull: { condition: service_completed_successfully }
     inventory: { condition: service_completed_successfully }
+    # The graph the worker asks for each CVE's blast radius.
+    graph-load: { condition: service_completed_successfully }
   # Liveness only: a worker that is holding records through a model or
   # database outage is doing its job and must not be marked unhealthy.
   # Dependency state is on /readyz (ops port) and in the breaker metric.

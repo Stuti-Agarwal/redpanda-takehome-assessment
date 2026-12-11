@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"cvetriage/internal/cve"
+	"cvetriage/internal/graph"
 	"cvetriage/internal/match"
 	"cvetriage/internal/osv"
 	"cvetriage/internal/reach"
@@ -30,6 +31,8 @@ type Deps struct {
 	Reach *reach.Index
 	// Vulns is an optional OSV report (VULNS_PATH); nil means none.
 	Vulns *osv.Index
+	// Graph is the optional multi-repository graph; nil means none.
+	Graph Graph
 }
 
 // Options are the tunable parts of the pipeline.
@@ -110,12 +113,20 @@ func (p *Pipeline) Run(ctx context.Context, rec cve.Record) (res cve.Result, ski
 	hash := rec.InputHash(kev)
 	// A scan verdict is part of the input: when it changes, the stored
 	// result no longer counts as "already triaged".
-	scan, scanned := p.d.Reach.Lookup(rec.ID, "")
-	if scanned {
-		hash += "+reach:" + string(scan.Reachable)
+	// Every repository's verdict counts, not only the strongest: a second
+	// repository that starts to hold the package changes the affected set.
+	for _, f := range p.d.Reach.Findings(rec.ID) {
+		hash += "+reach:" + f.Repo + "/" + f.Module + "@" + f.FoundVersion + "=" + string(f.Reachable)
 	}
 	for _, v := range p.d.Vulns.ByCVE(rec.ID) {
 		hash += "+osv:" + v.ID + "@" + v.Repo + "/" + v.Package + "@" + v.Version
+	}
+	var holders []graph.Affected
+	if p.d.Graph != nil {
+		if holders, err = p.d.Graph.BlastRadius(ctx, rec.ID); err != nil {
+			return cve.Result{}, false, fmt.Errorf("graph lookup: %w", err)
+		}
+		hash += holdersHash(holders)
 	}
 	priorHash, priorPrompt, priorPriority, err := p.d.Seen.Prior(ctx, rec.ID)
 	if err != nil {
@@ -193,6 +204,8 @@ func (p *Pipeline) Run(ctx context.Context, rec cve.Record) (res cve.Result, ski
 		}
 		res.Decision = cve.Decision{Priority: FallbackPriority(facts), DecidedBy: "rules",
 			Rationale: "The affected product could not be extracted reliably; needs a human look."}
+		res.Match.BlastRadius = blastRadius(holders, res.Match.Assets)
+		res.Decision.Rationale += holdersNote(res.Match.BlastRadius)
 		return res, false, nil
 	}
 	res.Extraction = got.ext
@@ -256,7 +269,9 @@ func (p *Pipeline) Run(ctx context.Context, rec cve.Record) (res cve.Result, ski
 		facts.Precondition = res.Match.PreconditionMet
 		facts.Reachable = res.Match.Reachable
 		if len(hits) > 0 {
-			res.Match.ReachSymbols, res.Match.ReachRepo = p.symbolsFor(rec.ID, hits[0]), hits[0].Repo
+			// The repository whose code calls the vulnerable function, if any does.
+			worst := hits[max(0, slices.IndexFunc(hits, func(h cve.AssetHit) bool { return h.Reachable == cve.Yes }))]
+			res.Match.ReachSymbols, res.Match.ReachRepo = p.symbolsFor(rec.ID, worst), worst.Repo
 		}
 	} else {
 		// A close name the model rejected is not something we run.
@@ -267,9 +282,11 @@ func (p *Pipeline) Run(ctx context.Context, rec cve.Record) (res cve.Result, ski
 	res.Decision = p.decide(ctx, rec, got.ext, res.Match, res.Remediation, facts)
 	if facts.Reachable == cve.No && !kev && facts.Affected != cve.No {
 		// The rule moved the ceiling, so the result must say so.
-		res.Decision.Rationale += " Priority ceiling lowered one level: a scan of " + res.Match.ReachRepo +
+		res.Decision.Rationale += " Priority ceiling lowered one level: a scan of " + scannedRepos(res.Match.Assets) +
 			" found no call path to the vulnerable code."
 	}
+	res.Match.BlastRadius = blastRadius(holders, res.Match.Assets)
+	res.Decision.Rationale += holdersNote(res.Match.BlastRadius)
 
 	// Step 6: score and branch.
 	res.Decision.Confidence = Score(Inputs{

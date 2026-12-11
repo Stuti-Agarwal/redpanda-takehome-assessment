@@ -35,6 +35,9 @@ func New(ctx context.Context, dsn string) (*Store, error) {
 	return &Store{pool: pool}, nil
 }
 
+// Pool is the connection pool, for packages with queries of their own (the graph).
+func (s *Store) Pool() *pgxpool.Pool { return s.pool }
+
 // Close releases every connection.
 func (s *Store) Close() { s.pool.Close() }
 

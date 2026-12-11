@@ -1,6 +1,6 @@
 // The graph in Postgres: Load replaces it, and three questions are answered by walking edges with recursive queries.
 // BlastRadius: who runs a CVE's package. OpenCVEs: what is open in one repository. Dependents: what needs a package, through any number of hops.
-// Every walk has a depth limit, which is also what makes a dependency cycle harmless.
+// Walks over the fixed edge kinds carry their path and a depth limit; the dependency walk keeps a visited set instead, so diamonds and cycles cost nothing extra.
 
 package graph
 
@@ -16,9 +16,9 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// MaxDepth bounds every walk. The longest fixed path is five edges
-// (vulnerability, package, image, service, repository); dependency chains
-// deeper than this are cut off, not followed.
+// MaxDepth bounds every answer. The longest fixed path is four edges
+// (vulnerability, package, image, service, repository); a dependent more
+// than this many hops away is not listed.
 const MaxDepth = 12
 
 const queryTimeout = 10 * time.Second
@@ -94,7 +94,7 @@ WITH RECURSIVE walk (key, path, depth, kind, by, scanned_at, attrs) AS (
 SELECT w.path, w.kind, w.by, w.scanned_at, w.attrs, n.kind, n.name, n.attrs
 FROM walk w JOIN nodes n ON n.key = w.key
 WHERE w.depth > 0
-ORDER BY w.depth, w.path`
+ORDER BY w.depth, w.path, w.by`
 
 // step is one row of a walk: the path so far and the edge that made its last hop.
 type step struct {
@@ -275,20 +275,20 @@ func (s *Store) OpenCVEs(ctx context.Context, repo string) ([]OpenCVE, error) {
 	return out, nil
 }
 
-// dependents walks DEPENDS_ON backward from $1. Unlike walk it keeps one row
-// per (package, parent, depth) instead of one per path: a lockfile where
-// many packages share dependencies (a diamond) has more paths than can be
-// listed. UNION drops repeats, and the depth limit ends a cycle (the
-// package asked about is never its own dependent).
+// dependents collects everything that needs $1, then returns the edges
+// among that set. The walk keeps one row per package: UNION drops a package
+// already found, so each is expanded once however many paths lead to it (a
+// diamond) and a cycle ends by itself. Depth and the shortest path are
+// worked out from the edges in Go.
 const dependents = `
-WITH RECURSIVE up (key, parent, depth) AS (
-    SELECT $1::text, ''::text, 0
+WITH RECURSIVE up (key) AS (
+    SELECT $1::text
   UNION
-    SELECT e.src, up.key, up.depth + 1
-    FROM up JOIN edges e ON e.dst = up.key AND e.kind = 'DEPENDS_ON' AND ($2 = '' OR e.by = $2)
-    WHERE up.depth < $3
+    SELECT e.src FROM up JOIN edges e ON e.dst = up.key AND e.kind = 'DEPENDS_ON' AND ($2 = '' OR e.by = $2)
 )
-SELECT DISTINCT ON (key) key, parent, depth FROM up WHERE depth > 0 AND key <> $1 ORDER BY key, depth, parent`
+SELECT DISTINCT e.src, e.dst
+FROM up JOIN edges e ON e.dst = up.key AND e.kind = 'DEPENDS_ON' AND ($2 = '' OR e.by = $2)
+ORDER BY e.dst, e.src`
 
 // Dependent is a package that needs the one asked about, directly
 // (Depth 1) or through others; Path leads from it down to that package
@@ -305,26 +305,36 @@ type Dependent struct {
 func (s *Store) Dependents(ctx context.Context, pkg, manifest string) ([]Dependent, error) {
 	ctx, cancel := context.WithTimeout(ctx, queryTimeout)
 	defer cancel()
-	rows, err := s.Pool.Query(ctx, dependents, pkg, manifest, MaxDepth)
+	rows, err := s.Pool.Query(ctx, dependents, pkg, manifest)
 	if err != nil {
 		return nil, fmt.Errorf("dependents of %s: %w", pkg, err)
 	}
-	parent := map[string]string{}
-	out, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (Dependent, error) {
-		var d Dependent
-		var p string
-		err := r.Scan(&d.Package, &p, &d.Depth)
-		parent[d.Package] = p
-		return d, err
-	})
-	if err != nil {
+	needs := map[string][]string{} // package -> the packages that need it, sorted
+	if _, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (struct{}, error) {
+		var src, dst string
+		err := r.Scan(&src, &dst)
+		needs[dst] = append(needs[dst], src)
+		return struct{}{}, err
+	}); err != nil {
 		return nil, fmt.Errorf("dependents of %s: %w", pkg, err)
 	}
-	for i := range out {
-		// Each row's parent is one hop nearer, so this ends at pkg.
-		for at := out[i].Package; at != "" && len(out[i].Path) <= MaxDepth; at = parent[at] {
-			out[i].Path = append(out[i].Path, at)
+	// Breadth first from pkg, so the first time a package is met is along
+	// a shortest path. Deeper than MaxDepth is not listed.
+	paths := map[string][]string{pkg: {pkg}}
+	var out []Dependent
+	for level := []string{pkg}; len(level) > 0 && len(paths[level[0]]) <= MaxDepth; {
+		var next []string
+		for _, at := range level {
+			for _, from := range needs[at] {
+				if paths[from] != nil {
+					continue
+				}
+				paths[from] = append([]string{from}, paths[at]...)
+				out = append(out, Dependent{Package: from, Depth: len(paths[from]) - 1, Path: paths[from]})
+				next = append(next, from)
+			}
 		}
+		level = next
 	}
 	sort.Slice(out, func(i, j int) bool {
 		if out[i].Depth != out[j].Depth {

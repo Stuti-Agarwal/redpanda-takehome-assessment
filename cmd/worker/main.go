@@ -20,6 +20,7 @@ import (
 	"cvetriage/internal/config"
 	"cvetriage/internal/fetch"
 	"cvetriage/internal/fix"
+	"cvetriage/internal/graph"
 	"cvetriage/internal/kafka"
 	"cvetriage/internal/llm"
 	"cvetriage/internal/match"
@@ -133,6 +134,8 @@ func run(ctx context.Context, getenv func(string) string) error {
 
 	pipeline := triage.New(triage.Deps{
 		LLM: model, Verifier: verifier, Fetcher: fetcher, KEV: db, Seen: db, Inventory: inventory, Reach: scans, Vulns: vulns,
+		// Empty until `scan load -graph` has run; then every result lists who holds the package.
+		Graph: &graph.Store{Pool: db.Pool()},
 	}, triage.Options{
 		Weights:      triage.Weights(cfg.Weights),
 		Thresholds:   triage.Thresholds(cfg.Thresholds),

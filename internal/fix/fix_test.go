@@ -482,3 +482,46 @@ func TestDiffAppliesWithGit(t *testing.T) {
 		}
 	}
 }
+
+// Several repositories checked out side by side: each affected asset gets
+// the change for its own manifest and its own version.
+func TestFixerGivesEachRepositoryItsOwnDiff(t *testing.T) {
+	dir := t.TempDir()
+	for repo, version := range map[string]string{"payments": "0.3.5", "search": "0.3.6", "legacy": "0.3.1"} {
+		os.Mkdir(filepath.Join(dir, repo), 0o700)
+		mod := "module example.com/" + repo + "\n\ngo 1.27\n\nrequire golang.org/x/text v" + version + "\n"
+		if err := os.WriteFile(filepath.Join(dir, repo, "go.mod"), []byte(mod), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	asset := func(repo, version string) cve.AssetHit {
+		return cve.AssetHit{Name: repo + "/go.mod:golang.org/x/text@" + version, Version: version, Affected: cve.Yes, Package: "golang.org/x/text", Source: "go.mod", Repo: repo}
+	}
+	fixOf := func(repo, version string, b cve.Breaking) cve.AssetFix {
+		return cve.AssetFix{Asset: asset(repo, version).Name, Package: "golang.org/x/text", From: version, To: "0.3.7", Breaking: b}
+	}
+	res := cve.Result{CVEID: "CVE-2021-38561",
+		Match: cve.Match{Assets: []cve.AssetHit{asset("payments", "0.3.5"), asset("search", "0.3.6"), asset("legacy", "0.3.1"), asset("../escape", "0.3.5"), asset("gone", "0.3.5")}},
+		Remediation: &cve.Remediation{Action: cve.ActionBump, From: "0.3.5", To: "0.3.7", Breaking: cve.BreakNo, Assets: []cve.AssetFix{
+			fixOf("payments", "0.3.5", cve.BreakNo), fixOf("search", "0.3.6", cve.BreakLikely), fixOf("legacy", "0.3.1", cve.BreakYes),
+			fixOf("../escape", "0.3.5", cve.BreakNo), fixOf("gone", "0.3.5", cve.BreakNo)}}}
+	first := Fixer{Dir: dir, Log: slog.New(slog.NewTextHandler(io.Discard, nil))}.For(context.Background(), res)
+	if first == nil || !strings.Contains(first.Diff, "-require golang.org/x/text v0.3.5") {
+		t.Fatalf("first proposal: %+v", first)
+	}
+	a := res.Remediation.Assets
+	if a[0].File != "go.mod" || !strings.Contains(a[0].Diff, "-require golang.org/x/text v0.3.5") || !strings.Contains(a[0].Diff, "+require golang.org/x/text v0.3.7") {
+		t.Errorf("payments: %+v", a[0])
+	}
+	if !strings.Contains(a[1].Diff, "-require golang.org/x/text v0.3.6") {
+		t.Errorf("search got another repository's diff: %+v", a[1])
+	}
+	if a[2].Diff != "" {
+		t.Errorf("a breaking fix got a diff: %+v", a[2])
+	}
+	// A repository that is not checked out (or whose name is not a plain
+	// directory name) has no manifest at its version: no diff, not another's.
+	if a[3].Diff != "" || a[4].Diff != "" {
+		t.Errorf("a repository that is not there got a diff: %+v %+v", a[3], a[4])
+	}
+}

@@ -18,8 +18,9 @@ CREATE TABLE IF NOT EXISTS edges (
     attrs      jsonb NOT NULL DEFAULT '{}',
     PRIMARY KEY (src, kind, dst, by)
 );
--- Walks go both ways; the primary key serves src -> dst.
-CREATE INDEX IF NOT EXISTS edges_dst ON edges (dst, kind);
+-- Walks go both ways; the primary key serves src -> dst. All four columns,
+-- so a backward walk reads the index alone.
+CREATE INDEX IF NOT EXISTS edges_dst ON edges (dst, kind, by, src);
 
 -- One row per name a CVE record can match: kind is vendor, product, stem or cve.
 CREATE TABLE IF NOT EXISTS inventory_keys (

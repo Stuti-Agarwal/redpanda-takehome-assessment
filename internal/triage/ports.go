@@ -8,6 +8,7 @@ import (
 	"context"
 
 	"cvetriage/internal/cve"
+	"cvetriage/internal/graph"
 )
 
 // LLM is one model. The error is about the call (network, HTTP status); a
@@ -32,4 +33,10 @@ type KEV interface {
 // and to tell a new P1 from a repeated one.
 type Seen interface {
 	Prior(ctx context.Context, id string) (inputHash, promptVersion, priority string, err error)
+}
+
+// Graph answers which repositories, services and images hold a package
+// version a CVE affects (the dependency graph `scan all` builds).
+type Graph interface {
+	BlastRadius(ctx context.Context, cveID string) ([]graph.Affected, error)
 }

@@ -42,11 +42,18 @@
   <span class="meta">From a govulncheck scan of the Go code; “no” means no call path was found, and lowers the highest allowed priority by one level unless the CVE is known to be exploited.</span></p>
   {{end}}{{end}}
 
+  {{if .Result.Match.BlastRadius}}
+  <h2>Blast radius</h2>
+  <p class="meta">Every place the dependency graph says holds an affected package version. The priority uses the worst case across them.</p>
+  <ul>{{range .Result.Match.BlastRadius}}<li><strong>{{if .Image}}image {{.Image}}{{else}}{{.Repo}}{{end}}</strong>{{if .Services}} (service {{range $i, $s := .Services}}{{if $i}}, {{end}}{{$s}}{{end}}){{end}}{{if .Owner}}, owner {{.Owner}}{{end}}: {{.Package}} {{.Version}}, vulnerable code reachable {{.Reachable}}{{if .Fixed}}, fixed in {{.Fixed}}{{end}}{{if .Stale}} <strong>(stale: the last scan of this repository failed)</strong>{{end}}
+    <br><span class="meta">{{range $i, $n := .Path}}{{if $i}} → {{end}}<code>{{$n}}</code>{{end}}{{if .LinkedBy}} · linked by {{.LinkedBy}}{{end}} · scanned {{.ScannedAt.Format "2006-01-02 15:04 MST"}}</span></li>{{end}}</ul>
+  {{end}}
+
   {{with .Result.Remediation}}
   <h2>Fix</h2>
   <p>{{.Action}}{{if .To}} from {{.From}} to {{.To}}{{end}}{{if .Workaround}} · {{.Workaround}}{{end}}</p>
   {{if .Breaking}}<p>Breaking change: <strong>{{.Breaking}}</strong> <span class="meta">(decided by {{.BreakingDecidedBy}}; informs the action, never the priority)</span></p>{{end}}
-  {{if .Assets}}<ul>{{range .Assets}}<li>{{.Asset}}: {{.From}} to {{.To}}, breaking <strong>{{.Breaking}}</strong> (by {{.BreakingDecidedBy}}){{range .BreakingReasons}}<br><span class="meta">{{.}}</span>{{end}}</li>{{end}}</ul>{{end}}
+  {{if .Assets}}<ul>{{range .Assets}}<li>{{.Asset}}: {{.From}} to {{.To}}, breaking <strong>{{.Breaking}}</strong> (by {{.BreakingDecidedBy}}){{range .BreakingReasons}}<br><span class="meta">{{.}}</span>{{end}}{{if .Diff}}<pre>{{.Diff}}</pre>{{end}}</li>{{end}}</ul>{{end}}
   {{end}}
 
   {{with .Result.Fix}}

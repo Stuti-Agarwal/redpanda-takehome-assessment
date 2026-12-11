@@ -197,6 +197,28 @@ type NameCheck struct {
 	Note      string `json:"note,omitempty"`
 }
 
+// Holder is one place an affected package version is held: a manifest of a
+// repository, or an image, with the services built from or running it.
+type Holder struct {
+	Repo     string   `json:"repo,omitempty"`
+	Owner    string   `json:"owner,omitempty"`
+	Services []string `json:"services,omitempty"`
+	Image    string   `json:"image,omitempty"`
+	Asset    string   `json:"asset"`
+	Package  string   `json:"package"`
+	Version  string   `json:"version"`
+	// Reachable is this holder's own verdict; the result's priority bounds
+	// use the worst one across holders.
+	Reachable Tri    `json:"reachable"`
+	Fixed     string `json:"fixed,omitempty"`
+	LinkedBy  string `json:"linked_by,omitempty"`
+	// Stale: the repository's last scan failed; this is from the one before.
+	Stale     bool      `json:"stale,omitempty"`
+	ScannedAt time.Time `json:"scanned_at"`
+	// Path is the chain of graph nodes that ties the CVE to the holder.
+	Path []string `json:"path"`
+}
+
 // Match is the answer to "does this affect us?".
 type Match struct {
 	InInventory bool       `json:"in_inventory"`
@@ -214,6 +236,10 @@ type Match struct {
 	ReachRepo    string   `json:"reach_repo,omitempty"`    // the repository that was scanned
 	// NameChecks records every close-name candidate and how it was settled.
 	NameChecks []NameCheck `json:"name_checks,omitempty"`
+	// BlastRadius lists every repository, service and image the dependency
+	// graph says holds an affected package version (`scan all`); empty when
+	// no graph is loaded.
+	BlastRadius []Holder `json:"blast_radius,omitempty"`
 }
 
 // Breaking says whether moving to the fixed version breaks the code that
@@ -253,6 +279,10 @@ type AssetFix struct {
 	Breaking          Breaking `json:"breaking"`
 	BreakingReasons   []string `json:"breaking_reasons,omitempty"`
 	BreakingDecidedBy string   `json:"breaking_decided_by,omitempty"`
+	// File and Diff are the proposed manifest change in this asset's own
+	// repository, when a checkout of it was given and the manifest pins From.
+	File string `json:"file,omitempty"`
+	Diff string `json:"diff,omitempty"`
 }
 
 // Remediation is a fix suggestion. The version to move to is computed

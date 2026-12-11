@@ -1,13 +1,13 @@
 // Bounds table: KEV + in inventory gives P1; not in inventory gives P4; precondition not met caps at P3.
 // FallbackPriority table: severity and exploitation probability inside the same bounds.
-// Score weights and the Branch table at 0.49, 0.50, 0.79 and 0.80.
+// check: one case per named check, and a review reason beating a verify one.
 
 package triage
 
 import (
 	"context"
 	"errors"
-	"math"
+	"slices"
 	"strings"
 	"testing"
 
@@ -56,31 +56,40 @@ func TestFallbackPriority(t *testing.T) {
 	}
 }
 
-func TestScore(t *testing.T) {
-	w := Weights{Quotes: 0.4, Model: 0.2, Agreement: 0.2, Source: 0.2}
-	for _, c := range []struct {
-		in   Inputs
-		want float64
+// One case per check: every check passing publishes, a contradiction or a
+// fully unbacked answer reviews, something missing verifies.
+func TestCheck(t *testing.T) {
+	ext := cve.Extraction{Product: "Acme Server"}
+	page := []cve.Document{{URL: "https://acme.example/adv"}}
+	noProduct := acme
+	noProduct.Affected = []cve.Affected{{Vendor: "Acme", Product: "n/a"}}
+	for name, c := range map[string]struct {
+		rec             cve.Record
+		class           cve.AssetClass
+		product         string
+		claimed, backed int
+		docs            []cve.Document
+		want            Action
+		reasons         []string
 	}{
-		{Inputs{1, 1, 1, 1}, 1},
-		{Inputs{}, 0},
-		{Inputs{Coverage: 1}, 0.4},
-		{Inputs{Model: 1}, 0.2},
-		{Inputs{Coverage: 0.5, Model: 0.9, Agreement: 1, Source: 0.3}, 0.64},
+		"every check passes":        {acme, cve.ClassVendorProduct, "Acme Server", 2, 2, page, Publish, nil},
+		"nothing backed":            {acme, cve.ClassVendorProduct, "Acme Server", 2, 0, page, Review, []string{reasonNoQuote}},
+		"another product":           {acme, cve.ClassVendorProduct, "Other Thing", 2, 2, page, Review, []string{reasonOtherProduct}},
+		"hobby project we run":      {acme, cve.ClassHobbyProject, "Acme Server", 2, 2, page, Review, []string{reasonHobby}},
+		"some fields cleared":       {acme, cve.ClassVendorProduct, "Acme Server", 2, 1, page, Verify, []string{reasonSomeQuotes}},
+		"nothing stated":            {acme, cve.ClassVendorProduct, "Acme Server", 0, 0, page, Verify, []string{reasonNothingStated}},
+		"publisher names nothing":   {noProduct, cve.ClassVendorProduct, "Acme Server", 2, 2, page, Verify, []string{reasonNoPublisher}},
+		"router could not classify": {acme, cve.ClassUnknown, "Acme Server", 2, 2, page, Verify, []string{reasonUnclassified}},
+		"no advisory page":          {acme, cve.ClassVendorProduct, "Acme Server", 2, 2, nil, Verify, []string{reasonNoAdvisory}},
+		// A review reason wins, and the verify reasons are kept beside it.
+		"review and verify": {acme, cve.ClassUnknown, "Acme Server", 2, 0, nil, Review, []string{reasonNoQuote, reasonUnclassified, reasonNoAdvisory}},
+		// Either name containing the other is the same product.
+		"shorter product name": {acme, cve.ClassVendorProduct, "acme server 5", 2, 2, page, Publish, nil},
 	} {
-		if got := Score(c.in, w); math.Abs(got-c.want) > 1e-9 {
-			t.Errorf("Score(%+v) = %v, want %v", c.in, got, c.want)
-		}
-	}
-}
-
-func TestBranch(t *testing.T) {
-	th := Thresholds{Publish: 0.8, Review: 0.5}
-	for score, want := range map[float64]Action{
-		0: Review, 0.49: Review, 0.50: Verify, 0.79: Verify, 0.80: Publish, 1: Publish,
-	} {
-		if got := Branch(score, th); got != want {
-			t.Errorf("Branch(%v) = %s, want %s", score, got, want)
+		ext.Product = c.product
+		got, reasons := check(c.rec, c.class, ext, c.claimed, c.backed, c.docs)
+		if got != c.want || !slices.Equal(reasons, c.reasons) {
+			t.Errorf("%s: %s %q, want %s %q", name, got, reasons, c.want, c.reasons)
 		}
 	}
 }
@@ -146,7 +155,7 @@ func TestRedecideMatchesTheFirstDecision(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if d := p.Redecide(context.Background(), acme, res); d.Priority != res.Decision.Priority || d.Confidence != res.Decision.Confidence {
+		if d := p.Redecide(context.Background(), acme, res); d != res.Decision {
 			t.Errorf("kev %v: redecide %+v, first %+v", kev, d, res.Decision)
 		}
 	}

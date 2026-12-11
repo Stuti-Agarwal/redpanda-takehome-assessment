@@ -120,8 +120,6 @@ func run(ctx context.Context, getenv func(string) string) error {
 	pipeline := triage.New(triage.Deps{
 		LLM: model, Verifier: verifier, Fetcher: fetcher, KEV: db, Seen: db, Inventory: inventory,
 	}, triage.Options{
-		Weights:    triage.Weights(cfg.Weights),
-		Thresholds: triage.Thresholds(cfg.Thresholds),
 		MaxRepairs: cfg.MaxRepairs,
 		Mode:       cfg.Mode,
 		Model:      cfg.LLM.Model,

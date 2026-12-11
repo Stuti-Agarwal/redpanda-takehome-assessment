@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -82,6 +83,9 @@ var acme = cve.Record{
 	Version:     42,
 }
 
+// advisory is a page read for acme; with it every check can pass.
+var advisory = fakeFetcher{{URL: "https://acme.example/adv", Text: quoteAffected + ". " + quoteFixed + ".", VendorDomain: true}}
+
 // other is a CVE in a product the inventory does not hold.
 var other = cve.Record{
 	ID:          "CVE-2026-10002",
@@ -143,8 +147,6 @@ func (s setup) pipeline(t *testing.T) *Pipeline {
 		d.Verifier = s.verifier
 	}
 	return New(d, Options{
-		Weights:    Weights{Quotes: 0.4, Model: 0.2, Agreement: 0.2, Source: 0.2},
-		Thresholds: Thresholds{Publish: 0.8, Review: 0.5},
 		MaxRepairs: 2,
 		Mode:       s.mode,
 		Model:      "test-model",
@@ -161,15 +163,15 @@ func run(t *testing.T, s setup, rec cve.Record) cve.Result {
 	return res
 }
 
+// Outcome publish: every check passes, so no second extraction runs.
 func TestRunPublishes(t *testing.T) {
-	s := setup{llm: goodLLM(0.9, "P2"), seen: fakeSeen{priority: "P3"}}
+	s := setup{llm: goodLLM(0.9, "P2"), seen: fakeSeen{priority: "P3"}, docs: advisory}
 	res := run(t, s, acme)
 	if res.Status != cve.StatusPublished || res.Decision.Priority != cve.P2 || res.Decision.DecidedBy != "model" {
 		t.Errorf("decision: %+v status %s", res.Decision, res.Status)
 	}
-	// 0.4 quotes + 0.2*0.9 model + 0.2 agreement + 0.2*0.3 (description only).
-	if got := res.Decision.Confidence; got < 0.839 || got > 0.841 {
-		t.Errorf("confidence = %v, want 0.84", got)
+	if len(res.FailedChecks) != 0 || res.ReviewReason != "" {
+		t.Errorf("failed checks %q, review reason %q, want none", res.FailedChecks, res.ReviewReason)
 	}
 	if !res.Match.InInventory || res.Match.Affected != cve.Yes {
 		t.Errorf("match: %+v", res.Match)
@@ -191,14 +193,9 @@ func TestRunUsesTheAdvisoryText(t *testing.T) {
 	rec.Description = "A flaw in Acme Server allows remote code execution."
 	llm := goodLLM(0.9, "P2")
 	llm.answers["extract"] = []string{strings.ReplaceAll(extractionJSON("Acme Server", 0.9, "5.3.50"), `"source":"nvd"`, `"source":"advisory"`)}
-	docs := fakeFetcher{{URL: "https://acme.example/adv", Text: quoteAffected + ". " + quoteFixed + ".", VendorDomain: true}}
-
-	res := run(t, setup{llm: llm, docs: docs}, rec)
+	res := run(t, setup{llm: llm, docs: advisory}, rec)
 	if res.Status != cve.StatusPublished || len(res.Extraction.FixedVersions) != 1 || len(res.Sources) != 1 {
 		t.Errorf("status %s, extraction %+v, sources %d", res.Status, res.Extraction, len(res.Sources))
-	}
-	if got := res.Decision.Confidence; got < 0.979 || got > 0.981 {
-		t.Errorf("confidence = %v, want 0.98 with a vendor advisory", got)
 	}
 
 	// Fetch failed: the same answer now quotes text nobody read, so the
@@ -278,8 +275,9 @@ func TestUnchangedSkip(t *testing.T) {
 	}
 }
 
+// Outcome verify: no advisory page was read, a softer check, so a second
+// extraction decides.
 func TestVerify(t *testing.T) {
-	// Model confidence 0.5 gives 0.76: between review and publish.
 	agree := extractionJSON("Acme Server", 0.9, "5.3.50")
 	for name, c := range map[string]struct {
 		verifier   *fakeLLM
@@ -292,7 +290,7 @@ func TestVerify(t *testing.T) {
 		"second extraction unusable":  {&fakeLLM{answers: map[string][]string{"verify": {"no idea"}}}, cve.StatusReview, "disagreed", 3},
 		"verify endpoint is down":     {&fakeLLM{errs: map[string]error{"verify": errors.New("connection refused")}}, cve.StatusReview, "did not run", 1},
 	} {
-		res, skip, err := setup{llm: goodLLM(0.5, "P2"), verifier: c.verifier}.pipeline(t).Run(context.Background(), acme)
+		res, skip, err := setup{llm: goodLLM(0.9, "P2"), verifier: c.verifier}.pipeline(t).Run(context.Background(), acme)
 		if err != nil || skip {
 			t.Errorf("%s: a verify problem must not fail the record: skip=%v err=%v", name, skip, err)
 			continue
@@ -306,19 +304,24 @@ func TestVerify(t *testing.T) {
 		if res.Decision.Priority != cve.P2 {
 			t.Errorf("%s: the first decision was lost: %+v", name, res.Decision)
 		}
+		if !slices.Equal(res.FailedChecks, []string{reasonNoAdvisory}) {
+			t.Errorf("%s: failed checks %q", name, res.FailedChecks)
+		}
 	}
 }
 
-func TestLowConfidenceGoesToReview(t *testing.T) {
-	// Nothing claimed (coverage 0.5) and no model confidence: 0.46.
-	llm := goodLLM(0, "P2")
-	llm.answers["extract"] = []string{extractionJSON("Acme Server", 0)}
-	res := run(t, setup{llm: llm}, acme)
-	if res.Status != cve.StatusReview || !strings.Contains(res.ReviewReason, "below the review threshold") {
+// Outcome review: no field the model filled in is backed by a quote, so a
+// person must look and no second extraction runs.
+func TestUnbackedAnswerGoesToReview(t *testing.T) {
+	llm := goodLLM(0.9, "P2")
+	llm.answers["extract"] = []string{strings.ReplaceAll(extractionJSON("Acme Server", 0.9, "5.3.50"), quoteFixed, "Customers should install 5.3.50 at once")}
+	llm.answers["extract"][0] = strings.ReplaceAll(llm.answers["extract"][0], quoteAffected, "Versions before 5.3.50 are at risk")
+	res := run(t, setup{llm: llm, docs: advisory}, acme)
+	if res.Status != cve.StatusReview || !strings.HasPrefix(res.ReviewReason, reasonNoQuote) || res.FailedChecks[0] != reasonNoQuote {
 		t.Errorf("status %s, reason %q", res.Status, res.ReviewReason)
 	}
 	if llm.calls["verify"] != 0 {
-		t.Error("a result below the review threshold must not be verified")
+		t.Error("a result a person must look at was verified")
 	}
 }
 
@@ -498,7 +501,7 @@ func TestNameOnlyMatchGoesToReview(t *testing.T) {
 		}
 	}
 	// The vendor-agrees run really publishes in multi mode, so the review above is the flag's doing.
-	if res := run(t, setup{llm: goodLLM(0.9, "P2")}, acme); res.Status != cve.StatusPublished {
+	if res := run(t, setup{llm: goodLLM(0.9, "P2"), docs: advisory}, acme); res.Status != cve.StatusPublished {
 		t.Fatalf("test premise broken: the plain record is %s", res.Status)
 	}
 }

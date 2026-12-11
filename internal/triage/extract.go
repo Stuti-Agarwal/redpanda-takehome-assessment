@@ -14,15 +14,16 @@ import (
 
 // extraction is the outcome of the extract step.
 type extraction struct {
-	ext      cve.Extraction
-	coverage float64
-	ok       bool // false: no usable extraction after every repair
+	ext             cve.Extraction
+	claimed, backed int  // quote counts from ValidateExtraction
+	ok              bool // false: no usable extraction after every repair
 }
 
 // extract reads the affected product, versions, preconditions and fix out of
 // the sources. When the answer is not valid JSON or fails validation it is
 // sent back with the reasons, at most MaxRepairs times. The best validated
-// answer seen is kept: a later attempt can be worse than an earlier one.
+// answer seen is kept, the one with the fewest fields cleared and then the
+// most backed: a later attempt can be worse than an earlier one.
 //
 // The error is only ever a failed model call.
 func (p *Pipeline) extract(ctx context.Context, llm LLM, rec cve.Record, sources []Source, verify bool) (extraction, error) {
@@ -44,9 +45,10 @@ func (p *Pipeline) extract(ctx context.Context, llm LLM, rec cve.Record, sources
 			p.observe(Call{Step: step, Outcome: OutcomeInvalidJSON})
 			problems = []string{err.Error()}
 		} else {
-			clean, coverage, errs := ValidateExtraction(parsed, sources)
-			if clean.Product != "" && (!best.ok || coverage > best.coverage) {
-				best = extraction{ext: clean, coverage: coverage, ok: true}
+			clean, claimed, backed, errs := ValidateExtraction(parsed, sources)
+			cleared, bestCleared := claimed-backed, best.claimed-best.backed
+			if clean.Product != "" && (!best.ok || cleared < bestCleared || cleared == bestCleared && backed > best.backed) {
+				best = extraction{ext: clean, claimed: claimed, backed: backed, ok: true}
 			}
 			if len(errs) == 0 {
 				return best, nil

@@ -1,4 +1,4 @@
-// Typed settings for both binaries: Worker, API, Kafka, LLM, Fetch, Thresholds, Weights.
+// Typed settings for both binaries: Worker, API, Kafka, LLM, Fetch, Retry.
 // LoadWorker and LoadAPI read from an injected getenv with defaults; every problem is reported together at startup.
 // Redacted() returns a copy safe to log; nothing else in the repo reads the environment.
 
@@ -7,7 +7,6 @@ package config
 import (
 	"errors"
 	"fmt"
-	"math"
 	"strconv"
 	"strings"
 	"time"
@@ -59,20 +58,6 @@ type Fetch struct {
 	CacheTTL  time.Duration
 }
 
-// Weights are the shares of each input in the confidence score. They sum to 1.
-type Weights struct {
-	Quotes    float64
-	Model     float64
-	Agreement float64
-	Source    float64
-}
-
-// Thresholds split the confidence score into publish, verify and review.
-type Thresholds struct {
-	Publish float64 // at or above: publish
-	Review  float64 // below: review; in between: verify
-}
-
 // Retry is the policy for transient infrastructure failures.
 type Retry struct {
 	Attempts int
@@ -86,8 +71,6 @@ type Worker struct {
 	LLM             LLM
 	Verify          LLM // zero Model means "verify with the main model"
 	Fetch           Fetch
-	Weights         Weights
-	Thresholds      Thresholds
 	Retry           Retry
 	Mode            string // "multi" (route, extract, decide) or "single" (one call)
 	DSN             string
@@ -158,16 +141,6 @@ func LoadWorker(getenv func(string) string) (Worker, error) {
 			UserAgent: e.str("FETCH_USER_AGENT", "cve-triage/0.1"),
 			CacheTTL:  e.duration("FETCH_CACHE_TTL", time.Hour),
 		},
-		Weights: Weights{
-			Quotes:    e.float("WEIGHT_QUOTES", 0.4),
-			Model:     e.float("WEIGHT_MODEL", 0.2),
-			Agreement: e.float("WEIGHT_AGREEMENT", 0.2),
-			Source:    e.float("WEIGHT_SOURCE", 0.2),
-		},
-		Thresholds: Thresholds{
-			Publish: e.float("CONFIDENCE_PUBLISH", 0.8),
-			Review:  e.float("CONFIDENCE_REVIEW", 0.5),
-		},
 		Retry: Retry{
 			Attempts: e.integer("RETRY_ATTEMPTS", 3),
 			Base:     e.duration("RETRY_BASE", time.Second),
@@ -219,12 +192,6 @@ func (w Worker) validate() []error {
 	}
 	if (w.Kafka.SASLUser == "") != (w.Kafka.SASLPassword == "") {
 		errs = append(errs, errors.New("KAFKA_SASL_USER and KAFKA_SASL_PASSWORD must be set together"))
-	}
-	if sum := w.Weights.Quotes + w.Weights.Model + w.Weights.Agreement + w.Weights.Source; math.Abs(sum-1) > 1e-9 {
-		errs = append(errs, fmt.Errorf("WEIGHT_*: weights must sum to 1, got %.3f", sum))
-	}
-	if t := w.Thresholds; !(0 <= t.Review && t.Review <= t.Publish && t.Publish <= 1) {
-		errs = append(errs, fmt.Errorf("CONFIDENCE_*: need 0 <= review (%.2f) <= publish (%.2f) <= 1", t.Review, t.Publish))
 	}
 	for name, n := range map[string]int{
 		"RETRY_ATTEMPTS": w.Retry.Attempts, "BREAKER_FAILURES": w.BreakerFailures,
@@ -303,10 +270,6 @@ func (e *env) list(key, def string) []string {
 
 func (e *env) integer(key string, def int) int {
 	return parse(e, key, def, strconv.Atoi)
-}
-
-func (e *env) float(key string, def float64) float64 {
-	return parse(e, key, def, func(s string) (float64, error) { return strconv.ParseFloat(s, 64) })
 }
 
 func (e *env) duration(key string, def time.Duration) time.Duration {

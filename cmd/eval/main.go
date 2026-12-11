@@ -155,8 +155,6 @@ func bench(ctx context.Context, client *llm.Client, inv *match.Inventory, record
 	s := &stats{statuses: map[string]int{}}
 	p := triage.New(triage.Deps{LLM: client, Fetcher: noFetch{}, KEV: never{}, Seen: never{}, Inventory: inv},
 		triage.Options{
-			Weights:    triage.Weights{Quotes: 0.4, Model: 0.2, Agreement: 0.2, Source: 0.2},
-			Thresholds: triage.Thresholds{Publish: 0.8, Review: 0.5},
 			MaxRepairs: 2,
 			Mode:       mode,
 			Model:      client.Model(),

@@ -93,7 +93,7 @@ func TestHandle(t *testing.T) {
 
 	// A result round-trips through the record value.
 	want := cve.Result{CVEID: "CVE-2026-10001", Status: cve.StatusReview, ReviewReason: "the second extraction disagreed with the first",
-		Decision: cve.Decision{Priority: cve.P1, Confidence: 0.76, DecidedBy: "model", Rationale: "Patch billing-api."},
+		Decision: cve.Decision{Priority: cve.P1, DecidedBy: "model", Rationale: "Patch billing-api."},
 		Model:    "qwen3.5:4b", PromptVersion: "v2", InputHash: "abc123", Version: 42}
 	r = &fakeRunner{res: want}
 	h = &Handler{Pipeline: r, Topics: topics, Metrics: ops.NewMetrics(prometheus.NewRegistry())}

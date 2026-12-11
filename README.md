@@ -61,8 +61,8 @@ TRIAGE_MODE=single LLM_BASE_URL=https://<endpoint>/v1 LLM_API_KEY=<key> LLM_MODE
   4. `inventory_match`: the publisher's products and the model's product against what we run. The model can add a match, never remove the publisher's.
   5. `hard_bounds`: exploited and ours is P1; not ours is P4; whatever the model said.
   6. `recompute_compare`: the priority is worked out again by rules from the checked facts. A model priority more than one level away goes to review at the rule priority.
-  7. `confidence`: publish, or review. There is no second-opinion call in this mode.
-- **On a failed check:** the answer is sent back once with the reasons. If the second answer still has rejected fields but its product is backed by the sources, it is kept with those fields cleared (the `evidence` guard records `cleaned`), and the lost fields lower the confidence. If the second answer is not valid JSON or its product is rejected, nothing the model wrote is stored: the status is `extraction_failed` and the rules set the priority.
+  7. `confidence`: named checks on the answer (quotes found, publisher's product, router class, advisory page read; see `internal/triage/confidence.go`). All pass: publish. Any fails: review, with the failed checks on the result as `failed_checks`. There is no second-opinion call in this mode.
+- **On a failed check:** the answer is sent back once with the reasons. If the second answer still has rejected fields but its product is backed by the sources, it is kept with those fields cleared (the `evidence` guard records `cleaned`), and the lost fields fail a check, so the result goes to review. If the second answer is not valid JSON or its product is rejected, nothing the model wrote is stored: the status is `extraction_failed` and the rules set the priority.
 - **Switching mode re-triages:** each mode has its own prompt version, so a result stored by one is not skipped as unchanged by the other.
 
 Score it against the labels and get a cost from the tokens the endpoint reports (prices are yours to supply, per million tokens):

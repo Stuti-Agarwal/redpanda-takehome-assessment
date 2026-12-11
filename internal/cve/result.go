@@ -134,7 +134,8 @@ type Extraction struct {
 	AuthRequired   *bool      `json:"auth_required"`
 	Mitigation     string     `json:"mitigation"`
 	Evidence       []Evidence `json:"evidence"`
-	// Confidence is the model's own estimate, one input among several.
+	// Confidence is the model's own estimate. It is stored but decides
+	// nothing: it is the one answer code cannot check.
 	Confidence float64 `json:"confidence"`
 }
 
@@ -176,9 +177,8 @@ type Remediation struct {
 
 // Decision is the final call on one CVE.
 type Decision struct {
-	Priority   Priority `json:"priority"`
-	Rationale  string   `json:"rationale"`
-	Confidence float64  `json:"confidence"`
+	Priority  Priority `json:"priority"`
+	Rationale string   `json:"rationale"`
 	// DecidedBy is "model" when the model's proposal was used (within the
 	// rule bounds) and "rules" when the fallback decided alone.
 	DecidedBy string `json:"decided_by"`
@@ -198,6 +198,10 @@ type Result struct {
 	Reason      string       `json:"reason,omitempty"`
 	// ReviewReason says why a result with status review was not published.
 	ReviewReason string `json:"review_reason,omitempty"`
+	// FailedChecks are the reasons of the confidence checks that failed,
+	// empty when all passed or the checks did not run. A published result
+	// with failed checks was published after a second extraction agreed.
+	FailedChecks []string `json:"failed_checks,omitempty"`
 	// Guards lists the checks the single-call mode ran on the model's
 	// answer, in order, so a reader can see which one changed the outcome.
 	Guards []Guard `json:"guards,omitempty"`

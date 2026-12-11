@@ -7,6 +7,7 @@ package triage
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 
@@ -34,8 +35,10 @@ func outcomes(res cve.Result) string {
 	return strings.Join(parts, " ")
 }
 
+// Outcome publish in single mode: every check passes.
 func TestSingleHappyPathIsOneCall(t *testing.T) {
 	llm, s := single(singleJSON("Acme Server", "P2", 0.9))
+	s.docs = advisory
 	res := run(t, s, acme)
 	if llm.total() != 1 || res.ModelCalls != 1 {
 		t.Fatalf("model calls = %d (recorded %d), want exactly 1", llm.total(), res.ModelCalls)
@@ -58,6 +61,7 @@ func TestSingleRepairsOnce(t *testing.T) {
 	// The first answer invents a version; the second is clean.
 	bad := strings.ReplaceAll(singleJSON("Acme Server", "P2", 0.9), `"fixed_versions":["5.3.50"]`, `"fixed_versions":["9.9.9"]`)
 	llm, s := single(bad, singleJSON("Acme Server", "P2", 0.9))
+	s.docs = advisory
 	res := run(t, s, acme)
 	if llm.total() != 2 || res.Status != cve.StatusPublished {
 		t.Fatalf("calls = %d, status = %s; want 2 calls and a published result", llm.total(), res.Status)
@@ -84,7 +88,7 @@ func TestSingleSecondFailureLeavesNothingFromTheModel(t *testing.T) {
 			t.Errorf("%s: status %s, decision %+v", name, res.Status, res.Decision)
 		}
 		if res.AssetClass != cve.ClassUnknown || res.Extraction.Product != "" || len(res.Extraction.Evidence) != 0 ||
-			res.Remediation != nil || strings.Contains(res.Decision.Rationale, "billing-api") || res.Decision.Confidence != 0 {
+			res.Remediation != nil || strings.Contains(res.Decision.Rationale, "billing-api") {
 			t.Errorf("%s: model output was kept: %+v", name, res)
 		}
 		if stored, _ := json.Marshal(res); strings.Contains(string(stored), "9.9.9") || strings.Contains(string(stored), "urgent") {
@@ -117,10 +121,9 @@ func TestSingleKeepsTheCleanedAnswerWhenTheProductSurvives(t *testing.T) {
 	if !strings.Contains(outcomes(res), GuardEvidence+"="+OutcomeCleaned) {
 		t.Errorf("guards = %s, want the evidence guard recorded as cleaned", outcomes(res))
 	}
-	// A clean first answer scores higher than one that lost a field.
-	_, ok := single(singleJSON("Acme Server", "P2", 0.9))
-	if full := run(t, ok, acme); res.Decision.Confidence >= full.Decision.Confidence {
-		t.Errorf("confidence %v after cleaning, want below the clean answer's %v", res.Decision.Confidence, full.Decision.Confidence)
+	// The lost field is a failed check, so the answer is not published.
+	if res.Status != cve.StatusReview || !slices.Contains(res.FailedChecks, reasonSomeQuotes) {
+		t.Errorf("status %s, failed checks %q, want review for the cleared field", res.Status, res.FailedChecks)
 	}
 }
 
@@ -150,6 +153,7 @@ func TestSingleOneLevelFromRulesStands(t *testing.T) {
 	// Rules say P2 (CVSS 9.8); the model may move it one level either way.
 	for _, p := range []cve.Priority{cve.P1, cve.P3} {
 		_, s := single(singleJSON("Acme Server", string(p), 0.9))
+		s.docs = advisory
 		if res := run(t, s, acme); res.Status != cve.StatusPublished || res.Decision.Priority != p || res.Decision.DecidedBy != "model" {
 			t.Errorf("%s: status %s, decision %+v", p, res.Status, res.Decision)
 		}
@@ -165,6 +169,7 @@ func TestSingleHardRulesBoundTheModel(t *testing.T) {
 	// Exploited and in the inventory: P1 whatever the model says.
 	_, s := single(singleJSON("Acme Server", "P4", 0.9))
 	s.kev = fakeKEV{listed: true}
+	s.docs = advisory
 	res := run(t, s, acme)
 	if res.Decision.Priority != cve.P1 || res.Status != cve.StatusPublished {
 		t.Errorf("KEV in inventory: %s %s, want published P1", res.Status, res.Decision.Priority)
@@ -185,11 +190,26 @@ func TestSingleHardRulesBoundTheModel(t *testing.T) {
 	}
 }
 
-func TestSingleMiddlingConfidenceGoesToReview(t *testing.T) {
-	// 0.4 + 0.2*0.2 + 0.2 + 0.06 = 0.70: the verify band.
-	llm, s := single(singleJSON("Acme Server", "P2", 0.2))
+// Outcome verify in single mode: no advisory page was read, and with no
+// second call to make the result goes to review saying so.
+func TestSingleVerifyGoesToReview(t *testing.T) {
+	llm, s := single(singleJSON("Acme Server", "P2", 0.9))
 	res := run(t, s, acme)
-	if res.Status != cve.StatusReview || !strings.Contains(res.ReviewReason, "no second opinion") || llm.total() != 1 {
+	if res.Status != cve.StatusReview || !strings.HasPrefix(res.ReviewReason, reasonNoAdvisory) ||
+		!strings.Contains(res.ReviewReason, "no second opinion") || llm.total() != 1 {
+		t.Errorf("status %s, reason %q, calls %d", res.Status, res.ReviewReason, llm.total())
+	}
+}
+
+// Outcome review in single mode: the answer is about another product than
+// the one the CVE's publisher lists.
+func TestSingleOtherProductGoesToReview(t *testing.T) {
+	rec := acme
+	rec.Description += " Acme Gateway is not affected."
+	llm, s := single(singleJSON("Acme Gateway", "P2", 0.9))
+	s.docs = advisory
+	res := run(t, s, rec)
+	if res.Status != cve.StatusReview || res.ReviewReason != reasonOtherProduct || strings.Contains(res.ReviewReason, "second opinion") || llm.total() != 1 {
 		t.Errorf("status %s, reason %q, calls %d", res.Status, res.ReviewReason, llm.total())
 	}
 }

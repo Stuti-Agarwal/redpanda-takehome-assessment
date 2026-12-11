@@ -21,8 +21,9 @@
       {{range .Rows}}
       <article>
         <h3><a href="/cve/{{.CVEID}}">{{.CVEID}}</a>{{if .KEV}} <span class="tag">exploited</span>{{end}}</h3>
-        <p class="meta">{{.Product}} · confidence {{printf "%.2f" .Confidence}} · {{.UpdatedAt.Format "2006-01-02 15:04 MST"}}</p>
+        <p class="meta">{{.Product}} · {{.UpdatedAt.Format "2006-01-02 15:04 MST"}}</p>
         <p>{{.Rationale}}</p>
+        {{with .ReviewReason}}<p class="meta">Needs review: {{.}}</p>{{end}}
       </article>
       {{else}}
       <p class="meta">Nothing here.</p>

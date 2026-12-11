@@ -73,11 +73,11 @@ type singleAnswer struct {
 
 // checked is a model answer after the schema and evidence guards.
 type checked struct {
-	class     cve.AssetClass
-	ext       cve.Extraction
-	coverage  float64
-	priority  cve.Priority
-	rationale string
+	class           cve.AssetClass
+	ext             cve.Extraction
+	claimed, backed int // quote counts from ValidateExtraction
+	priority        cve.Priority
+	rationale       string
 }
 
 // capSources is the input guard: it cuts every source to max characters so
@@ -204,8 +204,8 @@ func (p *Pipeline) ask(ctx context.Context, rec cve.Record, sources []Source, f 
 		failed, outcome, detail := GuardSchema, OutcomeInvalidJSON, "the answer did not match the schema"
 		var kept checked // the cleaned answer, when the product survived the checks
 		if len(problems) == 0 {
-			clean, coverage, errs := ValidateExtraction(ans.Extraction, sources)
-			kept = checked{class, clean, coverage, priority, truncate(strings.TrimSpace(ans.Rationale), maxRationale)}
+			clean, claimed, backed, errs := ValidateExtraction(ans.Extraction, sources)
+			kept = checked{class, clean, claimed, backed, priority, truncate(strings.TrimSpace(ans.Rationale), maxRationale)}
 			if len(errs) == 0 {
 				guard(res, GuardSchema, "pass", "")
 				guard(res, GuardEvidence, "pass", "")
@@ -225,8 +225,8 @@ func (p *Pipeline) ask(ctx context.Context, rec cve.Record, sources []Source, f 
 				guard(res, GuardSchema, "pass", "")
 				// After the one repair, an answer whose product is backed by
 				// the sources is kept with the rejected fields cleared, as
-				// multi mode does. The lost fields lower the quote coverage,
-				// so the confidence branch sends it to a person more often.
+				// multi mode does. The lost fields fail a confidence check,
+				// so it goes to a person.
 				if kept.ext.Product != "" {
 					guard(res, GuardEvidence, OutcomeCleaned, detail)
 					return kept, true, nil
@@ -263,7 +263,7 @@ func (p *Pipeline) runSingle(ctx context.Context, rec cve.Record, sources []Sour
 	res.AssetClass = got.class
 	if stopEarly(got.class, known, facts.KEV) {
 		res.Status = cve.StatusLowValue
-		res.Decision = cve.Decision{Priority: cve.P4, Confidence: got.ext.Confidence, DecidedBy: "rules",
+		res.Decision = cve.Decision{Priority: cve.P4, DecidedBy: "rules",
 			Rationale: "Not a product we run and not known to be exploited; no further analysis."}
 		return res, false, nil
 	}
@@ -287,13 +287,8 @@ func (p *Pipeline) runSingle(ctx context.Context, rec cve.Record, sources []Sour
 	}
 	guard(&res, GuardCompare, outcome, fmt.Sprintf("model %s, rules %s", got.priority, FallbackPriority(facts)))
 
-	res.Decision.Confidence = Score(Inputs{
-		Coverage:  got.coverage,
-		Model:     got.ext.Confidence,
-		Agreement: agreement(rec, got.class, got.ext),
-		Source:    sourceQuality(res.Sources),
-	}, p.o.Weights)
-	action := Branch(res.Decision.Confidence, p.o.Thresholds)
+	action, failed := check(rec, got.class, got.ext, got.claimed, got.backed, res.Sources)
+	res.FailedChecks = failed
 	guard(&res, GuardConfidence, string(action), "")
 	switch {
 	case outcome == "disagree":
@@ -304,14 +299,14 @@ func (p *Pipeline) runSingle(ctx context.Context, rec cve.Record, sources []Sour
 		res.ReviewReason = nameOnlyReason
 	case action == Publish:
 		res.Status = cve.StatusPublished
-	case action == Verify:
+	case action == Review:
+		res.Status = cve.StatusReview
+		res.ReviewReason = strings.Join(failed, "; ")
+	default:
 		// There is no second call in this mode, so "verify" has nowhere
 		// to go but a person.
 		res.Status = cve.StatusReview
-		res.ReviewReason = "confidence is in the verify band and single-call mode runs no second opinion"
-	default:
-		res.Status = cve.StatusReview
-		res.ReviewReason = "confidence is below the review threshold"
+		res.ReviewReason = strings.Join(failed, "; ") + "; single-call mode runs no second opinion"
 	}
 	return res, false, nil
 }

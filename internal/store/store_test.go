@@ -96,12 +96,12 @@ END $$;`
 }
 
 // sink writes one result the way sink_results does: the same statement and
-// the same ten arguments in the same order.
+// the same nine arguments in the same order.
 func sink(t *testing.T, s *Store, query, id, priority, status string, version int64, at time.Time) {
 	t.Helper()
-	payload := fmt.Sprintf(`{"cve_id":%q,"reason":"kev_added","extraction":{"product":"Acme Server"},"decision":{"priority":%q,"rationale":"v%d"}}`, id, priority, version)
+	payload := fmt.Sprintf(`{"cve_id":%q,"reason":"kev_added","review_reason":"a check failed","extraction":{"product":"Acme Server"},"decision":{"priority":%q,"rationale":"v%d"}}`, id, priority, version)
 	_, err := s.pool.Exec(context.Background(), query,
-		id, priority, status, 0.9, true, fmt.Sprintf("hash-%d", version), "v2", version, payload, at.Format(time.RFC3339))
+		id, priority, status, true, fmt.Sprintf("hash-%d", version), "v2", version, payload, at.Format(time.RFC3339))
 	if err != nil {
 		t.Fatalf("sink %s v%d: %v", id, version, err)
 	}
@@ -141,7 +141,7 @@ func TestSinkUpsertVersionGuard(t *testing.T) {
 	sink(t, s, q, id, "P1", "published", 12, at.Add(4*time.Minute)) // nothing the history tracks changed
 
 	d, err := s.Get(ctx, id)
-	if err != nil || !d.KEV || d.Confidence != 0.9 || d.Product != "Acme Server" || !d.UpdatedAt.Equal(at.Add(4*time.Minute)) || len(d.Payload) == 0 {
+	if err != nil || !d.KEV || d.ReviewReason != "a check failed" || d.Product != "Acme Server" || !d.UpdatedAt.Equal(at.Add(4*time.Minute)) || len(d.Payload) == 0 {
 		t.Errorf("stored row: %+v, %v", d, err)
 	}
 
@@ -162,10 +162,9 @@ func TestSinkUpsertVersionGuard(t *testing.T) {
 
 	// The table's own constraints refuse what the sink's check lets through.
 	for name, args := range map[string][]any{
-		"bad id":       {"CVE-1", "P1", "published", 0.5},
-		"bad priority": {"CVE-2026-10002", "P0", "published", 0.5},
-		"bad status":   {"CVE-2026-10002", "P1", "done", 0.5},
-		"confidence":   {"CVE-2026-10002", "P1", "published", 1.5},
+		"bad id":       {"CVE-1", "P1", "published"},
+		"bad priority": {"CVE-2026-10002", "P0", "published"},
+		"bad status":   {"CVE-2026-10002", "P1", "done"},
 	} {
 		_, err := s.pool.Exec(ctx, q, append(args, false, "h", "v2", int64(1), `{}`, at.Format(time.RFC3339))...)
 		if err == nil {
@@ -212,8 +211,8 @@ func TestReads(t *testing.T) {
 	}
 
 	// A limit of zero, a negative one and one above the cap all mean MaxLimit.
-	_, err := s.pool.Exec(ctx, `INSERT INTO triage (cve_id, priority, status, confidence, input_hash, prompt_version, version, payload)
-		SELECT 'CVE-2025-' || lpad(n::text, 5, '0'), 'P3', 'published', 0.5, 'h', 'v2', 1, '{}' FROM generate_series(1, $1) n`, MaxLimit+50)
+	_, err := s.pool.Exec(ctx, `INSERT INTO triage (cve_id, priority, status, input_hash, prompt_version, version, payload)
+		SELECT 'CVE-2025-' || lpad(n::text, 5, '0'), 'P3', 'published', 'h', 'v2', 1, '{}' FROM generate_series(1, $1) n`, MaxLimit+50)
 	if err != nil {
 		t.Fatal(err)
 	}

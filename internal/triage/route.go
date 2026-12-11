@@ -1,4 +1,4 @@
-// route: one short model call that returns the asset class and a confidence.
+// route: one short model call that returns the asset class.
 // stopEarly: hobby_project or unknown with no inventory hit and no exploitation ends the pipeline with no further model calls.
 // An invalid class falls back to unknown rather than failing the record.
 
@@ -20,23 +20,23 @@ type routeAnswer struct {
 // unusable: the class is then ClassUnknown because nothing was learned, not
 // because the model judged the CVE unclassifiable, and the caller must not
 // treat it as a reason to stop.
-func (p *Pipeline) route(ctx context.Context, rec cve.Record, sources []Source) (class cve.AssetClass, confidence float64, answered bool, err error) {
+func (p *Pipeline) route(ctx context.Context, rec cve.Record, sources []Source) (class cve.AssetClass, answered bool, err error) {
 	system, user, schema := routePrompt(rec, sources)
 	raw, err := p.call(ctx, p.d.LLM, "route", system, user, schema)
 	if err != nil {
-		return cve.ClassUnknown, 0, false, err
+		return cve.ClassUnknown, false, err
 	}
 	ans, err := ParseJSON[routeAnswer](raw)
 	if err != nil {
 		p.observe(Call{Step: "route", Outcome: OutcomeInvalidJSON})
-		return cve.ClassUnknown, 0, false, nil
+		return cve.ClassUnknown, false, nil
 	}
 	class, err = cve.ParseAssetClass(ans.AssetClass)
 	if err != nil {
 		p.observe(Call{Step: "route", Outcome: OutcomeInvalidFields})
-		return cve.ClassUnknown, 0, false, nil
+		return cve.ClassUnknown, false, nil
 	}
-	return class, min(max(ans.Confidence, 0), 1), true, nil
+	return class, true, nil
 }
 
 // stopEarly reports whether triage can end after routing. A hobby project

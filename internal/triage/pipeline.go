@@ -1,5 +1,5 @@
 // Pipeline, Deps, Options and New.
-// Run executes the steps in order: skip-if-unchanged, fetch, route, extract, match, remediate, decide, score, branch.
+// Run executes the steps in order: skip-if-unchanged, fetch, route, extract, match, remediate, decide, check, branch.
 // Returns the Result, a skip flag, or an error (only for a failed dependency, never for bad model output).
 
 package triage
@@ -27,8 +27,6 @@ type Deps struct {
 
 // Options are the tunable parts of the pipeline.
 type Options struct {
-	Weights    Weights
-	Thresholds Thresholds
 	MaxRepairs int
 	// Mode is ModeMulti (route, extract, decide; the default) or ModeSingle
 	// (one call, see single.go).
@@ -162,14 +160,14 @@ func (p *Pipeline) Run(ctx context.Context, rec cve.Record) (res cve.Result, ski
 	}
 
 	// Step 1: route.
-	class, routeConf, answered, err := p.route(ctx, rec, sources)
+	class, answered, err := p.route(ctx, rec, sources)
 	if err != nil {
 		return cve.Result{}, false, err
 	}
 	res.AssetClass = class
 	if answered && stopEarly(class, known, kev) {
 		res.Status = cve.StatusLowValue
-		res.Decision = cve.Decision{Priority: cve.P4, Confidence: routeConf, DecidedBy: "rules",
+		res.Decision = cve.Decision{Priority: cve.P4, DecidedBy: "rules",
 			Rationale: "Not a product we run and not known to be exploited; no further analysis."}
 		return res, false, nil
 	}
@@ -193,15 +191,10 @@ func (p *Pipeline) Run(ctx context.Context, rec cve.Record) (res cve.Result, ski
 	// Step 5: decide inside the rule bounds.
 	res.Decision = p.decide(ctx, rec, got.ext, res.Match, res.Remediation, facts)
 
-	// Step 6: score and branch.
-	res.Decision.Confidence = Score(Inputs{
-		Coverage:  got.coverage,
-		Model:     got.ext.Confidence,
-		Agreement: agreement(rec, class, got.ext),
-		Source:    sourceQuality(docs),
-	}, p.o.Weights)
-
-	switch action := Branch(res.Decision.Confidence, p.o.Thresholds); {
+	// Step 6: check and branch.
+	action, failed := check(rec, class, got.ext, got.claimed, got.backed, docs)
+	res.FailedChecks = failed
+	switch {
 	case nameOnly(res.Match):
 		res.Status = cve.StatusReview
 		res.ReviewReason = nameOnlyReason
@@ -209,7 +202,7 @@ func (p *Pipeline) Run(ctx context.Context, rec cve.Record) (res cve.Result, ski
 		res.Status = cve.StatusPublished
 	case action == Review:
 		res.Status = cve.StatusReview
-		res.ReviewReason = "confidence is below the review threshold"
+		res.ReviewReason = strings.Join(failed, "; ")
 	case action == Verify:
 		// A failed second opinion is no reason to lose the first: the
 		// result goes to review, unless the worker is shutting down.

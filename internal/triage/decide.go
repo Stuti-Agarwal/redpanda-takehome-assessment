@@ -96,10 +96,9 @@ func (p *Pipeline) decide(ctx context.Context, rec cve.Record, ext cve.Extractio
 		return fallback
 	}
 	return cve.Decision{
-		Priority:   proposed.Clamp(Bounds(f)),
-		Rationale:  truncate(strings.TrimSpace(ans.Rationale), maxRationale),
-		Confidence: min(max(ans.Confidence, 0), 1),
-		DecidedBy:  "model",
+		Priority:  proposed.Clamp(Bounds(f)),
+		Rationale: truncate(strings.TrimSpace(ans.Rationale), maxRationale),
+		DecidedBy: "model",
 	}
 }
 
@@ -132,7 +131,5 @@ func (p *Pipeline) Redecide(ctx context.Context, rec cve.Record, res cve.Result)
 	if f.InInventory {
 		f.Affected, f.Precondition = res.Match.Affected, res.Match.PreconditionMet
 	}
-	d := p.decide(ctx, rec, res.Extraction, res.Match, res.Remediation, f)
-	d.Confidence = res.Decision.Confidence
-	return d
+	return p.decide(ctx, rec, res.Extraction, res.Match, res.Remediation, f)
 }

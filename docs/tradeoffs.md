@@ -22,10 +22,10 @@ Notes for the write-up, not the write-up. Facts only. "Measured" means it was ru
 
 ## 3. One model call or several steps
 
-- **Built:** both, behind `TRIAGE_MODE`. `multi` (default): route, extract with up to 2 repairs, decide, and a second extraction for middling confidence. `single`: one call returns class, facts with quotes, priority and rationale; at most one repair.
+- **Built:** both, behind `TRIAGE_MODE`. `multi` (default): route, extract with up to 2 repairs, decide, and a second extraction when a softer check fails. `single`: one call returns class, facts with quotes, priority and rationale; at most one repair.
 - **What is shared:** everything after the model answers. Quote and version validation, the publisher-product merge, the inventory match, the hard bounds, the confidence score, the unchanged check and the P1 alert are the same functions in both modes.
 - **What the steps buy (multi):** route can stop early before the two expensive calls. Decide never sees advisory text, only validated facts, so a third-party page cannot argue for a priority.
-- **What single gives up, and what replaces it:** the model reads untrusted text in the same call that produces its priority. In its place the priority is recomputed by rules from the validated facts and compared: more than one level apart goes to review at the rule priority. What is left: inside the hard bounds a page can still move the priority by one level (P2 to P1 on something we run). There is no second opinion, so the verify band goes to review. A failed check gets one repair, then the rules decide and nothing from the model is stored.
+- **What single gives up, and what replaces it:** the model reads untrusted text in the same call that produces its priority. In its place the priority is recomputed by rules from the validated facts and compared: more than one level apart goes to review at the rule priority. What is left: inside the hard bounds a page can still move the priority by one level (P2 to P1 on something we run). There is no second opinion, so a result that would be verified goes to review. A failed check gets one repair, then the rules decide and nothing from the model is stored.
 - **Single wins when:** the model is large enough to hold the whole task (a hosted model), or calls are billed and latency per record matters. One call sends the sources once; the loop sends them for route, extract and every repair.
 - **Multi wins when:** the model is small and the route step can stop early. After the one repair, a single answer whose product survived validation is kept with the rejected fields cleared (evidence guard `cleaned`), as multi mode does; only invalid JSON or a rejected product ends as `extraction_failed`. Before that change a failure in one field cost the whole answer, and a 4B model lost a quarter of the dev rows that way (table below).
 - **Measured (10 December 2026, draft labels, `qwen3.5:4b`, host Ollama):** on 43 dev rows single took 9.0 s and 1.4 calls per CVE, multi 12.0 s and 4.1 calls; extraction fields were level (in inventory 95% both, affected 83% against 88%); exact priority was 46% for single against 58% for multi. On 22 test rows: 10.3 s against 13.3 s, priority 50% against 63%. Not run against a hosted model: there is no key. Full tables under "Prompts, measured on the labelled set".
@@ -54,10 +54,24 @@ Notes for the write-up, not the write-up. Facts only. "Measured" means it was ru
 - **Filter (measured on the recorded sample):** 60 records in, 25 to the priority lane, 35 ignored, 0 standard. The model never sees the 35. Lanes are fixed rules: rejected or empty, older than `MAX_AGE_DAYS` and not exploited, product in inventory, KEV plus a vendor or missing product data, EPSS, then CVSS 7 or more for a vendor match or missing product data.
 - **EPSS is now itself gated:** the lookup runs only when the lane still depends on it (measured: 5 of 11 synthetic cases made the call; by rule, none of the 25 sample records with a product hit do).
 - **Skip-if-unchanged:** a record whose input hash and prompt version match the stored result makes no model call.
-- **Confidence gating:** the second extraction runs only between the review and publish thresholds (0.5 to 0.8). Below, a person looks; above, it is published.
+- **Confidence gating:** the second extraction runs only when a softer named check fails (see "Confidence: named checks" below). A check that means a person must look sends the result to review; every check passing publishes.
 - **Alternative, batching:** several CVEs per prompt. Wins with a hosted model billed per request or with a large context. Not used: one bad item spoils the whole answer, quote validation per item gets harder, and a 4096-token default context (Ollama) does not hold several advisories.
 - **Alternative, gate everything on confidence:** run a cheap model on all records and escalate. Wins when the feed cannot be filtered by rules. Here the inventory is a better filter than any model and costs nothing.
-- **Where:** `connect/streams/enrich_route.yaml`, `internal/triage/confidence.go` (`Score`, `Branch`), `pipeline.go` (`Prior` check).
+- **Where:** `connect/streams/enrich_route.yaml`, `internal/triage/confidence.go` (`check`), `pipeline.go` (`Prior` check).
+
+## Confidence: named checks, not a score (11 December 2026)
+
+- **Built:** the weighted score (0.4 quotes, 0.2 model, 0.2 agreement, 0.2 source; publish at 0.8, review below 0.5) is gone. No weight or threshold had a measurement behind it. In its place, `check` in `internal/triage/confidence.go` runs named checks, each with a plain-English reason stored on the result as `failed_checks`.
+- **Review (a person must look):** no filled-in field is backed by a quote found in the sources; the extracted product is not one the CVE's publisher lists; the router said hobby project but we run the product or it is exploited.
+- **Verify (a second extraction):** some filled-in fields had no quote and were cleared; the model stated no versions, preconditions or mitigation; the publisher lists no product; the router could not classify; no advisory page was read.
+- **Dropped:** the model's self-reported confidence. Code cannot check it. It is still stored on the extraction.
+- **Known cost:** "no advisory page was read" fails on every row where fetching returns nothing, including every eval row (eval does not fetch). In multi mode those rows make a second extraction; in single mode they go to review.
+- **Routes not taken (no choice made):**
+  - (a) Fitted weights (logistic regression on the check outcomes). Needs a few hundred reviewed rows, with dev and test kept apart; the 65 draft labels here are far too few. Costs a training step and a refit whenever prompts change.
+  - (b) Keep a score, calibrate its thresholds on dev, report published precision on test. Needs the dev/test split reviewed, not draft. Costs little code; with 43 dev rows a threshold moves on one or two CVEs.
+  - (c) Everything to review until reviewer decisions exist. Needs nothing. Costs reviewer time on every row; it is also how the labels for (a) and (b) would be gathered.
+  - (d) Always run the second extraction and publish only on agreement. Needs no labels. Costs one more extraction call on every CVE that reaches the model (multi mode averaged 3.9 calls per CVE on dev, v5).
+  - (e) Keep the named checks and count, per check, how often a reviewer overturns a result it let through. Needs the reviewer's verdict stored per row, which the board does not record today. Costs a column and a report.
 
 ## Model choice, measured
 
@@ -306,7 +320,7 @@ Combined configurations that the numbers above describe, with what each would st
 2. **NVD rate limits.** 5 requests per 30 s without a key. A long outage is caught up in 24-hour windows, each several pages.
 3. **Inventory matching by name.** Normalised vendor and product strings plus a small alias table. A product the publisher names differently is missed in Connect and never reaches the model. This is a silent miss, the worst kind here. A different vendor name alone no longer loses the match in the worker (the product name decides when no vendor agrees); the cost is that a generic product name can match another vendor's product.
 4. **Version comparison.** Dotted numbers only. Maven qualifiers, dates and build tags compare as "not known", which pushes results to review rather than to a wrong answer.
-5. **Advisory fetching.** Pages behind JavaScript, logins or bot protection return nothing; the model then reads only the NVD description and confidence drops.
+5. **Advisory fetching.** Pages behind JavaScript, logins or bot protection return nothing; the model then reads only the NVD description, and the "no advisory page was read" check sends the result to a second extraction (multi) or review (single).
 6. **The alert path.** Result and alert are two produces, not one transaction. If the alert write fails after the result was written and stored, the replay is skipped as unchanged and the alert is never sent.
 7. **Re-triage of ignored KEV entries.** A recent KEV entry whose record is rejected or has no description gets no triage row and is refetched from NVD every KEV run until it is 14 days old.
 8. **Prompt size.** Ollama's default context without a GPU is 4096 tokens and a longer prompt is cut silently. Compose sets `OLLAMA_CONTEXT_LENGTH=8192`. A different model server needs its own setting; nothing in the worker detects a cut prompt.

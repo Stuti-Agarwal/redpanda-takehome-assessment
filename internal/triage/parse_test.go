@@ -59,7 +59,7 @@ func TestRepairRecovers(t *testing.T) {
 		`{"product":"","attack_vector":"Network","confidence":0.9}`,
 		extractionJSON("Acme Server", 0.9, "5.3.50"),
 	}
-	res := run(t, setup{llm: llm}, acme)
+	res := run(t, setup{llm: llm, docs: advisory}, acme)
 	if llm.calls["extract"] != 2 || res.Status != cve.StatusPublished || res.Extraction.Product != "Acme Server" {
 		t.Errorf("extract calls %d, status %s, product %q", llm.calls["extract"], res.Status, res.Extraction.Product)
 	}

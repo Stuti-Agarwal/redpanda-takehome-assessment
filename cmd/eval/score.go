@@ -288,8 +288,6 @@ func runScore(ctx context.Context, args []string, out io.Writer) error {
 	}
 	p := triage.New(triage.Deps{LLM: client, Fetcher: noFetch{}, KEV: never{}, Seen: never{}, Inventory: inv},
 		triage.Options{
-			Weights:    triage.Weights{Quotes: 0.4, Model: 0.2, Agreement: 0.2, Source: 0.2},
-			Thresholds: triage.Thresholds{Publish: 0.8, Review: 0.5},
 			MaxRepairs: 2,
 			Mode:       *m.mode,
 			Model:      client.Model(),
@@ -365,6 +363,29 @@ func runScore(ctx context.Context, args []string, out io.Writer) error {
 		r.right = nil
 	}
 	r.print(out, lf.Status)
+
+	// Where the checks sent each row, and accuracy on the published rows
+	// alone: the answers no person would look at before they are used.
+	counts, verified := map[cve.Status]int{}, 0
+	var published []label
+	for _, l := range rows {
+		res := got[l.CVEID].res
+		counts[res.Status]++
+		if res.Status == cve.StatusPublished && len(res.FailedChecks) > 0 || strings.HasPrefix(res.ReviewReason, "the second extraction") {
+			verified++
+		}
+		if res.Status == cve.StatusPublished {
+			published = append(published, l)
+		}
+	}
+	fmt.Fprintf(out, "\noutcomes: %d published, %d review, %d other; %d went through the second extraction\n",
+		counts[cve.StatusPublished], counts[cve.StatusReview], len(rows)-counts[cve.StatusPublished]-counts[cve.StatusReview], verified)
+	if pr := score(published, got); r.right != nil && pr.scored > 0 {
+		fmt.Fprintf(out, "published rows only (%d):\n", pr.scored)
+		for _, f := range fields {
+			fmt.Fprintf(out, "  %-22s %s\n", f, pct(pr.right[f], pr.scored))
+		}
+	}
 	return nil
 }
 

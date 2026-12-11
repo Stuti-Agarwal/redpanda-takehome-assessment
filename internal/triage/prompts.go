@@ -73,7 +73,7 @@ Rules:
 - confidence: your certainty from 0 to 1 that the extraction is complete and correct.`
 
 // extractVerifySystem asks for the same facts in a different order of work.
-// It is used for the second opinion on middling-confidence results.
+// It is used for the second opinion when a softer confidence check fails.
 const extractVerifySystem = extractSystem + `
 Work in this order: first list every version number that appears in the sources, then decide for each whether it is an affected bound or a fixed version, then fill in the object.`
 

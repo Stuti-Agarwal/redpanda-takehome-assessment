@@ -1,4 +1,4 @@
-// The test that must fail if validation is removed: a quote absent from the source drops the field and lowers coverage.
+// The test that must fail if validation is removed: a quote absent from the source drops the field and is not counted as backed.
 // Normalisation cases: whitespace, case, unicode dashes and quotes.
 // wrapUntrusted: text containing the delimiter cannot break out.
 
@@ -51,32 +51,32 @@ func TestValidateExtractionEvidence(t *testing.T) {
 		"quote is in another source than the named": {ext("5.3.50", cve.Evidence{Field: "fixed_versions", Quote: good.Quote, Source: "nvd"}), false},
 		"source label is not one we gave":           {ext("5.3.50", cve.Evidence{Field: "fixed_versions", Quote: good.Quote, Source: "vendor blog"}), false},
 	} {
-		clean, coverage, errs := ValidateExtraction(c.in, sources)
+		clean, claimed, backed, errs := ValidateExtraction(c.in, sources)
 		if kept := len(clean.FixedVersions) == 1; kept != c.kept {
 			t.Errorf("%s: fixed versions kept = %v, want %v (errors: %v)", name, kept, c.kept, errs)
 		}
-		if c.kept != (coverage == 1) || c.kept != (len(errs) == 0) {
-			t.Errorf("%s: coverage %v, errors %v", name, coverage, errs)
+		if claimed != 1 || c.kept != (backed == 1) || c.kept != (len(errs) == 0) {
+			t.Errorf("%s: %d of %d backed, errors %v", name, backed, claimed, errs)
 		}
 	}
 }
 
 // A range whose versions were all rejected has nothing left to back, so a
-// valid quote must not count it as covered.
+// valid quote must not count it as backed.
 func TestValidateExtractionRejectedRangeIsNotCovered(t *testing.T) {
 	sources := []Source{{Name: "advisory", Text: "Acme Server versions before 5.3.50 are affected by this flaw."}}
-	_, coverage, _ := ValidateExtraction(cve.Extraction{Product: "Acme Server", AttackVector: "network",
+	_, claimed, backed, _ := ValidateExtraction(cve.Extraction{Product: "Acme Server", AttackVector: "network",
 		AffectedRanges: []cve.Range{{ToExcl: "9.9"}},
 		Evidence:       []cve.Evidence{{Field: "affected_ranges", Quote: "versions before 5.3.50 are affected", Source: "advisory"}},
 	}, sources)
-	if coverage != 0 {
-		t.Errorf("coverage = %v, want 0", coverage)
+	if claimed != 1 || backed != 0 {
+		t.Errorf("%d of %d backed, want 0 of 1", backed, claimed)
 	}
 }
 
 // PLAN §8 test 2: a quote that is not in the sources drops its field and
-// lowers the coverage that feeds the confidence score.
-func TestAbsentQuoteDropsFieldAndLowersCoverage(t *testing.T) {
+// is not counted as backed, which the checks see.
+func TestAbsentQuoteDropsFieldAndIsNotBacked(t *testing.T) {
 	sources := []Source{{Name: "advisory", Text: "Acme Server versions before 5.3.50 are affected. Upgrade to 5.3.50 to fix the issue."}}
 	ext := cve.Extraction{Product: "Acme Server", AttackVector: "network",
 		AffectedRanges: []cve.Range{{ToExcl: "5.3.50"}},
@@ -85,18 +85,18 @@ func TestAbsentQuoteDropsFieldAndLowersCoverage(t *testing.T) {
 			{Field: "affected_ranges", Quote: "versions before 5.3.50 are affected", Source: "advisory"},
 			{Field: "fixed_versions", Quote: "Customers should install 5.3.50 immediately", Source: "advisory"},
 		}}
-	clean, coverage, errs := ValidateExtraction(ext, sources)
+	clean, claimed, backed, errs := ValidateExtraction(ext, sources)
 	if len(clean.FixedVersions) != 0 || len(clean.AffectedRanges) != 1 || len(clean.Evidence) != 1 {
 		t.Errorf("kept %+v", clean)
 	}
-	if coverage != 0.5 || len(errs) == 0 {
-		t.Errorf("coverage = %v (want 0.5), errors %v", coverage, errs)
+	if claimed != 2 || backed != 1 || len(errs) == 0 {
+		t.Errorf("%d of %d backed (want 1 of 2), errors %v", backed, claimed, errs)
 	}
 
-	// The same extraction with both quotes real is fully covered.
+	// The same extraction with both quotes real is fully backed.
 	ext.Evidence[1].Quote = "Upgrade to 5.3.50 to fix the issue"
-	if _, coverage, errs := ValidateExtraction(ext, sources); coverage != 1 || len(errs) != 0 {
-		t.Errorf("valid extraction: coverage %v, errors %v", coverage, errs)
+	if _, claimed, backed, errs := ValidateExtraction(ext, sources); claimed != 2 || backed != 2 || len(errs) != 0 {
+		t.Errorf("valid extraction: %d of %d backed, errors %v", backed, claimed, errs)
 	}
 }
 
@@ -104,47 +104,47 @@ func TestValidateExtractionFields(t *testing.T) {
 	sources := []Source{{Name: "nvd", Text: "Acme Server before 5.3.50 allows code execution when LDAP is on. Disable LDAP login as a workaround."}}
 	base := cve.Extraction{Product: "Acme Server", AttackVector: "network"}
 	for name, c := range map[string]struct {
-		change   func(*cve.Extraction)
-		check    func(cve.Extraction) bool
-		coverage float64
-		clean    bool
+		change func(*cve.Extraction)
+		check  func(cve.Extraction) bool
+		counts [2]int // claimed, backed
+		clean  bool
 	}{
-		"nothing claimed counts as half covered": {func(*cve.Extraction) {}, func(e cve.Extraction) bool { return e.Product == "Acme Server" }, 0.5, true},
+		"nothing claimed": {func(*cve.Extraction) {}, func(e cve.Extraction) bool { return e.Product == "Acme Server" }, [2]int{0, 0}, true},
 		"attack vector in the wrong case is fixed": {func(e *cve.Extraction) { e.AttackVector = " Network " },
-			func(e cve.Extraction) bool { return e.AttackVector == "network" }, 0.5, true},
+			func(e cve.Extraction) bool { return e.AttackVector == "network" }, [2]int{0, 0}, true},
 		"unknown attack vector becomes unknown": {func(e *cve.Extraction) { e.AttackVector = "wifi" },
-			func(e cve.Extraction) bool { return e.AttackVector == "unknown" }, 0.5, false},
-		"product missing":        {func(e *cve.Extraction) { e.Product = " " }, func(e cve.Extraction) bool { return e.Product == "" }, 0.5, false},
-		"product not in sources": {func(e *cve.Extraction) { e.Vendor, e.Product = "Initech", "Initech Portal" }, func(e cve.Extraction) bool { return e.Product == "" && e.Vendor == "" }, 0.5, false},
-		"confidence is clamped":  {func(e *cve.Extraction) { e.Confidence = 7 }, func(e cve.Extraction) bool { return e.Confidence == 1 }, 0.5, true},
+			func(e cve.Extraction) bool { return e.AttackVector == "unknown" }, [2]int{0, 0}, false},
+		"product missing":        {func(e *cve.Extraction) { e.Product = " " }, func(e cve.Extraction) bool { return e.Product == "" }, [2]int{0, 0}, false},
+		"product not in sources": {func(e *cve.Extraction) { e.Vendor, e.Product = "Initech", "Initech Portal" }, func(e cve.Extraction) bool { return e.Product == "" && e.Vendor == "" }, [2]int{0, 0}, false},
+		"confidence is clamped":  {func(e *cve.Extraction) { e.Confidence = 7 }, func(e cve.Extraction) bool { return e.Confidence == 1 }, [2]int{0, 0}, true},
 		"mitigation without a quote is cleared": {func(e *cve.Extraction) { e.Mitigation = "Disable LDAP login" },
-			func(e cve.Extraction) bool { return e.Mitigation == "" }, 0, false},
+			func(e cve.Extraction) bool { return e.Mitigation == "" }, [2]int{1, 0}, false},
 		"mitigation with a quote is kept": {func(e *cve.Extraction) {
 			e.Mitigation = "Disable LDAP login"
 			e.Evidence = []cve.Evidence{{Field: "mitigation", Quote: "Disable LDAP login as a workaround", Source: "nvd"}}
-		}, func(e cve.Extraction) bool { return e.Mitigation != "" }, 1, true},
+		}, func(e cve.Extraction) bool { return e.Mitigation != "" }, [2]int{1, 1}, true},
 		"a one-word quote is not evidence": {func(e *cve.Extraction) {
 			e.Preconditions = []string{"ldap_enabled"}
 			e.Evidence = []cve.Evidence{{Field: "preconditions", Quote: "LDAP is on", Source: "nvd"}}
-		}, func(e cve.Extraction) bool { return len(e.Preconditions) == 0 }, 0, false},
+		}, func(e cve.Extraction) bool { return len(e.Preconditions) == 0 }, [2]int{1, 0}, false},
 		"invented version beside a real one is dropped": {func(e *cve.Extraction) {
 			e.FixedVersions = []string{"5.3.50", "9.9.9"}
 			e.Evidence = []cve.Evidence{{Field: "fixed_versions", Quote: "Acme Server before 5.3.50 allows code execution", Source: "nvd"}}
-		}, func(e cve.Extraction) bool { return len(e.FixedVersions) == 1 && e.FixedVersions[0] == "5.3.50" }, 1, false},
+		}, func(e cve.Extraction) bool { return len(e.FixedVersions) == 1 && e.FixedVersions[0] == "5.3.50" }, [2]int{1, 1}, false},
 		"invented range bound drops the range": {func(e *cve.Extraction) {
 			e.AffectedRanges = []cve.Range{{ToExcl: "5.3.50"}, {From: "9.9.9", ToExcl: "5.3.50"}}
 			e.Evidence = []cve.Evidence{{Field: "affected_ranges", Quote: "Acme Server before 5.3.50 allows code execution", Source: "nvd"}}
-		}, func(e cve.Extraction) bool { return len(e.AffectedRanges) == 1 && e.AffectedRanges[0].From == "" }, 1, false},
+		}, func(e cve.Extraction) bool { return len(e.AffectedRanges) == 1 && e.AffectedRanges[0].From == "" }, [2]int{1, 1}, false},
 		"invented version is dropped": {func(e *cve.Extraction) {
 			e.FixedVersions = []string{"5.3.51"}
 			e.Evidence = []cve.Evidence{{Field: "fixed_versions", Quote: "Acme Server before 5.3.50 allows code execution", Source: "nvd"}}
-		}, func(e cve.Extraction) bool { return len(e.FixedVersions) == 0 }, 0, false},
+		}, func(e cve.Extraction) bool { return len(e.FixedVersions) == 0 }, [2]int{1, 0}, false},
 	} {
 		e := base
 		c.change(&e)
-		clean, coverage, errs := ValidateExtraction(e, sources)
-		if !c.check(clean) || coverage != c.coverage || (len(errs) == 0) != c.clean {
-			t.Errorf("%s: cleaned %+v, coverage %v, errors %v", name, clean, coverage, errs)
+		clean, claimed, backed, errs := ValidateExtraction(e, sources)
+		if !c.check(clean) || [2]int{claimed, backed} != c.counts || (len(errs) == 0) != c.clean {
+			t.Errorf("%s: cleaned %+v, %d of %d backed, errors %v", name, clean, backed, claimed, errs)
 		}
 	}
 }
@@ -155,8 +155,8 @@ func TestQuoteNormalisation(t *testing.T) {
 	sources := []Source{{Name: "advisory", Text: "Upgrade to   version 5.3.50 \u2013 the \u201cfixed\u201d release \u2013\n or later; it\u2019s required."}}
 	ext := cve.Extraction{Product: "version", AttackVector: "local", FixedVersions: []string{"5.3.50"},
 		Evidence: []cve.Evidence{{Field: "fixed_versions", Quote: `UPGRADE TO VERSION 5.3.50 - the "fixed" release - or later; it's required.`, Source: " Advisory "}}}
-	if _, coverage, errs := ValidateExtraction(ext, sources); coverage != 1 || len(errs) != 0 {
-		t.Errorf("coverage %v, errors %v", coverage, errs)
+	if _, claimed, backed, errs := ValidateExtraction(ext, sources); claimed != 1 || backed != 1 || len(errs) != 0 {
+		t.Errorf("%d of %d backed, errors %v", backed, claimed, errs)
 	}
 }
 
@@ -195,7 +195,7 @@ func TestProductListKeepsFirstNamedProduct(t *testing.T) {
 		{"FortiGate, FortiWeb", "", 1},
 		{"FortiOS", "FortiOS", 0},
 	} {
-		clean, _, errs := ValidateExtraction(cve.Extraction{Vendor: "Fortinet", Product: c.product, AttackVector: "network"}, sources)
+		clean, _, _, errs := ValidateExtraction(cve.Extraction{Vendor: "Fortinet", Product: c.product, AttackVector: "network"}, sources)
 		if clean.Product != c.want || len(errs) != c.errs {
 			t.Errorf("product %q: got %q with %d errors, want %q with %d", c.product, clean.Product, len(errs), c.want, c.errs)
 		}
@@ -212,16 +212,16 @@ func TestNothingStatedIsNotAFailedCheck(t *testing.T) {
 			{Field: "mitigation", Quote: "", Source: "nvd"},
 			{Field: "fixed_versions", Quote: " ", Source: "nvd"},
 		}}
-	clean, coverage, errs := ValidateExtraction(e, sources)
+	clean, claimed, backed, errs := ValidateExtraction(e, sources)
 	if len(errs) != 0 {
 		t.Fatalf("blank placeholders were treated as failed checks: %v", errs)
 	}
-	if len(clean.FixedVersions) != 0 || len(clean.AffectedRanges) != 1 || clean.AffectedRanges[0] != (cve.Range{ToExcl: "5.3.50"}) || coverage != 1 {
-		t.Errorf("clean = %+v, coverage %v", clean, coverage)
+	if len(clean.FixedVersions) != 0 || len(clean.AffectedRanges) != 1 || clean.AffectedRanges[0] != (cve.Range{ToExcl: "5.3.50"}) || claimed != 1 || backed != 1 {
+		t.Errorf("clean = %+v, %d of %d backed", clean, backed, claimed)
 	}
 	// A real value that is not in the sources is still a failed check.
 	e.FixedVersions = []string{"9.9.9"}
-	if _, _, errs := ValidateExtraction(e, sources); len(errs) == 0 {
+	if _, _, _, errs := ValidateExtraction(e, sources); len(errs) == 0 {
 		t.Error("an invented version must still be rejected")
 	}
 }
@@ -243,7 +243,7 @@ func TestUpperBoundWrittenAsLowerBoundIsMoved(t *testing.T) {
 	// The real row's shape, with evidence: aiohttp "3.13.2 and below".
 	e := cve.Extraction{Product: "Widget", AttackVector: "network", AffectedRanges: []cve.Range{{From: "3.13.2"}},
 		Evidence: []cve.Evidence{{Field: "affected_ranges", Quote: "Versions 3.13.2 and below allow a zip bomb", Source: "nvd"}}}
-	clean, _, errs := ValidateExtraction(e, sources)
+	clean, _, _, errs := ValidateExtraction(e, sources)
 	if len(errs) != 0 || len(clean.AffectedRanges) != 1 || clean.AffectedRanges[0] != (cve.Range{ToIncl: "3.13.2"}) {
 		t.Errorf("ranges %+v, errs %v; want one range with to_incl 3.13.2", clean.AffectedRanges, errs)
 	}

@@ -13,7 +13,7 @@ SCAN = go run ./cmd/scan
 # The image `make repo-check` scans. It must already be in the local Docker daemon; nothing is pulled for you.
 IMAGE ?= alpine:3.14.0
 
-.PHONY: up up-offline down clean logs ps migrate migrate-status test test-go test-connect lint replay-dlq inventory repo-check
+.PHONY: up up-offline down clean logs ps migrate migrate-status test test-go test-connect lint replay-dlq inventory repo-check repo-graph
 
 # Builds the image and starts everything. The first start downloads the model (about 3.3 GB).
 up:
@@ -44,10 +44,11 @@ migrate:
 migrate-status:
 	$(COMPOSE) run --rm migrate status
 
-# Writes seed/inventory.json: packages from the repository's lockfiles, its SBOM and any image scanned so far (seed/images/), plus the declared infrastructure.
+# Writes seed/inventory.json (and seed/keys.json, the lookup keys the Connect tests answer from): packages from the repository's lockfiles, its SBOM and any image scanned so far (seed/images/), plus the declared infrastructure.
 # Compose builds the repository part of this file for itself at start; this copy is for reading, for lint, for the eval commands and for a stack that should also know the images.
 inventory:
 	$(SCAN) inventory -repo $(SAMPLE_REPO) -sbom $(SAMPLE_REPO)/billing/bom.cdx.json $(foreach f,$(wildcard seed/images/*.cdx.json),-sbom $(f)) -merge seed/infrastructure.json -out seed/inventory.json
+	$(SCAN) keys -inventory seed/inventory.json -out seed/keys.json
 
 # The whole check, on the sample repository and one image that is already in the local Docker daemon:
 #   image     -> seed/images/<image>.cdx.json  (syft, pinned, in a container with no network)
@@ -86,3 +87,11 @@ replay-dlq:
 # Failure drills against the running stack, e.g. `make drill-status` or `make drill-poison`. See scripts/drills.sh.
 drill-%:
 	scripts/drills.sh $*
+
+# Several repositories at once: every source in seed/repos.json is scanned (inventory, call paths, OSV) into seed/graph/.
+# scan.json holds one snapshot per source; inventory.json, reach.json and vulns.json are derived from it for the worker.
+# A source that fails keeps its previous snapshot, marked stale. The stack loads the graph into Postgres at start (service graph-load).
+repo-graph:
+	$(SCAN) all -config seed/repos.json -out seed/graph -merge seed/infrastructure.json
+	@echo "start the stack with the results:"
+	@echo "  INVENTORY_PATH=/seed/graph/inventory.json REACH_PATH=/seed/graph/reach.json VULNS_PATH=/seed/graph/vulns.json GRAPH_PATH=/seed/graph/scan.json FIX_MANIFEST_DIR=/seed/repos make up-offline"

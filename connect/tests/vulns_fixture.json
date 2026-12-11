@@ -1,1 +1,0 @@
-{"database": "fixture", "checked": 1, "vulns": [{"repo": "sample-repo", "source": "jobs/poetry.lock", "package": "jinja2", "version": "3.1.2", "ecosystem": "PyPI", "name": "jinja2", "id": "GHSA-h5c8-rqwp-cp95", "cves": ["CVE-2024-22195"]}]}

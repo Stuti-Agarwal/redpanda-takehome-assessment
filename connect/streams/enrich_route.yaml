@@ -1,5 +1,5 @@
 # Consume `cve.raw`; project each record to the fields the worker needs and stamp its offset as the version.
-# Add signals: KEV hint, one CVSS score chosen by rule, whether the vendor or product is in our inventory, and the EPSS score when the lane depends on it.
+# Add signals: KEV hint, one CVSS score chosen by rule, whether the vendor or product is in our inventory (one keyed query, see step 2), and the EPSS score when the lane depends on it.
 # `switch` output by fixed rules to `cve.priority`, `cve.standard` or `cve.ignored`; thresholds come from env. No model is involved.
 
 input:
@@ -45,36 +45,63 @@ pipeline:
         root.signals.cvss_version = if $scores.length() > 0 { $scores.index(0).cvssData.version.or("") } else { "" }
         root.signals.cvss_score = if $scores.length() > 0 { $scores.index(0).cvssData.baseScore.or(0) } else { 0 }
 
-    # 2. Inventory pre-filter and the lanes that need no EPSS score. The
-    #    inventory file is the same one the worker loads, so there is one
-    #    source of truth.
+    # 2. Inventory pre-filter: is the vendor or the product one we run?
+    #    One indexed query against inventory_keys, the table `scan load`
+    #    fills from the same inventory and scan reports the worker loads.
+    #    The cost per record does not grow with the inventory. (Before, the
+    #    whole inventory file was read and walked for every record.)
+    #    A database that is down, or keys that were never loaded, make the
+    #    record wait and retry: answering "not ours" would drop it.
+    - branch:
+        request_map: |
+          # stem: the form two spellings of one package share (protobuf.js and
+          # protobufjs, Next.js and next); "" for a short name or a common
+          # word. The same patterns and words as Stem in
+          # internal/match/candidates.go; change them together.
+          map stem {
+            let s = this.re_replace_all("^.*[/:]", "").lowercase().re_replace_all("[^a-z0-9]", "")
+            let t = $s.re_replace_all("^(node|python|py|go|lib)(.{4,})$", "$2").re_replace_all("^(.{4,}?)(js|s)$", "$1")
+            let common = ["server", "client", "config", "core", "utils", "util", "common", "tools", "tool", "base", "main", "test", "http", "json", "data", "text", "plugin", "api", "app", "cli", "sdk", "lib"]
+            root = if $s.length() < 4 || $common.contains($s) || $common.contains($t) { "" } else { $t }
+          }
+          root.vendors = this.affected.map_each(a -> a.vendor.lowercase().re_replace_all("[^a-z0-9]", "")).filter(v -> v != "").unique()
+          root.products = this.affected.map_each(a -> a.product.lowercase().re_replace_all("[^a-z0-9]", "")).unique()
+          # A scanned package with a close name is a candidate: the worker
+          # asks the model whether it is the same software.
+          root.stems = this.affected.map_each(a -> a.product.apply("stem")).filter(s -> s != "").unique()
+          # A scan (`scan reach`, `scan vulns`) that tied this CVE to a
+          # package version we hold counts as a product we run, whatever
+          # name the record gives it.
+          root.cve = this.id
+        processors:
+          - retry:
+              backoff:
+                initial_interval: 1s
+                max_interval: 30s
+                max_elapsed_time: 0s
+              processors:
+                - sql_raw:
+                    driver: postgres
+                    dsn: ${CONNECT_DSN}
+                    query: |
+                      SELECT
+                        EXISTS (SELECT 1 FROM inventory_keys WHERE kind = 'meta' AND key = 'loaded') AS loaded,
+                        EXISTS (SELECT 1 FROM inventory_keys k JOIN jsonb_array_elements_text($1::jsonb) v ON k.key = v WHERE k.kind = 'vendor') AS vendor_hit,
+                        EXISTS (SELECT 1 FROM inventory_keys k JOIN jsonb_array_elements_text($2::jsonb) v ON k.key = v WHERE k.kind = 'product')
+                          OR EXISTS (SELECT 1 FROM inventory_keys k JOIN jsonb_array_elements_text($3::jsonb) v ON k.key = v WHERE k.kind = 'stem')
+                          OR EXISTS (SELECT 1 FROM inventory_keys WHERE kind = 'cve' AND key = $4) AS product_hit
+                    args_mapping: 'root = [this.vendors.format_json().string(), this.products.format_json().string(), this.stems.format_json().string(), this.cve]'
+                - mapping: |
+                    root = if this.index(0).loaded { this.index(0) } else { throw("inventory keys are not loaded yet (scan load has not run)") }
+        result_map: |
+          root.signals.vendor_hit = this.vendor_hit
+          root.signals.product_hit = this.product_hit
+
+    # 3. The lanes that need no EPSS score.
     - mapping: |
-        # stem: the form two spellings of one package share (protobuf.js and
-        # protobufjs, Next.js and next); "" for a short name or a common
-        # word. The same patterns and words as Stem in
-        # internal/match/candidates.go; change them together.
-        map stem {
-          let s = this.re_replace_all("^.*[/:]", "").lowercase().re_replace_all("[^a-z0-9]", "")
-          let t = $s.re_replace_all("^(node|python|py|go|lib)(.{4,})$", "$2").re_replace_all("^(.{4,}?)(js|s)$", "$1")
-          let common = ["server", "client", "config", "core", "utils", "util", "common", "tools", "tool", "base", "main", "test", "http", "json", "data", "text", "plugin", "api", "app", "cli", "sdk", "lib"]
-          root = if $s.length() < 4 || $common.contains($s) || $common.contains($t) { "" } else { $t }
-        }
         root = this
-        let inv = file("${INVENTORY_PATH:/seed/inventory.json}").parse_json()
-        # A code scan (`scan reach`) that found this CVE in a module we build
-        # counts as a product we run, whatever name the record gives it. The
-        # default file holds no findings.
-        let id = this.id
-        # The same holds for a CVE that OSV lists against an exact package
-        # version we scanned (`scan vulns`).
-        let scan_hit = file("${REACH_PATH:/seed/reach.none.json}").parse_json().findings.or([]).any(f -> f.cve == $id) || file("${VULNS_PATH:/seed/vulns.none.json}").parse_json().vulns.or([]).any(v -> v.cves.or([]).contains($id))
-        let vendors = $inv.assets.map_each(a -> a.vendor.or("").lowercase().re_replace_all("[^a-z0-9]", "")).filter(v -> v != "")
-        let products = $inv.assets.map_each(a -> a.product.lowercase().re_replace_all("[^a-z0-9]", ""))
-        let vendor_hit = this.affected.any(a -> $vendors.contains(a.vendor.lowercase().re_replace_all("[^a-z0-9]", "")))
-        # A scanned package with a close name is a candidate: the worker
-        # asks the model whether it is the same software.
-        let stems = $inv.assets.filter(a -> a.package.or("") != "").map_each(a -> a.package.apply("stem")).filter(s -> s != "")
-        let product_hit = $scan_hit || this.affected.any(a -> $products.contains(a.product.lowercase().re_replace_all("[^a-z0-9]", "")) || $stems.contains(a.product.apply("stem")))
+        let vendor_hit = this.signals.vendor_hit
+        let product_hit = this.signals.product_hit
         # Written with any(): all() is false for an empty list, which would
         # count a record with no product entries as having product data.
         let no_product_data = !this.affected.any(a -> a.product != "" && a.product != "n/a")
@@ -85,8 +112,6 @@ pipeline:
         let age_days = (now().ts_unix() - this.published.ts_parse("2006-01-02T15:04:05.000").ts_unix().catch(now().ts_unix())) / 86400
         let stale = $age_days > ${MAX_AGE_DAYS:30} && !this.signals.kev
 
-        root.signals.vendor_hit = $vendor_hit
-        root.signals.product_hit = $product_hit
         meta no_product_data = $no_product_data
         # Empty means "not decided yet": the EPSS score is needed.
         meta lane = match {
@@ -105,7 +130,7 @@ pipeline:
           _ => ""
         }
 
-    # 3. EPSS: probability of exploitation in the next 30 days, asked for
+    # 4. EPSS: probability of exploitation in the next 30 days, asked for
     #    only when the lane still depends on it. The API returns numbers as
     #    strings, hence .number().
     #    shortcut: one request per CVE; batch IDs into one request when volume grows.
@@ -132,7 +157,7 @@ pipeline:
             message: "EPSS lookup failed for ${! meta(\"kafka_key\") }: ${! error() }"
         - mapping: root = this
 
-    # 4. The remaining lanes.
+    # 5. The remaining lanes.
     - mapping: |
         root = this
         let lane = match {

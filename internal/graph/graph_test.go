@@ -1,0 +1,310 @@
+package graph
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io/fs"
+	"os"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/jackc/pgx/v5/stdlib"
+	"github.com/pressly/goose/v3"
+
+	"cvetriage/db"
+	"cvetriage/internal/cve"
+	"cvetriage/internal/match"
+	"cvetriage/internal/osv"
+	"cvetriage/internal/reach"
+	"cvetriage/internal/scan"
+)
+
+var at = time.Date(2026, 12, 10, 9, 0, 0, 0, time.UTC)
+
+func asset(repo, source, eco, pkg, version string, direct bool) scan.Asset {
+	return scan.Asset{Asset: match.Asset{Name: repo + "/" + source + ":" + pkg + "@" + version, Product: pkg, Version: version,
+		Ecosystem: eco, Package: pkg, Source: source, Repo: repo}, Direct: &direct}
+}
+
+// Two repositories pin x/text at different versions, one calls the
+// vulnerable function; a third holds a Python lockfile with a diamond and a
+// cycle; one service also runs an image.
+func fixture() Result {
+	img := scan.Asset{Asset: match.Asset{Name: "image:alpine:3.14.0@sha256:aa:apk-tools@2.12.5-r1", Product: "apk-tools", Version: "2.12.5-r1",
+		Ecosystem: "apk", Package: "apk-tools", Source: "image:alpine:3.14.0@sha256:aa", Repo: "payments"}}
+	return Result{Sources: []Snapshot{
+		{Name: "payments", Owner: "team-pay", Service: "checkout", ScannedAt: at, ReachScanned: true, VulnsChecked: true,
+			Assets: []scan.Asset{asset("payments", "go.mod", "go", "golang.org/x/text", "0.3.5", true), img},
+			Findings: []reach.Finding{{CVE: "CVE-2021-38561", Repo: "payments", Source: "go.mod", Module: "golang.org/x/text",
+				FoundVersion: "v0.3.5", FixedVersion: "v0.3.7", Reachable: cve.Yes, Symbols: []string{"language.Parse"}}},
+			Vulns: []osv.Vuln{
+				{Repo: "payments", Source: "go.mod", Package: "golang.org/x/text", Version: "0.3.5", ID: "GO-2021-0113", CVEs: []string{"CVE-2021-38561"}, Fixed: "0.3.7"},
+				{Repo: "payments", Source: "image:alpine:3.14.0@sha256:aa", Package: "apk-tools", Version: "2.12.5-r1", ID: "ALPINE-CVE-2021-36159", CVEs: []string{"CVE-2021-36159"}, Fixed: "2.12.6-r0"},
+			}},
+		{Name: "reports", Owner: "team-data", ScannedAt: at, VulnsChecked: true,
+			Assets: []scan.Asset{
+				asset("reports", "app/poetry.lock", "pypi", "flask", "3.0.0", true),
+				asset("reports", "app/poetry.lock", "pypi", "jinja2", "3.1.2", false),
+				asset("reports", "app/poetry.lock", "pypi", "markupsafe", "2.1.3", false),
+				asset("reports", "app/poetry.lock", "pypi", "werkzeug", "3.0.1", false),
+			},
+			Deps: []scan.Dep{
+				{Source: "app/poetry.lock", From: "flask", To: "jinja2"}, {Source: "app/poetry.lock", From: "flask", To: "werkzeug"},
+				{Source: "app/poetry.lock", From: "jinja2", To: "markupsafe"}, {Source: "app/poetry.lock", From: "werkzeug", To: "markupsafe"},
+				{Source: "app/poetry.lock", From: "markupsafe", To: "jinja2"}, // a cycle
+				{Source: "app/poetry.lock", From: "flask", To: "not-in-the-lockfile"},
+			},
+			Vulns: []osv.Vuln{{Repo: "reports", Source: "app/poetry.lock", Package: "jinja2", Version: "3.1.2", ID: "GHSA-h5c8-rqwp-cp95", CVEs: []string{"CVE-2024-22195"}, Fixed: "3.1.3"}}},
+		{Name: "search", Owner: "team-find", Service: "search-api", ScannedAt: at, ReachScanned: true, VulnsChecked: true, Stale: true, Error: "clone failed",
+			Assets: []scan.Asset{asset("search", "go.mod", "go", "golang.org/x/text", "0.3.6", true)},
+			Findings: []reach.Finding{{CVE: "CVE-2021-38561", Repo: "search", Source: "go.mod", Module: "golang.org/x/text",
+				FoundVersion: "v0.3.6", FixedVersion: "v0.3.7", Reachable: cve.No}}},
+	}}
+}
+
+func TestBuild(t *testing.T) {
+	nodes, edges := Build(fixture())
+	got := map[string]string{}
+	for _, e := range edges {
+		got[e.Src+" "+e.Kind+" "+e.Dst+" by "+e.By] = "seen"
+		if !e.ScannedAt.Equal(at) {
+			t.Errorf("%v: scan time %v", e, e.ScannedAt)
+		}
+	}
+	for edge, by := range map[string]string{
+		"repo:payments CONTAINS manifest:payments/go.mod":                     "scan",
+		"manifest:payments/go.mod DECLARES pkg:go/golang.org/x/text@0.3.5":    "go.mod",
+		"pkg:pypi/flask@3.0.0 DEPENDS_ON pkg:pypi/jinja2@3.1.2":               "reports/app/poetry.lock",
+		"image:alpine:3.14.0@sha256:aa INCLUDES pkg:apk/apk-tools@2.12.5-r1":  "syft",
+		"vuln:CVE-2021-38561 AFFECTS pkg:go/golang.org/x/text@0.3.5":          "govulncheck",
+		"vuln:CVE-2021-38561 AFFECTS pkg:go/golang.org/x/text@0.3.6":          "govulncheck",
+		"vuln:CVE-2024-22195 AFFECTS pkg:pypi/jinja2@3.1.2":                   "osv:GHSA-h5c8-rqwp-cp95",
+		"repo:payments CALLS symbol:golang.org/x/text#language.Parse":         "govulncheck",
+		"service:checkout RUNS image:alpine:3.14.0@sha256:aa":                 "config",
+		"service:checkout BUILT_FROM repo:payments":                           "config",
+		"vuln:CVE-2021-36159 AFFECTS pkg:apk/apk-tools@2.12.5-r1":             "osv:ALPINE-CVE-2021-36159",
+		"manifest:reports/app/poetry.lock DECLARES pkg:pypi/markupsafe@2.1.3": "poetry.lock",
+		"pkg:pypi/markupsafe@2.1.3 DEPENDS_ON pkg:pypi/jinja2@3.1.2":          "reports/app/poetry.lock",
+		"repo:reports CONTAINS manifest:reports/app/poetry.lock":              "scan",
+		"service:search-api BUILT_FROM repo:search":                           "config",
+		"manifest:search/go.mod DECLARES pkg:go/golang.org/x/text@0.3.6":      "go.mod",
+		"repo:search CONTAINS manifest:search/go.mod":                         "scan",
+		"pkg:pypi/werkzeug@3.0.1 DEPENDS_ON pkg:pypi/markupsafe@2.1.3":        "reports/app/poetry.lock",
+		"pkg:pypi/jinja2@3.1.2 DEPENDS_ON pkg:pypi/markupsafe@2.1.3":          "reports/app/poetry.lock",
+		"pkg:pypi/flask@3.0.0 DEPENDS_ON pkg:pypi/werkzeug@3.0.1":             "reports/app/poetry.lock",
+		"manifest:reports/app/poetry.lock DECLARES pkg:pypi/flask@3.0.0":      "poetry.lock",
+		"manifest:reports/app/poetry.lock DECLARES pkg:pypi/jinja2@3.1.2":     "poetry.lock",
+		"manifest:reports/app/poetry.lock DECLARES pkg:pypi/werkzeug@3.0.1":   "poetry.lock",
+		"vuln:CVE-2021-38561 AFFECTS pkg:go/golang.org/x/text@0.3.5\x00":      "osv:GO-2021-0113",
+	} {
+		if edge = strings.TrimSuffix(edge, "\x00"); got[edge+" by "+by] == "" {
+			t.Errorf("no edge %q by %q", edge, by)
+		}
+	}
+	if len(edges) != 24 {
+		t.Errorf("%d edges, want 24 (a dependency on a package the lockfile does not pin makes none)", len(edges))
+	}
+	kinds := map[string]int{}
+	for _, n := range nodes {
+		kinds[n.Kind]++
+	}
+	if want := map[string]int{"repo": 3, "service": 2, "manifest": 3, "package": 7, "image": 1, "vulnerability": 3, "symbol": 1}; !reflect.DeepEqual(kinds, want) {
+		t.Errorf("nodes by kind: %v, want %v", kinds, want)
+	}
+	// Same input, same output; and the order of sources does not matter.
+	r := fixture()
+	r.Sources[0], r.Sources[2] = r.Sources[2], r.Sources[0]
+	n2, e2 := Build(r)
+	if !reflect.DeepEqual(nodes, n2) || !reflect.DeepEqual(edges, e2) {
+		t.Error("Build depends on the order of sources")
+	}
+
+	inv, err := Inventory(edges)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var want []string
+	for _, s := range fixture().Sources {
+		for _, a := range s.Assets {
+			want = append(want, a.Name)
+		}
+	}
+	var names []string
+	for _, a := range inv {
+		names = append(names, a.Name)
+	}
+	if len(names) != len(want) || names[0] != "image:alpine:3.14.0@sha256:aa:apk-tools@2.12.5-r1" || inv[1].Repo != "payments" || inv[1].Direct == nil {
+		t.Errorf("inventory from the graph: %v", names)
+	}
+}
+
+func open(t *testing.T) *Store {
+	t.Helper()
+	dsn := os.Getenv("TEST_DSN")
+	if dsn == "" {
+		t.Skip("TEST_DSN is not set")
+	}
+	ctx := context.Background()
+	// A schema of its own, as in internal/store: the tests never touch real tables.
+	const schema = "cvetriage_graph_test"
+	cfg, err := pgxpool.ParseConfig(dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.ConnConfig.RuntimeParams["search_path"] = schema
+	pool, err := pgxpool.NewWithConfig(ctx, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	if _, err := pool.Exec(ctx, `DROP SCHEMA IF EXISTS `+schema+` CASCADE; CREATE SCHEMA `+schema+`;
+DO $$ DECLARE r text; BEGIN
+  FOREACH r IN ARRAY ARRAY['connect_rw', 'worker_ro', 'api_ro'] LOOP
+    IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = r) THEN EXECUTE format('CREATE ROLE %I', r); END IF;
+  END LOOP;
+END $$;`); err != nil {
+		t.Fatal(err)
+	}
+	files, _ := fs.Sub(db.Migrations, "migrations")
+	conn := stdlib.OpenDBFromPool(pool)
+	t.Cleanup(func() { conn.Close() })
+	p, err := goose.NewProvider(goose.DialectPostgres, conn, files)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.Up(ctx); err != nil {
+		t.Fatal(err)
+	}
+	return &Store{Pool: pool}
+}
+
+func load(t *testing.T, s *Store, r Result) {
+	t.Helper()
+	nodes, edges := Build(r)
+	if err := s.Load(context.Background(), nodes, edges, [][2]string{{"product", "text"}}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestQueries(t *testing.T) {
+	s := open(t)
+	ctx := context.Background()
+	load(t, s, fixture())
+	load(t, s, fixture()) // a second load replaces the first
+
+	got, err := s.BlastRadius(ctx, "CVE-2021-38561")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 {
+		t.Fatalf("blast radius: %+v", got)
+	}
+	pay, search := got[0], got[1]
+	if pay.Repo != "payments" || pay.Version != "0.3.5" || pay.Owner != "team-pay" || !reflect.DeepEqual(pay.Services, []string{"checkout"}) ||
+		pay.Fixed != "0.3.7" || pay.Stale || !pay.ScannedAt.Equal(at) || pay.Direct == nil || !*pay.Direct ||
+		!reflect.DeepEqual(pay.Path, []string{"vuln:CVE-2021-38561", "pkg:go/golang.org/x/text@0.3.5", "manifest:payments/go.mod", "repo:payments"}) {
+		t.Errorf("payments: %+v", pay)
+	}
+	if search.Repo != "search" || search.Version != "0.3.6" || !search.Stale || search.LinkedBy != "govulncheck" || search.Asset != "search/go.mod:golang.org/x/text@0.3.6" {
+		t.Errorf("search: %+v", search)
+	}
+	// An image has no repository of its own; the service that runs it is named.
+	img, err := s.BlastRadius(ctx, "CVE-2021-36159")
+	if err != nil || len(img) != 1 || img[0].Image != "alpine:3.14.0@sha256:aa" || !reflect.DeepEqual(img[0].Services, []string{"checkout"}) || img[0].Repo != "payments" {
+		t.Errorf("image: %+v %v", img, err)
+	}
+	if none, err := s.BlastRadius(ctx, "CVE-1999-0001"); err != nil || len(none) != 0 {
+		t.Errorf("unknown CVE: %v %v", none, err)
+	}
+
+	open, err := s.OpenCVEs(ctx, "payments")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fmt.Sprint(ids(open)) != "[CVE-2021-36159 apk-tools@2.12.5-r1 CVE-2021-38561 golang.org/x/text@0.3.5]" || open[0].Fixed != "2.12.6-r0" {
+		t.Errorf("open CVEs of payments: %+v", open)
+	}
+	if open, _ := s.OpenCVEs(ctx, "reports"); fmt.Sprint(ids(open)) != "[CVE-2024-22195 jinja2@3.1.2]" {
+		t.Errorf("open CVEs of reports: %+v", open)
+	}
+
+	// Diamond (flask needs markupsafe through jinja2 and through werkzeug)
+	// and cycle (markupsafe <-> jinja2): each dependent once, shortest path.
+	deps, err := s.Dependents(ctx, "pkg:pypi/markupsafe@2.1.3", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := json.Marshal(deps)
+	want := `[{"package":"pkg:pypi/jinja2@3.1.2","depth":1,"path":["pkg:pypi/jinja2@3.1.2","pkg:pypi/markupsafe@2.1.3"]},` +
+		`{"package":"pkg:pypi/werkzeug@3.0.1","depth":1,"path":["pkg:pypi/werkzeug@3.0.1","pkg:pypi/markupsafe@2.1.3"]},` +
+		`{"package":"pkg:pypi/flask@3.0.0","depth":2,"path":["pkg:pypi/flask@3.0.0","pkg:pypi/jinja2@3.1.2","pkg:pypi/markupsafe@2.1.3"]}]`
+	if string(b) != want {
+		t.Errorf("dependents:\n got %s\nwant %s", b, want)
+	}
+	if scoped, _ := s.Dependents(ctx, "pkg:pypi/markupsafe@2.1.3", "another/poetry.lock"); len(scoped) != 0 {
+		t.Errorf("another lockfile's edges were followed: %v", scoped)
+	}
+}
+
+func ids(open []OpenCVE) (out []string) {
+	for _, o := range open {
+		out = append(out, o.ID, o.Package+"@"+o.Version)
+	}
+	return out
+}
+
+// The lookup exactly as enrich_route runs it, against keys built the way
+// `scan load` builds them.
+func TestConnectLookup(t *testing.T) {
+	raw, err := os.ReadFile("../../connect/streams/enrich_route.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, after, found := strings.Cut(string(raw), "query: |\n")
+	query, _, end := strings.Cut(after, "args_mapping:")
+	if !found || !end || !strings.Contains(query, "inventory_keys") {
+		t.Fatal("could not find the lookup query in enrich_route.yaml")
+	}
+	s := open(t)
+	ctx := context.Background()
+	lookup := func(vendors, products, stems, id string) (loaded, vendor, product bool) {
+		t.Helper()
+		if err := s.Pool.QueryRow(ctx, query, vendors, products, stems, id).Scan(&loaded, &vendor, &product); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	if loaded, _, _ := lookup(`[]`, `[]`, `[]`, ""); loaded {
+		t.Error("an empty table reads as loaded")
+	}
+	keys := Keys([]match.Asset{
+		{Name: "fw", Vendor: "Fortinet", Product: "FortiOS"},
+		{Name: "r/package-lock.json:protobufjs@7.0.0", Product: "protobufjs", Package: "protobufjs"},
+		{Name: "r/go.mod:x@1", Product: "text", Package: "golang.org/x/text"},
+	}, []string{"CVE-2021-38561"})
+	if err := s.Load(ctx, nil, nil, keys); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		name                         string
+		vendors, products, stems, id string
+		vendor, product              bool
+	}{
+		{"product we run", `["fortinet"]`, `["fortios"]`, `["fortio"]`, "CVE-1", true, true},
+		{"vendor only", `["fortinet"]`, `["fortiweb"]`, `["fortiweb"]`, "CVE-1", true, false},
+		{"another spelling of a scanned package", `["protobufjsproject"]`, `["protobufjsx"]`, `["protobuf"]`, "CVE-1", false, true},
+		{"a common word is no stem", `[]`, `["x"]`, `["text"]`, "CVE-1", false, false},
+		{"found by a scan", `[]`, `["na"]`, `[]`, "CVE-2021-38561", false, true},
+		{"not ours", `["initech"]`, `["tps"]`, `["tpsreport"]`, "CVE-1", false, false},
+		{"no product entries", `[]`, `[]`, `[]`, "CVE-1", false, false},
+	} {
+		loaded, vendor, product := lookup(c.vendors, c.products, c.stems, c.id)
+		if !loaded || vendor != c.vendor || product != c.product {
+			t.Errorf("%s: loaded %v vendor %v product %v", c.name, loaded, vendor, product)
+		}
+	}
+}

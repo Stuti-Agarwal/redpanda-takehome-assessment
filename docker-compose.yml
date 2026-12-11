@@ -161,6 +161,25 @@ services:
       - ./seed:/seed:ro
       - generated:/gen
 
+  # Loads what the scans found into Postgres, then exits: the lookup keys
+  # Connect routes by (always), and the multi-repository graph when
+  # GRAPH_PATH names a scan.json written by `make repo-graph`. One
+  # transaction, so readers see the old data or the new, never a mix.
+  graph-load:
+    <<: *go-service
+    restart: "no"
+    entrypoint: ["/usr/local/bin/scan"]
+    command: ["load", "-inventory", "${INVENTORY_PATH:-/gen/inventory.json}", "-reach", "${REACH_PATH:-}", "-vulns", "${VULNS_PATH:-}", "-graph", "${GRAPH_PATH:-}"]
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      inventory: { condition: service_completed_successfully }
+    environment:
+      # connect_rw is the role that writes data; it cannot change the schema.
+      GRAPH_DSN: postgres://connect_rw:${CONNECT_DB_PASSWORD:-dev-connect}@postgres:5432/triage?sslmode=disable
+    volumes:
+      - ./seed:/seed:ro
+      - generated:/gen:ro
+
   ollama:
     image: ollama/ollama:0.40.21
     environment:
@@ -204,7 +223,8 @@ services:
     depends_on:
       topic-init: { condition: service_completed_successfully }
       migrate: { condition: service_completed_successfully }
-      inventory: { condition: service_completed_successfully }
+      # enrich_route looks every record up in the keys this loads.
+      graph-load: { condition: service_completed_successfully }
     # Streams mode runs every file in one directory. The directory is built
     # at start so NVD_OFFLINE=1 can put the recorded sample in place of the
     # live NVD poll without a second compose file.
@@ -230,11 +250,6 @@ services:
       CVSS_STANDARD: ${CVSS_STANDARD:-7.0}
       EPSS_PRIORITY: ${EPSS_PRIORITY:-0.1}
       NVD_SAMPLE_PATH: ${NVD_SAMPLE_PATH:-/seed/nvd_demo.json}
-      INVENTORY_PATH: ${INVENTORY_PATH:-/gen/inventory.json}
-      # The router reads the same report as the workers; with none, a file
-      # that holds no findings.
-      REACH_PATH: ${REACH_PATH:-/seed/reach.none.json}
-      VULNS_PATH: ${VULNS_PATH:-/seed/vulns.none.json}
     volumes:
       - ./connect:/connect:ro
       - ./seed:/seed:ro

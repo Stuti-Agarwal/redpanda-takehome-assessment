@@ -1,1 +1,0 @@
-{"repo": "sample-repo", "scanner": "fixture", "findings": [{"cve": "CVE-2021-38561", "module": "golang.org/x/text", "reachable": "yes"}]}

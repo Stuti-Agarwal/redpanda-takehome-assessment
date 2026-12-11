@@ -133,7 +133,15 @@ tests:
   - name: lane ignored - rejected, empty or old records are not triaged
     target_processors: '../streams/enrich_route.yaml#/pipeline/processors'
     mocks: &epss
-      /pipeline/processors/2/branch/processors/0:
+      # The inventory lookup, answered from seed/keys.json: the same rows
+      # `scan load` writes to the inventory_keys table (`make inventory`
+      # writes the file). TEST_CVE_KEYS adds CVE ids a scan would have found.
+      /pipeline/processors/1/branch/processors/0:
+        mapping: |
+          let keys = file("/seed/keys.json").parse_json()
+          root.vendor_hit = $keys.any(k -> k.index(0) == "vendor" && this.vendors.contains(k.index(1)))
+          root.product_hit = $keys.any(k -> (k.index(0) == "product" && this.products.contains(k.index(1))) || (k.index(0) == "stem" && this.stems.contains(k.index(1))) || (k.index(0) == "cve" && k.index(1) == this.cve)) || env("TEST_CVE_KEYS").or("").split(",").contains(this.cve)
+      /pipeline/processors/3/branch/processors/0:
         mapping: |
           root = if meta("test_epss") == "down" { throw("epss is down") } else { {"data": [{"epss": meta("test_epss").or("0")}]} }
     input_batch:
@@ -243,8 +251,7 @@ tests:
   - name: lane standard - a CVE a code scan found in our code is a product we run
     target_processors: '../streams/enrich_route.yaml#/pipeline/processors'
     environment:
-      REACH_PATH: /c/tests/reach_fixture.json
-      VULNS_PATH: /c/tests/vulns_fixture.json
+      TEST_CVE_KEYS: "CVE-2021-38561,CVE-2024-22195"
     mocks: *epss
     input_batch:
       - metadata: {kafka_offset: 1, kafka_key: a}

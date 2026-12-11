@@ -51,3 +51,6 @@ seed/inventory.json
 seed/reach.json
 seed/vulns.json
 seed/images/
+seed/keys.json
+# Written by `make repo-graph`.
+seed/graph/

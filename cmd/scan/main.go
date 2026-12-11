@@ -13,7 +13,11 @@ import (
 
 // commands maps a subcommand to its implementation. Add one line per command.
 var commands = map[string]func(args []string) error{
+	"all":       all,
 	"inventory": inventory,
+	"keys":      keys,
+	"load":      load,
+	"query":     query,
 	"reach":     runReach,
 	"image":     image,
 	"vulns":     vulns,

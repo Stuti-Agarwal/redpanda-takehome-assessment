@@ -16,7 +16,7 @@ import (
 // PromptVersion is stored on every result. Bump it whenever a prompt or
 // schema changes: results from the old prompts are then re-triaged on
 // replay instead of being skipped as unchanged.
-const PromptVersion = "v4"
+const PromptVersion = "v5"
 
 var (
 	//go:embed prompts/route.json
@@ -55,7 +55,7 @@ confidence is your certainty from 0 to 1.`
 const extractRules = `- Use only what the sources state. If a fact is not stated, use an empty string, an empty list, "unknown" or null. Never guess a version.
 - vendor and product: the specific product that contains the flaw, named as the sources name it. Prefer the publisher's product name when one is listed. Not a category such as "CMS" or "library".
 - affected_ranges: one entry for each range the sources state, as from (inclusive), to_excl (exclusive upper bound) or to_incl (inclusive upper bound). "before X" and "prior to X" give to_excl X. "X through Y", "up to Y", "Y and earlier" and "Y and below" give to_incl Y. Use "" for a bound that is not stated.
-- fixed_versions: only versions the sources name as fixed ("fixed in X", "upgrade to X"), and X where they say "before X" or "prior to X". Never work a version out yourself: for "7.4.0 through 7.4.8" with no fix named, fixed_versions is empty. Do not write 7.4.9.
+- fixed_versions: only versions the sources name as fixed ("fixed in X", "upgrade to X"), and the X of "before X" or "prior to X". Nothing else is a fixed version: not the version a range starts from ("from A before B": only B), and not Y in "through Y", "Y and earlier" or "Y and below", which is the last affected version. Never work a version out yourself: for "7.4.0 through 7.4.8" with no fix named, fixed_versions is empty. Do not write 7.4.9.
 - Every version you write must appear character for character in the sources.
 - preconditions: conditions the sources say must hold for exploitation (a feature being enabled, a role the attacker needs), each as a short snake_case phrase. Empty if none are stated.
 - not_affected: products, editions or deployments the sources say are not affected.

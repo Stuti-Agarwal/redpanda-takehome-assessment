@@ -233,12 +233,10 @@ func (p *Pipeline) Run(ctx context.Context, rec cve.Record) (res cve.Result, ski
 func (p *Pipeline) matchInventory(rec cve.Record, ext cve.Extraction, class cve.AssetClass, res *cve.Result, facts Facts) Facts {
 	res.Match = match.Match(p.d.Inventory, ext)
 	// The publisher's structured ranges can confirm that a version we run
-	// is affected when the advisory text gave no range, or when the model's
-	// reading of it cleared the asset ("3.13.2 and below" taken as a lower
-	// bound). They are never used
+	// is affected when the advisory text gave no range. They are never used
 	// to clear one: publishers fill these fields too loosely for a "not
 	// affected" to be trusted over the advisory.
-	if res.Match.InInventory && res.Match.Affected != cve.Yes {
+	if res.Match.Affected == cve.Unknown && len(ext.AffectedRanges) == 0 {
 		byPublisher := ext
 		byPublisher.AffectedRanges = p.publisherRanges(rec, res.Match.Assets)
 		if m := match.Match(p.d.Inventory, byPublisher); m.Affected == cve.Yes {

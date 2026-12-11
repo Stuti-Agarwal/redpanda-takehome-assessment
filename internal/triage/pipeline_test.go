@@ -446,32 +446,6 @@ func TestMergeKeepsPublisherAssets(t *testing.T) {
 	}
 }
 
-// The model's range clears the asset but the publisher's own range covers
-// the version we run: the publisher confirms, and the fix is still offered.
-func TestPublisherRangeOverridesAModelRangeThatClears(t *testing.T) {
-	rec := acme
-	rec.Description = "Acme Server versions 5.3.49 and below allow remote code execution. This issue is fixed in version 5.3.50."
-	rec.Affected = []cve.Affected{{Vendor: "Acme", Product: "Acme Server", Ranges: []cve.Range{{From: "< 5.3.50"}}}}
-	// 5.9.0 is a lower bound above our 5.3.10 that the wording check cannot catch.
-	rec.Description += " Versions from 5.9.0 are a separate branch."
-	ext := cve.Extraction{Vendor: "Acme", Product: "Acme Server", AttackVector: "network", Confidence: 0.9,
-		AffectedRanges: []cve.Range{{From: "5.9.0"}}, FixedVersions: []string{"5.3.50"},
-		Evidence: []cve.Evidence{
-			{Field: "affected_ranges", Quote: "Versions from 5.9.0 are a separate branch", Source: "nvd"},
-			{Field: "fixed_versions", Quote: "This issue is fixed in version 5.3.50", Source: "nvd"},
-		}}
-	b, _ := json.Marshal(ext)
-	llm := &fakeLLM{answers: map[string][]string{
-		"route": {routeVendor}, "extract": {string(b)}, "decide": {decideJSON("P2")}}}
-	res := run(t, setup{llm: llm}, rec)
-	if res.Match.Affected != cve.Yes {
-		t.Errorf("affected %s, want yes: the publisher's range covers 5.3.10", res.Match.Affected)
-	}
-	if res.Remediation == nil || res.Remediation.To != "5.3.50" {
-		t.Errorf("remediation: %+v", res.Remediation)
-	}
-}
-
 // The publisher files the product under another vendor name than the
 // inventory does (Spring Framework: "Spring" against "VMware").
 func TestPublisherProductUnderAnotherVendorNameIsMatched(t *testing.T) {

@@ -77,17 +77,9 @@ Rules:
 const extractVerifySystem = extractSystem + `
 Work in this order: first list every version number that appears in the sources, then decide for each whether it is an affected bound or a fixed version, then fill in the object.`
 
-// priorityRubric is the decision contract, stated once and used by both the
-// decide prompt and the single-call prompt.
-const priorityRubric = `Take the first row that fits:
-| P1 patch now | known_exploited is true and we run an affected version; or anyone on the network can run code or log in without an account on an affected version we run |
-| P2 patch in the current cycle | we run an affected version and cvss_score is 8 or more |
-| P3 schedule | we run an affected version and cvss_score is 4 or more; or we run the product and cannot tell whether our version is affected |
-| P4 no action needed | we do not run it, our version is not affected, or the effect is negligible |
-Tie-breaks: a precondition the facts do not confirm for our deployment does not lower the priority by itself. If the sources call the attack unusual or it needs an administrator role, go one level less urgent. If two rows fit equally, take the more urgent.`
-
 const decideSystem = `You are a vulnerability management lead deciding how urgently your organisation must act on one vulnerability. ` + untrustedRule + `
-` + priorityRubric + `
+Priorities: P1 patch now (actively exploited or trivially exploitable on an exposed system we run), P2 patch in the current cycle, P3 schedule, P4 no action needed.
+Weigh: whether we run an affected version, whether the preconditions hold in our deployment, exposure to the network, whether authentication is needed, exploitation signals, and how easy the fix is.
 rationale: one or two sentences a busy engineer can act on, naming the affected asset. confidence is your certainty from 0 to 1.`
 
 // wrapUntrusted marks text as data. The delimiter characters are removed

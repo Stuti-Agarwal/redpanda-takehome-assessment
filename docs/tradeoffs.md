@@ -94,6 +94,69 @@ Looked at and not pulled: `unsloth/gemma-4-26B-A4B-it-GGUF` (UD-IQ4_XS 13.6 GB; 
 
 Decision models (answer a fixed question with a label, no text generated; Ollama `/v1/systemone`): `d3:2b` and `d3:4b` (vLLM Semantic Router, Apache-2.0, 3.1 and 5.6 GB) and `pplx-decider-flash:4b` (Perplexity, built on Qwen3.5-4B, Apache-2.0, 5.6 GB).
 
+## Prompts, measured on the labelled set (10 December 2026)
+
+**The labels are a draft** (65 scored rows, one author, not reviewed), so every accuracy below is a first reading. `qwen3.5:4b`, thinking off, temperature 0, host Ollama (not Docker), default 4,096-token context, one record at a time, no advisory pages fetched. Dev is 43 rows, test 22: one row is 2.3 points on dev and 4.5 on test. Two baseline runs of the same code on dev differed by up to one row per field and three points of priority, so a change of one or two rows is noise.
+
+Before is prompt v3 as merged. After is v4 (`single-v2`) plus the single-call keep-cleaned change.
+
+| Run | Rows | Calls/CVE | Tokens in / out per CVE | s/CVE | First answer valid | Repairs | Bad JSON | Product | In inventory | Affected | Fixed versions | Fix kind | Priority exact | Priority acceptable |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| multi, dev, before | 43 | 4.6 | 3347 / 923 | 18.3 | 29% | 58 | 0 | 97% | 95% | 83% | 86% | 83% | 55% | 97% |
+| multi, dev, after | 43 | 4.1 | 3558 / 600 | 12.0 | 53% | 29 | 0 | 97% | 95% | 88% | 93% | 90% | 58% | 95% |
+| multi, test, before | 22 | 4.3 | 3011 / 776 | 17.5 | 44% | 24 | 0 | 95% | 100% | 81% | 95% | 81% | 59% | 86% |
+| multi, test, after | 22 | 4.3 | 4116 / 652 | 13.3 | 28% | 22 | 0 | 95% | 100% | 90% | 81% | 81% | 63% | 95% |
+| single, dev, before | 43 | 1.8 | 2052 / 633 | 13.3 | 23% | 33 | 0 | 69% | 69% | 62% | 62% | 60% | 37% | 65% |
+| single, dev, keep-cleaned only | 43 | 1.8 | 2055 / 625 | 11.5 | 23% | 33 | 0 | 95% | 95% | 83% | 88% | 81% | 48% | 90% |
+| single, dev, after | 43 | 1.4 | 2214 / 491 | 9.0 | 62% | 16 | 0 | 97% | 95% | 83% | 90% | 88% | 46% | 88% |
+| single, test, before | 22 | 1.8 | 2241 / 681 | 14.2 | 18% | 18 | 0 | 81% | 81% | 77% | 68% | 72% | 54% | 72% |
+| single, test, keep-cleaned only | 22 | 1.9 | 2308 / 706 | 13.2 | 13% | 19 | 0 | 100% | 100% | 90% | 81% | 77% | 68% | 90% |
+| single, test, after | 22 | 1.5 | 2509 / 550 | 10.3 | 45% | 12 | 0 | 95% | 100% | 90% | 72% | 77% | 50% | 81% |
+
+What the numbers support:
+
+- **Cheaper, on both splits.** Multi mode went from 18.3 to 12.0 s per CVE on dev and 17.5 to 13.3 on test, with a third fewer output tokens. Single mode: 13.3 to 9.0 and 14.2 to 10.3.
+- **Field accuracy: no clear change.** On dev every field is equal or up by one to three rows. On test "affected" is up two rows, "fixed versions" is down three, the rest unchanged. That is the dev-to-test gap: the gain in first answers passing validation (29% to 53% on dev) did not carry over (44% to 28% on test).
+- **Why fixed versions fell on test:** the new rule "X in 'before X' is a fixed version" made the model list versions the label does not (lower bounds such as `19.3`, and versions for a row labelled as stating none). It is a real side effect of change 2, seen only after the one test run, and it is left in rather than tuned against test.
+- **Single mode was mostly broken by its own strictness, not by the model.** The keep-cleaned change alone took dev "in inventory" from 69% to 95%. With it, single is level with multi on the extraction fields at 9 to 10 s per CVE and 1.4 to 1.5 calls. Its priority is weaker than multi's (46% and 50% exact against 58% and 63%).
+
+Prompt and validator changes, one at a time, multi mode on dev (each row adds to the one above):
+
+| Run | Rows | Calls/CVE | Tokens in / out per CVE | s/CVE | First answer valid | Repairs | Bad JSON | Product | In inventory | Affected | Fixed versions | Fix kind | Priority exact | Priority acceptable |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| baseline (v3) | 43 | 4.6 | 3347 / 923 | 18.3 | 29% | 58 | 0 | 97% | 95% | 83% | 86% | 83% | 55% | 97% |
+| 1. blank placeholders are not failed checks (code) | 43 | 4.4 | 3102 / 830 | 16.4 | 40% | 47 | 0 | 97% | 95% | 83% | 88% | 83% | 55% | 97% |
+| 2. + range wording rule | 43 | 4.6 | 3576 / 923 | 18.1 | 40% | 52 | 3 | 97% | 95% | 83% | 93% | 83% | 53% | 90% |
+| 3. + tighter evidence rule | 43 | 4.4 | 3455 / 784 | 15.0 | 40% | 46 | 0 | 95% | 93% | 86% | 88% | 86% | 48% | 88% |
+| 4. + two worked examples | 43 | 4.0 | 3495 / 564 | 11.1 | 55% | 28 | 0 | 97% | 95% | 88% | 93% | 88% | 55% | 95% |
+
+- Change 1 is code, not prompt: `""`, `"null"`, `"none"` in a list or a bound, and an evidence entry for a field left empty, are dropped before the checks instead of costing a repair call.
+- Changes 2 and 3 alone are inside the noise. Change 4, two worked examples from invented products, is the one clear step: invented version numbers ("7.4.0 through 7.4.8" answered with 7.4.9) nearly disappeared from the rejections (114 to 0 on dev).
+- **Tried and reverted:** the decide rubric as a four-row table with tie-breaks. On the same saved extraction it moved exact priority from 55% to 62% but acceptable from 97% to 93%, and in a full run to 58% and 88%: the 4B model started answering P1 for high-severity rows that are not exploited. A second wording (cut-offs named by field) was worse (51%, 86%). The decide prompt is unchanged from v3.
+- **Disclosure:** the rejection reasons of the baseline test run were read once before the dev ones. The pattern acted on (invented upper bounds) is also the largest rejection reason on dev. No test row was read when writing a prompt.
+- What is left is mostly not a prompt problem: a publisher product under another vendor name is not matched (Spring Framework, Debian's redis), "3.13.2 and below" read as a lower bound clears an asset the publisher's own range says is affected, and a fixed version that exists only in the publisher's structured data is never shown to the model.
+
+## The decide step as a classifier, measured
+
+Same extraction for every row of a table (the saved multi-mode run), only the decide step repeated (`eval score -load ... -redecide -decider ...`). The rules always clamp the answer afterwards.
+
+| Decider | Dev exact | Dev acceptable | Test exact | Test acceptable | s per decision | Extra memory |
+|---|---|---|---|---|---|---|
+| (a) generative, `qwen3.5:4b`, v3 decide prompt | 55% | 97% | 63% | 95% | 1.6 | none (same model) |
+| (b) rules only (`FallbackPriority`) | 48% | 97% | 68% | 90% | 0 | none |
+| (c) `d3:2b`, choose a label | 69% | 97% | 81% | 90% | 0.4 to 0.5 | 3.1 GB |
+| (c) `d3:2b`, ordered scale | 69% | 97% | 72% | 86% | 0.4 | 3.1 GB |
+| (c) `d3:4b`, choose a label | 69% | 97% | 77% | 90% | 1.1 | 5.6 GB |
+| (c) `d3:4b`, ordered scale | 69% | 97% | 72% | 86% | 1.1 | 5.6 GB |
+| (c) `pplx-decider-flash:4b`, choose a label | 69% | 97% | 72% | 90% | 1.1 | 5.6 GB |
+| (c) `pplx-decider-flash:4b`, ordered scale | 72% | 97% | 77% | 90% | 1.0 | 5.6 GB |
+
+- Dev and test use different saved extractions (v3 prompts for dev, v4 for test), so compare within a column.
+- The decision models were given the four-row priority table as their criteria. That table was written while looking at dev, so their dev numbers flatter them; test is the fairer column, and on 22 rows the spread between them (72% to 81%) is two rows.
+- On test every decision model is one to four rows above the generative call on exact priority and one or two rows below it on acceptable. With draft labels and 22 rows that is a lead worth re-measuring, not a result.
+- Seven dev rows and two test rows are wrong for every decider: the priority is pinned by the rules from a wrong "affected" or "in inventory", which no decider can change.
+- **What (c) costs:** a second model in memory (3.1 to 5.6 GB beside the extraction model); an endpoint that is Ollama's own (`/v1/systemone`), not OpenAI-compatible, so a second client and no hosted fallback; no rationale from the model (the code writes one from the facts: assets, affected, suggested action). It is not wired into the worker: `Options.Decide` exists and only `cmd/eval` sets it.
+
 ## Tuning a small decision model: not done, and why
 
 - **Not done.** The only labels are the 65 draft rows in `eval/labels.json`, written by one person in one sitting and not reviewed. Tuning on them would teach a model one unreviewed opinion, and using them for both tuning and testing would make the test meaningless.

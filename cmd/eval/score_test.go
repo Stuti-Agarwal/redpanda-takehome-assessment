@@ -122,6 +122,16 @@ func TestLabelsFileMatchesTheSeedData(t *testing.T) {
 	}
 }
 
+func TestAcceptableNamesAreNormalised(t *testing.T) {
+	labels := []label{{CVEID: "CVE-2026-0009", Lane: "priority", Product: "Confluence Data Center",
+		Acceptable: map[string][]string{"product": {"Confluence Data Center and Server"}}}}
+	got := map[string]outcome{"CVE-2026-0009": {res: cve.Result{CVEID: "CVE-2026-0009",
+		Extraction: cve.Extraction{Product: "confluence data-center and server"}}}}
+	if r := score(labels, got); r.right["product"] != 1 {
+		t.Errorf("an acceptable product name written differently was not accepted: %+v", r.mismatches)
+	}
+}
+
 func TestCostAndModeFlags(t *testing.T) {
 	fs := flag.NewFlagSet("t", flag.ContinueOnError)
 	f := modelFlags(fs)

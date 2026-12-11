@@ -148,7 +148,12 @@ func score(labels []label, got map[string]outcome) report {
 		for field, a := range answers {
 			ok := a[0] == a[1]
 			if field != "priority" { // "priority" stays an exact match
-				ok = ok || slices.Contains(l.Acceptable[field], a[1])
+				// Names are compared in normalised form, so the acceptable
+				// names must be normalised the same way.
+				name := field == "vendor" || field == "product"
+				ok = ok || slices.ContainsFunc(l.Acceptable[field], func(s string) bool {
+					return s == a[1] || name && norm(s) == a[1]
+				})
 			}
 			if ok {
 				r.right[field]++

@@ -54,7 +54,7 @@ asset_class, one of:
 Extraction rules:
 ` + extractRules + `
 Priority, decided last and only from the facts you extracted and the DEPLOYMENT block:
-- P1 patch now: actively exploited, or trivially exploitable on an exposed system we run. P2 patch in the current cycle. P3 schedule. P4 no action needed (including anything we do not run).
+` + priorityRubric + `
 - rationale: one or two sentences a busy engineer can act on, naming the affected asset.
 - confidence: your certainty from 0 to 1 that the whole answer is complete and correct.`
 

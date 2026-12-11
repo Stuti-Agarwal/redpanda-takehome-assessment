@@ -122,3 +122,17 @@ func factsRationale(m cve.Match, rem *cve.Remediation, f Facts) string {
 	}
 	return s + "."
 }
+
+// Redecide runs only the decide step again on a stored result, so different
+// deciders can be compared on the same extraction. The evaluation uses it;
+// the worker does not.
+func (p *Pipeline) Redecide(ctx context.Context, rec cve.Record, res cve.Result) cve.Decision {
+	f := Facts{KEV: res.Signals.KEV, InInventory: res.Match.InInventory, EPSS: rec.Signals.EPSS, CVSS: rec.Signals.CVSSScore,
+		Affected: cve.Unknown, Precondition: cve.Unknown}
+	if f.InInventory {
+		f.Affected, f.Precondition = res.Match.Affected, res.Match.PreconditionMet
+	}
+	d := p.decide(ctx, rec, res.Extraction, res.Match, res.Remediation, f)
+	d.Confidence = res.Decision.Confidence
+	return d
+}

@@ -135,3 +135,19 @@ func TestDecideHookReplacesTheModelCall(t *testing.T) {
 		}
 	}
 }
+
+func TestRedecideMatchesTheFirstDecision(t *testing.T) {
+	// Running only the decide step on a stored result gives the same priority
+	// as the full run, for a free and for a rule-pinned decision.
+	for _, kev := range []bool{false, true} {
+		s := setup{llm: goodLLM(0.9, "P3"), kev: fakeKEV{listed: kev}}
+		p := s.pipeline(t)
+		res, _, err := p.Run(context.Background(), acme)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if d := p.Redecide(context.Background(), acme, res); d.Priority != res.Decision.Priority || d.Confidence != res.Decision.Confidence {
+			t.Errorf("kev %v: redecide %+v, first %+v", kev, d, res.Decision)
+		}
+	}
+}

@@ -16,6 +16,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"time"
 	"text/tabwriter"
 
 	"cvetriage/internal/cve"
@@ -234,6 +235,7 @@ func runScore(ctx context.Context, args []string, out io.Writer) error {
 	split := fs.String("split", "all", "which scored rows to run: all, dev or test")
 	save := fs.String("save", "", "write every result to this JSON file, so a run can be scored again without the model")
 	load := fs.String("load", "", "score the results in this file (written by -save) instead of calling the model")
+	redecide := fs.Bool("redecide", false, "with -load: run only the decide step again on the loaded results, to compare deciders on one extraction")
 	decider := fs.String("decider", "model", "who picks the priority in multi mode: model, rules, or systemone:<decision model>")
 	inventory := fs.String("inventory", "seed/sbom.json", "software inventory")
 	m := modelFlags(fs)
@@ -305,6 +307,12 @@ func runScore(ctx context.Context, args []string, out io.Writer) error {
 		if res, ok := saved[l.CVEID]; ok || *load != "" {
 			if !ok {
 				return fmt.Errorf("%s is not in %s", l.CVEID, *load)
+			}
+			if *redecide && (res.Status == cve.StatusPublished || res.Status == cve.StatusReview) {
+				start := time.Now()
+				res.Decision = p.Redecide(ctx, records[l.CVEID], res)
+				res.ModelCalls, res.ModelSeconds = 1, time.Since(start).Seconds()
+				fmt.Fprintf(os.Stderr, "%s %s by %s (%.1fs)\n", l.CVEID, res.Decision.Priority, res.Decision.DecidedBy, res.ModelSeconds)
 			}
 			got[l.CVEID] = outcome{res: res}
 			calls, seconds = calls+res.ModelCalls, seconds+res.ModelSeconds

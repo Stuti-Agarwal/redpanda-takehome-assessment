@@ -27,7 +27,7 @@ Notes for the write-up, not the write-up. Facts only. "Measured" means it was ru
 - **What the steps buy (multi):** route can stop early before the two expensive calls. Decide never sees advisory text, only validated facts, so a third-party page cannot argue for a priority.
 - **What single gives up, and what replaces it:** the model reads untrusted text in the same call that produces its priority. In its place the priority is recomputed by rules from the validated facts and compared: more than one level apart goes to review at the rule priority. What is left: inside the hard bounds a page can still move the priority by one level (P2 to P1 on something we run). There is no second opinion, so the verify band goes to review. A failed check gets one repair, then the rules decide and nothing from the model is stored.
 - **Single wins when:** the model is large enough to hold the whole task (a hosted model), or calls are billed and latency per record matters. One call sends the sources once; the loop sends them for route, extract and every repair.
-- **Multi wins when:** the model is small. A 4B model fails validation often (below), and a failure in one field of a single answer costs the whole answer.
+- **Multi wins when:** the model is small and the route step can stop early. After the one repair, a single answer whose product survived validation is kept with the rejected fields cleared (evidence guard `cleaned`), as multi mode does; only invalid JSON or a rejected product ends as `extraction_failed`. Before that change a failure in one field cost the whole answer, and a 4B model lost a quarter of the dev rows that way (table below).
 - **Measured:** multi, 16 CVEs, host Ollama, reasoning off, phase-4 code: qwen3.5:4b 100% valid JSON / 71% of calls passed validation / 15 repairs / 3.3 s mean per call; nemotron-3-nano:4b 100% / 34% / 47 / 3.9 s; gemma4:e2b 69% / 31% / 40 / 1.9 s. Single mode has not been run against a model yet: the local model server was in use by another benchmark and there is no hosted key. `eval score -mode single|multi` prints calls, tokens and seconds per CVE and a cost from `-price-in` / `-price-out`.
 - **Where:** `internal/triage/pipeline.go` (`Run`, `matchInventory`), `single.go` (`runSingle`, `ask`, `comparePriority`), `route.go`, `extract.go`, `decide.go`, `verify.go`.
 
@@ -74,6 +74,33 @@ Same 16 CVEs from the recorded sample, Ollama on the host (Apple silicon, not in
 - With thinking left on, nemotron returned empty content and qwen returned no valid JSON at all.
 - Not measured: whether the published answers are correct. That needs the labelled set (`eval/labels.json`), which does not exist yet. "Published" here means "passed every check", not "right".
 - The stricter evidence check added in phase 5 was not re-benchmarked.
+
+## Models looked at (10 December 2026)
+
+Searched the Ollama library and Hugging Face on 10 December 2026; every line is from a fetched page, not memory. No choice is made here. IBM models were left out on request. Machine: Apple M4 Pro, 24 GB; the compose Ollama runs CPU-only in a 10 GB VM.
+
+| Model (tag run) | Base, publisher | Licence | Params | Quant, download | Why on the list | Source |
+|---|---|---|---|---|---|---|
+| `qwen3.5:4b` | Qwen3.5-4B, Alibaba (Feb 2026) | Apache-2.0 | 4.5B | nvfp4, 4.0 GB | current default | ollama.com/library/qwen3.5 |
+| `numind/nuextract3:Q4_K_M` | fine-tune of Qwen3.5-4B, NuMind (Apr 2026) | Apache-2.0 | 4.2B | Q4_K_M, 3.4 GB | trained for structured extraction; its card reports 0.651 against 0.417 for Qwen3.5-4B on NuMind's own 600-document benchmark (not public yet) | ollama.com/numind/nuextract3, huggingface.co/numind/NuExtract3 |
+| `nemotron-3-nano:4b` | NVIDIA | see library page | 4.0B | nvfp4, 2.9 GB | small, already benchmarked here | ollama.com/library/nemotron-3-nano |
+| `gemma4:e2b` | Gemma 4, Google | Apache-2.0 | effective 2B | 7.5 GB | small, already benchmarked here | ollama.com/library/gemma4 |
+| `qwen3.5:9b` | Qwen3.5-9B, Alibaba (Feb 2026) | Apache-2.0 | 9.7B | nvfp4, 7.6 GB | same family, one size up | ollama.com/library/qwen3.5 |
+| `hf.co/unsloth/Qwen3.5-9B-GGUF:Q8_0` | same weights, Unsloth GGUF | Apache-2.0 | 8.95B | Q8_0, 10 GB | second quant level of the same model, to see what quantisation costs | huggingface.co/unsloth/Qwen3.5-9B-GGUF |
+| `gemma4:12b` | Gemma 4 12B, Google (May 2026) | Apache-2.0 | 12.4B | nvfp4, 7.7 GB | mid size from another family | ollama.com/library/gemma4, huggingface.co/google/gemma-4-12B-it |
+| `hf.co/unsloth/Qwen3.8-27B-GGUF:UD-IQ4_XS` | Qwen3.8-27B, Alibaba (Aug 2026), Unsloth dynamic GGUF | Apache-2.0 | 27.3B | IQ4_XS, 15 GB | the largest that fits 24 GB with room for context | huggingface.co/unsloth/Qwen3.8-27B-GGUF |
+
+Looked at and not pulled: `unsloth/gemma-4-26B-A4B-it-GGUF` (UD-IQ4_XS 13.6 GB; next large model to try), `unsloth/Inkling-2-Mini-GGUF` (15.7 GB at IQ4_XS), `unsloth/Qwen4-35B-A3B-GGUF` (about 32 GB at IQ4_XS, does not fit), `LiquidAI/LFM2-1.2B-Extract-GGUF` (licence is "other"), `numind/NuExtract-2.0-8B-GGUF` (MIT, older). All the models above ship with thinking on by default; every run here turned it off (`reasoning_effort: none`).
+
+Decision models (answer a fixed question with a label, no text generated; Ollama `/v1/systemone`): `d3:2b` and `d3:4b` (vLLM Semantic Router, Apache-2.0, 3.1 and 5.6 GB) and `pplx-decider-flash:4b` (Perplexity, built on Qwen3.5-4B, Apache-2.0, 5.6 GB).
+
+## Tuning a small decision model: not done, and why
+
+- **Not done.** The only labels are the 65 draft rows in `eval/labels.json`, written by one person in one sitting and not reviewed. Tuning on them would teach a model one unreviewed opinion, and using them for both tuning and testing would make the test meaningless.
+- **What it would need.** (1) Reviewed labels: a few hundred decisions at least, spread over the four priorities, each with the facts the decider saw. The natural source is the board's review queue: every time a person confirms or changes a priority, store the facts JSON sent to the decide step, the model's proposal, the person's priority and who decided. Today the result row keeps the extraction and the final decision but not the reviewer's correction as a separate field. (2) A held-out test set that is never tuned on: the 22 test rows here once reviewed, plus newer CVEs. (3) A base model with open weights: Qwen3.5-4B (Apache-2.0) is the base of both the default model and `pplx-decider-flash`.
+- **Method the tooling supports.** Ollama's documentation describes no way to tune a System One decision model; it documents importing a GGUF or Safetensors model with a Modelfile. So the route is a LoRA fine-tune of the base generative model to answer with one of P1 to P4, exported to GGUF and imported. Unsloth documents LoRA training on Apple silicon and GGUF export; it is a Python tool (3.11 to 3.13), so it would live outside this repository as a training job, not in the deliverable.
+- **Bar to clear.** On the held-out test set, exact priority agreement clearly above both the generative decide call and the rules alone, with no drop in "acceptable" answers, at the same or lower latency. With 22 test rows one row is 4.5 points, so "clearly" needs a larger test set first.
+- **Cheaper first step.** The off-the-shelf decision models were measured with the priority table as their criteria (below). That needs no training.
 
 ## Smaller choices made in this phase
 

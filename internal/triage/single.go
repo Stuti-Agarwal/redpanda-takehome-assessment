@@ -22,7 +22,7 @@ const (
 
 // SinglePromptVersion is the prompt version of single-call mode. Bump it
 // whenever singleSystem or prompts/single.json changes.
-const SinglePromptVersion = "single-v1"
+const SinglePromptVersion = "single-v2"
 
 // maxSourceChars caps each source text in the one prompt. Advisory pages
 // are already cut by the fetcher; this also bounds the feed's description.

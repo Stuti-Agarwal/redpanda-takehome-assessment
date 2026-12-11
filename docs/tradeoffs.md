@@ -177,8 +177,53 @@ Ten dev rows, one run each, multi mode, v4 prompts, thinking off, host Ollama, 4
 - `gemma4:12b` had the best "fixed versions" (9 of 10) at 21 s per CVE and 16 GB resident, the edge of what this machine can hold beside anything else.
 - The Q8 and the default quant of Qwen3.5-9B gave the same accuracy to within a row; Q8 took twice as long (44 s against 20 s). On this evidence the heavier quant buys nothing here.
 - `nemotron-3-nano:4b` and `gemma4:e2b` are ruled out again: 16% to 25% of first answers valid.
-- Carried forward to three dev repeats and one test run: `nuextract3` and `gemma4:12b`, beside the default. The 27B model was removed from disk after the screen.
+- Carried forward to three dev repeats and one test run: `nuextract3` and `gemma4:12b`, beside the default. The 27B model was removed from disk after the screen. Results are under "Screen survivors, full runs".
 - **In the compose stack (CPU only, 10 GB VM): not measured for the new models.** Measured earlier for `qwen3.5:4b` on a 6-CPU VM: 40 to 165 s per call, 4 to 9 minutes per CVE (README). `nuextract3` is the same size and should be close (estimate). `gemma4:12b` held 16 GB on the host and its file is 7.7 GB, so it may not load in 10 GB and would be roughly three times slower per token if it did (estimate from parameter count). The 9B and 27B models are slower still or do not fit.
+
+## Screen survivors, full runs (10 December 2026)
+
+Multi mode, v4 prompts, thinking off, host Ollama. Three runs on dev (43 rows), one on test (22 rows). Draft labels. Each model also makes the route and decide calls here, so the priority columns are that model as decider.
+
+| Run | Rows | Calls/CVE | Tokens in / out per CVE | s/CVE | First answer valid | Repairs | Bad JSON | Product | In inventory | Affected | Fixed versions | Fix kind | Priority exact | Priority acceptable |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| `qwen3.5:4b`, dev, run 1 | 43 | 4.0 | 3495 / 564 | 11.1 | 55% | 28 | 0 | 97% | 95% | 88% | 93% | 88% | 55% | 95% |
+| `qwen3.5:4b`, dev, run 2 | 43 | 4.1 | 3558 / 600 | 12.0 | 53% | 29 | 0 | 97% | 95% | 88% | 93% | 90% | 58% | 95% |
+| `qwen3.5:4b`, dev, run 3 | 43 | 4.0 | 3493 / 563 | 11.2 | 55% | 28 | 0 | 97% | 95% | 88% | 93% | 88% | 58% | 95% |
+| `qwen3.5:4b`, test | 22 | 4.3 | 4116 / 652 | 13.3 | 28% | 22 | 0 | 95% | 100% | 90% | 81% | 81% | 63% | 95% |
+| `nuextract3:Q4_K_M`, dev, run 1 | 43 | 3.9 | 3462 / 501 | 11.3 | 50% | 29 | 0 | 97% | 95% | 83% | 86% | 81% | 53% | 83% |
+| `nuextract3:Q4_K_M`, dev, run 2 | 43 | 3.9 | 3462 / 501 | 11.4 | 50% | 29 | 0 | 97% | 95% | 83% | 86% | 81% | 53% | 83% |
+| `nuextract3:Q4_K_M`, dev, run 3 | 43 | 3.9 | 3462 / 501 | 11.4 | 50% | 29 | 0 | 97% | 95% | 83% | 86% | 81% | 53% | 83% |
+| `nuextract3:Q4_K_M`, test | 22 | 4.1 | 3804 / 481 | 11.6 | 36% | 21 | 0 | 95% | 100% | 95% | 100% | 95% | 50% | 72% |
+| `gemma4:12b`, dev, run 1 | 43 | 3.4 | 2974 / 594 | 16.2 | 81% | 12 | 4 | 95% | 95% | 83% | 90% | 81% | 60% | 90% |
+| `gemma4:12b`, dev, run 2 | 43 | 3.4 | 2928 / 565 | 15.9 | 83% | 11 | 2 | 95% | 95% | 83% | 90% | 81% | 60% | 90% |
+| `gemma4:12b`, dev, run 3 | 43 | 3.4 | 2967 / 569 | 16.0 | 81% | 12 | 2 | 95% | 95% | 83% | 90% | 81% | 60% | 90% |
+| `gemma4:12b`, test | 22 | 3.1 | 2465 / 384 | 13.7 | 100% | 0 | 0 | 90% | 100% | 86% | 95% | 77% | 63% | 86% |
+
+- **Run-to-run spread is small:** `nuextract3` gave the same answers three times; the other two moved by at most one row per field. Differences of one or two rows between models are still inside what 43 and 22 rows can show.
+- **`nuextract3`** costs the same as the default (11 s per CVE, 8.0 GB resident because it loads with a 131,072-token context). Extraction is two to three rows lower on dev and one to four rows higher on test. As decider it is weaker on both splits (acceptable 83% and 72% against 95%).
+- **`gemma4:12b`** has by far the most first answers valid (81% to 83% on dev, every one on test) and the fewest repairs, but it returned two to four non-JSON answers per dev run, takes 16 s per CVE on dev, and held 13 to 16 GB. Accuracy is within two rows of the default everywhere.
+- **Neither is clearly better than `qwen3.5:4b` on accuracy.** What differs is cost and memory, and where each is weak.
+
+## Options per step (no choice made)
+
+| Step | Option | Measured for it | Measured against it |
+|---|---|---|---|
+| Route | `qwen3.5:4b` | asset class right on 100% of dev rows | none seen |
+| Extract | `qwen3.5:4b`, v4 prompt | 11 to 13 s per CVE all steps, 4.4 to 9.5 GB; affected 88% / 90%, fixed 93% / 81% (dev / test) | half of first answers need a repair |
+| Extract | `nuextract3:Q4_K_M` | same time; affected 95%, fixed 100% on test | affected 83%, fixed 86% on dev; weak if also used to decide |
+| Extract | `gemma4:12b` | 81% to 100% of first answers valid, fewest repairs | 13 to 16 GB, 14 to 16 s, some non-JSON answers, unlikely to fit the 10 GB compose VM |
+| Decide | generative, same model as extract | acceptable 95% to 97%, writes the rationale | exact 55% to 63%, 1.6 s |
+| Decide | rules only | free, no model, acceptable 90% to 97% | exact 48% to 68%, rationale is a template |
+| Decide | decision model (`d3:2b` smallest) | exact 69% dev, 72% to 81% test, 0.4 s | second model (+3.1 GB), Ollama-only endpoint, no hosted fallback, rationale from code, acceptable 90% on test, criteria written on dev |
+
+Combined configurations that the numbers above describe, with what each would still need:
+
+| Configuration | Calls per CVE | What it needs before it could be the default |
+|---|---|---|
+| One model, multi mode (today) | about 4 | nothing; it is what runs |
+| One model, single mode | about 1.4 | priority is 8 to 13 points below multi on the local 4B model; meant for a larger hosted model, not measured (no key) |
+| Extraction model + rules deciding | about 3 | reviewed labels, to know whether 90% acceptable is the rules or the labels |
+| Extraction model + decision model | about 3 plus one decision call | a second client in the worker, memory for two models, reviewed labels, and a re-run on a test set larger than 22 rows |
 
 ## Tuning a small decision model: not done, and why
 

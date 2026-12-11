@@ -1,0 +1,7 @@
+{
+  "sources": [
+    {"name": "payments", "path": "repos/payments", "owner": "team-payments", "service": "checkout"},
+    {"name": "search", "path": "repos/search", "owner": "team-discovery", "service": "search-api"},
+    {"name": "reports", "path": "repos/reports", "owner": "team-data", "service": "reporting"}
+  ]
+}

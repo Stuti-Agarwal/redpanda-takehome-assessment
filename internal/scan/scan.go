@@ -11,6 +11,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -54,27 +55,39 @@ var parsers = map[string]func([]byte) ([]Asset, error){
 // other manifests are still returned, so the caller decides whether a partial
 // inventory is acceptable.
 func Scan(root string) ([]Asset, error) {
+	assets, _, err := ScanWithDeps(root, "")
+	return assets, err
+}
+
+// ScanWithDeps is Scan plus the "depends on" pairs the lockfiles record
+// (package-lock.json, poetry.lock, uv.lock), sorted. name is the
+// repository's name on every asset; empty means the directory's name.
+func ScanWithDeps(root, name string) ([]Asset, []Dep, error) {
 	// The root is the caller's choice, so a link there is followed; WalkDir
 	// would otherwise treat a linked root as a single file and find nothing.
 	root, err := filepath.EvalSymlinks(root)
 	if err != nil {
-		return nil, fmt.Errorf("scan: %w", err)
+		return nil, nil, fmt.Errorf("scan: %w", err)
 	}
 	info, err := os.Stat(root)
 	if err != nil {
-		return nil, fmt.Errorf("scan: %w", err)
+		return nil, nil, fmt.Errorf("scan: %w", err)
 	}
 	if !info.IsDir() {
-		return nil, fmt.Errorf("scan: %s is not a directory", root)
+		return nil, nil, fmt.Errorf("scan: %s is not a directory", root)
 	}
 	abs, err := filepath.Abs(root)
 	if err != nil {
-		return nil, fmt.Errorf("scan: %w", err)
+		return nil, nil, fmt.Errorf("scan: %w", err)
 	}
 	repo := filepath.Base(abs)
+	if name != "" {
+		repo = name
+	}
 
 	var (
 		assets []Asset
+		deps   []Dep
 		errs   []error
 	)
 	// WalkDir does not follow symbolic links, so a link cannot lead the walk
@@ -128,6 +141,14 @@ func Scan(root string) ([]Asset, error) {
 				}
 			}
 		}
+		if depsOf := depParsers[d.Name()]; depsOf != nil {
+			for _, dep := range depsOf(b) {
+				if validName(dep.From) && validName(dep.To) {
+					dep.Source = rel
+					deps = append(deps, dep)
+				}
+			}
+		}
 		for _, a := range found {
 			// Names end up on the board and in model prompts, and a
 			// manifest is text anyone with commit access can write.
@@ -164,7 +185,11 @@ func Scan(root string) ([]Asset, error) {
 		}
 		out = append(out, a)
 	}
-	return out, errors.Join(errs...)
+	sort.Slice(deps, func(i, j int) bool {
+		a, b := deps[i], deps[j]
+		return a.Source+"\x00"+a.From+"\x00"+a.To < b.Source+"\x00"+b.From+"\x00"+b.To
+	})
+	return out, slices.Compact(deps), errors.Join(errs...)
 }
 
 // validName accepts what a registry would: short, printable, no spaces.

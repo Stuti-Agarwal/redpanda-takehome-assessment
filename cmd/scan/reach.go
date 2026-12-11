@@ -45,48 +45,9 @@ func runReach(args []string) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), *timeout)
 	defer cancel()
-
-	// Every Go module in the repository is scanned on its own. One that does
-	// not build is named and left out: it then has no findings, which the
-	// worker reads as "not scanned", never as "nothing reachable".
-	report := reach.Report{Repo: *name, Scanner: govulncheck, Findings: []reach.Finding{}}
-	scanned := 0
-	err = filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if d.IsDir() && (d.Name() == ".git" || d.Name() == "vendor" || d.Name() == "node_modules") {
-			return filepath.SkipDir
-		}
-		if d.Name() != "go.mod" || !d.Type().IsRegular() {
-			return nil
-		}
-		source, _ := filepath.Rel(root, path)
-		source = filepath.ToSlash(source)
-		findings, err := scanModule(ctx, filepath.Dir(path))
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "scan: skipped %s: %v\n", source, err)
-			report.Skipped = append(report.Skipped, source)
-			return nil
-		}
-		scanned++
-		for _, f := range findings {
-			f.Repo, f.Source = *name, source
-			report.Findings = append(report.Findings, f)
-		}
-		fmt.Fprintf(os.Stderr, "scan: %s: %d findings\n", source, len(findings))
-		return nil
-	})
+	report, err := reachRepo(ctx, root, *name, nil)
 	if err != nil {
 		return err
-	}
-	if scanned == 0 && len(report.Skipped) > 0 {
-		// Nothing was looked at: writing an empty report here would look
-		// like a clean scan to whoever runs the next step.
-		return fmt.Errorf("no Go module under %s could be scanned (%d skipped); no report written", root, len(report.Skipped))
-	}
-	if len(report.Findings) == 0 && len(report.Skipped) == 0 {
-		fmt.Fprintf(os.Stderr, "scan: no Go module under %s; reachability skipped\n", root)
 	}
 	// Findings are sorted and carry no timestamp, so the same repository and
 	// database give the same bytes.
@@ -101,9 +62,66 @@ func runReach(args []string) error {
 	return nil
 }
 
+// untrusted is the extra environment for scanning code nobody here has
+// read. The scan loads and type-checks the code; it never runs it, but the
+// go command acts on what go.mod says. GOTOOLCHAIN=local: a "toolchain"
+// line cannot make it download and run another Go. CGO_ENABLED=0: files
+// that import "C" are left out, so no C compiler is started (and calls made
+// only from such files are not seen). GOFLAGS=-mod=readonly is always set.
+// The module proxy and vuln.go.dev are still contacted: a first scan cannot
+// run with the network off, because the dependencies are not on disk yet.
+var untrusted = []string{"GOTOOLCHAIN=local", "CGO_ENABLED=0", "GOWORK=off"}
+
+// reachRepo scans every Go module under root and returns one report.
+func reachRepo(ctx context.Context, root, name string, env []string) (reach.Report, error) {
+	// Every Go module in the repository is scanned on its own. One that does
+	// not build is named and left out: it then has no findings, which the
+	// worker reads as "not scanned", never as "nothing reachable".
+	report := reach.Report{Repo: name, Scanner: govulncheck, Findings: []reach.Finding{}}
+	scanned := 0
+	err := filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() && (d.Name() == ".git" || d.Name() == "vendor" || d.Name() == "node_modules") {
+			return filepath.SkipDir
+		}
+		if d.Name() != "go.mod" || !d.Type().IsRegular() {
+			return nil
+		}
+		source, _ := filepath.Rel(root, path)
+		source = filepath.ToSlash(source)
+		findings, err := scanModule(ctx, filepath.Dir(path), env)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "scan: skipped %s/%s: %v\n", name, source, err)
+			report.Skipped = append(report.Skipped, source)
+			return nil
+		}
+		scanned++
+		for _, f := range findings {
+			f.Repo, f.Source = name, source
+			report.Findings = append(report.Findings, f)
+		}
+		fmt.Fprintf(os.Stderr, "scan: %s/%s: %d findings\n", name, source, len(findings))
+		return nil
+	})
+	if err != nil {
+		return report, err
+	}
+	if scanned == 0 && len(report.Skipped) > 0 {
+		// Nothing was looked at: writing an empty report here would look
+		// like a clean scan to whoever runs the next step.
+		return report, fmt.Errorf("no Go module under %s could be scanned (%d skipped); no report written", root, len(report.Skipped))
+	}
+	if len(report.Findings) == 0 && len(report.Skipped) == 0 {
+		fmt.Fprintf(os.Stderr, "scan: no Go module under %s; reachability skipped\n", root)
+	}
+	return report, nil
+}
+
 // scanModule runs govulncheck in one module directory. A variable so a test
 // can stand in for the scanner.
-var scanModule = func(ctx context.Context, dir string) ([]reach.Finding, error) {
+var scanModule = func(ctx context.Context, dir string, env []string) ([]reach.Finding, error) {
 	// What this starts: the go command downloads the scanner and the
 	// module's missing dependencies (module proxy), loads and type-checks
 	// its packages (cgo packages invoke the C compiler), and the scanner
@@ -112,7 +130,7 @@ var scanModule = func(ctx context.Context, dir string) ([]reach.Finding, error) 
 	cmd := exec.CommandContext(ctx, "go", "run", govulncheck, "-format", "json", "./...")
 	cmd.Dir = dir
 	// The scan must not rewrite the module's go.mod or go.sum.
-	cmd.Env = append(os.Environ(), "GOFLAGS=-mod=readonly")
+	cmd.Env = append(append(os.Environ(), "GOFLAGS=-mod=readonly"), env...)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	// On timeout only `go` is killed; without this, Run would wait for the

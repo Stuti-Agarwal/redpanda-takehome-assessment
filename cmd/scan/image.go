@@ -34,41 +34,47 @@ func image(args []string) error {
 	if *ref == "" || *out == "" {
 		return errors.New("image: -ref and -out are required")
 	}
-	if strings.HasPrefix(*ref, "-") || strings.ContainsAny(*ref, " \t\n") {
-		return fmt.Errorf("image: %q is not an image reference or a file", *ref)
-	}
 	ctx, cancel := context.WithTimeout(context.Background(), *timeout)
 	defer cancel()
-
-	var id string
-	tarball := ""
-	if info, err := os.Stat(*ref); err == nil && info.Mode().IsRegular() {
-		if tarball, err = filepath.Abs(*ref); err != nil {
-			return err
-		}
-	} else {
-		b, err := exec.CommandContext(ctx, "docker", "image", "inspect", "--format", "{{.Id}}", *ref).Output()
-		if err != nil {
-			return fmt.Errorf("image %s is not in the local Docker daemon (it is never pulled for you): %w", *ref, err)
-		}
-		id = strings.TrimSpace(string(b))
-	}
-	cmd := exec.CommandContext(ctx, "docker", syftArgs(*ref, id, tarball)...)
-	var stdout bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &stdout, os.Stderr
-	if err := cmd.Run(); err != nil {
-		return fmt.Errorf("syft did not finish: %w", err)
-	}
-	// Refuse to write what the inventory step could not read.
-	assets, err := scan.CycloneDX(stdout.Bytes(), "", filepath.Base(*out))
+	sbom, assets, err := imageSBOM(ctx, *ref)
 	if err != nil {
 		return err
 	}
-	if err := os.WriteFile(*out, stdout.Bytes(), 0o644); err != nil {
+	if err := os.WriteFile(*out, sbom, 0o644); err != nil {
 		return err
 	}
 	fmt.Fprintf(os.Stderr, "scan: %d packages in %s written to %s\n", len(assets), *ref, *out)
 	return nil
+}
+
+// imageSBOM runs syft on an image of the local Docker daemon, or on a
+// `docker save` tarball, and returns the CycloneDX document and its assets.
+func imageSBOM(ctx context.Context, ref string) ([]byte, []scan.Asset, error) {
+	if strings.HasPrefix(ref, "-") || strings.ContainsAny(ref, " \t\n") {
+		return nil, nil, fmt.Errorf("image: %q is not an image reference or a file", ref)
+	}
+	var id string
+	tarball := ""
+	if info, err := os.Stat(ref); err == nil && info.Mode().IsRegular() {
+		if tarball, err = filepath.Abs(ref); err != nil {
+			return nil, nil, err
+		}
+	} else {
+		b, err := exec.CommandContext(ctx, "docker", "image", "inspect", "--format", "{{.Id}}", ref).Output()
+		if err != nil {
+			return nil, nil, fmt.Errorf("image %s is not in the local Docker daemon (it is never pulled for you): %w", ref, err)
+		}
+		id = strings.TrimSpace(string(b))
+	}
+	cmd := exec.CommandContext(ctx, "docker", syftArgs(ref, id, tarball)...)
+	var stdout bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &stdout, os.Stderr
+	if err := cmd.Run(); err != nil {
+		return nil, nil, fmt.Errorf("syft did not finish: %w", err)
+	}
+	// Refuse what the inventory step could not read.
+	assets, err := scan.CycloneDX(stdout.Bytes(), "", ref)
+	return stdout.Bytes(), assets, err
 }
 
 // syftArgs is the `docker run` command line. The scanner gets no network,

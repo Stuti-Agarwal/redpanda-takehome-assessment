@@ -118,7 +118,9 @@ func TestReachFailsWhenNothingCouldBeScanned(t *testing.T) {
 	}
 	out := filepath.Join(t.TempDir(), "reach.json")
 
-	scanModule = func(context.Context, string) ([]reach.Finding, error) { return nil, errors.New("does not build") }
+	scanModule = func(context.Context, string, []string) ([]reach.Finding, error) {
+		return nil, errors.New("does not build")
+	}
 	if err := runReach([]string{"-repo", repo, "-out", out}); err == nil {
 		t.Error("every module skipped: no error")
 	}
@@ -127,7 +129,7 @@ func TestReachFailsWhenNothingCouldBeScanned(t *testing.T) {
 	}
 
 	// One module scanned is enough; the other is listed as skipped.
-	scanModule = func(_ context.Context, dir string) ([]reach.Finding, error) {
+	scanModule = func(_ context.Context, dir string, _ []string) ([]reach.Finding, error) {
 		if filepath.Base(dir) == "a" {
 			return nil, errors.New("does not build")
 		}

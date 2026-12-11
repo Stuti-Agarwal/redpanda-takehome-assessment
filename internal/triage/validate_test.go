@@ -225,3 +225,26 @@ func TestNothingStatedIsNotAFailedCheck(t *testing.T) {
 		t.Error("an invented version must still be rejected")
 	}
 }
+
+// "X and below" names an upper bound. A model that writes X as the lower
+// bound would clear every version under X, so the bound is moved.
+func TestUpperBoundWrittenAsLowerBoundIsMoved(t *testing.T) {
+	sources := []Source{{Name: "nvd", Text: "Versions 3.13.2 and below allow a zip bomb. Jenkins 2.441 and earlier, LTS 2.426.2 and earlier is affected. " +
+		"Widget through 4.1.7 is affected. Gadget 6.1.0 through 6.1.27 and 9.0.0 and later are affected."}}
+	for v, want := range map[string]bool{
+		"3.13.2": true, "2.441": true, "2.426.2": true, "4.1.7": true, "6.1.27": true,
+		"6.1.0": false, "9.0.0": false, // real lower bounds stay
+		"4.1": false, // "through 4.1.7" is not "through 4.1"
+	} {
+		if got := upperBoundAsLower(normalizeText(sources[0].Text), v); got != want {
+			t.Errorf("upperBoundAsLower(%q) = %v, want %v", v, got, want)
+		}
+	}
+	// The real row's shape, with evidence: aiohttp "3.13.2 and below".
+	e := cve.Extraction{Product: "Widget", AttackVector: "network", AffectedRanges: []cve.Range{{From: "3.13.2"}},
+		Evidence: []cve.Evidence{{Field: "affected_ranges", Quote: "Versions 3.13.2 and below allow a zip bomb", Source: "nvd"}}}
+	clean, _, errs := ValidateExtraction(e, sources)
+	if len(errs) != 0 || len(clean.AffectedRanges) != 1 || clean.AffectedRanges[0] != (cve.Range{ToIncl: "3.13.2"}) {
+		t.Errorf("ranges %+v, errs %v; want one range with to_incl 3.13.2", clean.AffectedRanges, errs)
+	}
+}

@@ -96,6 +96,9 @@ func ValidateExtraction(e cve.Extraction, sources []Source) (clean cve.Extractio
 	ranges := make([]cve.Range, 0, len(e.AffectedRanges))
 	for _, r := range e.AffectedRanges {
 		if r = (cve.Range{From: blank(r.From), ToExcl: blank(r.ToExcl), ToIncl: blank(r.ToIncl)}); r != (cve.Range{}) {
+			if r.ToExcl == "" && r.ToIncl == "" && slices.ContainsFunc(texts, func(t string) bool { return upperBoundAsLower(t, r.From) }) {
+				r = cve.Range{ToIncl: r.From}
+			}
 			ranges = append(ranges, r)
 		}
 	}
@@ -308,4 +311,18 @@ func truncate(s string, n int) string {
 		return s
 	}
 	return string(r[:n]) + "…"
+}
+
+// upperBoundAsLower reports whether the normalised text states v as an
+// upper bound ("v and below", "v and earlier", "through v", "up to v").
+// Small models write such a v as the lower bound of an open range, which
+// would clear every version under it: the dangerous direction.
+func upperBoundAsLower(text, v string) bool {
+	v = regexp.QuoteMeta(normalizeText(v))
+	if v == "" {
+		return false
+	}
+	re, err := regexp.Compile(`(^|[^0-9.])v?` + v + `,? (and|or) (below|earlier|prior|older|lower)\b` +
+		`|(\b(through|up to|up to and including)|<=) ?v?` + v + `(\.?[^0-9.]|\.?$)`)
+	return err == nil && re.MatchString(text)
 }

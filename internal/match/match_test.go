@@ -89,7 +89,8 @@ func TestInventoryLookup(t *testing.T) {
 		{"Acme Corporation", "Acme Server", 2}, // alias table
 		{"n/a", "Acme Server", 2},              // "n/a" is no vendor, not a mismatch
 		{"", "left-pad", 1},
-		{"Initech", "Acme Server", 0}, // both sides name a vendor and they differ
+		{"Initech", "Acme Server", 2}, // another vendor name for the product: Spring Framework under "Spring" and under "VMware", Debian's redis
+		{"Initech", "left-pad", 1},
 		{"Acme", "Acme Client", 0},
 	} {
 		if got := len(inv.Lookup(c.vendor, c.product)); got != c.want {
@@ -164,5 +165,23 @@ func TestRemediate(t *testing.T) {
 		if (got == nil) != (c.want == nil) || (got != nil && *got != *c.want) {
 			t.Errorf("%s: got %+v, want %+v", name, got, c.want)
 		}
+	}
+}
+
+// A product listed under two vendors: the vendor decides when it agrees
+// with one of them, and only then.
+func TestLookupPrefersTheAgreeingVendor(t *testing.T) {
+	inv, err := New([]Asset{
+		{Name: "a", Vendor: "Acme", Product: "Server", Version: "1.0"},
+		{Name: "b", Vendor: "Initech", Product: "Server", Version: "2.0"},
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := inv.Lookup("Initech", "Server"); len(got) != 1 || got[0].Name != "b" {
+		t.Errorf("agreeing vendor: %+v", got)
+	}
+	if got := inv.Lookup("Globex", "Server"); len(got) != 2 {
+		t.Errorf("no agreeing vendor: found %d, want both", len(got))
 	}
 }

@@ -87,6 +87,20 @@ func ValidateExtraction(e cve.Extraction, sources []Source) (clean cve.Extractio
 		errs = append(errs, FieldError{field, fmt.Sprintf(reason, args...)})
 	}
 
+	// A model that has nothing to say often writes "" or "null" where the
+	// schema wants a value. That is "not stated", not an invented value:
+	// it is dropped here, before the checks, so it costs no repair call.
+	e.Mitigation = blank(e.Mitigation)
+	e.FixedVersions = slices.DeleteFunc(slices.Clone(e.FixedVersions), func(v string) bool { return blank(v) == "" })
+	e.Preconditions = slices.DeleteFunc(slices.Clone(e.Preconditions), func(v string) bool { return blank(v) == "" })
+	ranges := make([]cve.Range, 0, len(e.AffectedRanges))
+	for _, r := range e.AffectedRanges {
+		if r = (cve.Range{From: blank(r.From), ToExcl: blank(r.ToExcl), ToIncl: blank(r.ToIncl)}); r != (cve.Range{}) {
+			ranges = append(ranges, r)
+		}
+	}
+	e.AffectedRanges = ranges
+
 	clean = e
 	clean.Vendor = strings.TrimSpace(e.Vendor)
 	clean.Product = strings.TrimSpace(e.Product)
@@ -130,7 +144,6 @@ func ValidateExtraction(e cve.Extraction, sources []Source) (clean cve.Extractio
 	}
 	clean.AffectedRanges = nil
 	for _, r := range e.AffectedRanges {
-		r = cve.Range{From: strings.TrimSpace(r.From), ToExcl: strings.TrimSpace(r.ToExcl), ToIncl: strings.TrimSpace(r.ToIncl)}
 		ok := r != cve.Range{}
 		for _, bound := range []string{r.From, r.ToExcl, r.ToIncl} {
 			if bound != "" && !versionInSource(bound) {
@@ -155,7 +168,16 @@ func ValidateExtraction(e cve.Extraction, sources []Source) (clean cve.Extractio
 	}
 	backed := map[string]bool{}
 	clean.Evidence = nil
+	stated := map[string]bool{
+		"affected_ranges": len(e.AffectedRanges) > 0, "fixed_versions": len(e.FixedVersions) > 0,
+		"preconditions": len(e.Preconditions) > 0, "mitigation": strings.TrimSpace(e.Mitigation) != "",
+	}
 	for _, ev := range e.Evidence {
+		// An entry for a field the model left empty supports nothing:
+		// schemas make some models list every field. Ignored, not failed.
+		if !stated[ev.Field] && blank(ev.Quote) == "" {
+			continue
+		}
 		ev.Source = strings.ToLower(strings.TrimSpace(ev.Source))
 		known, found := quoteIn(ev.Source, ev.Quote)
 		vals, versioned := values[ev.Field]
@@ -215,6 +237,16 @@ func ValidateExtraction(e cve.Extraction, sources []Source) (clean cve.Extractio
 		coverage = float64(kept) / float64(claimed)
 	}
 	return clean, coverage, errs
+}
+
+// blank trims s and maps the words models write for "nothing" to "".
+func blank(s string) string {
+	s = strings.TrimSpace(s)
+	switch strings.ToLower(s) {
+	case "null", "none", "n/a", "unknown", "-":
+		return ""
+	}
+	return s
 }
 
 // containsVersion reports whether the normalised text holds v as a whole

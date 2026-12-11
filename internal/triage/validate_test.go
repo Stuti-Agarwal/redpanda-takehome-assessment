@@ -201,3 +201,27 @@ func TestProductListKeepsFirstNamedProduct(t *testing.T) {
 		}
 	}
 }
+
+func TestNothingStatedIsNotAFailedCheck(t *testing.T) {
+	sources := []Source{{Name: "nvd", Text: "A flaw in Acme Server. Versions before 5.3.50 are affected."}}
+	e := cve.Extraction{Product: "Acme Server", AttackVector: "network",
+		AffectedRanges: []cve.Range{{From: "null", ToExcl: "5.3.50", ToIncl: ""}},
+		FixedVersions:  []string{"", "None"},
+		Evidence: []cve.Evidence{
+			{Field: "affected_ranges", Quote: "Versions before 5.3.50 are affected", Source: "nvd"},
+			{Field: "mitigation", Quote: "", Source: "nvd"},
+			{Field: "fixed_versions", Quote: " ", Source: "nvd"},
+		}}
+	clean, coverage, errs := ValidateExtraction(e, sources)
+	if len(errs) != 0 {
+		t.Fatalf("blank placeholders were treated as failed checks: %v", errs)
+	}
+	if len(clean.FixedVersions) != 0 || len(clean.AffectedRanges) != 1 || clean.AffectedRanges[0] != (cve.Range{ToExcl: "5.3.50"}) || coverage != 1 {
+		t.Errorf("clean = %+v, coverage %v", clean, coverage)
+	}
+	// A real value that is not in the sources is still a failed check.
+	e.FixedVersions = []string{"9.9.9"}
+	if _, _, errs := ValidateExtraction(e, sources); len(errs) == 0 {
+		t.Error("an invented version must still be rejected")
+	}
+}

@@ -220,7 +220,7 @@ func (p *Pipeline) ask(ctx context.Context, rec cve.Record, sources []Source, f 
 				}
 			}
 		}
-		p.observe(Call{Step: step, Outcome: outcome})
+		p.observe(Call{Step: step, Outcome: outcome, Problems: problems})
 		if attempt == 1 {
 			if failed == GuardEvidence {
 				guard(res, GuardSchema, "pass", "")

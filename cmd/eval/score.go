@@ -302,6 +302,17 @@ func runScore(ctx context.Context, args []string, out io.Writer) error {
 	}
 	fmt.Fprintf(out, "extraction: %s of first answers passed validation, %d repair calls, %d answers were not valid JSON\n",
 		pct(steps.first-steps.firstInvalid, steps.first), steps.repairs, steps.invalidJSON)
+	if len(steps.reasons) > 0 {
+		keys := make([]string, 0, len(steps.reasons))
+		for k := range steps.reasons {
+			keys = append(keys, k)
+		}
+		sort.Slice(keys, func(i, j int) bool { return steps.reasons[keys[i]] > steps.reasons[keys[j]] })
+		fmt.Fprintln(out, "why answers were rejected (every attempt counted):")
+		for _, k := range keys {
+			fmt.Fprintf(out, "  %3d  %s\n", steps.reasons[k], k)
+		}
+	}
 	r := score(rows, got)
 	if scored < minScored {
 		fmt.Fprintf(out, "\nNO ACCURACY PRINTED: the label file holds %d scored rows and %d are needed.\n", scored, minScored)
@@ -313,7 +324,10 @@ func runScore(ctx context.Context, args []string, out io.Writer) error {
 
 // stepStats counts what the extraction step did, from the pipeline's hook.
 // eval runs one CVE at a time, so no lock is needed.
-type stepStats struct{ first, firstInvalid, repairs, invalidJSON int }
+type stepStats struct {
+	first, firstInvalid, repairs, invalidJSON int
+	reasons                                   map[string]int // rejected field -> count
+}
 
 func (s *stepStats) observe(c triage.Call) {
 	firstAnswer := c.Step == "extract" || c.Step == "single"
@@ -327,6 +341,16 @@ func (s *stepStats) observe(c triage.Call) {
 	}
 	if c.Outcome == triage.OutcomeInvalidJSON {
 		s.invalidJSON++
+	}
+	if s.reasons == nil {
+		s.reasons = map[string]int{}
+	}
+	for _, p := range c.Problems {
+		// "field: reason with a quoted value": group by field and the
+		// reason up to the first quoted value.
+		key, _, _ := strings.Cut(p, "\"")
+		s.reasons[strings.TrimSpace(key)]++
+		fmt.Fprintf(os.Stderr, "  rejected (%s): %s\n", c.Step, p)
 	}
 }
 

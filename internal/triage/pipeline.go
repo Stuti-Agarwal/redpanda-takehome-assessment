@@ -61,6 +61,9 @@ type Call struct {
 	Outcome  string
 	Duration time.Duration
 	Err      error
+	// Problems says why an answer was rejected, for the evaluation's
+	// failure report. It can quote the answer, so it is never stored.
+	Problems []string
 }
 
 // Pipeline triages one CVE at a time. It holds no per-record state, so one

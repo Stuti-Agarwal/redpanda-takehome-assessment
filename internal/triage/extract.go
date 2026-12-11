@@ -51,10 +51,10 @@ func (p *Pipeline) extract(ctx context.Context, llm LLM, rec cve.Record, sources
 			if len(errs) == 0 {
 				return best, nil
 			}
-			p.observe(Call{Step: step, Outcome: OutcomeInvalidFields})
 			for _, e := range errs {
 				problems = append(problems, e.Error())
 			}
+			p.observe(Call{Step: step, Outcome: OutcomeInvalidFields, Problems: problems})
 		}
 		prompt = user + "\n\n" + repairMessage(raw, problems)
 	}

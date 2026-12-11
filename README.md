@@ -62,7 +62,7 @@ TRIAGE_MODE=single LLM_BASE_URL=https://<endpoint>/v1 LLM_API_KEY=<key> LLM_MODE
   5. `hard_bounds`: exploited and ours is P1; not ours is P4; whatever the model said.
   6. `recompute_compare`: the priority is worked out again by rules from the checked facts. A model priority more than one level away goes to review at the rule priority.
   7. `confidence`: publish, or review. There is no second-opinion call in this mode.
-- **On a failed check:** the answer is sent back once with the reasons. If the second answer fails too, nothing the model wrote is stored: the status is `extraction_failed` and the rules set the priority.
+- **On a failed check:** the answer is sent back once with the reasons. If the second answer still has rejected fields but its product is backed by the sources, it is kept with those fields cleared (the `evidence` guard records `cleaned`), and the lost fields lower the confidence. If the second answer is not valid JSON or its product is rejected, nothing the model wrote is stored: the status is `extraction_failed` and the rules set the priority.
 - **Switching mode re-triages:** each mode has its own prompt version, so a result stored by one is not skipped as unchanged by the other.
 
 Score it against the labels and get a cost from the tokens the endpoint reports (prices are yours to supply, per million tokens):
@@ -70,6 +70,8 @@ Score it against the labels and get a cost from the tokens the endpoint reports 
 ```sh
 go run ./cmd/eval score -mode single -model <model> -base-url https://<endpoint>/v1 -price-in <in> -price-out <out>
 ```
+
+Measured with the local 4B model on the draft labels (43 dev rows): single mode took 9.0 s and 1.4 calls per CVE against 12.0 s and 4.1 calls for multi, with the same extraction accuracy and a weaker priority (46% exact against 58%). The tables are in `docs/tradeoffs.md`.
 
 Cost per CVE = (tokens in x price in + tokens out x price out) / 1,000,000. The same command with `-mode multi` gives the figure for the several-step loop. Not run against a hosted endpoint here: no key was available.
 

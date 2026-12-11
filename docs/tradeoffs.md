@@ -141,6 +141,23 @@ Prompt and validator changes, one at a time, multi mode on dev (each row adds to
   - **Not done: a fixed version that exists only in the publisher's structured data is still never shown to the model.** It needs the publisher list as a quotable source in both schemas, and there was no time to measure it on dev. Rows that would gain: CVE-2026-66373, CVE-2025-0282, CVE-2026-123979 (fixed version missing on dev).
   - The dev run after the first two fixes plus the reverted one (v4 prompts, same settings): product 97%, in inventory 100%, affected 90%, fixed versions 93%, fix kind 90%, priority exact 62%, acceptable 95%. Apart from "in inventory" every change is one or two rows, which is inside the noise. Test was not run.
 
+### Follow-up: the fixed-version rule narrowed (11 December 2026, prompts v5 / single-v3)
+
+The rule from change 2 now says what is *not* a fixed version: only the X of "before X" or "prior to X" and versions named as fixed count; the start of a range and the Y of "through Y", "Y and earlier" or "Y and below" do not. Multi mode, `qwen3.5:4b`, thinking off, host Ollama, one run each, draft labels.
+
+| Run | s/CVE | First answer valid | Repairs | Affected | Fixed versions | Fix kind | Priority exact | Priority acceptable |
+|---|---|---|---|---|---|---|---|---|
+| v4, dev (43) | 12.0 | 53% | 29 | 88% | 93% | 90% | 58% | 95% |
+| v5, dev (43) | 10.8 | 59% | 24 | 88% | 93% | 90% | 55% | 95% |
+| v4, test (22) | 13.3 | 28% | 22 | 90% | 81% | 81% | 63% | 95% |
+| v5, test (22) | 13.2 | 25% | 25 | 90% | 90% | 86% | 63% | 95% |
+
+- **Test fixed versions recovered two of the three rows lost** (81% to 90%; v3 was 95%). Nothing else moved by more than a row.
+- **Dev could not guide this.** Under v4 no dev row listed an extra fixed version; its four fixed-version errors are all missing ones. So one wording was written and run, not three, and dev only shows that narrowing cost nothing there.
+- **The wording was written knowing the test failures** (a range's lower bound listed as fixed; "2.441 and earlier" treated as a fix), which were read when reporting the v4 test drop. The v5 test number is therefore not a clean held-out result; it needs confirming on rows not yet seen.
+- **Not run:** "rule removed" as a comparison, and single mode on v5 (dev or test). Both were cut for time on a shared model server. The single-mode numbers above are v4 (`single-v2`); the shared rule changed, so they are one wording behind.
+- The numbers in the tables above this section are v4 and are left as measured.
+
 ## The decide step as a classifier, measured
 
 Same extraction for every row of a table (the saved multi-mode run), only the decide step repeated (`eval score -load ... -redecide -decider ...`). The rules always clamp the answer afterwards.

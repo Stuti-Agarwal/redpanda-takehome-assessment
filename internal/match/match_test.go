@@ -5,6 +5,7 @@
 package match
 
 import (
+	"reflect"
 	"testing"
 
 	"cvetriage/internal/cve"
@@ -143,7 +144,7 @@ func TestRemediate(t *testing.T) {
 		"non-breaking bump picks the lowest fix in the same major": {hit("1.2.0"), []string{"2.0.1", "1.2.5", "1.3.0"}, cve.ClassOSSPackage,
 			&cve.Remediation{Action: cve.ActionBump, From: "1.2.0", To: "1.2.5"}},
 		"breaking bump when the only fix is a new major": {hit("1.2.0"), []string{"2.0.1"}, cve.ClassOSSPackage,
-			&cve.Remediation{Action: cve.ActionBump, From: "1.2.0", To: "2.0.1", Breaking: true}},
+			&cve.Remediation{Action: cve.ActionBump, From: "1.2.0", To: "2.0.1"}},
 		"vendor product is upgraded, never bumped": {hit("5.3.10"), []string{"6.0.0", "5.3.50"}, cve.ClassVendorProduct,
 			&cve.Remediation{Action: cve.ActionUpgrade, From: "5.3.10", To: "5.3.50"}},
 		"no fixed version: mitigate": {hit("5.3.10"), nil, cve.ClassVendorProduct,
@@ -158,7 +159,7 @@ func TestRemediate(t *testing.T) {
 		"in inventory but not affected: nothing": {cve.Match{InInventory: true, Affected: cve.No}, []string{"9.9"}, cve.ClassOSSPackage, nil},
 	} {
 		got := Remediate(c.m, cve.Extraction{FixedVersions: c.fixed, Mitigation: "disable the plugin"}, c.class)
-		if (got == nil) != (c.want == nil) || (got != nil && *got != *c.want) {
+		if (got == nil) != (c.want == nil) || (got != nil && !reflect.DeepEqual(*got, *c.want)) {
 			t.Errorf("%s: got %+v, want %+v", name, got, c.want)
 		}
 	}

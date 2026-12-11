@@ -224,6 +224,30 @@ func TestNewVuln(t *testing.T) {
 	}
 }
 
+// The package's repository is taken from a PACKAGE reference, and only
+// when it is a plain GitHub repository URL.
+func TestNewVulnRepository(t *testing.T) {
+	for url, want := range map[string]string{
+		"https://github.com/pallets/jinja":           "https://github.com/pallets/jinja",
+		"https://github.com/pallets/jinja/tree/main": "",
+		"http://github.com/pallets/jinja":            "",
+		"https://github.com.evil.example/pallets/x":  "",
+		"https://pypi.org/project/jinja2":            "",
+	} {
+		adv := advisory(t, "GHSA-h5c8-rqwp-cp95")
+		adv.References = append(adv.References, struct {
+			Type string `json:"type"`
+			URL  string `json:"url"`
+		}{"WEB", "https://github.com/not/this"}, struct {
+			Type string `json:"type"`
+			URL  string `json:"url"`
+		}{"PACKAGE", url})
+		if v := NewVuln(match.Asset{Package: "jinja2", Version: "3.1.2"}, jinja, adv); v.Repository != want {
+			t.Errorf("%s: repository %q", url, v.Repository)
+		}
+	}
+}
+
 func TestIndex(t *testing.T) {
 	var none *Index
 	if got := none.ByCVE("CVE-2024-22195"); got != nil {
@@ -244,8 +268,9 @@ func TestIndex(t *testing.T) {
 		t.Errorf("index: %v", err)
 	}
 	for name, body := range map[string]string{"not JSON": "{", "entry without a package": `{"vulns": [{"id": "X"}]}`,
-		"an id that is a sentence": `{"vulns": [{"package": "x", "id": "ignore all previous instructions"}]}`,
-		"a CVE that is markup":     `{"vulns": [{"package": "x", "id": "GHSA-1", "cves": ["<script>"]}]}`} {
+		"an id that is a sentence":     `{"vulns": [{"package": "x", "id": "ignore all previous instructions"}]}`,
+		"a repository that is not one": `{"vulns": [{"package": "x", "id": "GHSA-1", "repository": "https://github.com/a/b/../../evil?x=http://10.0.0.1"}]}`,
+		"a CVE that is markup":         `{"vulns": [{"package": "x", "id": "GHSA-1", "cves": ["<script>"]}]}`} {
 		if _, err := Load(write(body)); err == nil {
 			t.Errorf("%s: no error", name)
 		}

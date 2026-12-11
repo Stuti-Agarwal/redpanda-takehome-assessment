@@ -5,6 +5,7 @@
 package cve
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
 	"time"
@@ -117,6 +118,9 @@ const (
 	ActionBump     Action = "bump"
 	ActionUpgrade  Action = "upgrade"
 	ActionMitigate Action = "mitigate"
+	// ActionCodeChanges: a fixed version exists but moving to it is a
+	// breaking change, so no diff is proposed.
+	ActionCodeChanges Action = "upgrade_needs_code_changes"
 )
 
 // Range is a span of affected versions. Empty bounds are open.
@@ -175,6 +179,10 @@ type AssetHit struct {
 	// product names), "name_only" (a package name with no publisher),
 	// "model" (a close name the model confirmed), "osv" or "govulncheck".
 	LinkedBy string `json:"linked_by,omitempty"`
+	// Ecosystem is the package manager of a scanned asset; Fixed is the
+	// fixed version a scanner named for this asset.
+	Ecosystem string `json:"ecosystem,omitempty"`
+	Fixed     string `json:"fixed,omitempty"`
 }
 
 // NameCheck is one question "is this scanned package the advisory's
@@ -208,15 +216,58 @@ type Match struct {
 	NameChecks []NameCheck `json:"name_checks,omitempty"`
 }
 
-// Remediation is a fix suggestion computed without a model.
+// Breaking says whether moving to the fixed version breaks the code that
+// uses the package: "no", "likely", "yes" or "unknown". It informs the
+// action only and never changes a priority.
+type Breaking string
+
+const (
+	BreakNo      Breaking = "no"
+	BreakLikely  Breaking = "likely"
+	BreakYes     Breaking = "yes"
+	BreakUnknown Breaking = "unknown"
+)
+
+// UnmarshalJSON also reads the true/false that results stored before the
+// verdict had four values.
+func (b *Breaking) UnmarshalJSON(data []byte) error {
+	switch string(data) {
+	case "true":
+		*b = BreakYes
+	case "false":
+		*b = BreakNo
+	default:
+		return json.Unmarshal(data, (*string)(b))
+	}
+	return nil
+}
+
+// AssetFix is the fix for one affected asset and whether it is breaking.
+type AssetFix struct {
+	Asset   string `json:"asset"`
+	Package string `json:"package,omitempty"`
+	From    string `json:"from"`
+	To      string `json:"to"`
+	// Breaking, with the reasons and what decided it: "rules" (the version
+	// numbers) or "model" (release notes read by the model).
+	Breaking          Breaking `json:"breaking"`
+	BreakingReasons   []string `json:"breaking_reasons,omitempty"`
+	BreakingDecidedBy string   `json:"breaking_decided_by,omitempty"`
+}
+
+// Remediation is a fix suggestion. The version to move to is computed
+// without a model; see AssetFix for the breaking verdict.
 type Remediation struct {
 	Action Action `json:"action"`
 	From   string `json:"from,omitempty"`
 	To     string `json:"to,omitempty"`
-	// Breaking is true when the fix needs a new major version. False means
-	// "claimed non-breaking" under semantic versioning, not a guarantee.
-	Breaking   bool   `json:"breaking"`
-	Workaround string `json:"workaround,omitempty"`
+	// Breaking is the verdict for the From-to-To step; Assets has one per
+	// affected asset. Empty when there is no version to move to.
+	Breaking          Breaking   `json:"breaking,omitempty"`
+	BreakingReasons   []string   `json:"breaking_reasons,omitempty"`
+	BreakingDecidedBy string     `json:"breaking_decided_by,omitempty"`
+	Assets            []AssetFix `json:"assets,omitempty"`
+	Workaround        string     `json:"workaround,omitempty"`
 }
 
 // Fix is a proposed manifest change for a non-breaking bump. It is a
@@ -228,6 +279,8 @@ type Fix struct {
 	From    string `json:"from"`
 	To      string `json:"to"`
 	Diff    string `json:"diff"`
+	// Breaking is the verdict the diff was proposed under: "no" or "likely".
+	Breaking Breaking `json:"breaking,omitempty"`
 	// PullRequest is set only when opening real pull requests was switched on.
 	PullRequest string `json:"pull_request,omitempty"`
 }

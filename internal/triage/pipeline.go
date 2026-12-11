@@ -38,6 +38,9 @@ type Options struct {
 	Thresholds Thresholds
 	MaxRepairs int
 	Model      string // recorded on every result
+	// ReleaseNotes lets the breaking-change step fetch a package's release
+	// page from GitHub (RELEASE_NOTES_FETCH). Off: the version rules decide alone.
+	ReleaseNotes bool
 	// Observe, when set, is told about every model call and every rejected
 	// answer. Metrics and the benchmark both hang off this one hook, so
 	// this package needs no metrics library.
@@ -68,6 +71,8 @@ type Pipeline struct {
 	o Options
 	// links caches same-package answers; see SamePackage.
 	links sync.Map
+	// breaks caches breaking-change answers; see Breaking.
+	breaks sync.Map
 }
 
 // New returns a Pipeline.
@@ -184,6 +189,7 @@ func (p *Pipeline) Run(ctx context.Context, rec cve.Record) (res cve.Result, ski
 			res.Remediation = scanRemediation(hits, scanFix, ordered)
 			facts.Affected, facts.Reachable = cve.Yes, res.Match.Reachable
 			labelLinks(&res.Match)
+			p.fixVerdicts(ctx, &res)
 		}
 		res.Decision = cve.Decision{Priority: FallbackPriority(facts), DecidedBy: "rules",
 			Rationale: "The affected product could not be extracted reliably; needs a human look."}
@@ -239,6 +245,10 @@ func (p *Pipeline) Run(ctx context.Context, rec cve.Record) (res cve.Result, ski
 	labelLinks(&res.Match)
 	if fix := scanRemediation(hits, scanFix, ordered); fix != nil && (res.Remediation == nil || res.Remediation.Action != cve.ActionBump) {
 		res.Remediation = fix
+	}
+	p.fixVerdicts(ctx, &res)
+	if ctx.Err() != nil {
+		return cve.Result{}, false, ctx.Err()
 	}
 	if res.Match.InInventory {
 		facts.InInventory = true

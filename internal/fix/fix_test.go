@@ -263,6 +263,25 @@ func TestOpenPRRequestSequence(t *testing.T) {
 	}
 }
 
+// A pull request is opened only for a fix whose verdict is "no"; any other
+// verdict leaves the diff for a person and sends nothing.
+func TestFixerOpensAPullRequestOnlyForANonBreakingFix(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "package.json"), []byte(npm), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for verdict, wantPR := range map[cve.Breaking]bool{cve.BreakNo: true, cve.BreakLikely: false, cve.BreakUnknown: false, "": false} {
+		g := &github{}
+		gh, _ := newGitHub(t, g)
+		res := cve.Result{CVEID: "CVE-2026-10001", Extraction: cve.Extraction{Vendor: "fb55", Product: "css-what"},
+			Remediation: &cve.Remediation{Action: cve.ActionBump, From: "6.1.0", To: "6.2.2", Breaking: verdict}}
+		got := Fixer{Dir: dir, GitHub: gh, Log: slog.New(slog.NewTextHandler(io.Discard, nil))}.For(context.Background(), res)
+		if got == nil || got.Diff == "" || (got.PullRequest != "") != wantPR || (len(g.calls) > 0) != wantPR {
+			t.Errorf("verdict %q: %+v, %d requests", verdict, got, len(g.calls))
+		}
+	}
+}
+
 func TestOpenPRDoesNothingUnlessBothSettingsAreGiven(t *testing.T) {
 	for name, change := range map[string]func(*GitHub){
 		"no token":       func(g *GitHub) { g.Token = "" },
@@ -326,7 +345,7 @@ func TestTokenNeverAppearsInErrorsOrLogs(t *testing.T) {
 	res := cve.Result{
 		CVEID:       "CVE-2026-10001",
 		Extraction:  cve.Extraction{Vendor: "fb55", Product: "css-what"},
-		Remediation: &cve.Remediation{Action: cve.ActionBump, From: "6.1.0", To: "6.2.2"},
+		Remediation: &cve.Remediation{Action: cve.ActionBump, From: "6.1.0", To: "6.2.2", Breaking: cve.BreakNo},
 	}
 
 	// A refused write, whose answer even echoes the token.
@@ -372,10 +391,18 @@ func TestFixerOnlyForNonBreakingBumps(t *testing.T) {
 		!strings.Contains(got.Diff, "+\tgithub.com/acme/lib v1.4.9") || got.PullRequest != "" {
 		t.Errorf("bump: %+v", got)
 	}
+	// "likely" and "unknown" still get the diff, labelled.
+	for _, b := range []cve.Breaking{cve.BreakNo, cve.BreakLikely, cve.BreakUnknown} {
+		got := f.For(context.Background(), res(&cve.Remediation{Action: cve.ActionBump, From: "1.4.2", To: "1.4.9", Breaking: b}))
+		if got == nil || got.Breaking != b || got.Diff == "" {
+			t.Errorf("%s: %+v", b, got)
+		}
+	}
 	for name, r := range map[string]*cve.Remediation{
 		"no remediation":   nil,
-		"breaking bump":    {Action: cve.ActionBump, From: "1.4.2", To: "2.0.0", Breaking: true},
-		"flagged breaking": {Action: cve.ActionBump, From: "1.4.2", To: "1.4.9", Breaking: true},
+		"breaking bump":    {Action: cve.ActionBump, From: "1.4.2", To: "2.0.0", Breaking: cve.BreakYes},
+		"flagged breaking": {Action: cve.ActionBump, From: "1.4.2", To: "1.4.9", Breaking: cve.BreakYes},
+		"needs code":       {Action: cve.ActionCodeChanges, From: "1.4.2", To: "1.4.9"},
 		"upgrade":          {Action: cve.ActionUpgrade, From: "1.4.2", To: "1.4.9"},
 		"mitigate":         {Action: cve.ActionMitigate, From: "1.4.2"},
 		"not in the repo":  {Action: cve.ActionBump, From: "9.9.9", To: "9.9.10"},

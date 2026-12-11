@@ -134,10 +134,11 @@ func run(ctx context.Context, getenv func(string) string) error {
 	pipeline := triage.New(triage.Deps{
 		LLM: model, Verifier: verifier, Fetcher: fetcher, KEV: db, Seen: db, Inventory: inventory, Reach: scans, Vulns: vulns,
 	}, triage.Options{
-		Weights:    triage.Weights(cfg.Weights),
-		Thresholds: triage.Thresholds(cfg.Thresholds),
-		MaxRepairs: cfg.MaxRepairs,
-		Model:      cfg.LLM.Model,
+		Weights:      triage.Weights(cfg.Weights),
+		Thresholds:   triage.Thresholds(cfg.Thresholds),
+		MaxRepairs:   cfg.MaxRepairs,
+		Model:        cfg.LLM.Model,
+		ReleaseNotes: cfg.ReleaseNotesFetch,
 		Observe: func(c triage.Call) {
 			switch {
 			case c.Outcome != triage.OutcomeCalled:

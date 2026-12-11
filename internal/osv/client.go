@@ -42,6 +42,12 @@ type Advisory struct {
 	ID       string   `json:"id"`
 	Aliases  []string `json:"aliases"`
 	Upstream []string `json:"upstream"` // distribution advisories name the CVE here
+	// References of type PACKAGE are the package's home page, which for
+	// GitHub advisories is its repository.
+	References []struct {
+		Type string `json:"type"`
+		URL  string `json:"url"`
+	} `json:"references"`
 	Affected []struct {
 		Package struct {
 			Ecosystem string `json:"ecosystem"`

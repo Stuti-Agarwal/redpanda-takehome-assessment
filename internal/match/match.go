@@ -39,6 +39,7 @@ func Hit(a Asset, ext cve.Extraction) cve.AssetHit {
 		Package:      a.Package,
 		Source:       a.Source,
 		Repo:         a.Repo,
+		Ecosystem:    a.Ecosystem,
 		// A scanned package with no publisher matched on its name alone.
 		NameOnly: a.Package != "" && a.Vendor == "",
 	}

@@ -36,3 +36,28 @@ func TestScorePairs(t *testing.T) {
 		t.Errorf("right %d, wrong yes %d\n%s", right, wrongYes, out.String())
 	}
 }
+
+func TestScoreBreaking(t *testing.T) {
+	notes := "This release removes the old client. Users must move to the new one."
+	rows := []breakingRow{
+		{Ecosystem: "npm", Package: "a", From: "1.0.0", To: "2.0.0", Expect: "yes"},                                                        // rules: right
+		{Ecosystem: "npm", Package: "b", From: "1.0.0", To: "1.0.1", Expect: "likely", Repository: "https://github.com/x/b", Notes: notes}, // model says no: a wrong no
+		{Ecosystem: "npm", Package: "c", From: "0.1.0", To: "0.2.0", Expect: "yes", Repository: "https://github.com/x/c", Notes: notes},    // model says yes with a real quote: right
+		{Ecosystem: "npm", Package: "d", From: "0.1.0", To: "0.2.0", Expect: "no", Repository: "https://github.com/x/d", Notes: notes},     // fabricated quote: stays likely, wrong
+	}
+	llm := answers{
+		`{"breaking":"no","quotes":["Users must move to the new one"],"must_change":""}`,
+		`{"breaking":"yes","quotes":["This release removes the old client"],"must_change":"Use the new client."}`,
+		`{"breaking":"no","quotes":["nothing changes for users here"],"must_change":""}`,
+	}
+	var out strings.Builder
+	right, wrongNo := scoreBreaking(context.Background(), &llm, rows, &out)
+	if right != 2 || wrongNo != 1 {
+		t.Errorf("right %d, wrong no %d\n%s", right, wrongNo, out.String())
+	}
+	// With no model only the version rules speak.
+	out.Reset()
+	if right, _ := scoreBreaking(context.Background(), nil, rows, &out); right != 1 || !strings.Contains(out.String(), "switched off") {
+		t.Errorf("rules alone: right %d\n%s", right, out.String())
+	}
+}

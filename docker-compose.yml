@@ -21,6 +21,7 @@ x-worker-env: &worker-env
   # checkout to propose one-line fix diffs against (see `make repo-check`).
   REACH_PATH: ${REACH_PATH:-}
   VULNS_PATH: ${VULNS_PATH:-}
+  RELEASE_NOTES_FETCH: ${RELEASE_NOTES_FETCH:-false}
   FIX_MANIFEST_DIR: ${FIX_MANIFEST_DIR:-}
   LLM_BASE_URL: ${LLM_BASE_URL:-http://ollama:11434/v1}
   LLM_MODEL: ${LLM_MODEL:-qwen3.5:4b}

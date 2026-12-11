@@ -21,8 +21,8 @@ type Fixer struct {
 }
 
 // For returns the proposal for res, or nil when there is none: the
-// remediation is not a non-breaking bump, or no manifest pins the package
-// at the affected version.
+// remediation is not a bump, its breaking verdict is "yes", or no manifest
+// pins the package at the affected version.
 //
 // A scanned asset knows its exact package name and which manifest pins it,
 // so that manifest's directory is read first. Only when no scanned asset
@@ -30,7 +30,7 @@ type Fixer struct {
 // repository: the product, "vendor/product", "github.com/vendor/product".
 func (f Fixer) For(ctx context.Context, res cve.Result) *cve.Fix {
 	r := res.Remediation
-	if r == nil || r.Action != cve.ActionBump || r.Breaking {
+	if r == nil || r.Action != cve.ActionBump || r.Breaking == cve.BreakYes {
 		return nil
 	}
 	var (
@@ -50,8 +50,10 @@ func (f Fixer) For(ctx context.Context, res cve.Result) *cve.Fix {
 	if !ok {
 		return nil
 	}
-	out := &cve.Fix{File: p.File, Package: p.Package, From: p.From, To: p.To, Diff: p.Diff}
-	if f.GitHub.Enabled() {
+	out := &cve.Fix{File: p.File, Package: p.Package, From: p.From, To: p.To, Diff: p.Diff, Breaking: r.Breaking}
+	// A pull request only for a fix the verdict calls non-breaking; a
+	// "likely" or "unknown" fix stays a diff for a person to read.
+	if f.GitHub.Enabled() && r.Breaking == cve.BreakNo {
 		ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 		defer cancel()
 		url, err := f.GitHub.OpenPR(ctx, res.CVEID, p)

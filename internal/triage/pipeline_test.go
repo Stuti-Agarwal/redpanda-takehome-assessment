@@ -28,7 +28,7 @@ type fakeLLM struct {
 }
 
 func (f *fakeLLM) Complete(_ context.Context, system, user string, _ []byte) (string, error) {
-	step := map[string]string{routeSystem: "route", extractSystem: "extract", extractVerifySystem: "verify", decideSystem: "decide", linkSystem: "link"}[system]
+	step := map[string]string{routeSystem: "route", extractSystem: "extract", extractVerifySystem: "verify", decideSystem: "decide", linkSystem: "link", breakingSystem: "breaking"}[system]
 	if f.calls == nil {
 		f.calls = map[string]int{}
 	}
@@ -133,6 +133,7 @@ type setup struct {
 	seen     fakeSeen
 	reach    *reach.Index
 	vulns    *osv.Index
+	notes    Fetcher       // when set, release notes are read through it
 	assets   []match.Asset // the inventory; nil means the one hand-written asset below
 }
 
@@ -149,12 +150,16 @@ func (s setup) pipeline(t *testing.T) *Pipeline {
 	if s.verifier != nil {
 		d.Verifier = s.verifier
 	}
+	if s.notes != nil {
+		d.Fetcher = s.notes
+	}
 	return New(d, Options{
-		Weights:    Weights{Quotes: 0.4, Model: 0.2, Agreement: 0.2, Source: 0.2},
-		Thresholds: Thresholds{Publish: 0.8, Review: 0.5},
-		MaxRepairs: 2,
-		Model:      "test-model",
-		Now:        func() time.Time { return time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC) },
+		ReleaseNotes: s.notes != nil,
+		Weights:      Weights{Quotes: 0.4, Model: 0.2, Agreement: 0.2, Source: 0.2},
+		Thresholds:   Thresholds{Publish: 0.8, Review: 0.5},
+		MaxRepairs:   2,
+		Model:        "test-model",
+		Now:          func() time.Time { return time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC) },
 	})
 }
 
@@ -457,7 +462,7 @@ func TestMergeKeepsPublisherAssets(t *testing.T) {
 var (
 	handWritten = match.Asset{Name: "billing-api", Vendor: "Acme", Product: "Acme Server", Version: "5.3.10"}
 	// scanned is the same product as a scan of the billing repository lists it.
-	scanned = match.Asset{Name: "billing/go.mod:acme.example/server@5.3.10", Vendor: "Acme", Product: "Acme Server", Version: "5.3.10",
+	scanned = match.Asset{Name: "billing/go.mod:acme.example/server@5.3.10", Vendor: "Acme", Product: "Acme Server", Version: "5.3.10", Ecosystem: "go",
 		Package: "acme.example/server", Source: "go.mod", Repo: "billing"}
 )
 
@@ -579,7 +584,7 @@ func TestScanFindingSurfacesACVETheNamesMissed(t *testing.T) {
 			res.Match.Assets[0].Name != scanned.Name || res.Decision.Priority == cve.P4 {
 			t.Errorf("%s: %+v priority %s", name, res.Match, res.Decision.Priority)
 		}
-		if r := res.Remediation; r == nil || r.Action != cve.ActionBump || r.From != "5.3.10" || r.To != "5.3.50" || r.Breaking {
+		if r := res.Remediation; r == nil || r.Action != cve.ActionBump || r.From != "5.3.10" || r.To != "5.3.50" || r.Breaking != cve.BreakNo {
 			t.Errorf("%s: remediation %+v", name, r)
 		}
 	}

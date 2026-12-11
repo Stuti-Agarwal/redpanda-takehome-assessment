@@ -1,5 +1,5 @@
 // Remediate: plain-code fix suggestion from the current version and the fixed versions.
-// Cases: non-breaking bump (same major), breaking bump, vendor upgrade, upgrade to an uncomparable fix, mitigate, or nil.
+// Cases: bump to the lowest fix in the same major, else to the lowest fix of all, vendor upgrade, upgrade to an uncomparable fix, mitigate, or nil.
 // smallestFixAbove picks the lowest fixed version above the current one.
 
 package match
@@ -29,10 +29,10 @@ func Remediate(m cve.Match, ext cve.Extraction, class cve.AssetClass) *cve.Remed
 
 	if class == cve.ClassOSSPackage {
 		if to, ok := smallestFixAbove(current, ext.FixedVersions, true); ok {
-			return &cve.Remediation{Action: cve.ActionBump, From: current, To: to, Breaking: false}
+			return &cve.Remediation{Action: cve.ActionBump, From: current, To: to}
 		}
 		if to, ok := smallestFixAbove(current, ext.FixedVersions, false); ok {
-			return &cve.Remediation{Action: cve.ActionBump, From: current, To: to, Breaking: true}
+			return &cve.Remediation{Action: cve.ActionBump, From: current, To: to}
 		}
 	} else if to, ok := smallestFixAbove(current, ext.FixedVersions, false); ok {
 		// Servers and appliances are upgraded by an operator, never bumped

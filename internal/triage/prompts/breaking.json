@@ -1,0 +1,13 @@
+{
+  "type": "object",
+  "properties": {
+    "breaking": {
+      "type": "string",
+      "enum": ["yes", "no", "unclear"]
+    },
+    "quotes": { "type": "array", "items": { "type": "string" } },
+    "must_change": { "type": "string" }
+  },
+  "required": ["breaking", "quotes", "must_change"],
+  "additionalProperties": false
+}

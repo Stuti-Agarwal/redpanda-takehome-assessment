@@ -39,11 +39,14 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	if len(args) > 0 && args[0] == "score" {
 		return runScore(ctx, args[1:], out)
 	}
+	if len(args) > 0 && args[0] == "breaking" {
+		return runBreaking(ctx, args[1:], out)
+	}
 	if len(args) > 0 && args[0] == "pairs" {
 		return runPairs(ctx, args[1:], out)
 	}
 	if len(args) == 0 || args[0] != "bench" {
-		return fmt.Errorf("usage: eval bench -models a,b [-base-url URL] [-n 8] | eval score -model a [-labels eval/labels.json] | eval pairs -model a [-pairs eval/name_pairs.json]")
+		return fmt.Errorf("usage: eval bench -models a,b [-base-url URL] [-n 8] | eval score -model a [-labels eval/labels.json] | eval pairs -model a [-pairs eval/name_pairs.json] | eval breaking [-model a] [-rows eval/breaking_rows.json]")
 	}
 	fs := flag.NewFlagSet("bench", flag.ContinueOnError)
 	models := fs.String("models", "", "comma-separated model names (required)")

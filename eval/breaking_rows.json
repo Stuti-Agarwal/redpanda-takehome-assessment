@@ -1,0 +1,126 @@
+{
+ "status": "draft",
+ "note": "Package bumps for the breaking-change verdict. The expected answers were written by the build agent on 10 December 2026 before the release notes were fetched or any model was run, and are not reviewed by a person. The notes are the first 2,500 characters of each GitHub release page as served that day; an empty notes field means no release page exists under that tag. Too few rows to be a benchmark.",
+ "rows": [
+  {
+   "ecosystem": "pypi",
+   "package": "jinja2",
+   "from": "3.1.2",
+   "to": "3.1.3",
+   "repository": "https://github.com/pallets/jinja",
+   "notes_url": "https://github.com/pallets/jinja/releases/tag/3.1.3",
+   "expect": "no",
+   "notes": "This is a fix release for the 3.1.x feature branch.\nFix for GHSA-h5c8-rqwp-cp95. You are affected if you are using xmlattr and passing user input as attribute keys.\nChanges: https://jinja.palletsprojects.com/en/3.1.x/changes/#version-3-1-3\nMilestone: https://github.com/pallets/jinja/milestone/15?closed=1"
+  },
+  {
+   "ecosystem": "npm",
+   "package": "express",
+   "from": "4.18.2",
+   "to": "5.0.0",
+   "repository": "https://github.com/expressjs/express",
+   "notes_url": "https://github.com/expressjs/express/releases/tag/v5.0.0",
+   "expect": "yes",
+   "notes": "Express v5.0.0\n🎉 Express v5 is finally here! 🎉\nAfter years of development, the long-awaited Express v5 has been officially released. This version focuses on simplifying the codebase, improving security, and dropping support for older Node.js versions to enable better performance and maintainability.\nFor detailed information, please check out the official Express v5 release blog post.\nMost relevant details\nMajor Changes in v5\nNode.js version support: Dropped support for Node.js versions before v18.\nRouting changes: Updated to path-to-regexp@8.x, removing sub-expression regex patterns for security reasons (ReDoS mitigation).\nPromise support: Middleware can now return rejected promises, caught by the router as errors.\nbody-parser changes: Several improvements including the ability to customize urlencoded body depth and defaulting extended to false.\nDeprecated API methods removed: Removed old, deprecated API method signatures from Express v3/v4.\nFor a complete list of breaking changes and API deprecations, see the migration guide.\nSecurity Updates\nThis release includes important security fixes, including improvements to prevent ReDoS attacks and mitigation for CVE-2024-45590. Full details can be found in the security release notes.\nMigration\nBe sure to check out our migration guide for instructions on how to update your applications from Express v4 to v5.\nSecurity Guidance\nFor best practices, we recommend reviewing the Threat Model which outlines Express' approach to securing your applications, including tips for user input validation and other critical aspects.\nWhat's Changed\n4.19.2 Staging by @wesleytodd in #5561\nremove duplicate location test for data uri by @wesleytodd in #5562\nfeat: document beta releases expectations by @marco-ippolito in #5565\nCut down on duplicated CI runs by @jonchurch in #5564\nAdd a Threat Model by @UlisesGascon in #5526\nAssign captain of encodeurl by @blakeembrey in #5579\nNominate jonchurch as repo captain for http-errors, expressjs.com, morgan, cors, body-parser by @jonchurch in #5587\ndocs: update Security.md by @inigomarquinez in #5590\ndocs: update triage nomination policy by @UlisesGascon in #5600\nAdd CodeQL (SAST) by @UlisesGascon in #5433\ndocs: add UlisesGascon as triage initiative captain by @UlisesGascon in #5605\nUse object with null prototype for various app properties by @EvanHahn in #4861\ndeps: encodeurl@~2.0.0 by @blakeembrey in #5569\nskip QUERY method test by @jonchurch in #5628\nignore ETAG query test on 21 and 22, reuse"
+  },
+  {
+   "ecosystem": "npm",
+   "package": "axios",
+   "from": "0.21.1",
+   "to": "1.0.0",
+   "repository": "https://github.com/axios/axios",
+   "notes_url": "https://github.com/axios/axios/releases/tag/v1.0.0",
+   "expect": "yes",
+   "notes": "Added\nAdded stack trace to AxiosError #4624\nAdd AxiosError to AxiosStatic #4654\nReplaced Rollup as our build runner #4596\nAdded generic TS types for the exposed toFormData helper #4668\nAdded listen callback function #4096\nAdded instructions for installing using PNPM #4207\nAdded generic AxiosAbortSignal TS interface to avoid importing AbortController polyfill #4229\nAdded axios-url-template in ECOSYSTEM.md #4238\nAdded a clear() function to the request and response interceptors object so a user can ensure that all interceptors have been removed from an Axios instance #4248\nAdded react hook plugin #4319\nAdding HTTP status code for transformResponse #4580\nAdded blob to the list of protocols supported by the browser #4678\nResolving proxy from env on redirect #4436\nAdded enhanced toFormData implementation with additional options 4704\nAdding Canceler parameters config and request #4711\nAdded automatic payload serialization to application/x-www-form-urlencoded #4714\nAdded the ability for webpack users to overwrite built-ins #4715\nAdded string[] to AxiosRequestHeaders type #4322\nAdded the ability for the url-encoded-form serializer to respect the formSerializer config #4721\nAdded isCancel type assert #4293\nAdded data URL support for node.js #4725\nAdding types for progress event callbacks #4675\nURL params serializer #4734\nAdded axios.formToJSON method #4735\nBower platform add data protocol #4804\nUse WHATWG URL API instead of url.parse() #4852\nAdd ENUM containing Http Status Codes to typings #4903\nImprove typing of timeout in index.d.ts #4934\nChanged\nUpdated AxiosError.config to be optional in the type definition #4665\nUpdated README emphasizing the URLSearchParam built-in interface over other solutions #4590\nInclude request and config when creating a CanceledError instance #4659\nChanged func-names eslint rule to as-needed #4492\nReplacing deprecated substr() with slice() as substr() is deprecated #4468\nUpdating HTTP links in README.md to use HTTPS #4387\nUpdated to a better trim() polyfill #4072\nUpdated types to allow specifying partial default headers on instance create #4185\nExpanded isAxiosError types #4344\nUpdated type definition for Axios instance methods #4224\nUpdated eslint config #4722\nUpdated Docs #4742\nRefactored Axios to use ES2017 #4787\nDeprecated\nThere are multiple deprecations, refactors and fixes provided in this release. Please read through the full release notes to see how this may impact your project and use case.\nRemoved\nRemoved incorrect argument fo"
+  },
+  {
+   "ecosystem": "npm",
+   "package": "next",
+   "from": "14.1.0",
+   "to": "14.1.1",
+   "repository": "https://github.com/vercel/next.js",
+   "notes_url": "https://github.com/vercel/next.js/releases/tag/v14.1.1",
+   "expect": "no",
+   "notes": "Note: this is a backport release for critical bug fixes -- this does not include all pending features/changes on canary\nCore Changes\nShould not warn metadataBase missing if only absolute urls are present: #61898\nFix trailing slash for canonical url: #62109\nFix metadata json manifest convention: #62615\nImprove the Server Actions SWC transform: #61001\nFix Server Reference being double registered: #61244\nImprove the Server Actions SWC transform (part 2): #62052\nFix module-level Server Action creation with closure-closed values: #62437\nFix draft mode invariant: #62121\nfix: babel usage with next/image: #61835\nFix next/server api alias for ESM pkg: #61721\nReplace image optimizer IPC call with request handler: #61471\nchore: refactor image optimization to separate external/internal urls: #61172\nfix(image): warn when animated image is missing unoptimized prop: #61045\nfix(build-output): show stack during CSR bailout warning: #62594\nFix extra swc optimizer applied to node_modules in browser layer: #62051\nfix(next-swc): Detect exports.foo from cjs_finder: #61795\nFix attempted import error for react: #61791\nAdd stack trace to client rendering bailout error: #61200\nfix router crash on revalidate + popstate: #62383\nfix loading issue when navigating to page with async metadata: #61687\nrevert changes to process default routes at build: #61241\nfix parallel route top-level catch-all normalization logic to support nested explicit (non-catchall) slot routes: #60776\nImprove redirection handling: #62561\nSimplify node/edge server chunking some: #62424\nCredits\nHuge thanks to @huozhi, @shuding, @Ethan-Arrowood, @styfle, @ijjk, @ztanner, @balazsorban44, @kdy1, and @williamli for helping!"
+  },
+  {
+   "ecosystem": "npm",
+   "package": "protobufjs",
+   "from": "7.2.4",
+   "to": "7.2.5",
+   "repository": "https://github.com/protobufjs/protobuf.js",
+   "notes_url": "https://github.com/protobufjs/protobuf.js/releases/tag/protobufjs-v7.2.5",
+   "expect": "no",
+   "notes": "7.2.5 (2023-08-21)\nBug Fixes\ncrash in comment parsing (#1890) (eaf9f0a)\ndeprecation warning for new Buffer (#1905) (e93286e)\npossible infinite loop when parsing option (#1923) (f2a8620)"
+  },
+  {
+   "ecosystem": "pypi",
+   "package": "requests",
+   "from": "2.31.0",
+   "to": "2.32.0",
+   "repository": "https://github.com/psf/requests",
+   "notes_url": "https://github.com/psf/requests/releases/tag/v2.32.0",
+   "expect": "no",
+   "notes": "2.32.0 (2024-05-20)\n🐍 PYCON US 2024 EDITION 🐍\nSecurity\nFixed an issue where setting verify=False on the first request from a\nSession will cause subsequent requests to the same origin to also ignore\ncert verification, regardless of the value of verify.\n(GHSA-9wx4-h78v-vm56)\nImprovements\nverify=True now reuses a global SSLContext which should improve\nrequest time variance between first and subsequent requests. It should\nalso minimize certificate load time on Windows systems when using a Python\nversion built with OpenSSL 3.x. (#6667)\nRequests now supports optional use of character detection\n(chardet or charset_normalizer) when repackaged or vendored.\nThis enables pip and other projects to minimize their vendoring\nsurface area. The Response.text() and apparent_encoding APIs\nwill default to utf-8 if neither library is present. (#6702)\nBugfixes\nFixed bug in length detection where emoji length was incorrectly\ncalculated in the request content-length. (#6589)\nFixed deserialization bug in JSONDecodeError. (#6629)\nFixed bug where an extra leading / (path separator) could lead\nurllib3 to unnecessarily reparse the request URI. (#6644)\nDeprecations\nRequests has officially added support for CPython 3.12 (#6503)\nRequests has officially added support for PyPy 3.9 and 3.10 (#6641)\nRequests has officially dropped support for CPython 3.7 (#6642)\nRequests has officially dropped support for PyPy 3.7 and 3.8 (#6641)\nDocumentation\nVarious typo fixes and doc improvements.\nPackaging\nRequests has started adopting some modern packaging practices.\nThe source files for the projects (formerly requests) is now located\nin src/requests in the Requests sdist. (#6506)\nStarting in Requests 2.33.0, Requests will migrate to a PEP 517 build system\nusing hatchling. This should not impact the average user, but extremely old\nversions of packaging utilities may have issues with the new packaging format.\nNew Contributors\n@matthewarmand made their first contribution in #6258\n@cpzt made their first contribution in #6456\n@ittner made their first contribution in #6214\n@ZetaTwo made their first contribution in #6465\n@joren485 made their first contribution in #6475\n@elprimato made their first contribution in #6266\n@dependabot made their first contribution in #6499\n@ocupe made their first contribution in #6507\n@13steinj made their first contribution in #6508\n@jnhyperion made their first contribution in #6517\n@swims-hjkl made their first contribution in #6552\n@msea1 made their first contribution in #6574\n@E"
+  },
+  {
+   "ecosystem": "pypi",
+   "package": "flask",
+   "from": "2.3.3",
+   "to": "3.0.0",
+   "repository": "https://github.com/pallets/flask",
+   "notes_url": "https://github.com/pallets/flask/releases/tag/3.0.0",
+   "expect": "yes",
+   "notes": "This is a feature release, which includes new features, removes previously deprecated code, and adds new deprecations. The 3.0.x branch is now the supported fix branch, the 2.3.x branch will become a tag marking the end of support for that branch. We encourage everyone to upgrade, and to use a tool such as pip-tools to pin all dependencies and control upgrades. Test with warnings treated as errors to be able to adapt to deprecation warnings early.\nChanges: https://flask.palletsprojects.com/en/3.0.x/changes/#version-3-0-0\nMilestone: https://github.com/pallets/flask/milestone/20?closed=1"
+  },
+  {
+   "ecosystem": "pypi",
+   "package": "urllib3",
+   "from": "1.26.18",
+   "to": "2.0.0",
+   "repository": "https://github.com/urllib3/urllib3",
+   "notes_url": "https://github.com/urllib3/urllib3/releases/tag/2.0.0",
+   "expect": "yes",
+   "notes": "Read the v2.0 migration guide for help upgrading to the latest version of urllib3.\nRemoved\nRemoved support for Python 2.7, 3.5, and 3.6 (#883, #2336).\nRemoved fallback on certificate commonName in match_hostname() function. This behavior was deprecated in May 2000 in RFC 2818. Instead only subjectAltName is used to verify the hostname by default. To enable verifying the hostname against commonName use SSLContext.hostname_checks_common_name = True (#2113).\nRemoved support for Python with an ssl module compiled with LibreSSL, CiscoSSL, wolfSSL, and all other OpenSSL alternatives. Python is moving to require OpenSSL with PEP 644 (#2168).\nRemoved support for OpenSSL versions earlier than 1.1.1 or that don't have SNI support. When an incompatible OpenSSL version is detected an ImportError is raised (#2168).\nRemoved the list of default ciphers for OpenSSL 1.1.1+ and SecureTransport as their own defaults are already secure (#2082).\nRemoved urllib3.contrib.appengine.AppEngineManager and support for Google App Engine Standard Environment (#2044).\nRemoved deprecated Retry options method_whitelist, DEFAULT_REDIRECT_HEADERS_BLACKLIST (#2086).\nRemoved urllib3.HTTPResponse.from_httplib (#2648).\nRemoved default value of None for the request_context parameter of urllib3.PoolManager.connection_from_pool_key. This change should have no effect on users as the default value of None was an invalid option and was never used (#1897).\nRemoved the urllib3.request module. urllib3.request.RequestMethods has been made a private API. This change was made to ensure that from urllib3 import request imported the top-level request() function instead of the urllib3.request module (#2269).\nRemoved support for SSLv3.0 from the urllib3.contrib.pyopenssl even when support is available from the compiled OpenSSL library (#2233).\nRemoved the deprecated urllib3.contrib.ntlmpool module (#2339).\nRemoved DEFAULT_CIPHERS, HAS_SNI, USE_DEFAULT_SSLCONTEXT_CIPHERS, from the private module urllib3.util.ssl_ (#2168).\nRemoved urllib3.exceptions.SNIMissingWarning (#2168).\nRemoved the _prepare_conn method from HTTPConnectionPool. Previously this was only used to call HTTPSConnection.set_cert() by HTTPSConnectionPool (#1985).\nRemoved tls_in_tls_required property from HTTPSConnection. This is now determined from the scheme parameter in HTTPConnection.set_tunnel() (#1985).\nDeprecated\nDeprecated HTTPResponse.getheaders() and HTTPResponse.getheader() which will be removed in urllib3 v2.1.0. Instead use HTTPRespons"
+  },
+  {
+   "ecosystem": "go",
+   "package": "github.com/sirupsen/logrus",
+   "from": "1.9.0",
+   "to": "1.9.3",
+   "repository": "https://github.com/sirupsen/logrus",
+   "notes_url": "https://github.com/sirupsen/logrus/releases/tag/v1.9.3",
+   "expect": "no",
+   "notes": "Fix a potential denial of service vulnerability in logrus.Writer() that could be triggered by logging text longer than 64kb without newlines f9291a5 (re-apply #1376)\nFix panic in Writer d40e25c\nFull Changelog: v1.9.2...v1.9.3"
+  },
+  {
+   "ecosystem": "npm",
+   "package": "lodash",
+   "from": "4.17.20",
+   "to": "4.17.21",
+   "repository": "https://github.com/lodash/lodash",
+   "notes_url": "https://github.com/lodash/lodash/releases/tag/4.17.21",
+   "expect": "no",
+   "notes": ""
+  },
+  {
+   "ecosystem": "go",
+   "package": "golang.org/x/text",
+   "from": "0.3.5",
+   "to": "0.4.0",
+   "repository": "",
+   "notes_url": "",
+   "expect": "likely",
+   "notes": ""
+  },
+  {
+   "ecosystem": "pypi",
+   "package": "pyyaml",
+   "from": "5.3.1",
+   "to": "5.4",
+   "repository": "https://github.com/yaml/pyyaml",
+   "notes_url": "https://github.com/yaml/pyyaml/releases/tag/5.4",
+   "expect": "likely",
+   "notes": ""
+  }
+ ]
+}

@@ -151,7 +151,16 @@ Built as the most cautious version of each; none of them is settled.
 | Trust the pattern alone | never, for look-alikes such as `request` and `requests` | wrong links published as matches |
 | Also ask about packages spelled exactly like the product | name-only review is too noisy | a model call per exact match; today those stay under the name-only rule |
 
-- **Where:** `internal/triage/scan.go` (`scanHits`, `withScan`, `nameOnlyMatch`), `internal/triage/decide.go` (`Bounds`), `internal/osv`, `cmd/scan/vulns.go`, `cmd/scan/image.go`, `internal/match/candidates.go` (`Stem`), `internal/triage/link.go` (`linkNames`, `SamePackage`), `connect/streams/enrich_route.yaml` (`scan_hit`, `stem`).
+**6. Breaking or not: version rules first, release notes read by the model last.** The verdict changes the action (diff, pull request, "needs code changes"), never the priority: how urgent a flaw is does not depend on how hard the fix is.
+
+| Alternative | Wins when | Cost |
+|---|---|---|
+| Compare the exported API of the two versions for the symbols the repository uses (`golang.org/x/exp/apidiff`, the engine of `gorelease`) | Go services, where it is exact for API changes | not built: about 250 lines (load both versions from the module cache, run apidiff per imported package, intersect with the symbols the repository uses) and a new dependency on an experimental module; it still misses behaviour changes |
+| Let the model lower a major bump to "no" when the notes say nothing breaks | many majors are in fact drop-in | one wrong answer opens a pull request that breaks the build |
+| Read the changelog file or every release between the two versions | the fixed version is several releases ahead | more fetches and more untrusted text per fix |
+| Ask the registry (npm, PyPI) for the repository instead of taking it from OSV | packages whose advisories name no repository | package names go to one more outside service |
+
+- **Where:** `internal/triage/scan.go` (`scanHits`, `withScan`, `nameOnlyMatch`), `internal/triage/decide.go` (`Bounds`), `internal/osv`, `cmd/scan/vulns.go`, `cmd/scan/image.go`, `internal/match/candidates.go` (`Stem`), `internal/triage/link.go` (`linkNames`, `SamePackage`), `internal/match/breaking.go` (`BreakingByRules`), `internal/triage/breaking.go` (`fixVerdicts`, `Breaking`, `combineBreaking`), `connect/streams/enrich_route.yaml` (`scan_hit`, `stem`).
 
 ## Schema changes: a migration tool (decided 10 December 2026)
 

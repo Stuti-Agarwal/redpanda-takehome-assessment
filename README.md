@@ -162,6 +162,45 @@ OSV outranks the model both ways: a package OSV confirms for the CVE is linked w
 
 `go run ./cmd/eval pairs -model <name>` scores the decider on `eval/name_pairs.json` (9 draft pairs, written before any run, not reviewed). The bundled model got 8 of 9 with one wrong `yes` ("Requests" and `python-requests`); that is why a `yes` must quote text naming the package. With that guard: 9 of 9, no wrong `yes`. Nine pairs show the step is sane, not how good it is.
 
+### Is the fix a breaking change?
+
+Every remediation with a version to move to carries a verdict, one per affected asset (`remediation.assets[]`) and one for the suggested step: `breaking: no | likely | yes | unknown`, `breaking_reasons`, `breaking_decided_by: rules | model`. **It informs the action only. It never changes a priority.**
+
+1. **Rules, from the version numbers** (`internal/match/breaking.go`; sources: semver.org 2.0.0, the Go Modules Reference, npm's node-semver README, PEP 440):
+
+| From, to | Verdict | Why |
+|---|---|---|
+| same major, 1 or above | no | the version contract promises compatibility |
+| a new major | yes | where incompatible changes are released; in Go also a new module path (`/vN`), so every import changes |
+| 0.x to another 0.x minor | likely | below 1.0 nothing is promised |
+| 0.x patch | no | nothing is promised, but package managers treat it as compatible |
+| pre-releases, Go pseudo-versions, `+incompatible`, PEP 440 epochs, calendar versions | unknown | no rule applies |
+| image (distribution) packages, declared appliances | unknown | their versions follow other rules |
+
+2. **The model, only with text to read** (`internal/triage/breaking.go`, prompt version `breaking-v1`, off unless `RELEASE_NOTES_FETCH=true`). The worker fetches the fixed version's release page from the package's GitHub repository, through the same guarded fetcher as advisories, and asks one question: breaking yes, no or unclear, with quotes and what a user must change. The repository is the one the OSV advisory names, or the module path for a Go module on GitHub. Limits on the model:
+   - every answer needs at least one quote found in the fetched notes, or it counts as unclear and the rules' verdict stands;
+   - it settles `likely` and `unknown` either way;
+   - it can raise a rules `no` to `likely`, never straight to `yes`;
+   - it is never asked about a rules `yes`: a major bump stays breaking;
+   - nothing fetched: the verdict stays as the rules left it and the reason says so.
+   Answers are kept in memory per (ecosystem, package, from, to).
+
+3. **What the verdict does:**
+
+| Verdict | Action | Diff | Pull request (if switched on) |
+|---|---|---|---|
+| no | `bump` | yes | yes |
+| likely, unknown | `bump` | yes, labelled | no |
+| yes | `upgrade_needs_code_changes`, with the reasons | no | no |
+
+The fixed version suggested is the lowest fix above the version in use, which is the lowest one in the current major whenever such a fix exists; each asset gets the fix OSV names for its own version.
+
+**What leaves the machine:** with `RELEASE_NOTES_FETCH=true`, requests to `github.com/<owner>/<repo>/releases/tag/<version>`, which tell GitHub which package version is being looked at. Nothing else is sent.
+
+**What the verdict cannot know:** behaviour that changes with no API change; breakage in the fixed version's own dependencies; anything the release notes leave out; releases between the two versions (only the fixed version's page is read); packages whose notes are not GitHub releases. No code is compared: `scan` does not yet diff the exported API of the two versions (Go's `apidiff` could; see `docs/tradeoffs.md`). Runtime floors (npm `engines`, `requires-python`, the `go` directive) are not checked, because the lockfile records them for the installed version only.
+
+`go run ./cmd/eval breaking [-model <name>]` scores it on `eval/breaking_rows.json` (12 draft bumps of real packages with their recorded release notes).
+
 ### Reachability
 
 The inventory says "we pin this package". For Go code, `scan reach` says whether our code calls the vulnerable function.

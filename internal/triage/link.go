@@ -22,7 +22,7 @@ import (
 const LinkPromptVersion = "link-v1"
 
 // Prompts is what a result stores as its prompt version.
-const Prompts = PromptVersion + "+" + LinkPromptVersion
+const Prompts = PromptVersion + "+" + LinkPromptVersion + "+" + BreakingPromptVersion
 
 // maxNameChecks caps the model questions one CVE may cost. Candidates past
 // the cap are listed as unclear, which sends the result to review.

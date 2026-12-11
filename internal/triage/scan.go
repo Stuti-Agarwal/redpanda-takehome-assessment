@@ -27,7 +27,8 @@ func (p *Pipeline) scanHits(cveID string) (hits []cve.AssetHit, fixed string, or
 				continue
 			}
 			hits = append(hits, cve.AssetHit{Name: a.Name, Version: a.Version, Affected: cve.Yes, Precondition: cve.Unknown,
-				Package: a.Package, Source: a.Source, Repo: a.Repo, Reachable: f.Reachable, ConfirmedBy: "govulncheck"})
+				Package: a.Package, Source: a.Source, Repo: a.Repo, Reachable: f.Reachable, ConfirmedBy: "govulncheck",
+				Ecosystem: a.Ecosystem, Fixed: strings.TrimPrefix(f.FixedVersion, "v")})
 			if fixed == "" {
 				fixed = strings.TrimPrefix(f.FixedVersion, "v")
 			}
@@ -46,7 +47,8 @@ func (p *Pipeline) scanHits(cveID string) (hits []cve.AssetHit, fixed string, or
 				note = "an image scan lists installed packages, not which code runs"
 			}
 			hits = append(hits, cve.AssetHit{Name: a.Name, Version: a.Version, Affected: cve.Yes, Precondition: cve.Unknown,
-				Package: a.Package, Source: a.Source, Repo: a.Repo, Reachable: cve.Unknown, ReachNote: note, ConfirmedBy: "osv:" + v.ID})
+				Package: a.Package, Source: a.Source, Repo: a.Repo, Reachable: cve.Unknown, ReachNote: note, ConfirmedBy: "osv:" + v.ID,
+				Ecosystem: a.Ecosystem, Fixed: v.Fixed})
 			if fixed == "" && v.Fixed != "" {
 				fixed, ordered = v.Fixed, !strings.Contains(v.Ecosystem, ":")
 			}
@@ -81,6 +83,7 @@ func withScan(m cve.Match, hits []cve.AssetHit) cve.Match {
 				// The scanner's exact match outranks a name match.
 				m.Assets[i].Affected, m.Assets[i].Reachable, m.Assets[i].NameOnly = cve.Yes, h.Reachable, false
 				m.Assets[i].ReachNote, m.Assets[i].ConfirmedBy = h.ReachNote, h.ConfirmedBy
+				m.Assets[i].Fixed = h.Fixed
 				found = true
 			}
 		}

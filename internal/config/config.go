@@ -75,23 +75,27 @@ type Retry struct {
 
 // Worker is everything the triage worker needs.
 type Worker struct {
-	Kafka           Kafka
-	LLM             LLM
-	Verify          LLM // zero Model means "verify with the main model"
-	Fetch           Fetch
-	Weights         Weights
-	Thresholds      Thresholds
-	Retry           Retry
-	DSN             string
-	InventoryPath   string
-	ReachPath       string // optional code-scan report written by `scan reach`
-	VulnsPath       string // optional OSV report written by `scan vulns`
-	OpsAddr         string
-	LogLevel        string
-	Pprof           bool // serve Go's profiler on the ops port
-	MaxRepairs      int
-	BreakerFailures int
-	BreakerCooldown time.Duration
+	Kafka         Kafka
+	LLM           LLM
+	Verify        LLM // zero Model means "verify with the main model"
+	Fetch         Fetch
+	Weights       Weights
+	Thresholds    Thresholds
+	Retry         Retry
+	DSN           string
+	InventoryPath string
+	ReachPath     string // optional code-scan report written by `scan reach`
+	VulnsPath     string // optional OSV report written by `scan vulns`
+	// ReleaseNotesFetch lets the worker read a package's release page on
+	// github.com to judge whether a fix is breaking. Off by default: it
+	// tells GitHub which package versions we look at.
+	ReleaseNotesFetch bool
+	OpsAddr           string
+	LogLevel          string
+	Pprof             bool // serve Go's profiler on the ops port
+	MaxRepairs        int
+	BreakerFailures   int
+	BreakerCooldown   time.Duration
 	// FixDir is a checked-out repository to propose version bumps against,
 	// read-only. Empty turns the dry-run fix off.
 	FixDir string
@@ -170,19 +174,20 @@ func LoadWorker(getenv func(string) string) (Worker, error) {
 			Base:     e.duration("RETRY_BASE", time.Second),
 			Max:      e.duration("RETRY_MAX", 30*time.Second),
 		},
-		DSN:             e.required("DATABASE_URL"),
-		InventoryPath:   e.str("INVENTORY_PATH", "seed/inventory.json"),
-		ReachPath:       e.str("REACH_PATH", ""),
-		VulnsPath:       e.str("VULNS_PATH", ""),
-		OpsAddr:         e.str("OPS_ADDR", ":9100"),
-		LogLevel:        e.str("LOG_LEVEL", "info"),
-		Pprof:           e.boolean("PPROF_ENABLED", false),
-		MaxRepairs:      e.integer("MAX_REPAIRS", 2),
-		BreakerFailures: e.integer("BREAKER_FAILURES", 3),
-		BreakerCooldown: e.duration("BREAKER_COOLDOWN", 15*time.Second),
-		FixDir:          e.str("FIX_MANIFEST_DIR", ""),
-		FixRepo:         e.str("FIX_REPO", ""),
-		GitHubToken:     e.str("GITHUB_TOKEN", ""),
+		DSN:               e.required("DATABASE_URL"),
+		InventoryPath:     e.str("INVENTORY_PATH", "seed/inventory.json"),
+		ReachPath:         e.str("REACH_PATH", ""),
+		VulnsPath:         e.str("VULNS_PATH", ""),
+		ReleaseNotesFetch: e.boolean("RELEASE_NOTES_FETCH", false),
+		OpsAddr:           e.str("OPS_ADDR", ":9100"),
+		LogLevel:          e.str("LOG_LEVEL", "info"),
+		Pprof:             e.boolean("PPROF_ENABLED", false),
+		MaxRepairs:        e.integer("MAX_REPAIRS", 2),
+		BreakerFailures:   e.integer("BREAKER_FAILURES", 3),
+		BreakerCooldown:   e.duration("BREAKER_COOLDOWN", 15*time.Second),
+		FixDir:            e.str("FIX_MANIFEST_DIR", ""),
+		FixRepo:           e.str("FIX_REPO", ""),
+		GitHubToken:       e.str("GITHUB_TOKEN", ""),
 	}
 	e.errs = append(e.errs, w.validate()...)
 	return w, errors.Join(e.errs...)

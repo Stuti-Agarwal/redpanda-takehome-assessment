@@ -34,6 +34,9 @@ type Vuln struct {
 	// ordered; for a distribution it is set only when the advisory names
 	// exactly one, because distribution versions are not compared here.
 	Fixed string `json:"fixed,omitempty"`
+	// Repository is the package's GitHub repository when the advisory names
+	// one; the worker reads release notes from it when that is switched on.
+	Repository string `json:"repository,omitempty"`
 }
 
 // Report is one run of the check.
@@ -53,6 +56,11 @@ func NewVuln(a match.Asset, p Package, adv Advisory) Vuln {
 		}
 	}
 	sort.Strings(v.CVEs)
+	for _, ref := range adv.References {
+		if ref.Type == "PACKAGE" && v.Repository == "" && RepoForm.MatchString(ref.URL) {
+			v.Repository = ref.URL
+		}
+	}
 	var fixed []string
 	for _, aff := range adv.Affected {
 		// PyPI names are compared the way the registry does.
@@ -102,6 +110,9 @@ func contains(list []string, s string) bool {
 	return false
 }
 
+// RepoForm is the only shape of repository URL that is kept or fetched from.
+var RepoForm = regexp.MustCompile(`^https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$`)
+
 var idForm = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$`)
 
 // Index holds a report's entries by CVE id. Read-only after Load.
@@ -133,6 +144,9 @@ func Load(path string) (*Index, error) {
 	for i, v := range r.Vulns {
 		if v.Package == "" || v.ID == "" {
 			return nil, fmt.Errorf("vulnerability report %s: entry %d has no package or id", path, i)
+		}
+		if v.Repository != "" && !RepoForm.MatchString(v.Repository) {
+			return nil, fmt.Errorf("vulnerability report %s: entry %d has a repository that is not a GitHub repository URL", path, i)
 		}
 		// Ids come from an outside database and end up on the board.
 		for _, id := range append([]string{v.ID}, v.CVEs...) {

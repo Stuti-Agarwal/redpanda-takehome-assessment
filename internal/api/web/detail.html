@@ -44,12 +44,14 @@
 
   {{with .Result.Remediation}}
   <h2>Fix</h2>
-  <p>{{.Action}}{{if .To}} from {{.From}} to {{.To}}{{end}}{{if eq .Action "bump"}} ({{if .Breaking}}new major version{{else}}claimed non-breaking{{end}}){{end}}{{if .Workaround}} · {{.Workaround}}{{end}}</p>
+  <p>{{.Action}}{{if .To}} from {{.From}} to {{.To}}{{end}}{{if .Workaround}} · {{.Workaround}}{{end}}</p>
+  {{if .Breaking}}<p>Breaking change: <strong>{{.Breaking}}</strong> <span class="meta">(decided by {{.BreakingDecidedBy}}; informs the action, never the priority)</span></p>{{end}}
+  {{if .Assets}}<ul>{{range .Assets}}<li>{{.Asset}}: {{.From}} to {{.To}}, breaking <strong>{{.Breaking}}</strong> (by {{.BreakingDecidedBy}}){{range .BreakingReasons}}<br><span class="meta">{{.}}</span>{{end}}</li>{{end}}</ul>{{end}}
   {{end}}
 
   {{with .Result.Fix}}
   <h2>Proposed change</h2>
-  <p>{{.Package}} from {{.From}} to {{.To}} in {{.File}}. A proposal only: the manifest line changes, the lockfile does not.{{if .PullRequest}} Pull request: {{.PullRequest}}{{end}}</p>
+  <p>{{.Package}} from {{.From}} to {{.To}} in {{.File}}. {{if .Breaking}}Breaking: {{.Breaking}}. {{end}}A proposal only: the manifest line changes, the lockfile does not.{{if .PullRequest}} Pull request: {{.PullRequest}}{{end}}</p>
   <pre>{{.Diff}}</pre>
   {{end}}
 

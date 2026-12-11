@@ -232,6 +232,8 @@ func runScore(ctx context.Context, args []string, out io.Writer) error {
 	labelsPath := fs.String("labels", "eval/labels.json", "labelled CVEs")
 	samples := fs.String("samples", "seed/nvd_demo.json,seed/nvd_sample.json,eval/nvd_eval.json", "recorded NVD responses holding the labelled CVEs")
 	split := fs.String("split", "all", "which scored rows to run: all, dev or test")
+	save := fs.String("save", "", "write every result to this JSON file, so a run can be scored again without the model")
+	load := fs.String("load", "", "score the results in this file (written by -save) instead of calling the model")
 	decider := fs.String("decider", "model", "who picks the priority in multi mode: model, rules, or systemone:<decision model>")
 	inventory := fs.String("inventory", "seed/sbom.json", "software inventory")
 	m := modelFlags(fs)
@@ -289,15 +291,40 @@ func runScore(ctx context.Context, args []string, out io.Writer) error {
 		})
 	got := map[string]outcome{}
 	calls, seconds := 0, 0.0
+	saved := map[string]cve.Result{}
+	if *load != "" {
+		b, err := os.ReadFile(*load)
+		if err != nil {
+			return err
+		}
+		if err := json.Unmarshal(b, &saved); err != nil {
+			return fmt.Errorf("decode %s: %w", *load, err)
+		}
+	}
 	for _, l := range rows {
+		if res, ok := saved[l.CVEID]; ok || *load != "" {
+			if !ok {
+				return fmt.Errorf("%s is not in %s", l.CVEID, *load)
+			}
+			got[l.CVEID] = outcome{res: res}
+			calls, seconds = calls+res.ModelCalls, seconds+res.ModelSeconds
+			continue
+		}
 		rec, ok := records[l.CVEID]
 		if !ok {
 			return fmt.Errorf("%s is labelled but not in %s", l.CVEID, *samples)
 		}
 		res, _, err := p.Run(ctx, rec)
 		got[l.CVEID] = outcome{res, err}
+		saved[l.CVEID] = res
 		calls, seconds = calls+res.ModelCalls, seconds+res.ModelSeconds
 		fmt.Fprintf(os.Stderr, "%s %s %s (%d calls, %.0fs)\n", l.CVEID, res.Decision.Priority, res.Status, res.ModelCalls, res.ModelSeconds)
+	}
+	if *save != "" {
+		b, _ := json.MarshalIndent(saved, "", " ")
+		if err := os.WriteFile(*save, b, 0o644); err != nil {
+			return err
+		}
 	}
 	fmt.Fprintf(out, "rows: %d scored, %d lane-only, %d dev, %d test\n", scored, laneOnly, dev, test)
 	fmt.Fprintf(out, "model %s, mode %s, split %s, prompts %s, decider %s: %d CVEs run\n", client.Model(), *m.mode, *split, promptVersion(*m.mode), *decider, len(got))

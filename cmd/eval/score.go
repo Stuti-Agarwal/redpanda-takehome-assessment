@@ -237,7 +237,7 @@ func runScore(ctx context.Context, args []string, out io.Writer) error {
 	save := fs.String("save", "", "write every result to this JSON file, so a run can be scored again without the model")
 	load := fs.String("load", "", "score the results in this file (written by -save) instead of calling the model")
 	redecide := fs.Bool("redecide", false, "with -load: run only the decide step again on the loaded results, to compare deciders on one extraction")
-	decider := fs.String("decider", "model", "who picks the priority in multi mode: model, rules, or systemone:<decision model>")
+	decider := fs.String("decider", "model", "who picks the priority in multi mode: model, rules, systemone:<decision model> (choose a label) or systemone-score:<decision model> (place on the ordered scale)")
 	inventory := fs.String("inventory", "seed/sbom.json", "software inventory")
 	m := modelFlags(fs)
 	if err := fs.Parse(args); err != nil {
@@ -406,8 +406,21 @@ func (s *stepStats) observe(c triage.Call) {
 // text. That endpoint is Ollama's own, not part of the OpenAI-compatible
 // API, so this variant exists here to be measured and is not wired into
 // the worker.
+// systemOneLevels are the four priorities from least to most urgent, in the
+// words of the decide prompt's table.
+var systemOneLevels = []string{
+	"P4 no action needed: we do not run it, our version is not affected, or the effect is negligible",
+	"P3 schedule: we run an affected version and cvss_score is 4 or more, or we run the product and cannot tell whether our version is affected",
+	"P2 patch in the current cycle: we run an affected version and cvss_score is 8 or more",
+	"P1 patch now: known_exploited is true and we run an affected version, or anyone on the network can run code or log in without an account on an affected version we run",
+}
+
+// deciderFor returns the function that stands in for the decide call.
+// systemone:<model> asks an Ollama decision model to choose one of four
+// labels; systemone-score:<model> asks it to place the CVE on the ordered
+// scale and takes the most likely level.
 func deciderFor(name, baseURL string) (func(context.Context, string, triage.Facts) (cve.Priority, error), error) {
-	model, isSystemOne := strings.CutPrefix(name, "systemone:")
+	kind, model, _ := strings.Cut(name, ":")
 	switch {
 	case name == "model":
 		return nil, nil
@@ -415,25 +428,17 @@ func deciderFor(name, baseURL string) (func(context.Context, string, triage.Fact
 		return func(_ context.Context, _ string, f triage.Facts) (cve.Priority, error) {
 			return triage.FallbackPriority(f), nil
 		}, nil
-	case !isSystemOne || model == "":
-		return nil, fmt.Errorf("-decider must be model, rules or systemone:<model>, got %q", name)
+	case kind != "systemone" && kind != "systemone-score" || model == "":
+		return nil, fmt.Errorf("-decider must be model, rules, systemone:<model> or systemone-score:<model>, got %q", name)
+	}
+	question := map[string]any{"type": "choice", "instructions": "How urgently must the organisation act on this vulnerability?",
+		"criteria": map[string]string{"P4": systemOneLevels[0][3:], "P3": systemOneLevels[1][3:], "P2": systemOneLevels[2][3:], "P1": systemOneLevels[3][3:]}}
+	if kind == "systemone-score" {
+		question["type"], question["criteria"] = "score", systemOneLevels
 	}
 	url := strings.TrimRight(baseURL, "/") + "/systemone"
 	return func(ctx context.Context, facts string, _ triage.Facts) (cve.Priority, error) {
-		body, _ := json.Marshal(map[string]any{
-			"model": model,
-			"state": facts,
-			"questions": map[string]any{"priority": map[string]any{
-				"type":         "choice",
-				"instructions": "How urgently must the organisation act on this vulnerability?",
-				"criteria": map[string]string{
-					"P1": "Patch now: actively exploited, or trivially exploitable on an exposed system we run",
-					"P2": "Patch in the current cycle: serious and affects a version we run, but needs an account or a condition",
-					"P3": "Schedule: real but limited, such as denial of service or a narrow precondition",
-					"P4": "No action needed: not ours, not affected, or negligible",
-				},
-			}},
-		})
+		body, _ := json.Marshal(map[string]any{"model": model, "state": facts, "questions": map[string]any{"priority": question}})
 		req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
 		if err != nil {
 			return "", err
@@ -446,14 +451,26 @@ func deciderFor(name, baseURL string) (func(context.Context, string, triage.Fact
 		defer resp.Body.Close()
 		var out struct {
 			Answers map[string]struct {
-				Choice string `json:"choice"`
+				Choice        string             `json:"choice"`
+				Probabilities map[string]float64 `json:"probabilities"`
 			} `json:"answers"`
 			Error string `json:"error"`
 		}
 		if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&out); err != nil || resp.StatusCode != http.StatusOK {
 			return "", fmt.Errorf("systemone: status %d %s", resp.StatusCode, out.Error)
 		}
-		return cve.Priority(out.Answers["priority"].Choice), nil
+		a := out.Answers["priority"]
+		if kind == "systemone-score" {
+			best, top := "", -1.0
+			for level, p := range a.Probabilities {
+				if p > top {
+					best, top = level, p
+				}
+			}
+			// Level "0" is P4 and level "3" is P1.
+			return cve.Priority(map[string]string{"0": "P4", "1": "P3", "2": "P2", "3": "P1"}[best]), nil
+		}
+		return cve.Priority(a.Choice), nil
 	}, nil
 }
 

@@ -4,14 +4,19 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"flag"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"strings"
 	"testing"
 
 	"cvetriage/internal/cve"
+	"cvetriage/internal/triage"
 )
 
 func TestScore(t *testing.T) {
@@ -147,5 +152,38 @@ func TestCostAndModeFlags(t *testing.T) {
 	_ = fs.Parse([]string{"-mode", "both"})
 	if f.check() == nil || f.cost(tokens{in: 1, out: 1}, 1) != "-" {
 		t.Error("an unknown mode must be refused, and no price means no cost")
+	}
+}
+
+func TestSystemOneDeciders(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Questions map[string]struct {
+				Type string `json:"type"`
+			} `json:"questions"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		if r.URL.Path != "/v1/systemone" {
+			http.Error(w, `{"error":"wrong path"}`, http.StatusNotFound)
+			return
+		}
+		if req.Questions["priority"].Type == "score" {
+			fmt.Fprint(w, `{"answers":{"priority":{"probabilities":{"0":0.1,"1":0.2,"2":0.6,"3":0.1}}}}`)
+			return
+		}
+		fmt.Fprint(w, `{"answers":{"priority":{"choice":"P3"}}}`)
+	}))
+	defer srv.Close()
+	for name, want := range map[string]cve.Priority{"systemone:m": cve.P3, "systemone-score:m": cve.P2, "rules": cve.P4} {
+		decide, err := deciderFor(name, srv.URL+"/v1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, err := decide(context.Background(), "{}", triage.Facts{}); err != nil || got != want {
+			t.Errorf("%s: got %q, err %v, want %s", name, got, err, want)
+		}
+	}
+	if _, err := deciderFor("systemone:", ""); err == nil {
+		t.Error("a decider with no model name must be refused")
 	}
 }

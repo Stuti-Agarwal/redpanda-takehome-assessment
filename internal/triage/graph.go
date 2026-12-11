@@ -1,5 +1,5 @@
 // What the dependency graph adds to a result: the blast radius (every repository, service and image that holds an affected package version).
-// Each holder gets its own reachability verdict from the assets the pipeline already judged; the rules use the worst one (withScan).
+// Each holder gets its own reachability verdict from the assets the pipeline already judged; the worst one decides the "not reachable" review (withScan, notReached).
 // holdersHash puts the affected set into the input hash, so a CVE is triaged again when the set changes.
 
 package triage

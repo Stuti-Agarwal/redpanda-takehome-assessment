@@ -5,6 +5,7 @@
 package triage
 
 import (
+	"slices"
 	"strings"
 
 	"cvetriage/internal/cve"
@@ -58,6 +59,24 @@ func Branch(score float64, t Thresholds) Action {
 		return Review
 	}
 	return Verify
+}
+
+// notReached returns the review remark for a result whose code scan found no
+// call path, or "" when the rule does not apply. The priority is not lowered
+// for it: the scan may be incomplete or old, and a remediation deadline can
+// apply anyway. An exploited CVE is P1 by rule whatever the scan says, so it
+// is left alone; unknown and "not scanned" change nothing.
+func notReached(f Facts, m cve.Match) string {
+	if f.Reachable != cve.No || f.KEV || !f.InInventory || f.Affected == cve.No {
+		return ""
+	}
+	stale := ""
+	if slices.ContainsFunc(m.BlastRadius, func(h cve.Holder) bool { return h.Stale && h.Reachable == cve.No }) {
+		stale = " from a stale scan"
+	}
+	return "a scan of " + scannedRepos(m.Assets) + " found no call path to the vulnerable code" + stale +
+		"; the priority was not lowered, because the scan may be incomplete or out of date and a remediation deadline may still apply." +
+		" Confirm reachability and set the timeline."
 }
 
 // sourceQuality rates what the model read: the vendor's own advisory is

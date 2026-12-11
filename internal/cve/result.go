@@ -80,17 +80,6 @@ func (p Priority) Clamp(highest, lowest Priority) Priority {
 	return p
 }
 
-// Lower returns the priority one level less urgent; P4 stays P4.
-func (p Priority) Lower() Priority {
-	switch p {
-	case P1:
-		return P2
-	case P2:
-		return P3
-	}
-	return P4
-}
-
 // Status says what happened to a triage result.
 type Status string
 
@@ -207,8 +196,8 @@ type Holder struct {
 	Asset    string   `json:"asset"`
 	Package  string   `json:"package"`
 	Version  string   `json:"version"`
-	// Reachable is this holder's own verdict; the result's priority bounds
-	// use the worst one across holders.
+	// Reachable is this holder's own verdict; the result's "not reachable"
+	// review uses the worst one across holders.
 	Reachable Tri    `json:"reachable"`
 	Fixed     string `json:"fixed,omitempty"`
 	LinkedBy  string `json:"linked_by,omitempty"`

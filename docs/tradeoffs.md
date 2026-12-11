@@ -114,15 +114,16 @@ Same 16 CVEs from the recorded sample, Ollama on the host (Apple silicon, not in
 
 ## The repository check: three rules awaiting the owner's decision
 
-Built as the most cautious version of each; none of them is settled.
+Built as the most cautious version of each. Rule 1 is settled; the others are not.
 
-**1. What "not reachable" does to priority.** Built: the ceiling drops one level (P1 becomes P2), only when every asset that may be affected was scanned and none calls the vulnerable code; never for a known-exploited CVE.
+**1. What "not reachable" does to priority.** Decided: nothing. A scan can be incomplete or out of date, and a remediation deadline can apply whatever the code calls, so when every asset that may be affected was scanned and none calls the vulnerable code, the result keeps its priority and goes to review with a remark that says so. A known-exploited CVE is P1 and published as before. Built first, then dropped: the ceiling one level lower.
 
 | Alternative | Wins when | Cost |
 |---|---|---|
 | Show the verdict, change nothing | static analysis is not trusted yet | unreachable findings keep paging at P1 |
 | Cap at P3 | the scan covers all deployed code and reflection is rare | a missed call path hides a real P1 two levels down |
-| Send to review instead of lowering | a person should confirm each "not reachable" | review queue grows with every dependency CVE |
+| Lower the ceiling one level (built first) | the scan covers all deployed code and stays current | a stale or partial scan quietly delays a fix that has a deadline |
+| Send to review instead of lowering (chosen) | a person should confirm each "not reachable" | review queue grows with every dependency CVE |
 
 **2. Scanned packages with no vendor (rule "name-only match needs review").** npm and PyPI names carry no publisher, so a package called `server` or `config` matches any CVE whose product is that word. Built: such a match cannot publish on its own; it goes to review, and still alerts at P1.
 

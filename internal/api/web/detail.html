@@ -39,7 +39,7 @@
   {{range .Result.Match.NameChecks}}<p>{{if eq .Verdict "unclear"}}<strong>Possible match</strong>{{else if eq .Verdict "yes"}}Same software{{else}}Not the same software{{end}}: package <code>{{.Package}}</code> ({{.Ecosystem}}) for the advisory's “{{.Product}}”, decided by {{.By}}{{if .Quote}}: “{{.Quote}}”{{end}}{{if .Note}} <span class="meta">({{.Note}})</span>{{end}}</p>{{end}}
   {{with .Result.Match}}{{if .Reachable}}
   <p>Vulnerable code reachable from {{.ReachRepo}}: {{.Reachable}}{{if .ReachSymbols}} (calls {{range $i, $s := .ReachSymbols}}{{if $i}}, {{end}}<code>{{$s}}</code>{{end}}){{end}}.
-  <span class="meta">From a govulncheck scan of the Go code; “no” means no call path was found, and lowers the highest allowed priority by one level unless the CVE is known to be exploited.</span></p>
+  <span class="meta">From a govulncheck scan of the Go code; “no” means no call path was found; it never lowers the priority, and sends the result to review unless the CVE is known to be exploited.</span></p>
   {{end}}{{end}}
 
   {{if .Result.Match.BlastRadius}}

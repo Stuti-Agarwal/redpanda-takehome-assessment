@@ -1,4 +1,4 @@
-// Bounds: the hard rules as the most and least urgent priority allowed (KEV + in inventory is P1; not in inventory is P4; precondition not met is at most P3; code not reachable lowers the ceiling one level).
+// Bounds: the hard rules as the most and least urgent priority allowed (KEV + in inventory is P1; not in inventory is P4; precondition not met is at most P3). A scan's "not reachable" never moves them; see notReached.
 // decide: the model proposes a priority and rationale, which is clamped to the bounds.
 // FallbackPriority decides from rules alone when the model call fails; the result records decided_by.
 
@@ -19,7 +19,8 @@ type Facts struct {
 	Affected     cve.Tri // is a version we run in an affected range?
 	Precondition cve.Tri // do the advisory's preconditions hold for us?
 	// Reachable is a code scan's answer to "does our code call the
-	// vulnerable function?". Empty when no scan covered the CVE.
+	// vulnerable function?". Empty when no scan covered the CVE. It never
+	// moves the bounds: "no" sends the result to review (notReached).
 	Reachable cve.Tri
 	EPSS      float64
 	CVSS      float64
@@ -44,14 +45,6 @@ func Bounds(f Facts) (highest, lowest cve.Priority) {
 	if f.Precondition == cve.No {
 		// We run it, but not in the configuration the attack needs.
 		highest = cve.P3
-	}
-	if f.Reachable == cve.No {
-		// A scan of our code found no call path to the vulnerable function.
-		// That lowers the ceiling by one level and no more: static analysis
-		// misses reflection and code that was not scanned. It comes after
-		// the exploited rule above, so it can never lower that P1. Unknown
-		// and "not scanned" change nothing.
-		highest = highest.Lower()
 	}
 	return highest, cve.P4
 }

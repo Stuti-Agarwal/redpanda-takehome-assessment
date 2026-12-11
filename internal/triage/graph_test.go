@@ -42,31 +42,35 @@ func twoRepos(billing, payments cve.Tri) *reach.Index {
 }
 
 // One repository does not call the vulnerable code and another does: the
-// result lists both, and the priority is bounded by the one that does.
+// result lists both. Only when none calls it does the result go to review,
+// at the same priority, naming the scanned repositories.
 func TestWorstCaseAcrossRepositories(t *testing.T) {
+	stale := append([]graph.Affected(nil), holders...)
+	stale[0].Stale = true
 	for name, c := range map[string]struct {
 		billing, payments cve.Tri
-		want              cve.Priority
-		lowered           string // repositories the ceiling note names
+		holders           []graph.Affected
+		remark            string // the review remark; empty means no review
 	}{
-		"one calls it":          {cve.No, cve.Yes, cve.P1, ""},
-		"none calls it":         {cve.No, cve.No, cve.P2, "billing, payments"},
-		"one could not be told": {cve.No, cve.Unknown, cve.P1, ""},
+		"one calls it":          {cve.No, cve.Yes, holders, ""},
+		"none calls it":         {cve.No, cve.No, holders, "a scan of billing, payments found no call path to the vulnerable code; the priority"},
+		"none, one scan stale":  {cve.No, cve.No, stale, "a scan of billing, payments found no call path to the vulnerable code from a stale scan; "},
+		"one could not be told": {cve.No, cve.Unknown, holders, ""},
 	} {
 		res := run(t, setup{llm: goodLLM(0.9, "P1"), reach: twoRepos(c.billing, c.payments), assets: []match.Asset{scanned, inPayments},
-			graph: fakeGraph{holders: holders}}, acme)
-		if res.Decision.Priority != c.want {
-			t.Errorf("%s: priority %s, want %s", name, res.Decision.Priority, c.want)
+			graph: fakeGraph{holders: c.holders}}, acme)
+		if res.Decision.Priority != cve.P1 {
+			t.Errorf("%s: priority %s, want P1", name, res.Decision.Priority)
 		}
-		if got := strings.Contains(res.Decision.Rationale, "ceiling lowered one level: a scan of "+c.lowered+" found"); got != (c.lowered != "") {
-			t.Errorf("%s: rationale %q", name, res.Decision.Rationale)
+		if got := res.Status == cve.StatusReview && strings.Contains(res.ReviewReason, c.remark); got != (c.remark != "") {
+			t.Errorf("%s: status %s, review reason %q", name, res.Status, res.ReviewReason)
 		}
 		br := res.Match.BlastRadius
 		if len(br) != 2 || br[0].Repo != "billing" || br[0].Reachable != c.billing || br[0].Version != "5.3.10" || br[0].Services[0] != "invoices" ||
 			br[1].Repo != "payments" || br[1].Reachable != c.payments || br[1].Version != "5.3.9" || len(br[1].Path) != 4 {
 			t.Errorf("%s: blast radius %+v", name, br)
 		}
-		if !strings.Contains(res.Decision.Rationale, "Held in 2 place(s): billing (acme.example/server 5.3.10, no call path found); payments (acme.example/server 5.3.9, ") {
+		if r := res.Decision.Rationale; !strings.Contains(r, "Held in 2 place(s): billing (acme.example/server 5.3.10, no call path found") || !strings.Contains(r, "; payments (acme.example/server 5.3.9, ") {
 			t.Errorf("%s: the rationale does not name both repositories: %q", name, res.Decision.Rationale)
 		}
 		if c.payments == cve.Yes && (res.Match.ReachRepo != "payments" || len(res.Match.ReachSymbols) != 1) {

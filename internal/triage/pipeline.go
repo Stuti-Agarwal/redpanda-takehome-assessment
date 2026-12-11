@@ -280,11 +280,6 @@ func (p *Pipeline) Run(ctx context.Context, rec cve.Record) (res cve.Result, ski
 
 	// Step 5: decide inside the rule bounds.
 	res.Decision = p.decide(ctx, rec, got.ext, res.Match, res.Remediation, facts)
-	if facts.Reachable == cve.No && !kev && facts.Affected != cve.No {
-		// The rule moved the ceiling, so the result must say so.
-		res.Decision.Rationale += " Priority ceiling lowered one level: a scan of " + scannedRepos(res.Match.Assets) +
-			" found no call path to the vulnerable code."
-	}
 	res.Match.BlastRadius = blastRadius(holders, res.Match.Assets)
 	res.Decision.Rationale += holdersNote(res.Match.BlastRadius)
 
@@ -296,27 +291,33 @@ func (p *Pipeline) Run(ctx context.Context, rec cve.Record) (res cve.Result, ski
 		Source:    sourceQuality(docs),
 	}, p.o.Weights)
 
-	switch Branch(res.Decision.Confidence, p.o.Thresholds) {
-	case Publish:
-		res.Status = cve.StatusPublished
-	case Review:
-		res.Status = cve.StatusReview
-		res.ReviewReason = "confidence is below the review threshold"
-	case Verify:
-		// A failed second opinion is no reason to lose the first: the
-		// result goes to review, unless the worker is shutting down.
-		agreed, err := p.verify(ctx, rec, sources, got.ext)
-		switch {
-		case err != nil && ctx.Err() != nil:
-			return cve.Result{}, false, err
-		case err != nil:
-			res.Status = cve.StatusReview
-			res.ReviewReason = "the second extraction did not run: " + truncate(err.Error(), 200)
-		case !agreed:
-			res.Status = cve.StatusReview
-			res.ReviewReason = "the second extraction disagreed with the first"
-		default:
+	// "Not reachable" goes to a person before the score is looked at, so no
+	// second extraction is spent on a result that is reviewed anyway.
+	if reason := notReached(facts, res.Match); reason != "" {
+		res.Status, res.ReviewReason = cve.StatusReview, reason
+	} else {
+		switch Branch(res.Decision.Confidence, p.o.Thresholds) {
+		case Publish:
 			res.Status = cve.StatusPublished
+		case Review:
+			res.Status = cve.StatusReview
+			res.ReviewReason = "confidence is below the review threshold"
+		case Verify:
+			// A failed second opinion is no reason to lose the first: the
+			// result goes to review, unless the worker is shutting down.
+			agreed, err := p.verify(ctx, rec, sources, got.ext)
+			switch {
+			case err != nil && ctx.Err() != nil:
+				return cve.Result{}, false, err
+			case err != nil:
+				res.Status = cve.StatusReview
+				res.ReviewReason = "the second extraction did not run: " + truncate(err.Error(), 200)
+			case !agreed:
+				res.Status = cve.StatusReview
+				res.ReviewReason = "the second extraction disagreed with the first"
+			default:
+				res.Status = cve.StatusPublished
+			}
 		}
 	}
 	if res.Status == cve.StatusPublished && nameOnlyMatch(res.Match) {

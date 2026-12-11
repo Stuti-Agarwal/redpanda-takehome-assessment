@@ -141,7 +141,7 @@ One `POST /v1/querybatch` per 100 package versions, then one `GET /v1/vulns/{id}
 
 - **Fixed version:** for a language package, the lowest fixed version above ours. For a distribution package, the advisory's fixed version is copied only when it names exactly one: distribution versions (`1.1.1k-r0`, `2026b-0+deb12u1`) are not dotted numbers and are never compared here.
 - **In the worker (`VULNS_PATH`):** an entry applies only to the asset with the same repository or image, manifest, package and version. A CVE arriving from NVD is looked up by its id among the entries' CVE aliases, so it reaches a worker and is tied to the asset even when the record's product name matches nothing.
-- **Python reachability:** there is no call-path scanner for Python in this build. An OSV-confirmed Python or image asset shows `reachable: unknown` with the reason, and unknown never lowers a priority. A real answer would need a call-graph tool that understands dynamic imports, plus the vulnerable symbols per advisory, which OSV has for Go and only rarely for PyPI.
+- **Python reachability:** there is no call-path scanner for Python in this build. An OSV-confirmed Python or image asset shows `reachable: unknown` with the reason, and unknown changes nothing. A real answer would need a call-graph tool that understands dynamic imports, plus the vulnerable symbols per advisory, which OSV has for Go and only rarely for PyPI.
 
 ### Names that are close but not equal
 
@@ -223,7 +223,7 @@ How the worker uses a finding (`REACH_PATH`):
 
 - **It belongs to one asset.** A finding names a repository, a `go.mod` and a module at a version; it applies only to the inventory asset scanned from that same manifest. A declared asset, or the same module in a repository that was not scanned, is untouched.
 - **It can add a match.** govulncheck matches on module path and version, so a CVE it reports is in our code even when the CVE record uses a name the inventory does not (`golang.org/x/text` is "n/a" in its NVD record). The router sends such a CVE to a worker, the asset is listed as affected, and the fix version comes from the scanner.
-- **Proposed rule, awaiting the owner's decision:** when every asset that may be affected was scanned and none calls the vulnerable code, the highest allowed priority drops one level (P1 becomes P2) and the rationale says so. A known-exploited CVE stays P1. `yes` and `unknown` change nothing. The alternatives (show only; cap at P3; send to review) are in `docs/tradeoffs.md`.
+- **"Not reachable" goes to review; it never lowers the priority.** When every asset that may be affected was scanned and none calls the vulnerable code, the result keeps its priority and goes to review. The review reason names the scanned repositories, says "from a stale scan" when a holder's last scan failed, and says why the priority stands: the scan may be incomplete or out of date, and a remediation deadline may still apply, so a person confirms reachability and sets the timeline. No second extraction is run for it. A known-exploited CVE stays P1 and is published as before. `yes` and `unknown` change nothing.
 - The verdict is part of the input hash, so a changed scan result is triaged again the next time the CVE arrives.
 
 Limits:
@@ -339,7 +339,7 @@ What changes in a result when a graph is loaded:
 
 - `match.blast_radius` lists every holder with its version, its own reachability verdict, the fixed version, owner, services and the path; the detail page shows the list.
 - `remediation.assets` carries a diff per repository (with `FIX_MANIFEST_DIR` pointing at the directory that holds one checkout per repository name).
-- The priority bounds use the worst case: one repository that calls the vulnerable code keeps the ceiling where it is, whatever the others say. The rationale names every holder.
+- Reachability uses the worst case: one repository that calls the vulnerable code (or could not be told) keeps the result out of the "not reachable" review, whatever the others say. The rationale names every holder.
 - The affected set is part of the input hash: a repository that starts or stops holding the package, a service that starts running it, or a scan going stale triggers a re-triage the next time the CVE arrives.
 
 Without `GRAPH_PATH` the graph is empty and results look as before; the single-repository commands (`scan inventory`, `reach`, `image`, `vulns`) are unchanged.

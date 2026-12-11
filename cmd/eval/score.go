@@ -16,8 +16,8 @@ import (
 	"slices"
 	"sort"
 	"strings"
-	"time"
 	"text/tabwriter"
+	"time"
 
 	"cvetriage/internal/cve"
 	"cvetriage/internal/match"

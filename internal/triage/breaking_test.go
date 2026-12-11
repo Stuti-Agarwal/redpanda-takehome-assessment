@@ -130,6 +130,18 @@ func TestBreakingReadsOnlyTheFixedVersionsReleasePage(t *testing.T) {
 	}
 }
 
+// The verdict informs the action only: the priority decision is not shown it.
+func TestDecisionIsNotShownTheBreakingVerdict(t *testing.T) {
+	llm := goodLLM(0.9, "P1")
+	res := run(t, setup{llm: llm, assets: []match.Asset{scanned}, reach: finding(acme.ID, "billing", cve.Yes)}, acme)
+	if res.Remediation == nil || res.Remediation.Breaking != cve.BreakNo || len(res.Remediation.Assets) != 1 || llm.calls["decide"] != 1 {
+		t.Fatalf("remediation %+v, %d decide calls", res.Remediation, llm.calls["decide"])
+	}
+	if last := llm.users[len(llm.users)-1]; !strings.Contains(last, `"remediation"`) || strings.Contains(last, "breaking") {
+		t.Errorf("decide prompt: %s", last)
+	}
+}
+
 func TestBreakingWithoutNotes(t *testing.T) {
 	a, ix := lib("pypi", "0.3.5", "0.4.0")
 	// Switched off (the default): nothing is fetched and the model is not asked.

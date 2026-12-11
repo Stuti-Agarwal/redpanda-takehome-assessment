@@ -104,6 +104,13 @@ func extractPrompt(rec cve.Record, sources []Source, verify bool) (system, user 
 // not repeated here: by this step everything taken from it has passed
 // validation, which keeps untrusted text away from the decision.
 func decidePrompt(rec cve.Record, ext cve.Extraction, m cve.Match, rem *cve.Remediation, f Facts) (system, user string, schema []byte) {
+	// Whether the fix is breaking informs the action, never the priority,
+	// so the decision is not shown it.
+	if rem != nil {
+		plain := *rem
+		plain.Breaking, plain.BreakingReasons, plain.BreakingDecidedBy, plain.Assets = "", nil, "", nil
+		rem = &plain
+	}
 	facts, _ := json.MarshalIndent(struct {
 		CVE         string           `json:"cve"`
 		Extraction  cve.Extraction   `json:"extraction"`

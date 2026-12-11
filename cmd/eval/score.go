@@ -233,6 +233,7 @@ func runScore(ctx context.Context, args []string, out io.Writer) error {
 	labelsPath := fs.String("labels", "eval/labels.json", "labelled CVEs")
 	samples := fs.String("samples", "seed/nvd_demo.json,seed/nvd_sample.json,eval/nvd_eval.json", "recorded NVD responses holding the labelled CVEs")
 	split := fs.String("split", "all", "which scored rows to run: all, dev or test")
+	only := fs.String("only", "", "run only these CVE ids (comma separated), for a quick screen; accuracy on so few rows is not a result")
 	save := fs.String("save", "", "write every result to this JSON file, so a run can be scored again without the model")
 	load := fs.String("load", "", "score the results in this file (written by -save) instead of calling the model")
 	redecide := fs.Bool("redecide", false, "with -load: run only the decide step again on the loaded results, to compare deciders on one extraction")
@@ -259,6 +260,10 @@ func runScore(ctx context.Context, args []string, out io.Writer) error {
 	rows, scored, laneOnly, dev, test, err := lf.pick(*split)
 	if err != nil {
 		return err
+	}
+	if *only != "" {
+		keep := strings.Split(*only, ",")
+		rows = slices.DeleteFunc(rows, func(l label) bool { return !slices.Contains(keep, l.CVEID) })
 	}
 	inv, err := match.Load(*inventory)
 	if err != nil {

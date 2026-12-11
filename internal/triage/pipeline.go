@@ -201,13 +201,16 @@ func (p *Pipeline) Run(ctx context.Context, rec cve.Record) (res cve.Result, ski
 		Source:    sourceQuality(docs),
 	}, p.o.Weights)
 
-	switch Branch(res.Decision.Confidence, p.o.Thresholds) {
-	case Publish:
+	switch action := Branch(res.Decision.Confidence, p.o.Thresholds); {
+	case nameOnly(res.Match):
+		res.Status = cve.StatusReview
+		res.ReviewReason = nameOnlyReason
+	case action == Publish:
 		res.Status = cve.StatusPublished
-	case Review:
+	case action == Review:
 		res.Status = cve.StatusReview
 		res.ReviewReason = "confidence is below the review threshold"
-	case Verify:
+	case action == Verify:
 		// A failed second opinion is no reason to lose the first: the
 		// result goes to review, unless the worker is shutting down.
 		agreed, err := p.verify(ctx, rec, sources, got.ext)
@@ -305,10 +308,15 @@ func (p *Pipeline) observe(c Call) {
 	}
 }
 
-// merge adds to m the assets of add that m does not hold yet.
+// merge adds to m the assets of add that m does not hold yet. An asset both
+// hold keeps m's answer, but is marked name-only if add found it that way.
 func merge(m, add cve.Match) cve.Match {
 	for _, h := range add.Assets {
-		if slices.ContainsFunc(m.Assets, func(have cve.AssetHit) bool { return have.Name == h.Name }) {
+		if i := slices.IndexFunc(m.Assets, func(have cve.AssetHit) bool { return have.Name == h.Name }); i >= 0 {
+			if h.MatchedBy != "" {
+				m.Assets = slices.Clone(m.Assets)
+				m.Assets[i].MatchedBy = h.MatchedBy
+			}
 			continue
 		}
 		if !m.InInventory {

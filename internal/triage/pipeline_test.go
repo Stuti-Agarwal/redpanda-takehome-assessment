@@ -446,20 +446,59 @@ func TestMergeKeepsPublisherAssets(t *testing.T) {
 	}
 }
 
-// The publisher files the product under another vendor name than the
-// inventory does (Spring Framework: "Spring" against "VMware").
-func TestPublisherProductUnderAnotherVendorNameIsMatched(t *testing.T) {
-	rec := acme
-	rec.Description = "Acme Server 5.3.0 through 5.3.48 is vulnerable to denial of service."
-	rec.Affected = []cve.Affected{{Vendor: "Initech", Product: "Acme Server", Ranges: []cve.Range{{From: "5.3.0", ToExcl: "5.3.49"}}}}
-	ext := cve.Extraction{Vendor: "Initech", Product: "Acme Server", AttackVector: "network", Confidence: 0.9,
-		AffectedRanges: []cve.Range{{From: "5.3.0", ToIncl: "5.3.48"}},
-		Evidence:       []cve.Evidence{{Field: "affected_ranges", Quote: "Acme Server 5.3.0 through 5.3.48 is vulnerable", Source: "nvd"}}}
-	b, _ := json.Marshal(ext)
-	llm := &fakeLLM{answers: map[string][]string{
-		"route": {routeHobby}, "extract": {string(b)}, "decide": {decideJSON("P3")}}}
-	res := run(t, setup{llm: llm}, rec)
-	if !res.Match.InInventory || res.Match.Affected != cve.Yes || len(res.Match.Assets) != 1 {
-		t.Errorf("match: %+v (status %s)", res.Match, res.Status)
+// A product matched under another vendor name is matched, keeps the
+// priority the same facts give under the inventory's vendor name, and goes
+// to review; the same product under the inventory's vendor name publishes.
+func TestNameOnlyMatchGoesToReview(t *testing.T) {
+	for name, c := range map[string]struct {
+		vendor, extVendor string
+		ranges            bool // the Spring row states versions; the Debian redis row does not
+		kev               bool
+		affected          cve.Tri
+		priority          cve.Priority
+		review            bool
+	}{
+		"vendor agrees":                                       {"Acme", "Acme", true, false, cve.Yes, cve.P2, false},
+		"other vendor, versions (Spring)":                     {"Initech", "Initech", true, false, cve.Yes, cve.P2, true},
+		"other vendor, model names no vendor":                 {"Initech", "", true, false, cve.Yes, cve.P2, true},
+		"vendor agrees, exploited, no versions":               {"Acme", "Acme", false, true, cve.Unknown, cve.P1, false},
+		"other vendor, exploited, no versions (Debian redis)": {"Initech", "Initech", false, true, cve.Unknown, cve.P1, true},
+	} {
+		rec := acme
+		rec.Description = "A packaging issue in Acme Server allows remote code execution."
+		rec.Affected = []cve.Affected{{Vendor: c.vendor, Product: "Acme Server"}}
+		ext := cve.Extraction{Vendor: c.extVendor, Product: "Acme Server", AttackVector: "network", Confidence: 0.9}
+		if c.ranges {
+			rec.Description = "Acme Server 5.3.0 through 5.3.48 is vulnerable to denial of service."
+			ext.AffectedRanges = []cve.Range{{From: "5.3.0", ToIncl: "5.3.48"}}
+			ext.Evidence = []cve.Evidence{{Field: "affected_ranges", Quote: "Acme Server 5.3.0 through 5.3.48 is vulnerable", Source: "nvd"}}
+		}
+		b, _ := json.Marshal(ext)
+		for _, mode := range []string{ModeMulti, ModeSingle} {
+			single, _ := json.Marshal(singleAnswer{AssetClass: "vendor_product", Extraction: ext, Priority: string(c.priority), Rationale: "Patch billing-api."})
+			llm := &fakeLLM{answers: map[string][]string{
+				"route": {routeVendor}, "extract": {string(b)}, "decide": {decideJSON(string(c.priority))}, "single": {string(single)}}}
+			res := run(t, setup{llm: llm, kev: fakeKEV{listed: c.kev}, mode: mode}, rec)
+			if !res.Match.InInventory || len(res.Match.Assets) != 1 || res.Match.Affected != c.affected {
+				t.Errorf("%s (%s): match %+v", name, mode, res.Match)
+				continue
+			}
+			if got := res.Match.Assets[0].MatchedBy == cve.MatchedByNameOnly; got != c.review {
+				t.Errorf("%s (%s): matched_by %q", name, mode, res.Match.Assets[0].MatchedBy)
+			}
+			if res.Decision.Priority != c.priority {
+				t.Errorf("%s (%s): priority %s, want %s: a name-only match must not move it", name, mode, res.Decision.Priority, c.priority)
+			}
+			if c.review && (res.Status != cve.StatusReview || res.ReviewReason != nameOnlyReason) {
+				t.Errorf("%s (%s): status %s, reason %q; want review as a name-only match", name, mode, res.Status, res.ReviewReason)
+			}
+			if !c.review && res.ReviewReason == nameOnlyReason {
+				t.Errorf("%s (%s): sent to review as name-only although the vendor agrees", name, mode)
+			}
+		}
+	}
+	// The vendor-agrees run really publishes in multi mode, so the review above is the flag's doing.
+	if res := run(t, setup{llm: goodLLM(0.9, "P2")}, acme); res.Status != cve.StatusPublished {
+		t.Fatalf("test premise broken: the plain record is %s", res.Status)
 	}
 }

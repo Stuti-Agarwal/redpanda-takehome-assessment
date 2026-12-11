@@ -5,6 +5,7 @@
 package triage
 
 import (
+	"slices"
 	"strings"
 
 	"cvetriage/internal/cve"
@@ -58,6 +59,17 @@ func Branch(score float64, t Thresholds) Action {
 		return Review
 	}
 	return Verify
+}
+
+// nameOnlyReason is the review reason for a match made by product name
+// under another vendor name.
+const nameOnlyReason = "an asset was matched by product name only: the vendor named with it differs from the inventory's"
+
+// nameOnly reports whether any asset was matched by product name under
+// another vendor name. Such a result goes to review whatever its score:
+// the match may be another vendor's product. Its priority is not touched.
+func nameOnly(m cve.Match) bool {
+	return slices.ContainsFunc(m.Assets, func(h cve.AssetHit) bool { return h.MatchedBy == cve.MatchedByNameOnly })
 }
 
 // sourceQuality rates what the model read: the vendor's own advisory is

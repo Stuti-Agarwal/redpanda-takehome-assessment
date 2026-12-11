@@ -144,7 +144,14 @@ type AssetHit struct {
 	Version      string `json:"version"`
 	Affected     Tri    `json:"affected"`
 	Precondition Tri    `json:"precondition"`
+	// MatchedBy is MatchedByNameOnly when the product name matched but the
+	// vendor named with it differs from the inventory's. Such a result is
+	// sent to review; its priority is not changed.
+	MatchedBy string `json:"matched_by,omitempty"`
 }
+
+// MatchedByNameOnly marks an asset matched by product name under another vendor name.
+const MatchedByNameOnly = "name_only"
 
 // Match is the answer to "does this affect us?".
 type Match struct {

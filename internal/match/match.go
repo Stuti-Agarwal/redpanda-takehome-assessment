@@ -24,6 +24,9 @@ func Match(inv *Inventory, ext cve.Extraction) cve.Match {
 			Affected:     affected(a.Version, ext.AffectedRanges),
 			Precondition: preconditions(ext.Preconditions, a.Notes),
 		}
+		if !inv.vendorAgrees(ext.Vendor, a) {
+			hit.MatchedBy = cve.MatchedByNameOnly
+		}
 		m.Assets = append(m.Assets, hit)
 		m.Affected = strongest(m.Affected, hit.Affected)
 		if hit.Affected != cve.No {

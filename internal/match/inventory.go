@@ -88,14 +88,9 @@ func New(assets []Asset, aliases map[string]string) (*Inventory, error) {
 // shortcut: a generic product name ("Server") can match another vendor's
 // product; key assets by CPE or purl when the inventory carries them.
 func (inv *Inventory) Lookup(vendor, product string) []Asset {
-	want := inv.normalize(vendor)
-	if want == "na" {
-		want = ""
-	}
 	var out []Asset
 	for _, a := range inv.byProduct[inv.normalize(product)] {
-		have := inv.normalize(a.Vendor)
-		if want == "" || have == "" || want == have {
+		if inv.vendorAgrees(vendor, a) {
 			out = append(out, a)
 		}
 	}
@@ -103,6 +98,12 @@ func (inv *Inventory) Lookup(vendor, product string) []Asset {
 		return inv.byProduct[inv.normalize(product)]
 	}
 	return out
+}
+
+// vendorAgrees reports whether vendor does not contradict the asset's.
+func (inv *Inventory) vendorAgrees(vendor string, a Asset) bool {
+	want, have := inv.normalize(vendor), inv.normalize(a.Vendor)
+	return want == "" || want == "na" || have == "" || want == have
 }
 
 // HasVendor reports whether any asset comes from vendor.

@@ -299,6 +299,9 @@ func (p *Pipeline) runSingle(ctx context.Context, rec cve.Record, sources []Sour
 	case outcome == "disagree":
 		res.Status = cve.StatusReview
 		res.ReviewReason = fmt.Sprintf("the model's priority (%s) is more than one level from the rule-based priority (%s)", got.priority, final)
+	case nameOnly(res.Match):
+		res.Status = cve.StatusReview
+		res.ReviewReason = nameOnlyReason
 	case action == Publish:
 		res.Status = cve.StatusPublished
 	case action == Verify:

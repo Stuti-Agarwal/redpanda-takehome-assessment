@@ -70,7 +70,7 @@ func TestSingleRepairsOnce(t *testing.T) {
 
 func TestSingleSecondFailureLeavesNothingFromTheModel(t *testing.T) {
 	for name, bad := range map[string]string{
-		"invented version": strings.ReplaceAll(singleJSON("Acme Server", "P1", 0.9), `"fixed_versions":["5.3.50"]`, `"fixed_versions":["9.9.9"]`),
+		"invented product": singleJSON("Zeta Gateway 9.9.9", "P1", 0.9),
 		"not JSON":         "I think this is a P1.",
 		"unknown priority": strings.ReplaceAll(singleJSON("Acme Server", "P2", 0.9), `"priority":"P2"`, `"priority":"urgent"`),
 	} {
@@ -93,6 +93,34 @@ func TestSingleSecondFailureLeavesNothingFromTheModel(t *testing.T) {
 		if g := res.Guards[len(res.Guards)-1]; g.Outcome != "fail" || g.Detail == "" {
 			t.Errorf("%s: last guard = %+v, want a recorded failure", name, g)
 		}
+	}
+}
+
+func TestSingleKeepsTheCleanedAnswerWhenTheProductSurvives(t *testing.T) {
+	// Both answers invent a fixed version. The product is in the sources, so
+	// after the one repair the answer is kept without the invented field.
+	bad := strings.ReplaceAll(singleJSON("Acme Server", "P2", 0.9), `"fixed_versions":["5.3.50"]`, `"fixed_versions":["9.9.9"]`)
+	llm, s := single(bad)
+	res := run(t, s, acme)
+	if llm.total() != 2 {
+		t.Errorf("calls = %d, want 2 (one repair, no more)", llm.total())
+	}
+	if res.Status == cve.StatusExtractionFailed || res.Extraction.Product != "Acme Server" || res.AssetClass == cve.ClassUnknown {
+		t.Errorf("the cleaned answer was not kept: status %s, class %s, extraction %+v", res.Status, res.AssetClass, res.Extraction)
+	}
+	if len(res.Extraction.FixedVersions) != 0 {
+		t.Errorf("the rejected field was kept: %v", res.Extraction.FixedVersions)
+	}
+	if stored, _ := json.Marshal(res); strings.Contains(string(stored), "9.9.9") {
+		t.Errorf("the invented version leaks into the stored result: %s", stored)
+	}
+	if !strings.Contains(outcomes(res), GuardEvidence+"="+OutcomeCleaned) {
+		t.Errorf("guards = %s, want the evidence guard recorded as cleaned", outcomes(res))
+	}
+	// A clean first answer scores higher than one that lost a field.
+	_, ok := single(singleJSON("Acme Server", "P2", 0.9))
+	if full := run(t, ok, acme); res.Decision.Confidence >= full.Decision.Confidence {
+		t.Errorf("confidence %v after cleaning, want below the clean answer's %v", res.Decision.Confidence, full.Decision.Confidence)
 	}
 }
 

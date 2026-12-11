@@ -37,6 +37,10 @@ const (
 	GuardBounds     = "hard_bounds"
 	GuardCompare    = "recompute_compare"
 	GuardConfidence = "confidence"
+
+	// OutcomeCleaned: the repair still had rejected fields, but the product
+	// held, so the answer was kept with those fields cleared.
+	OutcomeCleaned = "cleaned"
 )
 
 //go:embed prompts/single.json
@@ -205,12 +209,14 @@ func (p *Pipeline) ask(ctx context.Context, rec cve.Record, sources []Source, f 
 		// detail is what is stored about a failure. It names fields only:
 		// the reasons quote the rejected answer, which must not be kept.
 		failed, outcome, detail := GuardSchema, OutcomeInvalidJSON, "the answer did not match the schema"
+		var kept checked // the cleaned answer, when the product survived the checks
 		if len(problems) == 0 {
 			clean, coverage, errs := ValidateExtraction(ans.Extraction, sources)
+			kept = checked{class, clean, coverage, priority, truncate(strings.TrimSpace(ans.Rationale), maxRationale)}
 			if len(errs) == 0 {
 				guard(res, GuardSchema, "pass", "")
 				guard(res, GuardEvidence, "pass", "")
-				return checked{class, clean, coverage, priority, truncate(strings.TrimSpace(ans.Rationale), maxRationale)}, true, nil
+				return kept, true, nil
 			}
 			failed, outcome, detail = GuardEvidence, OutcomeInvalidFields, "rejected:"
 			for _, e := range errs {
@@ -224,6 +230,14 @@ func (p *Pipeline) ask(ctx context.Context, rec cve.Record, sources []Source, f 
 		if attempt == 1 {
 			if failed == GuardEvidence {
 				guard(res, GuardSchema, "pass", "")
+				// After the one repair, an answer whose product is backed by
+				// the sources is kept with the rejected fields cleared, as
+				// multi mode does. The lost fields lower the quote coverage,
+				// so the confidence branch sends it to a person more often.
+				if kept.ext.Product != "" {
+					guard(res, GuardEvidence, OutcomeCleaned, detail)
+					return kept, true, nil
+				}
 			}
 			guard(res, failed, "fail", detail)
 			return checked{}, false, nil

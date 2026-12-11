@@ -6,6 +6,7 @@ package scan
 
 import (
 	"encoding/json"
+	"regexp"
 	"strings"
 )
 
@@ -16,6 +17,8 @@ type Dep struct {
 	To     string `json:"to"`
 }
 
+var pep508Name = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9._-]*[A-Za-z0-9])?$`)
+
 var depParsers = map[string]func([]byte) []Dep{
 	"package-lock.json": npmDeps,
 	"poetry.lock":       tomlDeps,
@@ -23,7 +26,7 @@ var depParsers = map[string]func([]byte) []Dep{
 }
 
 // npmDeps reads each installed package's "dependencies".
-// shortcut: a dependency is tied to its name, not to the copy npm would resolve from that folder; a lockfile holding two versions of one package gets an edge to each.
+// shortcut: a dependency is tied to its name, not to the copy npm would resolve from that folder; a lockfile holding two versions of one package gets an edge to each. Only "dependencies" is read, add optional and peer dependencies when those chains matter.
 func npmDeps(b []byte) []Dep {
 	var lock struct {
 		Packages map[string]struct {
@@ -62,7 +65,9 @@ func tomlDeps(b []byte) []Dep {
 		topLvel bool // inside [[package]] itself
 	)
 	add := func(to string) {
-		if name != "" && to != "" {
+		// A dependency written over several lines leaves fragments such as
+		// "{version"; only a package name is taken.
+		if name != "" && pep508Name.MatchString(to) {
 			out = append(out, Dep{From: pep503(name), To: pep503(to)})
 		}
 	}

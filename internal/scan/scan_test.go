@@ -645,8 +645,8 @@ func TestDeps(t *testing.T) {
 	if len(got) != 4 {
 		t.Errorf("npm: %v", got)
 	}
-	poetry := tomlDeps([]byte("[[package]]\nname = \"Jinja2\"\nversion = \"3.1.2\"\n\n[package.dependencies]\nMarkupSafe = \">=2.0\"\n\n[package.extras]\ni18n = [\"Babel\"]\n\n[[package]]\nname = \"markupsafe\"\nversion = \"2.1.3\"\n\n[metadata]\nname = \"x\"\n"))
-	if len(poetry) != 1 || poetry[0] != (Dep{From: "jinja2", To: "markupsafe"}) {
+	poetry := tomlDeps([]byte("[[package]]\nname = \"Jinja2\"\nversion = \"3.1.2\"\n\n[package.dependencies]\nMarkupSafe = \">=2.0\"\ncolorama = [\n    {version = \">=0.4\", markers = \"x\"},\n]\n\n[package.extras]\ni18n = [\"Babel\"]\n\n[[package]]\nname = \"markupsafe\"\nversion = \"2.1.3\"\n\n[metadata]\nname = \"x\"\n"))
+	if len(poetry) != 2 || poetry[0] != (Dep{From: "jinja2", To: "markupsafe"}) || poetry[1].To != "colorama" {
 		t.Errorf("poetry: %v", poetry)
 	}
 	uv := tomlDeps([]byte("[[package]]\nname = \"app\"\nversion = \"0.1.0\"\nsource = { virtual = \".\" }\ndependencies = [\n    { name = \"pyyaml\" },\n    { name = \"rich\", marker = \"x\" },\n]\n\n[[package]]\nname = \"rich\"\nversion = \"13\"\ndependencies = [{ name = \"pygments\" }]\n\n[package.metadata]\nrequires-dist = [{ name = \"nope\" }]\n"))

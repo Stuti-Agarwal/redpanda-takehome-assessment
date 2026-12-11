@@ -100,7 +100,7 @@ The inventory step needs nothing but the files and also runs inside compose at e
 | Packages (npm, PyPI, Go, Composer, and anything in an SBOM) | read from the repository | `seed/sample-repo/` here; your checkout with `-repo` |
 | Infrastructure (appliances, platforms, servers: FortiOS, RHEL, OpenShift, Exchange...) | declared by hand, with deployment notes | `seed/infrastructure.json` |
 
-No lockfile lists a firewall, so that half stays declared. `scan inventory -merge seed/infrastructure.json` puts both in one file, which Connect and the workers read (`INVENTORY_PATH`).
+No lockfile lists a firewall, so that half stays declared. `scan inventory -merge seed/infrastructure.json` puts both in one file (`INVENTORY_PATH`). The workers load it; the `graph-load` service writes its vendor, product and package names into the `inventory_keys` table, and Connect looks each CVE record up there with one indexed query instead of reading the file per record.
 
 ```sh
 go run ./cmd/scan inventory -repo <checkout> -sbom <bom.cdx.json> -merge seed/infrastructure.json -out seed/inventory.json
@@ -232,7 +232,7 @@ Limits:
 - The scan needs the Go toolchain and network access (the module proxy, and https://vuln.go.dev unless `GOVULNDB` points elsewhere), so it runs on the host or in CI, not inside compose.
 - Run it on trusted repositories only: the Go toolchain loads and type-checks the code, and cgo packages invoke the C compiler. It does not run tests, binaries or `go:generate`.
 - Static analysis misses calls made through reflection, and code that was not scanned.
-- One report file, so one repository per stack.
+- `scan reach` writes one report for one repository; `scan all` (next section) merges the reports of several.
 
 ## Schema migrations
 
@@ -272,6 +272,84 @@ Lockfiles are out of scope, `go.sum` included (run `go mod tidy` after applying 
 
 **Real pull requests** need two more settings, and both must be set: `FIX_REPO=owner/name` and `GITHUB_TOKEN`. Use a fine-grained token limited to that one repository with "Contents: read and write" and "Pull requests: read and write". The worker then opens one pull request per CVE on branch `cve-fix/<cve_id>`; if that branch exists it does nothing, so a re-triage cannot open a second one. The change is recomputed from the default branch, not copied from the local checkout. A failed pull request is logged and the triage result is unaffected. This path is tested against a stand-in server only; it has never been run against GitHub.
 
+## Several repositories: the dependency graph
+
+`scan all` scans every repository in a config file and joins the results into one graph: which repository pins which package, which package needs which, which image holds which, and which CVE affects which exact version.
+
+```sh
+make repo-graph    # scans the three fixture repositories in seed/repos.json into seed/graph/ (git-ignored)
+INVENTORY_PATH=/seed/graph/inventory.json REACH_PATH=/seed/graph/reach.json VULNS_PATH=/seed/graph/vulns.json \
+  GRAPH_PATH=/seed/graph/scan.json FIX_MANIFEST_DIR=/seed/repos make up-offline
+```
+
+The config is JSON (`seed/repos.json`), one entry per source:
+
+```json
+{"sources": [
+  {"name": "payments", "path": "repos/payments", "owner": "team-payments", "service": "checkout", "images": ["alpine:3.14.0"]},
+  {"name": "web", "git": "git@github.com:example/web.git", "ref": "main", "reach": false}
+]}
+```
+
+| Field | Meaning |
+|---|---|
+| `name` | Required, unique, lower case. The repository's name everywhere else. |
+| `path` or `git` | Exactly one. A directory (relative to the config file), or an `https`/`ssh` URL with an optional `ref` (branch or tag). |
+| `owner`, `service` | Optional. Shown with every CVE that reaches the repository. |
+| `images`, `sboms` | Optional. Image references in the local Docker daemon (scanned with syft), or CycloneDX files already written. |
+| `reach` | Run the call-path scan. Default: `true` for `path`, `false` for `git`. |
+
+What a run does, per source and at most `-jobs` (default 4) at once: inventory from the lockfiles, images, OSV lookup, call-path scan. It writes `scan.json` (one snapshot per source) and derives `inventory.json`, `reach.json` and `vulns.json` from the same graph, so the worker's inputs cannot disagree with it.
+
+- **One source failing does not blank the others.** A source that cannot be cloned or scanned keeps its previous snapshot, marked `stale` with the error; the page shows the mark. A source that never scanned is listed, empty and stale. A failed call-path scan alone is not stale: the snapshot says `reach_scanned: false` and why.
+- **Same input, same output.** Sources, assets, nodes and edges are sorted; only `scanned_at` differs between two runs over unchanged repositories.
+- **Cloning.** `git clone --depth 1 --single-branch --no-tags --no-recurse-submodules --template=` with `core.hooksPath=/dev/null`, `GIT_TERMINAL_PROMPT=0`, `GIT_ALLOW_PROTOCOL=https:ssh` and `GIT_LFS_SKIP_SMUDGE=1`. Credentials are the ones git already has (credential helper, ssh agent). A URL that carries a user or token is refused and never printed. No hook, template or submodule of the repository is used, and nothing in the clone is executed.
+- **The call-path scan on code you have not read.** govulncheck makes the go command load and type-check the code; that is why `reach` is off by default for a `git` source. When you turn it on for one, the scan runs with `GOFLAGS=-mod=readonly`, `GOTOOLCHAIN=local` (a `toolchain` line cannot fetch another Go), `CGO_ENABLED=0` (no C compiler is started; calls made only from cgo files are not seen) and `GOWORK=off`. It still needs the network: the module proxy for the dependencies and vuln.go.dev. For code you do not trust at all, run `scan all` in a throwaway container.
+
+### The graph
+
+Two Postgres tables, `nodes` and `edges` (migration `0002_graph.sql`), loaded by the `graph-load` service at start in one transaction.
+
+| Node | Key |
+|---|---|
+| repository, service, manifest, image | `repo:<name>`, `service:<name>`, `manifest:<repo>/<path>`, `image:<ref>@<id>` |
+| package version | `pkg:<ecosystem>/<name>@<version>` |
+| vulnerability, function | `vuln:<CVE id>`, `symbol:<module>#<function>` |
+
+| Edge | From, to | Established by (`by`) |
+|---|---|---|
+| `CONTAINS` | repository, manifest | the scan |
+| `DECLARES` | manifest, package version (with `direct`) | the manifest's file name |
+| `DEPENDS_ON` | package version, package version | the lockfile (`package-lock.json`, `poetry.lock`, `uv.lock`) |
+| `INCLUDES` | image, package version | syft |
+| `AFFECTS` | vulnerability, package version (with the fixed version) | `osv:<advisory id>` or `govulncheck` |
+| `CALLS` | repository, function | govulncheck |
+| `RUNS`, `BUILT_FROM` | service to image, service to repository | the config |
+
+Every edge carries `by` and `scanned_at`. Three questions are answered by walking edges with recursive queries (`internal/graph/store.go`), also from the command line:
+
+```sh
+export GRAPH_DSN=postgres://worker_ro:...@localhost:5432/triage
+go run ./cmd/scan query -cve CVE-2021-38561                    # blast radius: every repository, service and image, each with the path
+go run ./cmd/scan query -repo reports                          # the open CVEs of one repository
+go run ./cmd/scan query -package pkg:pypi/markupsafe@2.1.3     # what depends on a package, through any number of hops
+```
+
+What changes in a result when a graph is loaded:
+
+- `match.blast_radius` lists every holder with its version, its own reachability verdict, the fixed version, owner, services and the path; the detail page shows the list.
+- `remediation.assets` carries a diff per repository (with `FIX_MANIFEST_DIR` pointing at the directory that holds one checkout per repository name).
+- The priority bounds use the worst case: one repository that calls the vulnerable code keeps the ceiling where it is, whatever the others say. The rationale names every holder.
+- The affected set is part of the input hash: a repository that starts or stops holding the package, a service that starts running it, or a scan going stale triggers a re-triage the next time the CVE arrives.
+
+Without `GRAPH_PATH` the graph is empty and results look as before; the single-repository commands (`scan inventory`, `reach`, `image`, `vulns`) are unchanged.
+
+Limits:
+
+- A repository is affected when its own manifest or image pins an affected version. `DEPENDS_ON` explains why a package is there; it is read for npm, poetry and uv only (`go.mod`, `requirements.txt`, `composer.lock` and `Pipfile.lock` do not say which package needs which).
+- The workers read the three files at start. After a new `make repo-graph`, restart the stack (`make up-offline` re-runs `graph-load` and restarts what changed).
+- Pull requests are opened for the first repository only; the others get the diff.
+
 ## Services
 
 | Service | Job | Reads | Writes |
@@ -281,6 +359,8 @@ Lockfiles are out of scope, `go.sum` included (run `go mod tidy` after applying 
 | `postgres` | Results, history, KEV list, NVD cursor | | |
 | `db-roles` | Creates the four database roles and sets their passwords, then exits. The only thing that connects as the superuser | | Postgres roles |
 | `migrate` | Applies pending schema migrations with goose as the `migrator` role, then exits. Connect, the workers and the API wait for it | `db/migrations` | Postgres schema |
+| `inventory` | Builds the inventory from `seed/sample-repo` and the declared infrastructure, then exits | `seed/` | the `generated` volume |
+| `graph-load` | Loads the lookup keys Connect routes by, and the dependency graph when `GRAPH_PATH` is set, in one transaction as `connect_rw`, then exits. Connect and the workers wait for it | the inventory and scan reports | Postgres `inventory_keys`, `nodes`, `edges` |
 | `ollama`, `model-pull` | Local model server; downloads the model once, then exits | | |
 | `connect` | Six pipelines in streams mode: NVD and KEV ingest, enrich and route, re-triage, results sink, alerts sink | NVD, KEV, EPSS, topics | topics, Postgres, webhook |
 | `worker-priority`, `worker-standard` | The model workflow, one process per lane | `cve.priority` / `cve.standard` | `triage.results`, `triage.alerts`, `triage.dlq` |
@@ -331,5 +411,6 @@ _(placeholder)_
 | `connect/tests/` | Unit tests for the Bloblang mappings. |
 | `db/` | `migrations/`: the versioned Postgres schema (tables, history trigger, grants), applied by goose on every start. `roles.sh`: the four database roles and their passwords. |
 | `eval/` | The labelled evaluation set (`labels.json`, a draft until its status says reviewed) and its review sheet. Scored with `go run ./cmd/eval score`. |
+| `internal/graph` | The dependency graph: `graph.go` builds nodes and edges from scan results, `store.go` loads them into Postgres and answers the three questions, `keys.go` builds Connect's lookup keys. |
 | `seed/` | Data shipped with the repo: the software inventory, a recorded NVD sample for offline runs, the demo fixtures and `sample-repo/`, manifests for `scan inventory`. |
 | `.github/workflows/` | CI: vet, tests, vulnerability scan, Connect lint and the evaluation gate. |

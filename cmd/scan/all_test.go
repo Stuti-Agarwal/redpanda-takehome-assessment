@@ -180,6 +180,8 @@ func TestScanAllKeepsTheLastSnapshotOfAFailedSource(t *testing.T) {
 func TestAllWritesTheWorkersFilesFromTheGraph(t *testing.T) {
 	stubReach(t)
 	out := t.TempDir()
+	// Left by an earlier run that did ask OSV.
+	os.WriteFile(filepath.Join(out, "vulns.json"), []byte(`{"vulns": []}`), 0o600)
 	if err := all([]string{"-config", "../../seed/repos.json", "-out", out, "-offline", "-merge", "../../seed/infrastructure.json"}); err != nil {
 		t.Fatal(err)
 	}

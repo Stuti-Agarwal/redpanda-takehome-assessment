@@ -162,6 +162,53 @@ Built as the most cautious version of each; none of them is settled.
 
 - **Where:** `internal/triage/scan.go` (`scanHits`, `withScan`, `nameOnlyMatch`), `internal/triage/decide.go` (`Bounds`), `internal/osv`, `cmd/scan/vulns.go`, `cmd/scan/image.go`, `internal/match/candidates.go` (`Stem`), `internal/triage/link.go` (`linkNames`, `SamePackage`), `internal/match/breaking.go` (`BreakingByRules`), `internal/triage/breaking.go` (`fixVerdicts`, `Breaking`, `combineBreaking`), `connect/streams/enrich_route.yaml` (`scan_hit`, `stem`).
 
+## Several repositories: a graph in Postgres, not a graph database (10 December 2026)
+
+The request was to take many repositories as input and use a "graphify-like system". graphify (github.com/safishamsi/graphify, README read 10 December 2026) turns a codebase into a knowledge graph an assistant queries instead of grepping: typed nodes, typed edges each tagged with how it was established (`EXTRACTED` or `INFERRED`), and questions answered by traversal (`query`, `path`, `affected`). We borrowed that model and none of its code: it is a Python tool for code structure, and our graph is about dependencies and CVEs. Nodes, edges with `by` and `scanned_at`, and three traversals are built in Go (`internal/graph`).
+
+**Chosen: two Postgres tables walked with recursive queries.** Postgres is already here, with roles, migrations and backups. The questions are short walks over a fixed set of edge kinds (at most four hops), plus one transitive walk over `DEPENDS_ON`. One more stateful service would double the operational surface of a system whose whole database is five tables.
+
+Measured on a synthetic graph of 100 repositories with 1,000 packages each (4,974 nodes, 305,111 edges; Postgres 16 in a container on a laptop; slowest of five runs):
+
+| Step | Time |
+|---|---|
+| Build nodes and edges in Go | 0.8 s |
+| Load (delete and COPY, one transaction) | 4.8 s |
+| Blast radius of a CVE in a package all 100 repositories hold | 9 ms |
+| Blast radius of a CVE in a package 11 repositories hold | 2 ms |
+| Open CVEs of one repository (1,000 packages) | 22 ms |
+| Everything that depends on a package, any lockfile (4,644 dependents) | 277 ms |
+| The same, one lockfile (981 dependents) | 32 ms |
+
+The first version of the dependents query kept one row per (package, parent, depth) and took 1.1 s: it expanded a package again at every depth it appeared. It now keeps a visited set (one row per package), so shared dependencies and cycles cost nothing extra.
+
+**When this flips to a graph database:** when the questions stop being short walks. Unbounded path questions ("every path from this service to any internet-facing one"), graph algorithms (centrality, communities), or tens of millions of edges with deep traversals per request are where recursive SQL becomes slow to run and hard to write. A graph that many teams explore by hand is another reason. None of that is asked for here.
+
+**What fails first, in order:**
+
+1. `scan load` replaces the whole graph in one transaction: 5 s at 300,000 edges, so minutes at tens of millions, with the old rows kept until commit. Next step: replace only the rows of the source that changed.
+2. `scan all` re-clones and re-scans every source on every run. Next step: skip a source whose commit has not changed.
+3. The workers hold the whole inventory in memory and read it at start (a few hundred bytes per package: fine at 100,000 packages, wasteful at millions, and a restart is needed to see a new scan). Next step: match in the database, as Connect now does.
+4. One `AFFECTS` edge per CVE and package version: OSV data for 100,000 packages is the largest part of the graph.
+
+### Connect: a keyed lookup instead of the whole inventory per record
+
+`enrich_route` used to read the inventory file and walk every asset for every CVE record. It now sends the record's vendor, product and stem names to one indexed query against `inventory_keys`. Measured with the two versions of the mapping on a file of NVD-shaped records (file input, output dropped, Connect 4.122.0 in a container; rate taken from the difference between a short and a long file, so start-up time is excluded):
+
+| Packages in the inventory | Before (file walked per record) | After (keyed lookup) |
+|---|---|---|
+| 10,000 | 78 records/s | about 8,800 records/s |
+| 100,000 | 7 records/s | about 8,800 records/s |
+
+Both versions gave the same hits on the same records. The cost: Connect's pre-filter now needs Postgres (it already did for the KEV cache and the cursor). A lookup that fails, or keys that were never loaded, make the record wait and retry; answering "not ours" would have dropped it silently. The next limits are the EPSS call (one HTTP request per record that reaches it) and the model, long before this query.
+
+### Decisions for the owner
+
+1. **Where the graph lives.** (a) Postgres tables, as built. (b) A graph database (Neo4j, Memgraph): better for open-ended exploration, one more service to run and secure. (c) In memory in the worker from `scan.json`: no database, but nothing else can query it.
+2. **When repositories are scanned.** (a) On demand (`make repo-graph`), as built. (b) On a schedule (cron or CI, nightly): simple, up to a day late. (c) On push, by webhook: fresh, but needs an endpoint reachable from the git host and a queue; a natural fit for a Redpanda topic of "repository changed" events.
+3. **May the call-path scan run on repositories nobody here has read?** (a) No: off by default for `git` sources, as built. (b) Yes, with the hardened environment only. (c) Yes, but only inside a throwaway container with no credentials. The scan never runs the code, but the go command acts on what `go.mod` says and downloads its dependencies.
+4. **Which role loads the graph.** `connect_rw` does (the one role that writes data). A dedicated `graph_rw` role with rights on the three tables only would be tighter; it means one more password to manage.
+
 ## Schema changes: a migration tool (decided 10 December 2026)
 
 - **Chosen:** goose, as a Go library inside a one-shot `migrate` binary; versioned SQL files in `db/migrations`; a `migrator` role that owns the schema.
@@ -176,7 +223,7 @@ Built as the most cautious version of each; none of them is settled.
 
 1. **The model endpoint.** One Ollama instance, seconds per call, up to eight calls per CVE (route, extract plus two repairs, decide, second extraction plus two repairs). A bulk NVD update inside the age window fills the priority lane faster than it drains. Lag grows; nothing is lost. First fix: more workers against a model pool, and a lane-specific deployment so priority is not behind standard.
 2. **NVD rate limits.** 5 requests per 30 s without a key. A long outage is caught up in 24-hour windows, each several pages.
-3. **Inventory matching by name.** Normalised vendor and product strings plus a small alias table. A product the publisher names differently is missed in Connect and never reaches the model. This is a silent miss, the worst kind here.
+3. **Inventory matching by name.** Normalised vendor and product strings (now rows in `inventory_keys`). A product the publisher names differently is missed in Connect and never reaches the model. This is a silent miss, the worst kind here.
 4. **Version comparison.** Dotted numbers only. Maven qualifiers, dates and build tags compare as "not known", which pushes results to review rather than to a wrong answer.
 5. **Advisory fetching.** Pages behind JavaScript, logins or bot protection return nothing; the model then reads only the NVD description and confidence drops.
 6. **The alert path.** Result and alert are two produces, not one transaction. If the alert write fails after the result was written and stored, the replay is skipped as unchanged and the alert is never sent.

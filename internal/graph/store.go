@@ -247,7 +247,7 @@ func (s *Store) OpenCVEs(ctx context.Context, repo string) ([]OpenCVE, error) {
 	if err != nil {
 		return nil, fmt.Errorf("open CVEs of %s: %w", repo, err)
 	}
-	var out []OpenCVE
+	out := []OpenCVE{}
 	seen := map[string]bool{}
 	for _, st := range steps {
 		if st.Edge != Affects || st.Kind != KindVuln {
@@ -321,7 +321,7 @@ func (s *Store) Dependents(ctx context.Context, pkg, manifest string) ([]Depende
 	// Breadth first from pkg, so the first time a package is met is along
 	// a shortest path. Deeper than MaxDepth is not listed.
 	paths := map[string][]string{pkg: {pkg}}
-	var out []Dependent
+	out := []Dependent{}
 	for level := []string{pkg}; len(level) > 0 && len(paths[level[0]]) <= MaxDepth; {
 		var next []string
 		for _, at := range level {

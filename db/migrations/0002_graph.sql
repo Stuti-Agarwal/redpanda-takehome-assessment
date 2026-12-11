@@ -31,7 +31,8 @@ CREATE TABLE IF NOT EXISTS inventory_keys (
 
 -- connect_rw is the one role that writes data; `scan load` uses it.
 GRANT SELECT, INSERT, DELETE ON nodes, edges, inventory_keys TO connect_rw;
-GRANT SELECT ON nodes, edges TO worker_ro, api_ro;
+-- The worker asks for blast radii; the API reads them from the stored result.
+GRANT SELECT ON nodes, edges TO worker_ro;
 
 -- +goose Down
 DROP TABLE IF EXISTS edges, nodes, inventory_keys;

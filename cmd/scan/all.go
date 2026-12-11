@@ -324,8 +324,14 @@ func all(args []string) error {
 		}
 	}
 	files := map[string]any{"scan.json": result, "reach.json": findings}
-	if !*offline {
-		files["vulns.json"] = vulns // no file means "not checked" to the worker
+	if *offline {
+		// No file means "not checked" to the worker; one left by an earlier
+		// run would not match the snapshots just written.
+		if err := os.Remove(filepath.Join(*out, "vulns.json")); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+	} else {
+		files["vulns.json"] = vulns
 	}
 	for name, v := range files {
 		b, err := json.MarshalIndent(v, "", "  ")

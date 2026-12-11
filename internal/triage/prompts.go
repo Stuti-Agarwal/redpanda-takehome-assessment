@@ -60,7 +60,7 @@ const extractRules = `- Use only what the sources state. If a fact is not stated
 - preconditions: conditions the sources say must hold for exploitation (a feature being enabled, a role the attacker needs), each as a short snake_case phrase. Empty if none are stated.
 - not_affected: products, editions or deployments the sources say are not affected.
 - mitigation: the workaround if one is given, otherwise "".
-- evidence: for each of affected_ranges, fixed_versions, preconditions and mitigation that you fill in, give one entry with a quote copied word for word from a source (at least four words) that supports it, and which source it came from.`
+- evidence: one entry for each of affected_ranges, fixed_versions, preconditions and mitigation that is not empty, and no entry for an empty field. quote is one unbroken run of at least four words copied character for character from one source; do not shorten, join or reword it. For affected_ranges and fixed_versions the quote must contain the version numbers. source is the source the quote was copied from.`
 
 const extractSystem = `You extract facts about one software vulnerability from the sources given. ` + untrustedRule + `
 Rules:

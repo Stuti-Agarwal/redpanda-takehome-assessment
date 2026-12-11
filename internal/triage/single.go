@@ -52,14 +52,7 @@ asset_class, one of:
 - hobby_project: a small personal or student project, demo or abandoned repository.
 - unknown: none of the above can be determined.
 Extraction rules:
-- Use only what the sources state. If a fact is not stated, use an empty string, an empty list, "unknown" or null. Never guess a version.
-- vendor and product: the one specific product that contains the flaw, named as the sources name it. Prefer the publisher's product name when one is listed.
-- affected_ranges: each range as from (inclusive), to_excl (exclusive upper bound) or to_incl (inclusive upper bound). Use "" for a bound that is not stated.
-- fixed_versions: versions that contain the fix, copied exactly.
-- preconditions: conditions the sources say must hold for exploitation, each as a short snake_case phrase. Empty if none are stated.
-- not_affected: products, editions or deployments the sources say are not affected.
-- mitigation: the workaround if one is given, otherwise "".
-- evidence: for each of affected_ranges, fixed_versions, preconditions and mitigation that you fill in, give one entry with a quote copied word for word from a source (at least four words) that supports it, and which source it came from.
+` + extractRules + `
 Priority, decided last and only from the facts you extracted and the DEPLOYMENT block:
 - P1 patch now: actively exploited, or trivially exploitable on an exposed system we run. P2 patch in the current cycle. P3 schedule. P4 no action needed (including anything we do not run).
 - rationale: one or two sentences a busy engineer can act on, naming the affected asset.

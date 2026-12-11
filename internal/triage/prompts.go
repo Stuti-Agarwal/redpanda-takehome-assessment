@@ -50,16 +50,20 @@ Classes:
 - unknown: none of the above can be determined.
 confidence is your certainty from 0 to 1.`
 
-const extractSystem = `You extract facts about one software vulnerability from the sources given. ` + untrustedRule + `
-Rules:
-- Use only what the sources state. If a fact is not stated, use an empty string, an empty list, "unknown" or null. Never guess a version.
+// extractRules is the extraction contract, stated once and used by both
+// the multi-step and the single-call prompt.
+const extractRules = `- Use only what the sources state. If a fact is not stated, use an empty string, an empty list, "unknown" or null. Never guess a version.
 - vendor and product: the specific product that contains the flaw, named as the sources name it. Prefer the publisher's product name when one is listed. Not a category such as "CMS" or "library".
 - affected_ranges: each range as from (inclusive), to_excl (exclusive upper bound) or to_incl (inclusive upper bound). Use "" for a bound that is not stated.
 - fixed_versions: versions that contain the fix, copied exactly.
 - preconditions: conditions the sources say must hold for exploitation (a feature being enabled, a role the attacker needs), each as a short snake_case phrase. Empty if none are stated.
 - not_affected: products, editions or deployments the sources say are not affected.
 - mitigation: the workaround if one is given, otherwise "".
-- evidence: for each of affected_ranges, fixed_versions, preconditions and mitigation that you fill in, give one entry with a quote copied word for word from a source (at least four words) that supports it, and which source it came from.
+- evidence: for each of affected_ranges, fixed_versions, preconditions and mitigation that you fill in, give one entry with a quote copied word for word from a source (at least four words) that supports it, and which source it came from.`
+
+const extractSystem = `You extract facts about one software vulnerability from the sources given. ` + untrustedRule + `
+Rules:
+` + extractRules + `
 - confidence: your certainty from 0 to 1 that the extraction is complete and correct.`
 
 // extractVerifySystem asks for the same facts in a different order of work.

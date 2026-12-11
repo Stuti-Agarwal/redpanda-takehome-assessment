@@ -157,6 +157,29 @@ Same extraction for every row of a table (the saved multi-mode run), only the de
 - Seven dev rows are wrong for every decider: the priority is pinned by the rules from a wrong "affected" or "in inventory", which no decider can change. The test extraction has no such row.
 - **What (c) costs:** a second model in memory (3.1 to 5.6 GB beside the extraction model); an endpoint that is Ollama's own (`/v1/systemone`), not OpenAI-compatible, so a second client and no hosted fallback; no rationale from the model (the code writes one from the facts: assets, affected, suggested action). It is not wired into the worker: `Options.Decide` exists and only `cmd/eval` sets it.
 
+## Model screen (10 December 2026)
+
+Ten dev rows, one run each, multi mode, v4 prompts, thinking off, host Ollama, 4,096-token context unless noted. **One row is 10 points, so this table can only rule a model out, not rank the rest.** Each GGUF from Hugging Face answered a raw JSON-schema request correctly before the run, so its chat template works. Output tokens per second is output tokens divided by wall time, prompt reading included.
+
+| Model | s/CVE | Calls/CVE | Output tokens/s | First answer valid | Bad JSON | Product | Affected | Fixed versions | Priority acceptable | Memory (`ollama ps`) | Download |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| `qwen3.5:4b` (default) | 12.1 | 3.7 | 50 (full dev run) | 53% (full dev run) | 0 | 100% | 80% | 80% | 80% | 4.4 to 9.5 GB | 4.0 GB |
+| `numind/nuextract3:Q4_K_M` | 10.1 | 3.5 | 44 | 72% | 0 | 100% | 70% | 60% | 90% | 8.0 GB (loaded with a 131,072-token context) | 3.4 GB |
+| `nemotron-3-nano:4b` | 20.2 | 4.4 | 62 | 25% | 3 | 90% | 70% | 60% | 60% | 8.1 GB | 2.9 GB |
+| `gemma4:e2b` | 7.1 | 5.0 | 190 | 16% | 0 | 100% | 70% | 60% | 90% | 8.3 GB | 7.5 GB |
+| `qwen3.5:9b` | 19.7 | 4.2 | 55 | 53% | 3 | 90% | 70% | 50% | 70% | 10 GB | 7.6 GB |
+| `hf.co/unsloth/Qwen3.5-9B-GGUF:Q8_0` | 43.8 | 3.9 | 24 | 58% | 3 | 90% | 70% | 50% | 70% | 7.9 GB as reported | 10 GB |
+| `gemma4:12b` | 21.3 | 3.6 | 42 | 72% | 3 | 100% | 70% | 90% | 90% | 16 GB | 7.7 GB |
+| `hf.co/unsloth/Qwen3.8-27B-GGUF:UD-IQ4_XS` | 97.8 | 3.6 | 9 | 54% | 3 | 90% | 70% | 70% | 70% | 13 GB | 15 GB |
+
+- No model beat the 4B default on these rows. The larger ones were slower without being more accurate: the 27B quant took 98 s per CVE against 12 s.
+- `nuextract3` (the extraction fine-tune of the same 4B base) had the most first answers pass validation (72%) at the lowest time per CVE, and lower "affected" and "fixed versions" than the default by one and two rows.
+- `gemma4:12b` had the best "fixed versions" (9 of 10) at 21 s per CVE and 16 GB resident, the edge of what this machine can hold beside anything else.
+- The Q8 and the default quant of Qwen3.5-9B gave the same accuracy to within a row; Q8 took twice as long (44 s against 20 s). On this evidence the heavier quant buys nothing here.
+- `nemotron-3-nano:4b` and `gemma4:e2b` are ruled out again: 16% to 25% of first answers valid.
+- Carried forward to three dev repeats and one test run: `nuextract3` and `gemma4:12b`, beside the default. The 27B model was removed from disk after the screen.
+- **In the compose stack (CPU only, 10 GB VM): not measured for the new models.** Measured earlier for `qwen3.5:4b` on a 6-CPU VM: 40 to 165 s per call, 4 to 9 minutes per CVE (README). `nuextract3` is the same size and should be close (estimate). `gemma4:12b` held 16 GB on the host and its file is 7.7 GB, so it may not load in 10 GB and would be roughly three times slower per token if it did (estimate from parameter count). The 9B and 27B models are slower still or do not fit.
+
 ## Tuning a small decision model: not done, and why
 
 - **Not done.** The only labels are the 65 draft rows in `eval/labels.json`, written by one person in one sitting and not reviewed. Tuning on them would teach a model one unreviewed opinion, and using them for both tuning and testing would make the test meaningless.

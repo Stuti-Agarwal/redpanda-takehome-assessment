@@ -318,6 +318,7 @@ func runScore(ctx context.Context, args []string, out io.Writer) error {
 				res.Decision = p.Redecide(ctx, records[l.CVEID], res)
 				res.ModelCalls, res.ModelSeconds = 1, time.Since(start).Seconds()
 				fmt.Fprintf(os.Stderr, "%s %s by %s (%.1fs)\n", l.CVEID, res.Decision.Priority, res.Decision.DecidedBy, res.ModelSeconds)
+				saved[l.CVEID] = res
 			}
 			got[l.CVEID] = outcome{res: res}
 			calls, seconds = calls+res.ModelCalls, seconds+res.ModelSeconds

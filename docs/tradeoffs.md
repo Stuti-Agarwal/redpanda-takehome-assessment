@@ -154,7 +154,7 @@ Same extraction for every row of a table (the saved multi-mode run), only the de
 - Dev and test use different saved extractions (v3 prompts for dev, v4 for test), so compare within a column.
 - The decision models were given the four-row priority table as their criteria. That table was written while looking at dev, so their dev numbers flatter them; test is the fairer column, and on 22 rows the spread between them (72% to 81%) is two rows.
 - On test every decision model is one to four rows above the generative call on exact priority and one or two rows below it on acceptable. With draft labels and 22 rows that is a lead worth re-measuring, not a result.
-- Seven dev rows and two test rows are wrong for every decider: the priority is pinned by the rules from a wrong "affected" or "in inventory", which no decider can change.
+- Seven dev rows are wrong for every decider: the priority is pinned by the rules from a wrong "affected" or "in inventory", which no decider can change. The test extraction has no such row.
 - **What (c) costs:** a second model in memory (3.1 to 5.6 GB beside the extraction model); an endpoint that is Ollama's own (`/v1/systemone`), not OpenAI-compatible, so a second client and no hosted fallback; no rationale from the model (the code writes one from the facts: assets, affected, suggested action). It is not wired into the worker: `Options.Decide` exists and only `cmd/eval` sets it.
 
 ## Tuning a small decision model: not done, and why

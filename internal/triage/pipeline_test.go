@@ -28,7 +28,7 @@ type fakeLLM struct {
 }
 
 func (f *fakeLLM) Complete(_ context.Context, system, user string, _ []byte) (string, error) {
-	step := map[string]string{routeSystem: "route", extractSystem: "extract", extractVerifySystem: "verify", decideSystem: "decide"}[system]
+	step := map[string]string{routeSystem: "route", extractSystem: "extract", extractVerifySystem: "verify", decideSystem: "decide", linkSystem: "link"}[system]
 	if f.calls == nil {
 		f.calls = map[string]int{}
 	}
@@ -183,7 +183,7 @@ func TestRunPublishes(t *testing.T) {
 	if res.Remediation == nil || res.Remediation.Action != cve.ActionUpgrade || res.Remediation.To != "5.3.50" {
 		t.Errorf("remediation: %+v", res.Remediation)
 	}
-	if res.CVEID != acme.ID || res.Version != 42 || res.Model != "test-model" || res.PromptVersion != PromptVersion ||
+	if res.CVEID != acme.ID || res.Version != 42 || res.Model != "test-model" || res.PromptVersion != Prompts ||
 		res.InputHash != acme.InputHash(false) || res.PreviousPriority != cve.P3 || res.TriagedAt.IsZero() {
 		t.Errorf("bookkeeping fields: %+v", res)
 	}
@@ -257,7 +257,7 @@ func TestUnusableRouteAnswerDoesNotStop(t *testing.T) {
 
 func TestUnchangedSkip(t *testing.T) {
 	llm := goodLLM(0.9, "P2")
-	seen := fakeSeen{hash: acme.InputHash(false), prompt: PromptVersion, priority: "P2"}
+	seen := fakeSeen{hash: acme.InputHash(false), prompt: Prompts, priority: "P2"}
 	_, skip, err := setup{llm: llm, seen: seen}.pipeline(t).Run(context.Background(), acme)
 	if err != nil || !skip || llm.total() != 0 {
 		t.Errorf("skip=%v err=%v model calls=%d; want a skip with zero calls", skip, err, llm.total())
@@ -525,6 +525,28 @@ func TestScanVerdictAppliesOnlyToTheScannedAsset(t *testing.T) {
 				t.Errorf("%s: verdict on the hand-written asset: %+v", name, a)
 			}
 		}
+	}
+}
+
+// Two repositories were scanned for the same CVE and only one is in the
+// inventory: its verdict and its functions are used, not the other's. A
+// finding in the standard library has no asset and applies to nothing.
+func TestScanVerdictIsPerAssetNotPerCVE(t *testing.T) {
+	ix := reach.NewIndex([]reach.Finding{
+		{CVE: acme.ID, Module: "acme.example/server", FoundVersion: "v5.3.10", Reachable: cve.Yes, Symbols: []string{"Exec"}, Repo: "payments", Source: "go.mod"},
+		{CVE: acme.ID, Module: "stdlib", FoundVersion: "v1.27.0", Reachable: cve.Yes, Symbols: []string{"http.Serve"}, Repo: "billing", Source: "go.mod"},
+		{CVE: acme.ID, Module: "acme.example/server", FoundVersion: "v5.3.10", Reachable: cve.No, Repo: "billing", Source: "go.mod"},
+	})
+	res := run(t, setup{llm: goodLLM(0.9, "P1"), reach: ix, assets: []match.Asset{scanned}}, acme)
+	if a := res.Match.Assets[0]; len(res.Match.Assets) != 1 || a.Reachable != cve.No || res.Match.Reachable != cve.No ||
+		len(res.Match.ReachSymbols) != 0 || res.Match.ReachRepo != "billing" || res.Decision.Priority != cve.P2 {
+		t.Errorf("match %+v priority %s", res.Match, res.Decision.Priority)
+	}
+	// Only the standard-library finding: nothing in the inventory is touched.
+	std := reach.NewIndex([]reach.Finding{{CVE: acme.ID, Module: "stdlib", Reachable: cve.No, Repo: "billing", Source: "go.mod"}})
+	res = run(t, setup{llm: goodLLM(0.9, "P1"), reach: std, assets: []match.Asset{scanned}}, acme)
+	if a := res.Match.Assets[0]; a.Reachable != "" || res.Match.Reachable != "" || res.Decision.Priority != cve.P1 {
+		t.Errorf("standard library: match %+v priority %s", res.Match, res.Decision.Priority)
 	}
 }
 

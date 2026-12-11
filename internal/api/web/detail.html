@@ -35,7 +35,8 @@
 
   <h2>Does it affect us?</h2>
   <p>In inventory: {{.Result.Match.InInventory}} · affected: {{.Result.Match.Affected}} · precondition met: {{.Result.Match.PreconditionMet}}</p>
-  <ul>{{range .Result.Match.Assets}}<li>{{.Name}} at {{.Version}}: affected {{.Affected}}{{if .ConfirmedBy}}, confirmed by {{.ConfirmedBy}}{{end}}{{if .Source}}, from {{.Source}}{{end}}{{if .Reachable}}, vulnerable code reachable {{.Reachable}}{{if .ReachNote}} ({{.ReachNote}}){{end}}{{end}}{{if .NameOnly}} (matched on the package name alone){{end}}</li>{{end}}</ul>
+  <ul>{{range .Result.Match.Assets}}<li>{{.Name}} at {{.Version}}: affected {{.Affected}}{{if .ConfirmedBy}}, confirmed by {{.ConfirmedBy}}{{end}}{{if .Source}}, from {{.Source}}{{end}}{{if .Reachable}}, vulnerable code reachable {{.Reachable}}{{if .ReachNote}} ({{.ReachNote}}){{end}}{{end}}{{if .NameOnly}} (matched on the package name alone){{end}}{{if .LinkedBy}} <span class="meta">[linked by {{.LinkedBy}}]</span>{{end}}</li>{{end}}</ul>
+  {{range .Result.Match.NameChecks}}<p>{{if eq .Verdict "unclear"}}<strong>Possible match</strong>{{else if eq .Verdict "yes"}}Same software{{else}}Not the same software{{end}}: package <code>{{.Package}}</code> ({{.Ecosystem}}) for the advisory's “{{.Product}}”, decided by {{.By}}{{if .Quote}}: “{{.Quote}}”{{end}}{{if .Note}} <span class="meta">({{.Note}})</span>{{end}}</p>{{end}}
   {{with .Result.Match}}{{if .Reachable}}
   <p>Vulnerable code reachable from {{.ReachRepo}}: {{.Reachable}}{{if .ReachSymbols}} (calls {{range $i, $s := .ReachSymbols}}{{if $i}}, {{end}}<code>{{$s}}</code>{{end}}){{end}}.
   <span class="meta">From a govulncheck scan of the Go code; “no” means no call path was found, and lowers the highest allowed priority by one level unless the CVE is known to be exploited.</span></p>

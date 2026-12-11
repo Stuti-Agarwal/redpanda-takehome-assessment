@@ -18,17 +18,7 @@ func Match(inv *Inventory, ext cve.Extraction) cve.Match {
 		return m
 	}
 	for _, a := range assets {
-		hit := cve.AssetHit{
-			Name:         a.Name,
-			Version:      a.Version,
-			Affected:     affected(a.Version, ext.AffectedRanges),
-			Precondition: preconditions(ext.Preconditions, a.Notes),
-			Package:      a.Package,
-			Source:       a.Source,
-			Repo:         a.Repo,
-			// A scanned package with no publisher matched on its name alone.
-			NameOnly: a.Package != "" && a.Vendor == "",
-		}
+		hit := Hit(a, ext)
 		m.Assets = append(m.Assets, hit)
 		m.Affected = strongest(m.Affected, hit.Affected)
 		if hit.Affected != cve.No {
@@ -36,6 +26,22 @@ func Match(inv *Inventory, ext cve.Extraction) cve.Match {
 		}
 	}
 	return m
+}
+
+// Hit is one asset judged against an extraction: the version against the
+// affected ranges, the deployment notes against the preconditions.
+func Hit(a Asset, ext cve.Extraction) cve.AssetHit {
+	return cve.AssetHit{
+		Name:         a.Name,
+		Version:      a.Version,
+		Affected:     affected(a.Version, ext.AffectedRanges),
+		Precondition: preconditions(ext.Preconditions, a.Notes),
+		Package:      a.Package,
+		Source:       a.Source,
+		Repo:         a.Repo,
+		// A scanned package with no publisher matched on its name alone.
+		NameOnly: a.Package != "" && a.Vendor == "",
+	}
 }
 
 // affected tests one version against every range. No ranges at all means the

@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"cvetriage/internal/cve"
@@ -65,6 +66,8 @@ type Call struct {
 type Pipeline struct {
 	d Deps
 	o Options
+	// links caches same-package answers; see SamePackage.
+	links sync.Map
 }
 
 // New returns a Pipeline.
@@ -113,7 +116,7 @@ func (p *Pipeline) Run(ctx context.Context, rec cve.Record) (res cve.Result, ski
 	if err != nil {
 		return cve.Result{}, false, fmt.Errorf("prior lookup: %w", err)
 	}
-	if priorHash == hash && priorPrompt == PromptVersion {
+	if priorHash == hash && priorPrompt == Prompts {
 		return cve.Result{}, true, nil
 	}
 
@@ -137,7 +140,7 @@ func (p *Pipeline) Run(ctx context.Context, rec cve.Record) (res cve.Result, ski
 		// both alert. A repeat is the safe direction to be wrong in.
 		PreviousPriority: cve.Priority(priorPriority),
 		Model:            p.o.Model,
-		PromptVersion:    PromptVersion,
+		PromptVersion:    Prompts,
 		InputHash:        hash,
 		TriagedAt:        p.o.Now().UTC(),
 		Version:          rec.Version,
@@ -159,7 +162,9 @@ func (p *Pipeline) Run(ctx context.Context, rec cve.Record) (res cve.Result, ski
 		return cve.Result{}, false, err
 	}
 	res.AssetClass = class
-	if answered && stopEarly(class, known, kev) {
+	// A package with a close name is reason enough to read the advisory.
+	candidate := slices.ContainsFunc(rec.Affected, func(a cve.Affected) bool { return len(p.d.Inventory.Candidates(a.Product)) > 0 })
+	if answered && stopEarly(class, known || candidate, kev) {
 		res.Status = cve.StatusLowValue
 		res.Decision = cve.Decision{Priority: cve.P4, Confidence: routeConf, DecidedBy: "rules",
 			Rationale: "Not a product we run and not known to be exploited; no further analysis."}
@@ -178,6 +183,7 @@ func (p *Pipeline) Run(ctx context.Context, rec cve.Record) (res cve.Result, ski
 			res.Match = withScan(cve.Match{}, hits)
 			res.Remediation = scanRemediation(hits, scanFix, ordered)
 			facts.Affected, facts.Reachable = cve.Yes, res.Match.Reachable
+			labelLinks(&res.Match)
 		}
 		res.Decision = cve.Decision{Priority: FallbackPriority(facts), DecidedBy: "rules",
 			Rationale: "The affected product could not be extracted reliably; needs a human look."}
@@ -215,6 +221,14 @@ func (p *Pipeline) Run(ctx context.Context, rec cve.Record) (res cve.Result, ski
 		}
 		res.Match = merge(res.Match, m)
 	}
+	// Packages whose name is only close to the advisory's: the model says
+	// whether they are the same software, code decides the rest.
+	res.Match = p.linkNames(ctx, rec, got.ext, sources, res.Match, hits)
+	if ctx.Err() != nil {
+		return cve.Result{}, false, ctx.Err()
+	}
+	byModel = res.Match.InInventory && res.Match.Affected != cve.No && (byModel ||
+		slices.ContainsFunc(res.Match.Assets, func(a cve.AssetHit) bool { return a.LinkedBy == "model" }))
 	// The model's fixed versions fit only an asset the model's name matched.
 	if byModel {
 		res.Remediation = match.Remediate(res.Match, got.ext, class)
@@ -222,6 +236,7 @@ func (p *Pipeline) Run(ctx context.Context, rec cve.Record) (res cve.Result, ski
 		res.Remediation = match.Remediate(res.Match, cve.Extraction{Mitigation: got.ext.Mitigation}, class)
 	}
 	res.Match = withScan(res.Match, hits)
+	labelLinks(&res.Match)
 	if fix := scanRemediation(hits, scanFix, ordered); fix != nil && (res.Remediation == nil || res.Remediation.Action != cve.ActionBump) {
 		res.Remediation = fix
 	}
@@ -231,8 +246,11 @@ func (p *Pipeline) Run(ctx context.Context, rec cve.Record) (res cve.Result, ski
 		facts.Precondition = res.Match.PreconditionMet
 		facts.Reachable = res.Match.Reachable
 		if len(hits) > 0 {
-			res.Match.ReachSymbols, res.Match.ReachRepo = scan.Symbols, hits[0].Repo
+			res.Match.ReachSymbols, res.Match.ReachRepo = p.symbolsFor(rec.ID, hits[0]), hits[0].Repo
 		}
+	} else {
+		// A close name the model rejected is not something we run.
+		facts.InInventory = false
 	}
 
 	// Step 5: decide inside the rule bounds.
@@ -277,6 +295,10 @@ func (p *Pipeline) Run(ctx context.Context, rec cve.Record) (res cve.Result, ski
 	if res.Status == cve.StatusPublished && nameOnlyMatch(res.Match) {
 		res.Status = cve.StatusReview
 		res.ReviewReason = "matched only on a package name with no publisher; confirm it is the same software"
+	}
+	if open := unclearNames(res.Match); open != "" && res.Status != cve.StatusReview {
+		res.Status = cve.StatusReview
+		res.ReviewReason = "possible match not confirmed: " + truncate(open, 200)
 	}
 	return res, false, nil
 }

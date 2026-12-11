@@ -262,6 +262,22 @@ tests:
         - metadata_equals: {lane: standard}
           json_contains: {signals: {product_hit: true}}
 
+  - name: lane standard - a scanned package with a close name is a candidate for the worker
+    target_processors: '../streams/enrich_route.yaml#/pipeline/processors'
+    mocks: *epss
+    input_batch:
+      # The sample repository pins the npm package "next".
+      - metadata: {kafka_offset: 1, kafka_key: a}
+        json_content: {id: CVE-2026-20001, published: "2020-01-01T00:00:00.000", descriptions: [{lang: en, value: "A flaw."}], affected: [{affectedData: [{vendor: vercel, product: Next.js}]}]}
+      # A common word and a short name make no candidate.
+      - metadata: {kafka_offset: 2, kafka_key: b}
+        json_content: {id: CVE-2026-20002, published: "2020-01-01T00:00:00.000", descriptions: [{lang: en, value: "A flaw."}], affected: [{affectedData: [{vendor: x, product: core.js}, {vendor: x, product: uvs}]}]}
+    output_batches:
+      - - metadata_equals: {lane: standard}
+          json_contains: {signals: {product_hit: true}}
+        - metadata_equals: {lane: ignored}
+          json_contains: {signals: {product_hit: false}}
+
   - name: lane rule - a vendor hit alone needs a signal
     target_processors: '../streams/enrich_route.yaml#/pipeline/processors'
     mocks: *epss

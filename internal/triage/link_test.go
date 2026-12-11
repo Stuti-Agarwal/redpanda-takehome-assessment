@@ -1,0 +1,252 @@
+// The close-name step with a fake model: which pairs are asked about, what each answer does to the match, and the guards around a "yes".
+
+package triage
+
+import (
+	"context"
+	"errors"
+	"io"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"cvetriage/internal/cve"
+	"cvetriage/internal/fix"
+	"cvetriage/internal/match"
+	"cvetriage/internal/osv"
+)
+
+const quoteNext = "The npm packages next and protobufjs are affected"
+
+// advisory is a CVE whose publisher calls the product by `product`.
+func advisory(product string) cve.Record {
+	return cve.Record{ID: "CVE-2026-10003", Affected: []cve.Affected{{Vendor: "vercel", Product: product}}, Signals: cve.Signals{CVSSScore: 9.8},
+		Description: "A flaw in " + product + " allows remote code execution. " + quoteNext + ". " + quoteAffected + ". " + quoteFixed + "."}
+}
+
+func pkg(eco, name, version string) match.Asset {
+	return match.Asset{Name: "shop/web/package-lock.json:" + name + "@" + version, Product: name, Version: version, Ecosystem: eco,
+		Package: name, Source: "web/package-lock.json", Repo: "shop"}
+}
+
+// linkLLM extracts `product` and gives `answer` to every same-package question.
+func linkLLM(product, answer string) *fakeLLM {
+	l := goodLLM(0.9, "P2")
+	l.answers["extract"] = []string{extractionJSON(product, 0.9, "5.3.50")}
+	l.answers["route"] = []string{`{"asset_class":"oss_package","confidence":0.9}`}
+	l.answers["link"] = []string{answer}
+	return l
+}
+
+func yes(quote string) string { return `{"same_package":"yes","quote":"` + quote + `"}` }
+
+const (
+	no      = `{"same_package":"no","quote":""}`
+	unclear = `{"same_package":"unclear","quote":""}`
+)
+
+func TestModelLinksACloseName(t *testing.T) {
+	for product, name := range map[string]string{"Next.js": "next", "protobuf.js": "protobufjs"} {
+		llm := linkLLM(product, yes(quoteNext))
+		res := run(t, setup{llm: llm, assets: []match.Asset{pkg("npm", name, "5.3.10")}}, advisory(product))
+		if len(res.Match.Assets) != 1 || llm.calls["link"] != 1 {
+			t.Fatalf("%s: assets %+v, %d questions", product, res.Match.Assets, llm.calls["link"])
+		}
+		a, c := res.Match.Assets[0], res.Match.NameChecks[0]
+		if a.Package != name || a.LinkedBy != "model" || a.NameOnly || a.Affected != cve.Yes || res.Status != cve.StatusPublished {
+			t.Errorf("%s: asset %+v, status %s (%s)", product, a, res.Status, res.ReviewReason)
+		}
+		if c != (cve.NameCheck{Product: product, Ecosystem: "npm", Package: name, Verdict: "yes", By: "model", Quote: quoteNext}) {
+			t.Errorf("%s: check %+v", product, c)
+		}
+		// Only ecosystem and exact name go to the model as facts.
+		if q := llm.users[len(llm.users)-2]; !strings.HasPrefix(q, `FACTS {"advisory_product":"`+product+`","ecosystem":"npm","package":"`+name+`"}`) {
+			t.Errorf("%s: question %q", product, q[:120])
+		}
+		if r := res.Remediation; r == nil || r.Action != cve.ActionBump || r.From != "5.3.10" || r.To != "5.3.50" {
+			t.Errorf("%s: remediation %+v", product, r)
+		}
+	}
+}
+
+// "yes" links the package and nothing more: a version outside the affected
+// range is still not affected.
+func TestModelYesDoesNotDecideAffected(t *testing.T) {
+	res := run(t, setup{llm: linkLLM("Next.js", yes(quoteNext)), assets: []match.Asset{pkg("npm", "next", "5.3.60")}}, advisory("Next.js"))
+	if a := res.Match.Assets[0]; a.LinkedBy != "model" || a.Affected != cve.No || res.Match.Affected != cve.No || res.Decision.Priority != cve.P4 {
+		t.Errorf("asset %+v, match %s, priority %s", a, res.Match.Affected, res.Decision.Priority)
+	}
+}
+
+func TestModelRejectsALookAlike(t *testing.T) {
+	for product, name := range map[string]string{"request": "requests", "color": "colors", "protobuf.js": "protobufjs"} {
+		llm := linkLLM(product, no)
+		res := run(t, setup{llm: llm, assets: []match.Asset{pkg("npm", name, "5.3.10")}}, advisory(product))
+		if res.Match.InInventory || len(res.Match.Assets) != 0 || llm.calls["link"] != 1 || res.Decision.Priority != cve.P4 {
+			t.Errorf("%s: match %+v, %d questions, priority %s", product, res.Match, llm.calls["link"], res.Decision.Priority)
+		}
+		// Rejected, and on record.
+		if len(res.Match.NameChecks) != 1 || res.Match.NameChecks[0].Verdict != "no" || res.Match.NameChecks[0].Package != name {
+			t.Errorf("%s: checks %+v", product, res.Match.NameChecks)
+		}
+		if strings.Contains(res.ReviewReason, "possible match") {
+			t.Errorf("%s: a rejected name went to review: %s", product, res.ReviewReason)
+		}
+	}
+}
+
+// Anything short of a supported yes or a no is a possible match: listed,
+// sent to review, never linked.
+func TestUnsettledNameGoesToReview(t *testing.T) {
+	failing := linkLLM("Next.js", "")
+	failing.errs = map[string]error{"link": errors.New("connection refused")}
+	for name, llm := range map[string]*fakeLLM{
+		"unclear":                   linkLLM("Next.js", unclear),
+		"quote not in the sources":  linkLLM("Next.js", yes("the next package on npm is the affected one")),
+		"quote without our package": linkLLM("Next.js", yes("Versions before 5.3.50 are affected")),
+		"quote too short":           linkLLM("Next.js", yes("next")),
+		"not JSON":                  linkLLM("Next.js", "yes, same thing"),
+		"a value outside the list":  linkLLM("Next.js", `{"same_package":"probably","quote":"`+quoteNext+`"}`),
+		"the call failed":           failing,
+	} {
+		res := run(t, setup{llm: llm, assets: []match.Asset{pkg("npm", "next", "5.3.10")}}, advisory("Next.js"))
+		if res.Status != cve.StatusReview || !strings.Contains(res.ReviewReason, "possible match not confirmed: next (npm) for Next.js") {
+			t.Errorf("%s: status %s reason %q", name, res.Status, res.ReviewReason)
+		}
+		if len(res.Match.Assets) != 0 || len(res.Match.NameChecks) != 1 || res.Match.NameChecks[0].Verdict != "unclear" {
+			t.Errorf("%s: match %+v", name, res.Match)
+		}
+	}
+	// "protobuf.js" in a quote does not name the package protobufjs.
+	res := run(t, setup{llm: linkLLM("protobuf.js", yes("A flaw in protobuf.js allows remote code execution")), assets: []match.Asset{pkg("npm", "protobufjs", "5.3.10")}}, advisory("protobuf.js"))
+	if c := res.Match.NameChecks[0]; c.Verdict != "unclear" || !strings.Contains(c.Note, "does not name the package protobufjs") {
+		t.Errorf("quote names the product only: %+v", c)
+	}
+	// A loose match that was already there (protobuf.js and protobufjs) stays, marked name-only.
+	res = run(t, setup{llm: linkLLM("protobuf.js", unclear), assets: []match.Asset{pkg("npm", "protobufjs", "5.3.10")}}, advisory("protobuf.js"))
+	if res.Status != cve.StatusReview || len(res.Match.Assets) != 1 || res.Match.Assets[0].LinkedBy != "name_only" {
+		t.Errorf("loose match: status %s assets %+v", res.Status, res.Match.Assets)
+	}
+}
+
+func TestNamesThatAreNeverAsked(t *testing.T) {
+	// The publisher's vendor and product both match; only the package name carries an owner.
+	owned := pkg("composer", "vercel/widgets", "5.3.10")
+	owned.Vendor, owned.Product = "vercel", "widgets"
+	for name, s := range map[string]struct {
+		product string
+		asset   match.Asset
+		linked  string
+	}{
+		"spelled the same":       {"Next", pkg("npm", "next", "5.3.10"), "name_only"},
+		"same, with a publisher": {"Acme Server", scanned, "exact"},
+		"owner in the package":   {"Widgets", owned, "exact"},
+		"a common word":          {"Server", pkg("npm", "servers", "5.3.10"), ""},
+		"a short name":           {"Vue", pkg("npm", "vuejs", "5.3.10"), ""},
+		"scoped common word":     {"core.js", pkg("npm", "@babel/core", "5.3.10"), ""},
+		"unrelated":              {"left-pad", pkg("npm", "next", "5.3.10"), ""},
+	} {
+		llm := linkLLM(s.product, yes(quoteNext))
+		res := run(t, setup{llm: llm, assets: []match.Asset{s.asset}}, advisory(s.product))
+		got := ""
+		if len(res.Match.Assets) == 1 {
+			got = res.Match.Assets[0].LinkedBy
+		}
+		if llm.calls["link"] != 0 || len(res.Match.NameChecks) != 0 || got != s.linked {
+			t.Errorf("%s: %d questions, checks %+v, linked by %q", name, llm.calls["link"], res.Match.NameChecks, got)
+		}
+	}
+}
+
+func TestSamePairIsAskedOnce(t *testing.T) {
+	llm := linkLLM("Next.js", yes(quoteNext))
+	p := setup{llm: llm, assets: []match.Asset{pkg("npm", "next", "5.3.10"), pkg("npm", "next", "4.0.0")}}.pipeline(t)
+	for _, id := range []string{"CVE-2026-10003", "CVE-2026-10004"} {
+		rec := advisory("Next.js")
+		rec.ID = id
+		res, _, err := p.Run(context.Background(), rec)
+		if err != nil || len(res.Match.Assets) != 2 || res.Match.Assets[1].LinkedBy != "model" {
+			t.Fatalf("%s: %+v, %v", id, res.Match, err)
+		}
+	}
+	if llm.calls["link"] != 1 {
+		t.Errorf("%d questions for one pair", llm.calls["link"])
+	}
+	// Another advisory uses the same product name for other software and
+	// never names our package: the earlier yes is not reused.
+	llm = linkLLM("protobuf.js", yes(quoteNext))
+	p = setup{llm: llm, assets: []match.Asset{pkg("npm", "protobufjs", "5.3.10")}}.pipeline(t)
+	if res, _, err := p.Run(context.Background(), advisory("protobuf.js")); err != nil || res.Match.Assets[0].LinkedBy != "model" {
+		t.Fatalf("first advisory: %+v, %v", res.Match, err)
+	}
+	rec := advisory("protobuf.js")
+	rec.ID, rec.Description = "CVE-2026-10005", "A flaw in protobuf.js, the Rust crate, allows remote code execution. "+quoteAffected+". "+quoteFixed+"."
+	llm.answers["link"] = []string{no}
+	res, _, err := p.Run(context.Background(), rec)
+	if err != nil || llm.calls["link"] != 2 || len(res.Match.Assets) != 0 {
+		t.Errorf("same name, other software: %d questions, match %+v, %v", llm.calls["link"], res.Match, err)
+	}
+}
+
+func TestOSVOutranksTheModel(t *testing.T) {
+	next := pkg("npm", "next", "5.3.10")
+	entry := func(name string) *osv.Index {
+		return osv.NewIndex([]osv.Vuln{{Repo: "shop", Source: next.Source, Package: name, Version: "5.3.10", Ecosystem: "npm", Name: name,
+			ID: "GHSA-aaaa-bbbb-cccc", CVEs: []string{"CVE-2026-10003"}, Fixed: "5.3.50"}})
+	}
+	// OSV confirms the package: linked without a question, whatever the model would say.
+	llm := linkLLM("Next.js", no)
+	res := run(t, setup{llm: llm, assets: []match.Asset{next}, vulns: entry("next")}, advisory("Next.js"))
+	if llm.calls["link"] != 0 || len(res.Match.Assets) != 1 || res.Match.Assets[0].LinkedBy != "osv" {
+		t.Errorf("confirmed: %d questions, assets %+v", llm.calls["link"], res.Match.Assets)
+	}
+	// OSV ties the CVE to another npm package we scanned: the look-alike is not linked.
+	llm = linkLLM("Next.js", yes(quoteNext))
+	res = run(t, setup{llm: llm, assets: []match.Asset{next, pkg("npm", "nextjs-toolkit", "5.3.10")}, vulns: entry("nextjs-toolkit")}, advisory("Next.js"))
+	c := res.Match.NameChecks
+	if llm.calls["link"] != 0 || len(c) != 1 || c[0].Verdict != "no" || c[0].By != "osv" || len(res.Match.Assets) != 1 || res.Match.Assets[0].Package != "nextjs-toolkit" {
+		t.Errorf("named another: %d questions, checks %+v, assets %+v", llm.calls["link"], c, res.Match.Assets)
+	}
+	// An OSV entry in another ecosystem says nothing about this one.
+	llm = linkLLM("Next.js", yes(quoteNext))
+	res = run(t, setup{llm: llm, assets: []match.Asset{next}, vulns: osv.NewIndex([]osv.Vuln{{Repo: "x", Package: "next-py", Version: "1", Ecosystem: "PyPI", ID: "PYSEC-1", CVEs: []string{"CVE-2026-10003"}}})}, advisory("Next.js"))
+	if llm.calls["link"] != 1 || res.Match.Assets[0].LinkedBy != "model" {
+		t.Errorf("other ecosystem: %d questions, assets %+v", llm.calls["link"], res.Match.Assets)
+	}
+}
+
+func TestQuestionsPerCVEAreCapped(t *testing.T) {
+	var assets []match.Asset
+	for _, eco := range []string{"npm", "pypi", "go", "maven", "composer", "apk", "deb"} {
+		assets = append(assets, pkg(eco, "next", "5.3.10"))
+	}
+	llm := linkLLM("Next.js", no)
+	res := run(t, setup{llm: llm, assets: assets}, advisory("Next.js"))
+	if llm.calls["link"] != maxNameChecks || len(res.Match.NameChecks) != 7 || res.Status != cve.StatusReview {
+		t.Fatalf("%d questions, %d checks, status %s", llm.calls["link"], len(res.Match.NameChecks), res.Status)
+	}
+	if last := res.Match.NameChecks[6]; last.Verdict != "unclear" || last.By != "none" {
+		t.Errorf("past the cap: %+v", last)
+	}
+}
+
+// The fix lookup follows the link: the diff is for the package the model
+// tied to the advisory, under the name the manifest uses.
+func TestFixForAModelLinkedPackage(t *testing.T) {
+	res := run(t, setup{llm: linkLLM("Next.js", yes(quoteNext)), assets: []match.Asset{pkg("npm", "next", "5.3.10")}}, advisory("Next.js"))
+	dir := t.TempDir()
+	os.Mkdir(filepath.Join(dir, "web"), 0o700)
+	os.WriteFile(filepath.Join(dir, "web", "package.json"), []byte("{\n  \"dependencies\": {\n    \"next\": \"5.3.10\"\n  }\n}\n"), 0o600)
+	f := fix.Fixer{Dir: dir, Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	got := f.For(context.Background(), res)
+	if got == nil || got.File != "web/package.json" || got.Package != "next" || !strings.Contains(got.Diff, `+    "next": "5.3.50"`) {
+		t.Fatalf("fix: %+v", got)
+	}
+	// Rejected: no asset, so no diff.
+	res = run(t, setup{llm: linkLLM("Next.js", no), assets: []match.Asset{pkg("npm", "next", "5.3.10")}}, advisory("Next.js"))
+	if got := f.For(context.Background(), res); got != nil {
+		t.Errorf("fix for a rejected name: %+v", got)
+	}
+}

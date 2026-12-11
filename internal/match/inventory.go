@@ -38,6 +38,7 @@ type Asset struct {
 type Inventory struct {
 	byProduct map[string][]Asset
 	byPackage map[string][]Asset
+	byStem    map[string][]Asset // scanned packages by Stem of the package name
 	aliases   map[string]string
 }
 
@@ -64,6 +65,7 @@ func New(assets []Asset, aliases map[string]string) (*Inventory, error) {
 	inv := &Inventory{
 		byProduct: map[string][]Asset{},
 		byPackage: map[string][]Asset{},
+		byStem:    map[string][]Asset{},
 		aliases:   map[string]string{},
 	}
 	for from, to := range aliases {
@@ -79,6 +81,9 @@ func New(assets []Asset, aliases map[string]string) (*Inventory, error) {
 		inv.byProduct[key] = append(inv.byProduct[key], a)
 		if a.Package != "" {
 			inv.byPackage[packageKey(a.Repo, a.Package)] = append(inv.byPackage[packageKey(a.Repo, a.Package)], a)
+			if stem := Stem(a.Package); stem != "" {
+				inv.byStem[stem] = append(inv.byStem[stem], a)
+			}
 		}
 	}
 	return inv, errors.Join(errs...)

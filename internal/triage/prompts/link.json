@@ -1,0 +1,12 @@
+{
+  "type": "object",
+  "properties": {
+    "same_package": {
+      "type": "string",
+      "enum": ["yes", "no", "unclear"]
+    },
+    "quote": { "type": "string" }
+  },
+  "required": ["same_package", "quote"],
+  "additionalProperties": false
+}

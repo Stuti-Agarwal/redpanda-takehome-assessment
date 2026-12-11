@@ -55,6 +55,17 @@ func (p *Pipeline) scanHits(cveID string) (hits []cve.AssetHit, fixed string, or
 	return hits, fixed, ordered
 }
 
+// symbolsFor returns the vulnerable functions the code scan reached in the
+// repository and module of one asset, never those of another repository.
+func (p *Pipeline) symbolsFor(cveID string, h cve.AssetHit) []string {
+	for _, f := range p.d.Reach.Findings(cveID) {
+		if f.Repo == h.Repo && strings.EqualFold(f.Module, h.Package) && (f.Source == "" || f.Source == h.Source) {
+			return f.Symbols
+		}
+	}
+	return nil
+}
+
 // withScan puts the scan's hits on the match: an asset already matched by
 // name gets the verdict, one the names missed is added. Reachable becomes
 // "no" only when every asset that may be affected was scanned and none

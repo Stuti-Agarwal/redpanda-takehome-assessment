@@ -171,6 +171,22 @@ type AssetHit struct {
 	// the CVE: "govulncheck", or "osv:<advisory id>". Empty means the asset
 	// matched on names only.
 	ConfirmedBy string `json:"confirmed_by,omitempty"`
+	// LinkedBy says what tied the asset to the CVE: "exact" (vendor and
+	// product names), "name_only" (a package name with no publisher),
+	// "model" (a close name the model confirmed), "osv" or "govulncheck".
+	LinkedBy string `json:"linked_by,omitempty"`
+}
+
+// NameCheck is one question "is this scanned package the advisory's
+// product?" asked because the names are close but not equal.
+type NameCheck struct {
+	Product   string `json:"product"` // the advisory's name
+	Ecosystem string `json:"ecosystem"`
+	Package   string `json:"package"`
+	Verdict   string `json:"verdict"` // yes, no or unclear; unclear is a possible match and needs a person
+	By        string `json:"by"`      // model, osv, or none when it was not asked
+	Quote     string `json:"quote,omitempty"`
+	Note      string `json:"note,omitempty"`
 }
 
 // Match is the answer to "does this affect us?".
@@ -188,6 +204,8 @@ type Match struct {
 	Reachable    Tri      `json:"reachable,omitempty"`
 	ReachSymbols []string `json:"reach_symbols,omitempty"` // vulnerable functions our code reaches
 	ReachRepo    string   `json:"reach_repo,omitempty"`    // the repository that was scanned
+	// NameChecks records every close-name candidate and how it was settled.
+	NameChecks []NameCheck `json:"name_checks,omitempty"`
 }
 
 // Remediation is a fix suggestion computed without a model.

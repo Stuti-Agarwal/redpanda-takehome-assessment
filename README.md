@@ -143,6 +143,25 @@ One `POST /v1/querybatch` per 100 package versions, then one `GET /v1/vulns/{id}
 - **In the worker (`VULNS_PATH`):** an entry applies only to the asset with the same repository or image, manifest, package and version. A CVE arriving from NVD is looked up by its id among the entries' CVE aliases, so it reaches a worker and is tied to the asset even when the record's product name matches nothing.
 - **Python reachability:** there is no call-path scanner for Python in this build. An OSV-confirmed Python or image asset shows `reachable: unknown` with the reason, and unknown never lowers a priority. A real answer would need a call-graph tool that understands dynamic imports, plus the vulnerable symbols per advisory, which OSV has for Go and only rarely for PyPI.
 
+### Names that are close but not equal
+
+An advisory says "protobuf.js" or "Next.js"; the lockfile says `protobufjs` or `next`. Two steps settle such a pair, for the inventory match and, through it, for the fix diff.
+
+1. **Candidates, in code** (`internal/match/candidates.go`, repeated in the router). Both names are reduced to a stem: last path segment (dropping `@scope/`, `owner/`, a Maven group), letters and digits only, minus one listed prefix (`node`, `python`, `py`, `go`, `lib`) and one listed suffix (`js`, `s`) as long as four characters remain. Equal stems make a candidate. Names under four characters and common words (`server`, `client`, `config`, `core`, `utils`, ...) make none. A package spelled exactly like the product is not a candidate: it is a name match already and is never put to the model.
+2. **Decision, by the model** (`internal/triage/link.go`, prompt version `link-v1`). One question per candidate: is this package, in this ecosystem, the software the advisory is about? The answer is `yes`, `no` or `unclear`, with a quote. Ecosystem and exact package name are given as facts; the advisory text is fenced as untrusted. An answer is kept in memory per (product, ecosystem, package), so a pair is asked once per worker; a kept answer is reused only while it fits the text in hand (a yes when the sources name the package, a no when they do not).
+
+What each answer does:
+
+| Answer | Effect |
+|---|---|
+| `yes`, with a quote that is in the sources and names the package | the package is linked (`linked_by: model`). Whether its version is affected is still decided by comparison in code, and the priority bounds still apply |
+| `no` | not linked; recorded under `name_checks` |
+| `unclear`, a failed call, an unreadable answer, a `yes` without such a quote, or more than 5 candidates for one CVE | listed as a **possible match**; the result goes to review and is never published as a match |
+
+OSV outranks the model both ways: a package OSV confirms for the CVE is linked without a question (`linked_by: osv`), and when OSV ties the CVE to another scanned package of the same ecosystem the look-alike is not linked. Every matched asset carries `linked_by`: `exact`, `name_only`, `model`, `osv` or `govulncheck`.
+
+`go run ./cmd/eval pairs -model <name>` scores the decider on `eval/name_pairs.json` (9 draft pairs, written before any run, not reviewed). The bundled model got 8 of 9 with one wrong `yes` ("Requests" and `python-requests`); that is why a `yes` must quote text naming the package. With that guard: 9 of 9, no wrong `yes`. Nine pairs show the step is sane, not how good it is.
+
 ### Reachability
 
 The inventory says "we pin this package". For Go code, `scan reach` says whether our code calls the vulnerable function.

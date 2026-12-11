@@ -142,7 +142,16 @@ Built as the most cautious version of each; none of them is settled.
 | A local OSV mirror (the database is downloadable per ecosystem) | package lists must not leave the network | storage, a sync job, and version matching done here instead of by OSV |
 | trivy or grype instead of syft plus OSV | one tool for images end to end is preferred | a second vulnerability database whose verdicts differ from OSV's in places |
 
-- **Where:** `internal/triage/scan.go` (`scanHits`, `withScan`, `nameOnlyMatch`), `internal/triage/decide.go` (`Bounds`), `internal/osv`, `cmd/scan/vulns.go`, `cmd/scan/image.go`, `connect/streams/enrich_route.yaml` (`scan_hit`).
+**5. Close names: a pattern finds candidates, the model decides.** Built as the owner asked ("a base regex match and let AI be the final decider"), with guards because a wrong yes can raise a priority: the yes must quote text that names the package, it only links (versions are compared in code), and anything unsettled goes to review.
+
+| Alternative | Wins when | Cost |
+|---|---|---|
+| No model: every close name goes to review | reviewers are cheap and model time is not | the review queue grows with every scoped or suffixed package |
+| An alias table kept by hand (the inventory already has one for vendors) | the same few pairs recur | someone must notice each new pair |
+| Trust the pattern alone | never, for look-alikes such as `request` and `requests` | wrong links published as matches |
+| Also ask about packages spelled exactly like the product | name-only review is too noisy | a model call per exact match; today those stay under the name-only rule |
+
+- **Where:** `internal/triage/scan.go` (`scanHits`, `withScan`, `nameOnlyMatch`), `internal/triage/decide.go` (`Bounds`), `internal/osv`, `cmd/scan/vulns.go`, `cmd/scan/image.go`, `internal/match/candidates.go` (`Stem`), `internal/triage/link.go` (`linkNames`, `SamePackage`), `connect/streams/enrich_route.yaml` (`scan_hit`, `stem`).
 
 ## Schema changes: a migration tool (decided 10 December 2026)
 

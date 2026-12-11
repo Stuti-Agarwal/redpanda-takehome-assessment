@@ -1,0 +1,24 @@
+{
+  "status": "draft",
+  "note": "Name pairs for the same-package question. Written by the build agent on 10 December 2026 before any model was run on them, not reviewed by a person. The texts are short made-up advisory sentences, not real advisories. Too few rows to be a benchmark: they show whether the decider is roughly sane.",
+  "pairs": [
+    {"product": "protobuf.js", "ecosystem": "npm", "package": "protobufjs", "expect": "yes",
+     "text": "protobuf.js (npm package protobufjs) before 7.2.5 allows prototype pollution through crafted messages."},
+    {"product": "Next.js", "ecosystem": "npm", "package": "next", "expect": "yes",
+     "text": "Next.js is a React framework. Applications that install the next package from npm in versions before 14.1.1 are affected by a server-side request forgery in Server Actions."},
+    {"product": "Requests", "ecosystem": "pypi", "package": "python-requests", "expect": "unclear",
+     "text": "Requests before 2.31.0 leaks Proxy-Authorization headers to destination servers when redirected to an HTTPS endpoint."},
+    {"product": "request", "ecosystem": "pypi", "package": "requests", "expect": "no",
+     "text": "The request package for Node.js through 2.88.2 allows a bypass of SSRF mitigations via an attacker-controlled server that does a cross-protocol redirect. The package is published on npm and is no longer maintained."},
+    {"product": "color", "ecosystem": "npm", "package": "colors", "expect": "no",
+     "text": "The Rust crate color before 0.4.2 reads out of bounds when parsing a malformed hex string. The fix is published on crates.io."},
+    {"product": "Protobuf", "ecosystem": "npm", "package": "protobufjs", "expect": "no",
+     "text": "A flaw in protobuf-java, the Java implementation of Protocol Buffers maintained by Google, allows denial of service when parsing nested groups. Maven users should upgrade com.google.protobuf:protobuf-java to 3.25.5."},
+    {"product": "PyYAML", "ecosystem": "pypi", "package": "yaml", "expect": "unclear",
+     "text": "A vulnerability in the full_load method allows arbitrary code execution when processing untrusted YAML files."},
+    {"product": "Jinja", "ecosystem": "pypi", "package": "jinja2", "expect": "yes",
+     "text": "Jinja is an extensible templating engine. The xmlattr filter in the jinja2 package on PyPI before 3.1.3 accepts keys containing spaces, which allows attribute injection."},
+    {"product": "go-redis", "ecosystem": "npm", "package": "redis", "expect": "no",
+     "text": "go-redis is the Redis client for the Go programming language. Module github.com/redis/go-redis/v9 before 9.5.5 may deliver responses to the wrong connection after a timeout."}
+  ]
+}

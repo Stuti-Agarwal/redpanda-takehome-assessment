@@ -60,7 +60,12 @@ const extractRules = `- Use only what the sources state. If a fact is not stated
 - preconditions: conditions the sources say must hold for exploitation (a feature being enabled, a role the attacker needs), each as a short snake_case phrase. Empty if none are stated.
 - not_affected: products, editions or deployments the sources say are not affected.
 - mitigation: the workaround if one is given, otherwise "".
-- evidence: one entry for each of affected_ranges, fixed_versions, preconditions and mitigation that is not empty, and no entry for an empty field. quote is one unbroken run of at least four words copied character for character from one source; do not shorten, join or reword it. For affected_ranges and fixed_versions the quote must contain the version numbers. source is the source the quote was copied from.`
+- evidence: one entry for each of affected_ranges, fixed_versions, preconditions and mitigation that is not empty, and no entry for an empty field. quote is one unbroken run of at least four words copied character for character from one source; do not shorten, join or reword it. For affected_ranges and fixed_versions the quote must contain the version numbers. source is the source the quote was copied from.
+Two examples of these fields, for invented products:
+nvd text: "Acme Gateway 4.2.0 through 4.2.7 and 4.4.0 through 4.4.3 allows a remote attacker to read files when the legacy portal is enabled."
+"affected_ranges":[{"from":"4.2.0","to_excl":"","to_incl":"4.2.7"},{"from":"4.4.0","to_excl":"","to_incl":"4.4.3"}],"fixed_versions":[],"preconditions":["legacy_portal_enabled"],"mitigation":"","evidence":[{"field":"affected_ranges","quote":"Acme Gateway 4.2.0 through 4.2.7 and 4.4.0 through 4.4.3","source":"nvd"},{"field":"preconditions","quote":"when the legacy portal is enabled","source":"nvd"}]
+nvd text: "widgetlib before 2.9.1 mishandles long headers, which lets a logged-in user crash the server."
+"affected_ranges":[{"from":"","to_excl":"2.9.1","to_incl":""}],"fixed_versions":["2.9.1"],"preconditions":[],"mitigation":"","evidence":[{"field":"affected_ranges","quote":"widgetlib before 2.9.1 mishandles long headers","source":"nvd"},{"field":"fixed_versions","quote":"widgetlib before 2.9.1 mishandles long headers","source":"nvd"}]`
 
 const extractSystem = `You extract facts about one software vulnerability from the sources given. ` + untrustedRule + `
 Rules:

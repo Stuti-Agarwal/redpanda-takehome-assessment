@@ -80,11 +80,11 @@ Work in this order: first list every version number that appears in the sources,
 // priorityRubric is the decision contract, stated once and used by both the
 // decide prompt and the single-call prompt.
 const priorityRubric = `Take the first row that fits:
-| P1 patch now | known_exploited is true and we run an affected version; or attack_vector is network, auth_required is false, the flaw gives code execution or a login bypass, and we run an affected version |
+| P1 patch now | known_exploited is true and we run an affected version; or anyone on the network can run code or log in without an account on an affected version we run |
 | P2 patch in the current cycle | we run an affected version and cvss_score is 8 or more |
 | P3 schedule | we run an affected version and cvss_score is 4 or more; or we run the product and cannot tell whether our version is affected |
-| P4 no action needed | we do not run it, our version is not affected, or cvss_score is under 4 |
-Tie-breaks: treat a precondition the facts do not confirm for our deployment as met; it never lowers the priority. If the attack needs an administrator role, go one level less urgent. If two rows fit equally, take the more urgent.`
+| P4 no action needed | we do not run it, our version is not affected, or the effect is negligible |
+Tie-breaks: a precondition the facts do not confirm for our deployment does not lower the priority by itself. If the sources call the attack unusual or it needs an administrator role, go one level less urgent. If two rows fit equally, take the more urgent.`
 
 const decideSystem = `You are a vulnerability management lead deciding how urgently your organisation must act on one vulnerability. ` + untrustedRule + `
 ` + priorityRubric + `

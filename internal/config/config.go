@@ -131,31 +131,32 @@ func LoadWorker(getenv func(string) string) (Worker, error) {
 			SASLUser:     e.str("KAFKA_SASL_USER", ""),
 			SASLPassword: e.str("KAFKA_SASL_PASSWORD", ""),
 		},
+		// LLM_TIMEOUT, LLM_MAX_CONCURRENCY and FETCH_MAX_CHARS equal docker-compose.yml's values; the derivations are there.
 		LLM: LLM{
 			BaseURL: e.str("LLM_BASE_URL", "http://ollama:11434/v1"),
 			// The defaults are the model and setting chosen from the benchmark
 			// in docs/tradeoffs.md, so a bare `docker compose up` needs neither.
 			Model:           e.str("LLM_MODEL", "qwen3.5:4b"),
 			APIKey:          e.str("LLM_API_KEY", ""),
-			Timeout:         e.duration("LLM_TIMEOUT", 120*time.Second),
+			Timeout:         e.duration("LLM_TIMEOUT", 330*time.Second),
 			MaxTokens:       e.integer("LLM_MAX_TOKENS", 1024),
 			ReasoningEffort: e.str("LLM_REASONING_EFFORT", "none"),
-			MaxConcurrency:  e.integer("LLM_MAX_CONCURRENCY", 2),
+			MaxConcurrency:  e.integer("LLM_MAX_CONCURRENCY", 1),
 		},
 		Verify: LLM{
 			BaseURL:         e.str("VERIFY_BASE_URL", ""),
 			Model:           e.str("VERIFY_MODEL", ""),
 			APIKey:          e.str("VERIFY_API_KEY", ""),
-			Timeout:         e.duration("LLM_TIMEOUT", 120*time.Second),
+			Timeout:         e.duration("LLM_TIMEOUT", 330*time.Second),
 			MaxTokens:       e.integer("LLM_MAX_TOKENS", 1024),
 			ReasoningEffort: e.str("LLM_REASONING_EFFORT", "none"),
-			MaxConcurrency:  e.integer("LLM_MAX_CONCURRENCY", 2),
+			MaxConcurrency:  e.integer("LLM_MAX_CONCURRENCY", 1),
 		},
 		Fetch: Fetch{
 			Timeout:   e.duration("FETCH_TIMEOUT", 10*time.Second),
 			MaxBytes:  int64(e.integer("FETCH_MAX_BYTES", 2<<20)),
 			MaxRefs:   e.integer("FETCH_MAX_REFS", 2),
-			MaxChars:  e.integer("FETCH_MAX_CHARS", 12000),
+			MaxChars:  e.integer("FETCH_MAX_CHARS", 7300),
 			UserAgent: e.str("FETCH_USER_AGENT", "cve-triage/0.1"),
 			CacheTTL:  e.duration("FETCH_CACHE_TTL", time.Hour),
 		},

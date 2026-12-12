@@ -30,14 +30,12 @@ x-worker-env: &worker-env
   LLM_MODEL: ${LLM_MODEL:-qwen3.5:4b}
   LLM_API_KEY: ${LLM_API_KEY:-}
   LLM_REASONING_EFFORT: ${LLM_REASONING_EFFORT:-none}
-  # The bundled model runs on CPU and serves one call at a time, so each of
-  # the two workers sends one at a time and allows a slow answer. Raise the
-  # first and lower the second when pointing at a GPU or a hosted model.
+  # Ollama 0.40.21 runs 1 request at a time (OLLAMA_NUM_PARALLEL unset: auto picks 1, bundled and host); two workers x 1 already fill it.
   LLM_MAX_CONCURRENCY: ${LLM_MAX_CONCURRENCY:-1}
-  LLM_TIMEOUT: ${LLM_TIMEOUT:-300s}
-  # Two advisory pages at the 12,000-character default overflowed the
-  # bundled model's 8k context and it refused the prompt (status 400).
-  FETCH_MAX_CHARS: ${FETCH_MAX_CHARS:-6000}
+  # The server queue is 2 deep (two workers x 1) and the slowest CPU call measured was 165 s: 2 x 165 s.
+  LLM_TIMEOUT: ${LLM_TIMEOUT:-330s}
+  # Two pages must fit the 8192-token context: (8192 - 1024 answer - 886 rest of prompt - 1041 repair) / 2 pages x 2.79 chars/token (densest page measured) = 7311, rounded down.
+  FETCH_MAX_CHARS: ${FETCH_MAX_CHARS:-7300}
   LOG_LEVEL: ${LOG_LEVEL:-info}
   PPROF_ENABLED: ${PPROF_ENABLED:-false}
 

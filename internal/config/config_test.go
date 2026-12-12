@@ -95,6 +95,16 @@ func TestRedactedHidesSecrets(t *testing.T) {
 	if _, err := LoadWorker(fromMap(map[string]string{"DATABASE_URL": "postgres://u:p@db/x", "GITHUB_TOKEN": "ghsecret"})); err != nil {
 		t.Errorf("a token alone must not stop the worker: %v", err)
 	}
+	for repo, ok := range map[string]bool{
+		"acme/web-app": true, "payments=acme/payments, search=acme/search": true,
+		"acme": false, "acme/a,acme/b": false, "payments=acme": false, "=acme/a": false, "payments=acme/a,": false,
+		"payments=acme/a,payments=acme/b": false, "payments=acme/a,search=acme/a": false,
+	} {
+		_, err := LoadWorker(fromMap(map[string]string{"DATABASE_URL": "postgres://u:p@db/x", "FIX_REPO": repo}))
+		if (err == nil) != ok {
+			t.Errorf("FIX_REPO=%q: %v", repo, err)
+		}
+	}
 	if w.DSN != "postgres://u:dbsecret@db/x" {
 		t.Error("Redacted must not change the original")
 	}

@@ -90,7 +90,8 @@ type Worker struct {
 	// FixDir is a checked-out repository to propose version bumps against,
 	// read-only. Empty turns the dry-run fix off.
 	FixDir string
-	// FixRepo ("owner/name") and GitHubToken together switch on real pull
+	// FixRepo ("owner/name", or "scanned=owner/name,..." for one repository
+	// per scanned one) and GitHubToken together switch on real pull
 	// requests. Either one alone does nothing.
 	FixRepo     string
 	GitHubToken string
@@ -219,6 +220,34 @@ func (w Worker) validate() []error {
 	} {
 		if n < 1 {
 			errs = append(errs, fmt.Errorf("%s: must be at least 1, got %d", name, n))
+		}
+	}
+	// "owner/name", or "scanned=owner/name,..." with one entry per scanned
+	// repository. OpenPR checks the characters before any request.
+	if perRepo := strings.Contains(w.FixRepo, "="); w.FixRepo != "" {
+		entries := []string{w.FixRepo}
+		if perRepo {
+			entries = strings.Split(w.FixRepo, ",")
+		}
+		seen := map[string]bool{}
+		for _, kv := range entries {
+			repo := strings.TrimSpace(kv)
+			if perRepo {
+				var scanned string
+				if scanned, repo, _ = strings.Cut(repo, "="); strings.TrimSpace(scanned) == "" {
+					repo = ""
+				}
+				repo = strings.TrimSpace(repo)
+				// Each scanned repository once, each GitHub one once: a pull request
+				// edits the manifest at its path in the scanned checkout.
+				if scanned, repo = strings.TrimSpace(scanned), strings.ToLower(repo); seen["s:"+scanned] || seen["r:"+repo] {
+					errs = append(errs, fmt.Errorf("FIX_REPO: %q is listed twice", kv))
+				}
+				seen["s:"+scanned], seen["r:"+repo] = true, true
+			}
+			if owner, name, _ := strings.Cut(repo, "/"); owner == "" || name == "" || strings.Contains(name, "/") {
+				errs = append(errs, fmt.Errorf("FIX_REPO: %q is not owner/name or scanned=owner/name", kv))
+			}
 		}
 	}
 	if w.FixRepo != "" && w.GitHubToken != "" && w.FixDir == "" {

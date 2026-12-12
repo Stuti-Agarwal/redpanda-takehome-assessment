@@ -90,7 +90,7 @@ func load(args []string) error {
 	inventory := fs.String("inventory", "", "inventory file the worker loads (required)")
 	reachPath := fs.String("reach", "", "reachability report, if any")
 	vulnsPath := fs.String("vulns", "", "OSV report, if any")
-	graphPath := fs.String("graph", "", "scan.json written by `scan all`; without it only the lookup keys are loaded and the graph is left empty")
+	graphPath := fs.String("graph", "", "scan.json written by `scan all`: the rows of its sources are replaced, other sources' rows are kept; without it only the lookup keys are loaded")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -101,16 +101,11 @@ func load(args []string) error {
 	if err != nil {
 		return err
 	}
-	var (
-		nodes []graph.Node
-		edges []graph.Edge
-	)
+	var result graph.Result
 	if *graphPath != "" {
-		var result graph.Result
 		if err := readJSON(*graphPath, &result); err != nil {
 			return err
 		}
-		nodes, edges = graph.Build(result)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
@@ -119,10 +114,10 @@ func load(args []string) error {
 		return err
 	}
 	defer store.Pool.Close()
-	if err := store.Load(ctx, nodes, edges, keys); err != nil {
+	if err := store.Load(ctx, result, keys); err != nil {
 		return err
 	}
-	fmt.Fprintf(os.Stderr, "scan: loaded %d nodes, %d edges, %d lookup keys\n", len(nodes), len(edges), len(keys))
+	fmt.Fprintf(os.Stderr, "scan: loaded %d sources and %d lookup keys\n", len(result.Sources), len(keys))
 	return nil
 }
 

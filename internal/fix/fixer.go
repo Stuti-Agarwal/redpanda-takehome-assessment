@@ -49,17 +49,20 @@ func (f Fixer) For(ctx context.Context, res cve.Result) *cve.Fix {
 		return nil
 	}
 	var (
-		p  Proposal
-		ok bool
+		p     Proposal
+		ok    bool
+		pRepo string // the scanned repository p is in; "" when guessed
 	)
 	for _, a := range res.Match.Assets {
 		if ok || a.Package == "" || a.Affected == cve.No {
 			continue
 		}
+		pRepo = a.Repo
 		p, ok = FindIn(f.repoDir(a.Repo), path.Dir(a.Source), []string{a.Package}, r.From, r.To)
 	}
 	// Every affected asset gets the change for its own repository and
 	// version, written onto the remediation next to its breaking verdict.
+	props, propRepo := make([]Proposal, len(r.Assets)), make([]string, len(r.Assets))
 	for i := range r.Assets {
 		af := &r.Assets[i]
 		j := slices.IndexFunc(res.Match.Assets, func(a cve.AssetHit) bool { return a.Name == af.Asset })
@@ -69,9 +72,11 @@ func (f Fixer) For(ctx context.Context, res cve.Result) *cve.Fix {
 		a := res.Match.Assets[j]
 		if own, found := FindIn(f.repoDir(a.Repo), path.Dir(a.Source), []string{af.Package}, af.From, af.To); found {
 			af.File, af.Diff = own.File, own.Diff
+			props[i], propRepo[i] = own, a.Repo
 		}
 	}
 	if !ok {
+		pRepo = ""
 		vendor, product := res.Extraction.Vendor, res.Extraction.Product
 		p, ok = Find(f.Dir, []string{product, vendor + "/" + product, "github.com/" + vendor + "/" + product}, r.From, r.To)
 	}
@@ -80,15 +85,41 @@ func (f Fixer) For(ctx context.Context, res cve.Result) *cve.Fix {
 	}
 	out := &cve.Fix{File: p.File, Package: p.Package, From: p.From, To: p.To, Diff: p.Diff, Breaking: r.Breaking}
 	// A pull request only for a fix the verdict calls non-breaking; a
-	// "likely" or "unknown" fix stays a diff for a person to read.
-	if f.GitHub.Enabled() && r.Breaking == cve.BreakNo {
+	// "likely" or "unknown" fix stays a diff for a person to read. One per
+	// GitHub repository, for the first file proposed there (the branch is
+	// per CVE); a second file there keeps its diff for a person.
+	type opened struct{ file, url string }
+	prs := map[string]opened{}
+	open := func(scanned string, p Proposal) string {
+		gh := f.GitHub.In(scanned)
+		if !gh.Enabled() {
+			return ""
+		}
+		if o, done := prs[gh.Repo]; done {
+			if o.file == p.File {
+				return o.url
+			}
+			return ""
+		}
 		ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 		defer cancel()
-		url, err := f.GitHub.OpenPR(ctx, res.CVEID, p)
+		url, err := gh.OpenPR(ctx, res.CVEID, p)
 		if err != nil {
-			f.Log.Warn("pull request not opened; the diff is still on the result", "cve", res.CVEID, "err", err)
+			f.Log.Warn("pull request not opened; the diff is still on the result", "cve", res.CVEID, "repo", gh.Repo, "err", err)
 		}
-		out.PullRequest = url
+		prs[gh.Repo] = opened{p.File, url}
+		return url
+	}
+	if r.Breaking == cve.BreakNo {
+		out.PullRequest = open(pRepo, p)
+	}
+	// With a repository per scanned one, each gets its own pull request.
+	if f.GitHub.PerRepository() {
+		for i := range r.Assets {
+			if af := &r.Assets[i]; af.Diff != "" && af.Breaking == cve.BreakNo {
+				af.PullRequest = open(propRepo[i], props[i])
+			}
+		}
 	}
 	return out
 }

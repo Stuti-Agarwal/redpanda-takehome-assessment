@@ -5,6 +5,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -131,35 +132,63 @@ func checkGitURL(raw string) error {
 // repository it made on disk.
 var gitProtocols = "https:ssh"
 
-// clone makes a fresh shallow copy of the source in dir/<name> and returns
-// that directory and the commit. Nothing from the repository runs: no
-// template or hook is installed, submodules are not fetched, and filters
-// (git-lfs) are told not to download.
-// shortcut: a fresh shallow clone on every run, keep the clone and `git fetch --depth 1` when repositories are large.
+// clone brings dir/<name> to the tip of the source's ref and returns that
+// directory and the commit. A copy kept from an earlier run is fetched
+// (one commit deep) and checked out, with every file the run before left
+// removed; with no copy, or when that fails, it is cloned afresh. Nothing
+// from the repository runs: hooks are pointed at /dev/null, no template is
+// installed, submodules are not fetched, and filters (git-lfs) are told not
+// to download.
+// shortcut: the objects of earlier commits stay in the cache, delete <cache>/<name> when it grows too large.
 func clone(ctx context.Context, cache string, s Source) (dir, commit string, err error) {
 	dir = filepath.Join(cache, s.Name)
-	if err := os.RemoveAll(dir); err != nil {
+	env := append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GIT_ALLOW_PROTOCOL="+gitProtocols, "GIT_LFS_SKIP_SMUDGE=1")
+	git := func(in string, args ...string) (string, error) {
+		pre := []string{"-c", "core.hooksPath=/dev/null"}
+		if in != "" {
+			pre = append(pre, "-C", in)
+		}
+		cmd := exec.CommandContext(ctx, "git", append(pre, args...)...)
+		cmd.Env = env
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			// git's message can repeat the URL; it holds no credentials (checkGitURL).
+			return "", fmt.Errorf("git %s: %w: %s", args[0], err, lastLine(string(out)))
+		}
+		return string(out), nil
+	}
+	kept := false
+	if _, err := os.Stat(filepath.Join(dir, ".git")); err == nil {
+		ref := s.Ref
+		if ref == "" {
+			ref = "HEAD"
+		}
+		// By URL, not "origin": the URL in the config may have changed.
+		if _, err = git(dir, "fetch", "--quiet", "--depth", "1", "--no-tags", "--no-recurse-submodules", "--", s.Git, ref); err == nil {
+			if _, err = git(dir, "checkout", "--quiet", "--force", "--detach", "FETCH_HEAD"); err == nil {
+				_, err = git(dir, "clean", "-ffdxq")
+			}
+		}
+		kept = err == nil
+	}
+	if !kept {
+		if err := os.RemoveAll(dir); err != nil {
+			return "", "", err
+		}
+		args := []string{"clone", "--quiet", "--depth", "1", "--single-branch", "--no-tags",
+			"--no-recurse-submodules", "--template=", "-c", "core.hooksPath=/dev/null"}
+		if s.Ref != "" {
+			args = append(args, "--branch", s.Ref)
+		}
+		if _, err := git("", append(args, "--", s.Git, dir)...); err != nil {
+			return "", "", err
+		}
+	}
+	out, err := git(dir, "rev-parse", "HEAD")
+	if err != nil {
 		return "", "", err
 	}
-	args := []string{"-c", "core.hooksPath=/dev/null", "clone", "--quiet", "--depth", "1", "--single-branch", "--no-tags",
-		"--no-recurse-submodules", "--template=", "-c", "core.hooksPath=/dev/null"}
-	if s.Ref != "" {
-		args = append(args, "--branch", s.Ref)
-	}
-	env := append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GIT_ALLOW_PROTOCOL="+gitProtocols, "GIT_LFS_SKIP_SMUDGE=1")
-	cmd := exec.CommandContext(ctx, "git", append(args, "--", s.Git, dir)...)
-	cmd.Env = env
-	if out, err := cmd.CombinedOutput(); err != nil {
-		// git's message can repeat the URL; it holds no credentials (checkGitURL).
-		return "", "", fmt.Errorf("git clone: %w: %s", err, lastLine(string(out)))
-	}
-	rev := exec.CommandContext(ctx, "git", "-C", dir, "rev-parse", "HEAD")
-	rev.Env = env
-	out, err := rev.Output()
-	if err != nil {
-		return "", "", fmt.Errorf("git rev-parse: %w", err)
-	}
-	return dir, strings.TrimSpace(string(out)), nil
+	return dir, strings.TrimSpace(out), nil
 }
 
 func lastLine(s string) string {
@@ -174,6 +203,33 @@ type options struct {
 	osv     osv.Client
 	skip    osv.Skip
 	now     time.Time
+}
+
+// goModGraph runs `go mod graph` in dir, which scan.GoDeps fills with a
+// copy of one go.mod and its go.sum and nothing else. A variable so a test
+// can stand in for it.
+//
+// It runs no code from the repository: there is no source file to build or
+// run, and the command only reads module requirements (go.mod files from
+// the module proxy, or the local module cache). GOTOOLCHAIN=local: a
+// "toolchain" or newer "go" line fails instead of downloading another Go and
+// running it. GOVCS=*:off: no git or hg is started for a module the proxy
+// does not serve; that go.mod then gets no pairs. GOWORK=off: no go.work
+// is read. GOAUTH=off, NETRC=/dev/null, GIT_TERMINAL_PROMPT=0: no
+// credential is sent or asked for. GOFLAGS=-mod=mod: an untidy go.mod is
+// completed in the copy instead of failing. The run's -timeout bounds it.
+var goModGraph = func(ctx context.Context, dir string) ([]byte, error) {
+	cmd := exec.CommandContext(ctx, "go", "mod", "graph")
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(), "GOTOOLCHAIN=local", "GOFLAGS=-mod=mod", "GOWORK=off", "GOVCS=*:off",
+		"GOAUTH=off", "NETRC=/dev/null", "GIT_TERMINAL_PROMPT=0")
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if err != nil {
+		return nil, fmt.Errorf("go mod graph: %w: %s", err, lastLine(stderr.String()))
+	}
+	return out, nil
 }
 
 // scanSource scans one source. An error means nothing usable was produced;
@@ -196,6 +252,13 @@ func scanSource(ctx context.Context, s Source, o options) (graph.Snapshot, error
 		return snap, err
 	}
 	snap.Assets, snap.Deps = assets, deps
+	// Without the module graph the Go packages only lack DEPENDS_ON edges;
+	// the inventory is complete, so the source is not marked stale.
+	goDeps, err := scan.GoDeps(ctx, dir, assets, goModGraph)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "scan: %s: no Go dependency pairs: %v\n", s.Name, err)
+	}
+	snap.Deps = append(snap.Deps, goDeps...)
 	for _, ref := range s.Images {
 		_, found, err := imageSBOM(ctx, ref)
 		if err != nil {
@@ -271,7 +334,7 @@ func all(args []string) error {
 	fs := flag.NewFlagSet("all", flag.ContinueOnError)
 	config := fs.String("config", "", "JSON file listing the sources (required)")
 	out := fs.String("out", "", "directory to write scan.json, inventory.json, reach.json and vulns.json into (required)")
-	cache := fs.String("cache", "", "directory for clones (default: <out>/clones)")
+	cache := fs.String("cache", "", "directory for clones, kept between runs and fetched into (default: <out>/clones)")
 	merge := fs.String("merge", "", "existing inventory to keep: its assets and aliases come first")
 	jobs := fs.Int("jobs", 4, "sources scanned at once")
 	offline := fs.Bool("offline", os.Getenv("OSV_OFFLINE") == "1", "send nothing to OSV; no package then counts as checked")

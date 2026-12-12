@@ -304,7 +304,7 @@ A proposal is made only when all of these hold:
 
 Lockfiles are out of scope, `go.sum` included (run `go mod tidy` after applying a `go.mod` diff); Renovate or Dependabot do that properly. A CVE triaged before the setting was switched on gets its diff the next time it is triaged, not at once: an unchanged record is skipped. For an asset that was not scanned, the package is looked up under the advisory's product name, `vendor/product` and `github.com/vendor/product`, so a package whose registry name differs from the advisory's (`protobuf.js` and `protobufjs`) gets a proposal only when the inventory was built by the scan.
 
-**Real pull requests** need two more settings, and both must be set: `FIX_REPO=owner/name` and `GITHUB_TOKEN`. Use a fine-grained token limited to that one repository with "Contents: read and write" and "Pull requests: read and write". The worker then opens one pull request per CVE on branch `cve-fix/<cve_id>`; if that branch exists it does nothing, so a re-triage cannot open a second one. The change is recomputed from the default branch, not copied from the local checkout. A failed pull request is logged and the triage result is unaffected. This path is tested against a stand-in server only; it has never been run against GitHub.
+**Real pull requests** need two more settings, and both must be set: `FIX_REPO` and `GITHUB_TOKEN`. `FIX_REPO=owner/name` names one repository; with a graph, `FIX_REPO=payments=acme/payments,search=acme/search` maps scanned repository names to GitHub repositories, each listed once, and each one listed gets its own pull request for its own manifest (a scanned repository not listed gets the diff only). Use a fine-grained token limited to those repositories with "Contents: read and write" and "Pull requests: read and write". The worker then opens one pull request per CVE on branch `cve-fix/<cve_id>`; if that branch exists it does nothing, so a re-triage cannot open a second one. The change is recomputed from the default branch, not copied from the local checkout. A failed pull request is logged and the triage result is unaffected. This path is tested against a stand-in server only; it has never been run against GitHub.
 
 ## Several repositories: the dependency graph
 
@@ -337,12 +337,13 @@ What a run does, per source and at most `-jobs` (default 4) at once: inventory f
 
 - **One source failing does not blank the others.** A source that cannot be cloned or scanned keeps its previous snapshot, marked `stale` with the error; the page shows the mark. A source that never scanned is listed, empty and stale. A failed call-path scan alone is not stale: the snapshot says `reach_scanned: false` and why.
 - **Same input, same output.** Sources, assets, nodes and edges are sorted; only `scanned_at` differs between two runs over unchanged repositories.
-- **Cloning.** `git clone --depth 1 --single-branch --no-tags --no-recurse-submodules --template=` with `core.hooksPath=/dev/null`, `GIT_TERMINAL_PROMPT=0`, `GIT_ALLOW_PROTOCOL=https:ssh` and `GIT_LFS_SKIP_SMUDGE=1`. Credentials are the ones git already has (credential helper, ssh agent). A URL that carries a user or token is refused and never printed. No hook, template or submodule of the repository is used, and nothing in the clone is executed.
+- **Cloning.** Clones are kept in `-cache` between runs. A kept clone is updated with `git fetch --depth 1 --no-tags --no-recurse-submodules <url> <ref>`, `checkout --force --detach FETCH_HEAD` and `clean -ffdx`, so nothing changed or left in it survives; if any step fails it is deleted and cloned again. The clone is `git clone --depth 1 --single-branch --no-tags --no-recurse-submodules --template=`; every git call runs with `core.hooksPath=/dev/null`, `GIT_TERMINAL_PROMPT=0`, `GIT_ALLOW_PROTOCOL=https:ssh` and `GIT_LFS_SKIP_SMUDGE=1`. Credentials are the ones git already has (credential helper, ssh agent). A URL that carries a user or token is refused and never printed. No hook, template or submodule of the repository is used, and nothing in the clone is executed. Objects of earlier commits stay in the cache; delete `<cache>/<name>` when it grows too large.
+- **Go dependency pairs.** `go.mod` does not say which module needs which, so each `go.mod` and its `go.sum`, copied alone to a temporary directory, are given to `go mod graph`. No code of the repository runs: there is no source file in that directory, and the command only reads module requirements. It runs with `GOTOOLCHAIN=local` (a `toolchain` line fails instead of fetching another Go), `GOFLAGS=-mod=mod`, `GOWORK=off`, `GOVCS=*:off` (no git for a module the proxy lacks), `GOAUTH=off` and `NETRC=/dev/null` (no credentials), within the run's `-timeout`. It needs the module proxy, or the modules already in the local cache. A `go.mod` whose graph cannot be had gets no pairs and a note on stderr; the source is not marked stale.
 - **The call-path scan on code you have not read.** govulncheck makes the go command load and type-check the code; that is why `reach` is off by default for a `git` source. When you turn it on for one, the scan runs with `GOFLAGS=-mod=readonly`, `GOTOOLCHAIN=local` (a `toolchain` line cannot fetch another Go), `CGO_ENABLED=0` (no C compiler is started; calls made only from cgo files are not seen) and `GOWORK=off`. It still needs the network: the module proxy for the dependencies and vuln.go.dev. For code you do not trust at all, run `scan all` in a throwaway container.
 
 ### The graph
 
-Two Postgres tables, `nodes` and `edges` (migration `0002_graph.sql`), loaded by the `graph-load` service at start in one transaction.
+Two Postgres tables, `nodes` and `edges` (migrations `0002_graph.sql` and `0004_graph_sources.sql`), loaded by the `graph-load` service at start. Every edge carries the source it came from; a load replaces, in one transaction per source, the rows of the sources in `scan.json` and leaves other sources' rows alone. A node no edge uses any more is then deleted. Each load bumps a counter (`load_version`), which the workers watch.
 
 | Node | Key |
 |---|---|
@@ -354,7 +355,7 @@ Two Postgres tables, `nodes` and `edges` (migration `0002_graph.sql`), loaded by
 |---|---|---|
 | `CONTAINS` | repository, manifest | the scan |
 | `DECLARES` | manifest, package version (with `direct`) | the manifest's file name |
-| `DEPENDS_ON` | package version, package version | the lockfile (`package-lock.json`, `poetry.lock`, `uv.lock`) |
+| `DEPENDS_ON` | package version, package version | the lockfile (`package-lock.json`, `poetry.lock`, `uv.lock`), or `go mod graph` for `go.mod` |
 | `INCLUDES` | image, package version | syft |
 | `AFFECTS` | vulnerability, package version (with the fixed version) | `osv:<advisory id>` or `govulncheck` |
 | `CALLS` | repository, function | govulncheck |
@@ -376,13 +377,13 @@ What changes in a result when a graph is loaded:
 - Reachability uses the worst case: one repository that calls the vulnerable code (or could not be told) keeps the result out of the "not reachable" review, whatever the others say. The rationale names every holder.
 - The affected set is part of the input hash: a repository that starts or stops holding the package, a service that starts running it, or a scan going stale triggers a re-triage the next time the CVE arrives.
 
-Without `GRAPH_PATH` the graph is empty and results look as before; the single-repository commands (`scan inventory`, `reach`, `image`, `vulns`) are unchanged.
+Without `GRAPH_PATH` no graph is loaded (rows of an earlier load are kept; on a fresh database the graph is empty and results look as before); the single-repository commands (`scan inventory`, `reach`, `image`, `vulns`) are unchanged.
 
 Limits:
 
-- A repository is affected when its own manifest or image pins an affected version. `DEPENDS_ON` explains why a package is there; it is read for npm, poetry and uv only (`go.mod`, `requirements.txt`, `composer.lock` and `Pipfile.lock` do not say which package needs which).
-- The workers read the three files at start. After a new `make repo-graph`, restart the stack (`make up-offline` re-runs `graph-load` and restarts what changed).
-- Pull requests are opened for the first repository only; the others get the diff.
+- A repository is affected when its own manifest or image pins an affected version. `DEPENDS_ON` explains why a package is there; it is read for npm, poetry, uv and Go modules only (`requirements.txt`, `composer.lock` and `Pipfile.lock` do not say which package needs which).
+- A load leaves the rows of sources not in its `scan.json` alone, so a source taken out of the config keeps its rows: remove them with `DELETE FROM edges WHERE source = '<name>'` (the next load deletes the nodes left unused). The three worker files and the lookup keys come from the run alone: scan with the full config, or a source left out of the run is missing from them.
+- The workers read the three files at start and again before the next record after each graph load; a reload that fails keeps the files read before and logs why. They check the load counter per record, one indexed single-row read, so there is no interval to tune. A reload drops the in-memory caches of links and breaking-change notes; they refill as records arrive. After a new `make repo-graph`, re-run `graph-load` with the same paths (`make up-offline` does); the workers need no restart.
 
 ## Services
 
@@ -394,7 +395,7 @@ Limits:
 | `db-roles` | Creates the four database roles and sets their passwords, then exits. The only thing that connects as the superuser | | Postgres roles |
 | `migrate` | Applies pending schema migrations with goose as the `migrator` role, then exits. Connect, the workers and the API wait for it | `db/migrations` | Postgres schema |
 | `inventory` | Builds the inventory from `seed/sample-repo` and the declared infrastructure, then exits | `seed/` | the `generated` volume |
-| `graph-load` | Loads the lookup keys Connect routes by, and the dependency graph when `GRAPH_PATH` is set, in one transaction as `connect_rw`, then exits. Connect and the workers wait for it | the inventory and scan reports | Postgres `inventory_keys`, `nodes`, `edges` |
+| `graph-load` | Loads the lookup keys Connect routes by, and the dependency graph when `GRAPH_PATH` is set (one transaction per source, other sources kept), as `connect_rw`, then exits. Connect and the workers wait for it | the inventory and scan reports | Postgres `inventory_keys`, `nodes`, `edges`, `load_version` |
 | `ollama`, `model-pull` | Local model server; downloads the model once, then exits | | |
 | `connect` | Six pipelines in streams mode: NVD and KEV ingest, enrich and route, re-triage, results sink, alerts sink | NVD, KEV, EPSS, topics | topics, Postgres, webhook |
 | `worker-priority`, `worker-standard` | The model workflow, one process per lane | `cve.priority` / `cve.standard` | `triage.results`, `triage.alerts`, `triage.dlq` |

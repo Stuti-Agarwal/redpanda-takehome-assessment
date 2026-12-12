@@ -280,6 +280,9 @@ type AssetFix struct {
 	// repository, when a checkout of it was given and the manifest pins From.
 	File string `json:"file,omitempty"`
 	Diff string `json:"diff,omitempty"`
+	// PullRequest is the pull request opened in this asset's repository,
+	// when FIX_REPO names one per scanned repository.
+	PullRequest string `json:"pull_request,omitempty"`
 }
 
 // Remediation is a fix suggestion. The version to move to is computed

@@ -184,8 +184,7 @@ END $$;`); err != nil {
 
 func load(t *testing.T, s *Store, r Result) {
 	t.Helper()
-	nodes, edges := Build(r)
-	if err := s.Load(context.Background(), nodes, edges, [][2]string{{"product", "text"}}); err != nil {
+	if err := s.Load(context.Background(), r, [][2]string{{"product", "text"}}); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -255,6 +254,49 @@ func TestQueries(t *testing.T) {
 	}
 }
 
+// A load given one source replaces that source's rows and keeps the
+// others'; an edge two sources hold is walked once.
+func TestLoadReplacesOnlyItsSources(t *testing.T) {
+	s := open(t)
+	ctx := context.Background()
+	full := fixture()
+	// web runs the same image as payments: the image's edges are held twice.
+	img := full.Sources[0].Assets[1]
+	img.Repo = "web"
+	full.Sources = append(full.Sources, Snapshot{Name: "web", Owner: "team-web", Service: "web-api", ScannedAt: at, VulnsChecked: true,
+		Assets: []scan.Asset{img}, Vulns: []osv.Vuln{{Repo: "web", Source: img.Source, Package: "apk-tools", Version: "2.12.5-r1",
+			ID: "ALPINE-CVE-2021-36159", CVEs: []string{"CVE-2021-36159"}, Fixed: "2.12.6-r0"}}})
+	load(t, s, full)
+	if v, err := s.Version(ctx); err != nil || v != 1 {
+		t.Fatalf("version after one load: %d %v", v, err)
+	}
+	steps, err := s.walk(ctx, VulnKey("CVE-2021-36159"), []string{Affects}, []string{Includes}, MaxDepth)
+	if err != nil || len(steps) != 2 {
+		t.Errorf("a shared edge was walked more than once: %d steps (%v), want package and image", len(steps), err)
+	}
+
+	// payments now pins no Go module: only its rows change.
+	payments := full.Sources[0]
+	payments.Assets, payments.Findings, payments.Vulns = payments.Assets[1:], nil, payments.Vulns[1:]
+	load(t, s, Result{Sources: []Snapshot{payments}})
+	if v, _ := s.Version(ctx); v != 2 {
+		t.Errorf("version after two loads: %d", v)
+	}
+	if got, err := s.BlastRadius(ctx, "CVE-2021-38561"); err != nil || len(got) != 1 || got[0].Repo != "search" {
+		t.Errorf("x/text after payments dropped it: %+v %v", got, err)
+	}
+	if open, _ := s.OpenCVEs(ctx, "reports"); fmt.Sprint(ids(open)) != "[CVE-2024-22195 jinja2@3.1.2]" {
+		t.Errorf("reports was not loaded again and must keep its rows: %+v", open)
+	}
+	if img, err := s.BlastRadius(ctx, "CVE-2021-36159"); err != nil || len(img) != 1 || !reflect.DeepEqual(img[0].Services, []string{"checkout", "web-api"}) {
+		t.Errorf("the image both run: %+v %v", img, err)
+	}
+	var orphan bool
+	if err := s.Pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM nodes WHERE key = 'pkg:go/golang.org/x/text@0.3.5')`).Scan(&orphan); err != nil || orphan {
+		t.Errorf("a node no edge touches was kept: %v %v", orphan, err)
+	}
+}
+
 func ids(open []OpenCVE) (out []string) {
 	for _, o := range open {
 		out = append(out, o.ID, o.Package+"@"+o.Version)
@@ -291,7 +333,7 @@ func TestConnectLookup(t *testing.T) {
 		{Name: "r/package-lock.json:protobufjs@7.0.0", Product: "protobufjs", Package: "protobufjs"},
 		{Name: "r/go.mod:x@1", Product: "text", Package: "golang.org/x/text"},
 	}, []string{"CVE-2021-38561"})
-	if err := s.Load(ctx, nil, nil, keys); err != nil {
+	if err := s.Load(ctx, Result{}, keys); err != nil {
 		t.Fatal(err)
 	}
 	for _, c := range []struct {
@@ -352,7 +394,7 @@ func TestScale(t *testing.T) {
 	nodes, edges := Build(r)
 	t.Logf("build: %d nodes, %d edges in %v", len(nodes), len(edges), time.Since(start).Round(time.Millisecond))
 	start = time.Now()
-	if err := s.Load(ctx, nodes, edges, nil); err != nil {
+	if err := s.Load(ctx, r, nil); err != nil {
 		t.Fatal(err)
 	}
 	t.Logf("load: %v", time.Since(start).Round(time.Millisecond))

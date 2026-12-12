@@ -525,3 +525,120 @@ func TestFixerGivesEachRepositoryItsOwnDiff(t *testing.T) {
 		t.Errorf("a repository that is not there got a diff: %+v %+v", a[3], a[4])
 	}
 }
+
+// repos is a stand-in for the GitHub REST API holding several
+// repositories, each with a go.mod on its default branch. It records every
+// request.
+type repos struct {
+	t     *testing.T
+	mods  map[string]string // repository name under acme -> go.mod
+	calls []string
+}
+
+func (g *repos) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	call := r.Method + " " + r.URL.RequestURI()
+	g.calls = append(g.calls, call)
+	reply := func(status int, v any) {
+		w.WriteHeader(status)
+		json.NewEncoder(w).Encode(v)
+	}
+	rest, _ := strings.CutPrefix(r.URL.Path, "/repos/acme/")
+	name, rest, _ := strings.Cut(rest, "/")
+	mod, ok := g.mods[name]
+	switch {
+	case !ok:
+		g.t.Errorf("a request to a repository that should get none: %s", call)
+		reply(404, nil)
+	case call == "GET /repos/acme/"+name+"/git/ref/heads/cve-fix/CVE-2021-38561":
+		reply(404, map[string]string{"message": "Not Found"})
+	case rest == "" && r.Method == http.MethodGet:
+		reply(200, map[string]string{"default_branch": "main"})
+	case rest == "git/ref/heads/main":
+		reply(200, map[string]any{"object": map[string]string{"sha": "base-sha"}})
+	case rest == "contents/go.mod" && r.Method == http.MethodGet:
+		reply(200, map[string]string{"sha": "file-sha", "content": base64.StdEncoding.EncodeToString([]byte(mod))})
+	case rest == "git/refs", rest == "contents/go.mod":
+		reply(201, map[string]string{})
+	case rest == "pulls":
+		reply(201, map[string]string{"html_url": "https://github.example/acme/" + name + "/pull/1"})
+	default:
+		g.t.Errorf("unexpected request %s", call)
+		reply(500, nil)
+	}
+}
+
+// With a GitHub repository per scanned one, each repository with a
+// non-breaking fix gets its own pull request; a repository not listed, or
+// whose fix may break, gets none.
+func TestFixerOpensOnePullRequestPerRepository(t *testing.T) {
+	dir := t.TempDir()
+	mod := func(repo, version string) string {
+		return "module example.com/" + repo + "\n\ngo 1.27\n\nrequire golang.org/x/text v" + version + "\n"
+	}
+	versions := map[string]string{"payments": "0.3.5", "search": "0.3.6", "web": "0.3.6", "reports": "0.3.5"}
+	for repo, version := range versions {
+		os.Mkdir(filepath.Join(dir, repo), 0o700)
+		if err := os.WriteFile(filepath.Join(dir, repo, "go.mod"), []byte(mod(repo, version)), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	os.Mkdir(filepath.Join(dir, "payments", "tool"), 0o700)
+	if err := os.WriteFile(filepath.Join(dir, "payments", "tool", "go.mod"), []byte(mod("tool", "0.3.5")), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	result := func() cve.Result {
+		res := cve.Result{CVEID: "CVE-2021-38561",
+			Remediation: &cve.Remediation{Action: cve.ActionBump, From: "0.3.5", To: "0.3.7", Breaking: cve.BreakNo}}
+		for _, repo := range []string{"payments", "search", "web", "reports"} {
+			a := cve.AssetHit{Name: repo + "/go.mod:golang.org/x/text@" + versions[repo], Version: versions[repo], Affected: cve.Yes,
+				Package: "golang.org/x/text", Source: "go.mod", Repo: repo}
+			b := cve.BreakNo
+			if repo == "reports" {
+				b = cve.BreakLikely
+			}
+			res.Match.Assets = append(res.Match.Assets, a)
+			res.Remediation.Assets = append(res.Remediation.Assets, cve.AssetFix{Asset: a.Name, Package: a.Package, From: a.Version, To: "0.3.7", Breaking: b})
+		}
+		// A second go.mod in payments: the pull request there is for go.mod, so this one keeps its diff only.
+		a := cve.AssetHit{Name: "payments/tool/go.mod:golang.org/x/text@0.3.5", Version: "0.3.5", Affected: cve.Yes, Package: "golang.org/x/text", Source: "tool/go.mod", Repo: "payments"}
+		res.Match.Assets = append(res.Match.Assets, a)
+		res.Remediation.Assets = append(res.Remediation.Assets, cve.AssetFix{Asset: a.Name, Package: a.Package, From: a.Version, To: "0.3.7", Breaking: cve.BreakNo})
+		return res
+	}
+	g := &repos{t: t, mods: map[string]string{"payments": mod("payments", "0.3.5"), "search": mod("search", "0.3.6"), "reports": mod("reports", "0.3.5")}}
+	srv := httptest.NewServer(g)
+	t.Cleanup(srv.Close)
+	gh := GitHub{API: srv.URL, Token: token, Client: srv.Client(), Repo: "payments=acme/payments, search=acme/search,reports=acme/reports"}
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+
+	res := result()
+	out := Fixer{Dir: dir, GitHub: gh, Log: log}.For(context.Background(), res)
+	a := res.Remediation.Assets
+	if out == nil || out.PullRequest != "https://github.example/acme/payments/pull/1" {
+		t.Fatalf("the first fix's pull request: %+v", out)
+	}
+	if a[0].PullRequest != out.PullRequest || a[1].PullRequest != "https://github.example/acme/search/pull/1" {
+		t.Errorf("payments %q, search %q", a[0].PullRequest, a[1].PullRequest)
+	}
+	if a[2].PullRequest != "" || a[2].Diff == "" {
+		t.Errorf("web is not listed and must keep only its diff: %+v", a[2])
+	}
+	if a[3].PullRequest != "" || a[3].Diff == "" {
+		t.Errorf("reports' fix may break and must keep only its diff: %+v", a[3])
+	}
+	if a[4].PullRequest != "" || a[4].File != "tool/go.mod" || a[4].Diff == "" {
+		t.Errorf("a second manifest in payments must keep only its diff: %+v", a[4])
+	}
+	if pulls := strings.Count(strings.Join(g.calls, "\n"), "/pulls"); pulls != 2 {
+		t.Errorf("%d pull requests opened, want 2:\n%s", pulls, strings.Join(g.calls, "\n"))
+	}
+
+	// One repository for everything, as before: one pull request, for the first fix.
+	g.calls = nil
+	gh.Repo = "acme/payments"
+	res = result()
+	out = Fixer{Dir: dir, GitHub: gh, Log: log}.For(context.Background(), res)
+	if out.PullRequest == "" || res.Remediation.Assets[1].PullRequest != "" || strings.Count(strings.Join(g.calls, "\n"), "/pulls") != 1 {
+		t.Errorf("one repository: %+v, %v", out, g.calls)
+	}
+}

@@ -94,29 +94,32 @@ func TestLabelsFileMatchesTheSeedData(t *testing.T) {
 			recs[r.ID] = r
 		}
 	}
-	b, err := os.ReadFile("../../eval/labels.json")
-	if err != nil {
-		t.Fatal(err)
-	}
-	var lf labelFile
-	if err := json.Unmarshal(b, &lf); err != nil {
-		t.Fatal(err)
-	}
-	for _, l := range lf.Labels {
-		if _, ok := recs[l.CVEID]; !ok {
-			t.Errorf("%s is labelled but not in the seed data", l.CVEID)
+	// Both label files get the same checks.
+	for _, path := range []string{"../../eval/labels.json", "../../eval/labels.fable.json"} {
+		b, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var lf labelFile
+		if err := json.Unmarshal(b, &lf); err != nil {
+			t.Fatalf("%s: %v", path, err)
+		}
+		for _, l := range lf.Labels {
+			if _, ok := recs[l.CVEID]; !ok {
+				t.Errorf("%s: %s is labelled but not in the seed data", path, l.CVEID)
+			}
+		}
+		// The set must be big enough to quote a number from, and the test
+		// split must name scored rows only.
+		_, scored, laneOnly, dev, test, err := lf.pick("all")
+		if err != nil || scored < minScored || test < 20 || dev+test != scored || test != len(lf.Split.Test) || laneOnly == 0 {
+			t.Errorf("%s rows: %d scored, %d lane-only, %d dev, %d test (%d named), err %v", path, scored, laneOnly, dev, test, len(lf.Split.Test), err)
+		}
+		if rows, _, _, _, _, _ := lf.pick("test"); len(rows) != test {
+			t.Errorf("%s: pick(test) = %d rows, want %d", path, len(rows), test)
 		}
 	}
-	// The set must be big enough to quote a number from, and the test
-	// split must name scored rows only.
-	_, scored, laneOnly, dev, test, err := lf.pick("all")
-	if err != nil || scored < minScored || test < 20 || dev+test != scored || test != len(lf.Split.Test) || laneOnly == 0 {
-		t.Errorf("rows: %d scored, %d lane-only, %d dev, %d test (%d named), err %v", scored, laneOnly, dev, test, len(lf.Split.Test), err)
-	}
-	if rows, _, _, _, _, _ := lf.pick("test"); len(rows) != test {
-		t.Errorf("pick(test) = %d rows, want %d", len(rows), test)
-	}
-	if _, _, _, _, _, err := lf.pick("train"); err == nil {
+	if _, _, _, _, _, err := (labelFile{}).pick("train"); err == nil {
 		t.Error("an unknown split must be refused")
 	}
 	if r := recs["CVE-2025-59718"]; !r.Signals.KEV || r.Signals.CVSSScore != 9.8 {

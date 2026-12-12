@@ -75,6 +75,23 @@ Measured with the local 4B model on the draft labels (43 dev rows, prompts v4; n
 
 Cost per CVE = (tokens in x price in + tokens out x price out) / 1,000,000. The same command with `-mode multi` gives the figure for the several-step loop. Not run against a hosted endpoint here: no key was available.
 
+## Label decisions
+
+Twelve rows in `eval/labels.json` were open questions; they were settled on 12 December 2026 from vendor sources. Rule: the primary label is the vendor-checked truth. Where the description (all the pipeline reads) has no version that clears a known-exploited CVE, the hard-rule answer (unknown, P1) stays in `acceptable`, so `priority` measures truth and `priority (acceptable)` measures the safe answer. `status` stays draft; the dev/test split is unchanged.
+
+- **CVE-2026-111357: unknown, P1** (yes accepted, P4 no longer). Volexity: "versions up to 22.8R2.4", so our 22.7.2 is not cleared. [Volexity](https://www.volexity.com/blog/2026/10/13/a-series-of-unauthenticated-events-chained-exploitation-of-ivanti-connect-secure-zero-days/)
+- **CVE-2023-34048: no, P4** (unknown, P1 still accepted). 8.0.3 is 8.0 Update 3 (8.0.3.00000-24022515), past U2. [Broadcom](https://techdocs.broadcom.com/us/en/vmware-cis/vsphere/vsphere/8-0/release-notes/vcenter-server-update-and-patch-release-notes/vsphere-vcenter-server-803-release-notes.html)
+- **CVE-2023-4966: no, P4** (unknown, P1 still accepted). Citrix writes release-build, so 14.1.25 is build 25, past 14.1-8.50. [NVD](https://nvd.nist.gov/vuln/detail/CVE-2025-5777)
+- **CVE-2021-26855, CVE-2023-22527: unchanged**, no, P4 with P1 accepted; the text has no version. [NVD](https://nvd.nist.gov/vuln/detail/CVE-2021-26855)
+- **CVE-2022-0543: not in inventory, P4** (P1 dropped). redis-cache is Redis from Redis; the flaw is only in Debian's packaging. [Debian](https://www.debian.org/security/2022/dsa-5081)
+- **CVE-2026-145693: unchanged**, P4 with P1 accepted. Microsoft lists only Subscription Edition; 2019 is out of support and not evaluated. [MSRC](https://msrc.microsoft.com/update-guide/vulnerability/CVE-2026-145693)
+- **Spelling: "not in inventory" is not accepted when only the name differs** (21410, 59310, 21887, 15815, 71366). P4 stays accepted on 21410 and 21887 on version grounds, and is dropped on 59310. [NVD](https://nvd.nist.gov/vuln/detail/CVE-2024-21887)
+- **CVE-2026-15815, CVE-2026-71366, CVE-2026-41840: aliases**, added on the alias branch, not here. 71366 also drops no and P4 (Red Hat's default status is affected). [Red Hat](https://access.redhat.com/security/cve/CVE-2026-71366)
+- **CVE-2026-43954: unchanged**, P4 with P3 accepted. A local crash at CVSS 5.5; the rules give P4. [Red Hat](https://access.redhat.com/security/cve/CVE-2026-43954)
+- **CVE-2026-15307: unknown, P3** (no and P4 dropped, bump accepted). Django says 4.2.x "may also be affected". [Django](https://docs.djangoproject.com/en/dev/releases/security/)
+- **CVE-2026-126253: P2**, P1 accepted, P3 dropped. Whether OSPF runs is unknown; the fix is 7.4.13. [Fortinet](https://fortiguard.fortinet.com/psirt/FG-IR-26-267)
+- **CVE-2026-42530: no, P4 on nginx-edge** (unknown, P3 accepted). F5 lists only 1.31.0 to 1.31.2; Red Hat marks the RHEL 9 nginx 1.26 stream unaffected. [Red Hat](https://access.redhat.com/security/cve/CVE-2026-42530)
+
 ## Failure drills
 
 `scripts/drills.sh` breaks one thing at a time on the running stack and prints what it expects next to what it saw. Each drill is `make drill-<name>`. The "observed" column is one run on 10 December 2026: the compose stack on colima, both workers pointed at Ollama on the host (`qwen3.5:4b`) through a TCP proxy so the model could be taken away. On the bundled CPU model the same drills pass or fail the same way but wait much longer.
@@ -449,7 +466,7 @@ _(placeholder)_
 | `scripts/` | `drills.sh`, the failure drills; `lib.sh`, its helpers; `fixtures/`, two made-up CVE records the drills send. |
 | `connect/tests/` | Unit tests for the Bloblang mappings. |
 | `db/` | `migrations/`: the versioned Postgres schema (tables, history trigger, grants), applied by goose on every start. `roles.sh`: the four database roles and their passwords. |
-| `eval/` | The labelled evaluation set (`labels.json`, a draft until its status says reviewed). Scored with `go run ./cmd/eval score`. |
+| `eval/` | The labelled evaluation set (`labels.json`, a draft until its status says reviewed) and a second, model-made set (`labels.fable.json`). Scored with `go run ./cmd/eval score`. |
 | `internal/graph` | The dependency graph: `graph.go` builds nodes and edges from scan results, `store.go` loads them into Postgres and answers the three questions, `keys.go` builds Connect's lookup keys. |
 | `seed/` | Data shipped with the repo: the software inventory, a recorded NVD sample for offline runs, the demo fixtures and `sample-repo/`, manifests for `scan inventory`. |
 | `.github/workflows/` | CI: vet, tests, vulnerability scan, Connect lint and the evaluation gate. |

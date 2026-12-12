@@ -22,7 +22,7 @@ const (
 
 // SinglePromptVersion is the prompt version of single-call mode. Bump it
 // whenever singleSystem or prompts/single.json changes.
-const SinglePromptVersion = "single-v3"
+const SinglePromptVersion = "single-v5"
 
 // maxSourceChars caps each source text in the one prompt. Advisory pages
 // are already cut by the fetcher; this also bounds the feed's description.
@@ -57,10 +57,11 @@ asset_class, one of:
 - unknown: none of the above can be determined.
 Extraction rules:
 ` + extractRules + `
-Priority, decided last and only from the facts you extracted and the DEPLOYMENT block:
+Priority, decided last and only from the facts you extracted, the DEPLOYMENT block and the publisher version ranges block:
 - P1 patch now: actively exploited, or trivially exploitable on an exposed system we run. P2 patch in the current cycle. P3 schedule. P4 no action needed (including anything we do not run).
 - rationale: one or two sentences a busy engineer can act on, naming the affected asset.
-- confidence: your certainty from 0 to 1 that the whole answer is complete and correct.`
+- confidence: your certainty from 0 to 1 that the whole answer is complete and correct.
+` + publisherRangesRule
 
 // singleAnswer is the one object the model returns: an extraction plus the
 // class and the decision.
@@ -145,9 +146,14 @@ func comparePriority(proposed cve.Priority, f Facts) (final cve.Priority, outcom
 }
 
 // singlePrompt builds the one prompt. The deployment block is ours; every
-// source is wrapped as untrusted data.
-func singlePrompt(rec cve.Record, sources []Source, deployment string) (system, user string, schema []byte) {
-	return singleSystem, rec.ID + "\n\nDEPLOYMENT\n" + deployment + "\n\n" + sourcesBlock(sources), singleSchema
+// source, and the publisher ranges block when there is one, is wrapped as
+// untrusted data.
+func singlePrompt(rec cve.Record, sources []Source, deployment, ranges string) (system, user string, schema []byte) {
+	user = rec.ID + "\n\nDEPLOYMENT\n" + deployment + "\n\n"
+	if ranges != "" {
+		user += ranges + "\n\n"
+	}
+	return singleSystem, user + sourcesBlock(sources), singleSchema
 }
 
 // deployment describes, from our own data only, what we run that the
@@ -191,7 +197,7 @@ func singleRepairMessage(previous string, problems []string) string {
 // schema or evidence guard. ok is false when the second answer fails too.
 // The error is only ever a failed model call.
 func (p *Pipeline) ask(ctx context.Context, rec cve.Record, sources []Source, f Facts, res *cve.Result) (got checked, ok bool, err error) {
-	system, user, schema := singlePrompt(rec, sources, p.deployment(rec, f))
+	system, user, schema := singlePrompt(rec, sources, p.deployment(rec, f), p.publisherRangeFacts(rec, p.lookupHits(rec)))
 	prompt, step := user, "single"
 	for attempt := 0; attempt < 2; attempt++ {
 		raw, err := p.call(ctx, p.d.LLM, step, system, prompt, schema)

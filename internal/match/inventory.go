@@ -1,6 +1,6 @@
 // Inventory and Asset; Load reads and validates seed/sbom.json once at startup.
 // Lookup(vendor, product) and HasVendor over normalised names.
-// normalize: lowercase, strip punctuation, apply the vendor alias table.
+// normalize: lowercase, strip punctuation, apply the vendor alias table; a listed repackager agrees with any vendor.
 
 package match
 
@@ -33,11 +33,15 @@ type Inventory struct {
 	byProduct map[string][]Asset
 	vendors   map[string]bool
 	aliases   map[string]string
+	// repackagers ship other vendors' products under their own vendor name
+	// (Debian's redis), so their name agrees with any asset's vendor.
+	repackagers map[string]bool
 }
 
 type inventoryFile struct {
-	Assets  []Asset           `json:"assets"`
-	Aliases map[string]string `json:"aliases"`
+	Assets      []Asset           `json:"assets"`
+	Aliases     map[string]string `json:"aliases"`
+	Repackagers []string          `json:"repackagers"`
 }
 
 // Load reads the inventory file and rejects entries it could never match.
@@ -50,18 +54,23 @@ func Load(path string) (*Inventory, error) {
 	if err := json.Unmarshal(b, &f); err != nil {
 		return nil, fmt.Errorf("decode inventory %s: %w", path, err)
 	}
-	return New(f.Assets, f.Aliases)
+	return New(f.Assets, f.Aliases, f.Repackagers)
 }
 
-// New builds an Inventory from assets and a vendor alias table.
-func New(assets []Asset, aliases map[string]string) (*Inventory, error) {
+// New builds an Inventory from assets, a vendor alias table and the
+// vendors that repackage other vendors' products.
+func New(assets []Asset, aliases map[string]string, repackagers []string) (*Inventory, error) {
 	inv := &Inventory{
-		byProduct: map[string][]Asset{},
-		vendors:   map[string]bool{},
-		aliases:   map[string]string{},
+		byProduct:   map[string][]Asset{},
+		vendors:     map[string]bool{},
+		aliases:     map[string]string{},
+		repackagers: map[string]bool{},
 	}
 	for from, to := range aliases {
 		inv.aliases[clean(from)] = clean(to)
+	}
+	for _, r := range repackagers {
+		inv.repackagers[inv.normalize(r)] = true
 	}
 	var errs []error
 	for i, a := range assets {
@@ -80,10 +89,11 @@ func New(assets []Asset, aliases map[string]string) (*Inventory, error) {
 
 // Lookup returns the assets running product. A vendor that agrees with one
 // of them narrows the answer to those; a missing vendor on either side
-// agrees, because CVE records often carry "n/a". When no vendor agrees the
-// product name alone decides: publishers file one product under several
-// vendor names (Spring Framework under "Spring" and "VMware", Debian's
-// redis), and a wrong extra match is seen by a person while a miss is silent.
+// agrees, because CVE records often carry "n/a". Known other names agree
+// through the alias table ("Spring" for VMware) and the repackager list
+// (Debian's redis). When still no vendor agrees the product name alone
+// decides, and Match marks the hit name-only so a person looks: a wrong
+// extra match is seen while a miss is silent.
 //
 // shortcut: a generic product name ("Server") can match another vendor's
 // product; key assets by CPE or purl when the inventory carries them.
@@ -100,10 +110,11 @@ func (inv *Inventory) Lookup(vendor, product string) []Asset {
 	return out
 }
 
-// vendorAgrees reports whether vendor does not contradict the asset's.
+// vendorAgrees reports whether vendor does not contradict the asset's: the
+// same name after the alias table, a missing one, or a listed repackager.
 func (inv *Inventory) vendorAgrees(vendor string, a Asset) bool {
 	want, have := inv.normalize(vendor), inv.normalize(a.Vendor)
-	return want == "" || want == "na" || have == "" || want == have
+	return want == "" || want == "na" || have == "" || want == have || inv.repackagers[want]
 }
 
 // HasVendor reports whether any asset comes from vendor.

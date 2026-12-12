@@ -57,8 +57,8 @@ TRIAGE_MODE=single LLM_BASE_URL=https://<endpoint>/v1 LLM_API_KEY=<key> LLM_MODE
 - **What the code checks after the call, in order** (each is recorded on the result as `guards`):
   1. `input`: every source is cut to a fixed length and wrapped in markers it cannot close.
   2. `schema`: one JSON object, a known class, a known priority, a rationale.
-  3. `evidence`: every version and quote must be in the source it names (the same check multi mode uses).
-  4. `inventory_match`: the publisher's products and the model's product against what we run. The model can add a match, never remove the publisher's.
+  3. `evidence`: every version and quote must be in the source it names (the same check multi mode uses). A version the source states as an upper bound ("X and below", "X and earlier", "up to and including X") is kept as <= X, whichever bound the model put it in.
+  4. `inventory_match`: the publisher's products and the model's product against what we run. The model can add a match, never remove the publisher's. A vendor name in the inventory file's `aliases` or `repackagers` list (Spring for VMware, Debian for its redis) counts as the same vendor; any other vendor mismatch matches by product name only and goes to review. The publisher's version ranges for each matched asset are shown to the model next to the version we run, as untrusted data (in multi mode, in the decide prompt).
   5. `hard_bounds`: exploited and ours is P1; not ours is P4; whatever the model said.
   6. `recompute_compare`: the priority is worked out again by rules from the checked facts. A model priority more than one level away goes to review at the rule priority.
   7. `confidence`: named checks on the answer (quotes found, publisher's product, router class, advisory page read; see `internal/triage/confidence.go`). All pass: publish. Any fails: review, with the failed checks on the result as `failed_checks`. There is no second-opinion call in this mode.

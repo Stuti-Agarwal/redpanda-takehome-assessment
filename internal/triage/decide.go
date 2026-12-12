@@ -71,7 +71,7 @@ func (p *Pipeline) decide(ctx context.Context, rec cve.Record, ext cve.Extractio
 		Rationale: "Decided by rules: the model did not return a usable decision.",
 		DecidedBy: "rules",
 	}
-	system, user, schema := decidePrompt(rec, ext, m, rem, f)
+	system, user, schema := decidePrompt(rec, ext, m, rem, f, p.publisherRangeFacts(rec, m.Assets))
 	if p.o.Decide != nil {
 		start := p.o.Now()
 		proposed, err := p.o.Decide(ctx, user, f)

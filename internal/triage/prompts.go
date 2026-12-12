@@ -16,7 +16,7 @@ import (
 // PromptVersion is stored on every result. Bump it whenever a prompt or
 // schema changes: results from the old prompts are then re-triaged on
 // replay instead of being skipped as unchanged.
-const PromptVersion = "v5"
+const PromptVersion = "v7"
 
 var (
 	//go:embed prompts/route.json
@@ -80,7 +80,13 @@ Work in this order: first list every version number that appears in the sources,
 const decideSystem = `You are a vulnerability management lead deciding how urgently your organisation must act on one vulnerability. ` + untrustedRule + `
 Priorities: P1 patch now (actively exploited or trivially exploitable on an exposed system we run), P2 patch in the current cycle, P3 schedule, P4 no action needed.
 Weigh: whether we run an affected version, whether the preconditions hold in our deployment, exposure to the network, whether authentication is needed, exploitation signals, and how easy the fix is.
-rationale: one or two sentences a busy engineer can act on, naming the affected asset. confidence is your certainty from 0 to 1.`
+rationale: one or two sentences a busy engineer can act on, naming the affected asset. confidence is your certainty from 0 to 1.
+` + publisherRangesRule
+
+// publisherRangesRule explains the publisher version ranges block to the
+// decide and single-call prompts.
+const publisherRangesRule = `The block labelled "publisher version ranges", when present, lists for each asset we run its version next to the version ranges the CVE's publisher marks as affected. ` +
+	`Publishers fill these loosely: use them to judge whether the version we run is affected, never as a source to quote or copy versions from.`
 
 // wrapUntrusted marks text as data. The delimiter characters are removed
 // from the text first, so nothing inside can end the block early and have
@@ -110,10 +116,11 @@ func extractPrompt(rec cve.Record, sources []Source, verify bool) (system, user 
 	return system, rec.ID + "\n\n" + sourcesBlock(sources), extractSchema
 }
 
-// decidePrompt gives the model structured facts only. The advisory text is
-// not repeated here: by this step everything taken from it has passed
-// validation, which keeps untrusted text away from the decision.
-func decidePrompt(rec cve.Record, ext cve.Extraction, m cve.Match, rem *cve.Remediation, f Facts) (system, user string, schema []byte) {
+// decidePrompt gives the model structured facts only, and the publisher's
+// version ranges block when there is one. The advisory text is not repeated
+// here: by this step everything taken from it has passed validation, which
+// keeps untrusted text away from the decision.
+func decidePrompt(rec cve.Record, ext cve.Extraction, m cve.Match, rem *cve.Remediation, f Facts, ranges string) (system, user string, schema []byte) {
 	facts, _ := json.MarshalIndent(struct {
 		CVE         string           `json:"cve"`
 		Extraction  cve.Extraction   `json:"extraction"`
@@ -123,5 +130,9 @@ func decidePrompt(rec cve.Record, ext cve.Extraction, m cve.Match, rem *cve.Reme
 		EPSS        float64          `json:"epss"`
 		CVSS        float64          `json:"cvss_score"`
 	}{rec.ID, ext, m, rem, f.KEV, f.EPSS, f.CVSS}, "", " ")
-	return decideSystem, wrapUntrusted("facts", string(facts)), decideSchema
+	user = wrapUntrusted("facts", string(facts))
+	if ranges != "" {
+		user += "\n\n" + ranges
+	}
+	return decideSystem, user, decideSchema
 }

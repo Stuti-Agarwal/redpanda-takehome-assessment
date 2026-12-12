@@ -172,6 +172,7 @@ type options struct {
 	cache   string
 	offline bool
 	osv     osv.Client
+	skip    osv.Skip
 	now     time.Time
 }
 
@@ -215,7 +216,7 @@ func scanSource(ctx context.Context, s Source, o options) (graph.Snapshot, error
 		snap.Assets = append(snap.Assets, found...)
 	}
 	if !o.offline {
-		report, err := check(ctx, o.osv, snap.Assets)
+		report, err := check(ctx, o.osv, o.skip, snap.Assets)
 		if err != nil {
 			return snap, fmt.Errorf("osv: %w", err)
 		}
@@ -274,6 +275,7 @@ func all(args []string) error {
 	merge := fs.String("merge", "", "existing inventory to keep: its assets and aliases come first")
 	jobs := fs.Int("jobs", 4, "sources scanned at once")
 	offline := fs.Bool("offline", os.Getenv("OSV_OFFLINE") == "1", "send nothing to OSV; no package then counts as checked")
+	skipFile := fs.String("osv-skip", "", "JSON file of name patterns never sent to OSV (see seed/osv_skip.json)")
 	timeout := fs.Duration("timeout", 30*time.Minute, "give up after this long")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -282,6 +284,10 @@ func all(args []string) error {
 		return errors.New("all: -config and -out are required, and -jobs is at least 1")
 	}
 	sources, err := loadConfig(*config)
+	if err != nil {
+		return err
+	}
+	skip, err := loadSkip(*skipFile)
 	if err != nil {
 		return err
 	}
@@ -303,7 +309,7 @@ func all(args []string) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), *timeout)
 	defer cancel()
-	result := scanAll(ctx, sources, previous, *jobs, options{cache: *cache, offline: *offline, now: time.Now().UTC().Truncate(time.Second)})
+	result := scanAll(ctx, sources, previous, *jobs, options{cache: *cache, offline: *offline, skip: skip, now: time.Now().UTC().Truncate(time.Second)})
 
 	// The worker's three files are read back out of the graph, so they
 	// cannot disagree with it.

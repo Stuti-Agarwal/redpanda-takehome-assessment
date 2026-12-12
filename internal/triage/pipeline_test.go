@@ -634,15 +634,20 @@ func TestNameOnlyMatchNeedsReview(t *testing.T) {
 		t.Errorf("name only: status %s reason %q priority %s", res.Status, res.ReviewReason, res.Decision.Priority)
 	}
 	for name, s := range map[string]setup{
-		"with a publisher":        {assets: []match.Asset{scanned}},
-		"hand-written":            {assets: []match.Asset{handWritten}},
-		"confirmed by the scan":   {assets: []match.Asset{bare}, reach: finding(acme.ID, "billing", cve.Yes)},
-		"a named asset beside it": {assets: []match.Asset{bare, handWritten}},
+		"with a publisher":      {assets: []match.Asset{scanned}},
+		"hand-written":          {assets: []match.Asset{handWritten}},
+		"confirmed by the scan": {assets: []match.Asset{bare}, reach: finding(acme.ID, "billing", cve.Yes)},
 	} {
 		s.llm, s.docs = goodLLM(0.9, "P1"), advisory
 		if res := run(t, s, acme); res.Status != cve.StatusPublished {
 			t.Errorf("%s: status %s (%s)", name, res.Status, res.ReviewReason)
 		}
+	}
+	// A named asset beside it does not settle the bare one: the model is
+	// asked, and an answer it cannot support sends the result to review.
+	res = run(t, setup{llm: goodLLM(0.9, "P1"), assets: []match.Asset{bare, handWritten}}, acme)
+	if res.Status != cve.StatusReview || !strings.Contains(res.ReviewReason, "possible match not confirmed: acme.example/server") {
+		t.Errorf("a named asset beside it: status %s (%s)", res.Status, res.ReviewReason)
 	}
 }
 

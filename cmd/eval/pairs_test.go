@@ -29,6 +29,7 @@ func TestScorePairs(t *testing.T) {
 		`{"same_package":"yes","quote":"Some say requests is affected by it too"}`, // a wrong yes
 		`{"same_package":"no","quote":""}`,                                         // right
 		`{"same_package":"yes","quote":"not in the text at all"}`,                  // counts as unclear: wrong, but not a wrong yes
+		`{"same_package":"unclear","quote":""}`,                                    // the recheck stays unclear
 	}
 	var out strings.Builder
 	right, wrongYes := scorePairs(context.Background(), triage.New(triage.Deps{LLM: &llm}, triage.Options{}), pairs, &out)

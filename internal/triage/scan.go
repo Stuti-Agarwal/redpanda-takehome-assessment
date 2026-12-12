@@ -132,13 +132,14 @@ func scanRemediation(hits []cve.AssetHit, fixed string, ordered bool) *cve.Remed
 }
 
 // nameOnlyMatch reports whether the match rests only on scanned packages
-// that have no publisher name (npm and PyPI give none), so a CVE for any
-// product called "server" or "config" would match them.
+// matched with no vendor to compare (npm and PyPI give none, and a CVE may
+// name none), so a CVE for any product called "server" or "config" would
+// match them.
 //
 // Rule "name-only match needs review": such a result is never published on
 // its own; a person confirms it. A scan that ties the exact package version
 // to the CVE (govulncheck, or an OSV entry) lifts it. OSV having no entry
-// lifts nothing and clears nothing.
+// lifts nothing and clears nothing. A model yes on the name lifts it too.
 func nameOnlyMatch(m cve.Match) bool {
 	any := false
 	for _, a := range m.Assets {

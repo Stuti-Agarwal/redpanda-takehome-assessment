@@ -327,7 +327,7 @@ func (p *Pipeline) matchInventory(ctx context.Context, rec cve.Record, ext cve.E
 	}
 	// Packages whose name is only close to the advisory's: the model says
 	// whether they are the same software, code decides the rest.
-	res.Match = p.linkNames(ctx, rec, ext, sources, res.Match, sc.hits)
+	res.Match = p.linkNames(ctx, rec, ext, sources, res.Match, sc.hits, facts.KEV)
 	if ctx.Err() != nil {
 		return facts, ctx.Err()
 	}
@@ -401,9 +401,13 @@ func (p *Pipeline) observe(c Call) {
 func merge(m, add cve.Match) cve.Match {
 	for _, h := range add.Assets {
 		if i := slices.IndexFunc(m.Assets, func(have cve.AssetHit) bool { return have.Name == h.Name }); i >= 0 {
-			if h.MatchedBy != "" {
+			// A vendor compared under another name settles the name-only doubt.
+			if nameOnly := m.Assets[i].NameOnly && h.NameOnly; h.MatchedBy != "" || nameOnly != m.Assets[i].NameOnly {
 				m.Assets = slices.Clone(m.Assets)
-				m.Assets[i].MatchedBy = h.MatchedBy
+				m.Assets[i].NameOnly = nameOnly
+				if h.MatchedBy != "" {
+					m.Assets[i].MatchedBy = h.MatchedBy
+				}
 			}
 			continue
 		}

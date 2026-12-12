@@ -118,6 +118,10 @@ func TestUnsettledNameGoesToReview(t *testing.T) {
 		if len(res.Match.Assets) != 0 || len(res.Match.NameChecks) != 1 || res.Match.NameChecks[0].Verdict != "unclear" {
 			t.Errorf("%s: match %+v", name, res.Match)
 		}
+		// Asked twice, and both reasons kept.
+		if n := res.Match.NameChecks[0].Note; llm.calls["link"] != 2 || !strings.HasPrefix(n, "first answer: ") || !strings.Contains(n, "; recheck: ") {
+			t.Errorf("%s: %d questions, note %q", name, llm.calls["link"], n)
+		}
 	}
 	// "protobuf.js" in a quote does not name the package protobufjs.
 	res := run(t, setup{llm: linkLLM("protobuf.js", yes("A flaw in protobuf.js allows remote code execution")), assets: []match.Asset{pkg("npm", "protobufjs", "5.3.10")}}, advisoryFor("protobuf.js"))
@@ -131,6 +135,75 @@ func TestUnsettledNameGoesToReview(t *testing.T) {
 	}
 }
 
+// The same name with no vendor to compare, on either side, is asked too.
+func TestExactNameWithoutVendorIsAsked(t *testing.T) {
+	noVendor := advisoryFor("Next")
+	noVendor.Affected[0].Vendor = "n/a"
+	for name, c := range map[string]struct {
+		asset match.Asset
+		rec   cve.Record
+	}{
+		"no vendor in the inventory": {pkg("npm", "next", "5.3.10"), advisoryFor("Next")},
+		// Neither the model nor the publisher names a vendor.
+		"no vendor in the advisory": {match.Asset{Name: "web/go.mod:acme.example/next@5.3.10", Vendor: "Acme", Product: "next", Version: "5.3.10", Ecosystem: "go", Package: "next", Source: "go.mod", Repo: "web"}, noVendor},
+	} {
+		asset := c.asset
+		llm := linkLLM("Next", yes(quoteNext))
+		res := run(t, setup{llm: llm, docs: advisory, assets: []match.Asset{asset}}, c.rec)
+		if llm.calls["link"] != 1 || len(res.Match.Assets) != 1 || res.Match.Assets[0].LinkedBy != "model" || res.Status != cve.StatusPublished {
+			t.Errorf("%s: %d questions, assets %+v, status %s (%s)", name, llm.calls["link"], res.Match.Assets, res.Status, res.ReviewReason)
+		}
+		// A "no" takes it out, and the CVE stays quiet.
+		res = run(t, setup{llm: linkLLM("Next", no), docs: advisory, assets: []match.Asset{asset}}, c.rec)
+		if len(res.Match.Assets) != 0 || res.Status == cve.StatusReview {
+			t.Errorf("%s rejected: assets %+v, status %s (%s)", name, res.Match.Assets, res.Status, res.ReviewReason)
+		}
+	}
+}
+
+// A model "no" on an exact name with no vendor keeps the match only when the
+// CVE is known exploited, and sends it to review with that reason first;
+// otherwise the package is dropped and the CVE stays quiet. A look-alike is
+// dropped either way.
+func TestExploitedCVEKeepsARejectedExactName(t *testing.T) {
+	for name, c := range map[string]struct {
+		product   string
+		kev, kept bool
+	}{
+		"exact name, exploited":     {"Next", true, true},
+		"exact name, not exploited": {"Next", false, false},
+		"look-alike, exploited":     {"Next.js", true, false},
+	} {
+		res := run(t, setup{llm: linkLLM(c.product, no), docs: advisory, kev: fakeKEV{listed: c.kev}, assets: []match.Asset{pkg("npm", "next", "5.3.10")}}, advisoryFor(c.product))
+		if (len(res.Match.Assets) == 1) != c.kept {
+			t.Errorf("%s: assets %+v", name, res.Match.Assets)
+		}
+		switch {
+		case c.kept && (res.Status != cve.StatusReview || !strings.HasPrefix(res.ReviewReason, reasonKeptOnKEV+"next (npm) for Next")):
+			t.Errorf("%s: status %s (%s)", name, res.Status, res.ReviewReason)
+		case c.kept && res.Decision.Priority != cve.P1:
+			t.Errorf("%s: priority %s, want P1", name, res.Decision.Priority)
+		case !c.kept && (res.Status == cve.StatusReview || strings.Contains(res.ReviewReason, reasonKeptOnKEV)):
+			t.Errorf("%s: a rejected name went to review: status %s (%s)", name, res.Status, res.ReviewReason)
+		}
+	}
+}
+
+// One recheck settles a first answer that was unclear; the recheck carries
+// the first answer and its reason, as the extraction repair does.
+func TestRecheckSettlesAnUnclearAnswer(t *testing.T) {
+	llm := linkLLM("Next.js", unclear)
+	llm.answers["link"] = []string{unclear, yes(quoteNext)}
+	res := run(t, setup{llm: llm, docs: advisory, assets: []match.Asset{pkg("npm", "next", "5.3.10")}}, advisoryFor("Next.js"))
+	c := res.Match.NameChecks[0]
+	if llm.calls["link"] != 2 || c.Verdict != "yes" || c.Note != "first answer: the model said unclear; recheck: yes" || res.Status != cve.StatusPublished {
+		t.Errorf("%d questions, check %+v, status %s (%s)", llm.calls["link"], c, res.Status, res.ReviewReason)
+	}
+	if q := llm.users[len(llm.users)-2]; !strings.Contains(q, "Your previous answer was:\n"+unclear) {
+		t.Errorf("recheck prompt: %q", q[max(0, len(q)-300):])
+	}
+}
+
 func TestNamesThatAreNeverAsked(t *testing.T) {
 	// The publisher's vendor and product both match; only the package name carries an owner.
 	owned := pkg("composer", "vercel/widgets", "5.3.10")
@@ -140,13 +213,11 @@ func TestNamesThatAreNeverAsked(t *testing.T) {
 		asset   match.Asset
 		linked  string
 	}{
-		"spelled the same":       {"Next", pkg("npm", "next", "5.3.10"), "name_only"},
-		"same, with a publisher": {"Acme Server", scanned, "exact"},
-		"owner in the package":   {"Widgets", owned, "exact"},
-		"a common word":          {"Server", pkg("npm", "servers", "5.3.10"), ""},
-		"a short name":           {"Vue", pkg("npm", "vuejs", "5.3.10"), ""},
-		"scoped common word":     {"core.js", pkg("npm", "@babel/core", "5.3.10"), ""},
-		"unrelated":              {"left-pad", pkg("npm", "next", "5.3.10"), ""},
+		"owner in the package": {"Widgets", owned, "exact"},
+		"a common word":        {"Server", pkg("npm", "servers", "5.3.10"), ""},
+		"a short name":         {"Vue", pkg("npm", "vuejs", "5.3.10"), ""},
+		"scoped common word":   {"core.js", pkg("npm", "@babel/core", "5.3.10"), ""},
+		"unrelated":            {"left-pad", pkg("npm", "next", "5.3.10"), ""},
 	} {
 		llm := linkLLM(s.product, yes(quoteNext))
 		res := run(t, setup{llm: llm, assets: []match.Asset{s.asset}}, advisoryFor(s.product))

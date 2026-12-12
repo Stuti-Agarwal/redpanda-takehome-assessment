@@ -73,6 +73,7 @@ func check(rec cve.Record, class cve.AssetClass, ext cve.Extraction, claimed, ba
 
 // Review reasons of the match checks.
 const (
+	reasonKeptOnKEV       = "the CVE is known exploited, so a match the model said is not the same software was kept; confirm it: "
 	reasonNameOnlyPackage = "matched only on a package name with no publisher; confirm it is the same software"
 	reasonUnclearName     = "possible match not confirmed: "
 )
@@ -80,6 +81,8 @@ const (
 // withMatchChecks adds the checks of what the match established to those
 // of the extraction. Each fails to review: a second extraction cannot
 // settle any of them, so none is a verify reason. Their reasons come first.
+//   - kept on KEV: an exact-name package the model rejected, kept because
+//     the CVE is known exploited (see keptNames). First, so its reason leads.
 //   - not reached: a code scan found no call path (see notReached).
 //   - name-only package: every affected asset is a scanned package tied to
 //     the CVE by name, with no publisher to confirm it.
@@ -87,6 +90,9 @@ const (
 //     was neither confirmed nor rejected (see linkNames).
 func withMatchChecks(action Action, failed []string, f Facts, m cve.Match) (Action, []string) {
 	var review []string
+	if kept := keptNames(m); kept != "" {
+		review = append(review, reasonKeptOnKEV+truncate(kept, 200))
+	}
 	if r := notReached(f, m); r != "" {
 		review = append(review, r)
 	}

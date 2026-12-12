@@ -153,8 +153,8 @@ type AssetHit struct {
 	Package string `json:"package,omitempty"`
 	Source  string `json:"source,omitempty"`
 	Repo    string `json:"repo,omitempty"`
-	// NameOnly: the asset has no publisher name, so it matched the CVE on
-	// its package name alone.
+	// NameOnly: the asset or the CVE has no publisher name, so it matched
+	// the CVE on its package name alone.
 	NameOnly bool `json:"name_only,omitempty"`
 	// Reachable is a code scan's verdict for this asset; empty means the
 	// scan did not cover it.
@@ -166,7 +166,7 @@ type AssetHit struct {
 	// matched on names only.
 	ConfirmedBy string `json:"confirmed_by,omitempty"`
 	// LinkedBy says what tied the asset to the CVE: "exact" (vendor and
-	// product names), "name_only" (a package name with no publisher),
+	// product names), "name_only" (a package name with no vendor to compare),
 	// "model" (a close name the model confirmed), "osv" or "govulncheck".
 	LinkedBy string `json:"linked_by,omitempty"`
 	// Ecosystem is the package manager of a scanned asset; Fixed is the
@@ -185,7 +185,7 @@ type NameCheck struct {
 	Product   string `json:"product"` // the advisory's name
 	Ecosystem string `json:"ecosystem"`
 	Package   string `json:"package"`
-	Verdict   string `json:"verdict"` // yes, no or unclear; unclear is a possible match and needs a person
+	Verdict   string `json:"verdict"` // yes, no or unclear; unclear needs a person, as does a model no kept for a KEV CVE
 	By        string `json:"by"`      // model, osv, or none when it was not asked
 	Quote     string `json:"quote,omitempty"`
 	Note      string `json:"note,omitempty"`

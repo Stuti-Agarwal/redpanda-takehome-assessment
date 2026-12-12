@@ -62,7 +62,7 @@ func TestCheckSendsOnlyPackageIdentity(t *testing.T) {
 		{Asset: match.Asset{Name: "fw-edge", Product: "FortiOS", Version: "7.4.4"}},    // declared: not asked
 	}
 	rt := &recorded{}
-	report, err := check(context.Background(), osv.Client{HTTP: &http.Client{Transport: rt}}, assets)
+	report, err := check(context.Background(), osv.Client{HTTP: &http.Client{Transport: rt}}, nil, assets)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -90,11 +90,23 @@ func TestCheckSendsOnlyPackageIdentity(t *testing.T) {
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Errorf("report:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
-	again, _ := check(context.Background(), osv.Client{HTTP: &http.Client{Transport: &recorded{}}}, assets)
+	again, _ := check(context.Background(), osv.Client{HTTP: &http.Client{Transport: &recorded{}}}, nil, assets)
 	a, _ := json.Marshal(report)
 	b, _ := json.Marshal(again)
 	if string(a) != string(b) {
 		t.Error("two runs gave different reports")
+	}
+	// Names on the skip list are never sent: with all of them listed, no request is made.
+	path := filepath.Join(t.TempDir(), "skip.json")
+	os.WriteFile(path, []byte(`{"skip": ["^(?:jinja2|apk-tools|markupsafe)$", "^org\\.apache\\..+$"]}`), 0o600)
+	skip, err := loadSkip(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rt = &recorded{}
+	report, err = check(context.Background(), osv.Client{HTTP: &http.Client{Transport: rt}}, skip, assets)
+	if err != nil || len(rt.sent) != 0 || report.Checked != 0 || len(report.Vulns) != 0 {
+		t.Errorf("all skipped: %v, %d requests, checked %d, findings %d", err, len(rt.sent), report.Checked, len(report.Vulns))
 	}
 }
 

@@ -1,5 +1,5 @@
-// linkNames: for a scanned package whose name is only close to the advisory's product (match.Candidates), ask the model one narrow question: is this the same software?
-// "yes" needs a quote found in the sources and only links the package; whether its version is affected is still decided by comparison in code. Anything else never links.
+// linkNames: for a scanned package whose name is only close to the advisory's product (match.Candidates), or equal with no vendor to compare, ask the model one narrow question: is this the same software?
+// "yes" needs a quote found in the sources and only links the package; whether its version is affected is still decided by comparison in code. Anything else never links; an unclear answer is asked once more, and a second unclear sends the result to review.
 // An OSV report outranks the model both ways; answers are cached per (product, ecosystem, package).
 
 package triage
@@ -19,7 +19,7 @@ import (
 
 // LinkPromptVersion is the version of the same-package prompt and schema.
 // It is part of the stored prompt version, so a change re-triages.
-const LinkPromptVersion = "link-v1"
+const LinkPromptVersion = "link-v2" // v2: the recheck of an unclear answer
 
 // Prompts and SinglePrompts are what a result stores as its prompt version
 // in multi and single mode. Both modes ask the same-package and
@@ -29,8 +29,9 @@ const (
 	SinglePrompts = SinglePromptVersion + "+" + LinkPromptVersion + "+" + BreakingPromptVersion
 )
 
-// maxNameChecks caps the model questions one CVE may cost. Candidates past
-// the cap are listed as unclear, which sends the result to review.
+// maxNameChecks caps the candidates one CVE may ask about; each costs one
+// call, two when the first answer is unclear. Candidates past the cap are
+// listed as unclear, which sends the result to review.
 const maxNameChecks = 5
 
 //go:embed prompts/link.json
@@ -58,6 +59,9 @@ func linkPrompt(product string, a match.Asset, sources []Source) (system, user s
 // sources call product. It returns "yes", "no" or "unclear"; a failed call,
 // an unreadable answer and a "yes" whose quote is not in the sources or
 // does not name the package are all unclear, with the reason in note.
+// An unclear first answer is asked once more, with that answer and the
+// reason attached as in the extraction repair; only a second unclear is
+// returned as unclear, and the note then gives both reasons.
 func (p *Pipeline) SamePackage(ctx context.Context, product string, a match.Asset, sources []Source) (verdict, quote, note string) {
 	key := strings.ToLower(product + "\x00" + a.Ecosystem + "\x00" + a.Package)
 	named := regexp.MustCompile(`(^|[^a-z0-9])` + regexp.QuoteMeta(strings.ToLower(a.Package)) + `([^a-z0-9]|$)`)
@@ -71,46 +75,70 @@ func (p *Pipeline) SamePackage(ctx context.Context, product string, a match.Asse
 		}
 	}
 	system, user, schema := linkPrompt(product, a, sources)
+	verdict, quote, note, raw := p.askLink(ctx, system, user, schema, sources, a.Package, named)
+	if verdict == "unclear" && ctx.Err() == nil {
+		if raw != "" {
+			user += "\n\n" + repairMessage(raw, []string{note})
+		}
+		first := note
+		verdict, quote, note, _ = p.askLink(ctx, system, user, schema, sources, a.Package, named)
+		if note == "" {
+			note = verdict
+		}
+		note = "first answer: " + first + "; recheck: " + note
+	}
+	if verdict != "unclear" {
+		// shortcut: the cache lives in this process and is never emptied; move it to Postgres when the workers restart often or the pairs run past tens of thousands.
+		p.links.Store(key, linkAnswer{SamePackage: verdict, Quote: quote})
+	}
+	return verdict, quote, note
+}
+
+// askLink makes one same-package call and applies the quote guards. raw is
+// the model's answer, empty when the call failed.
+func (p *Pipeline) askLink(ctx context.Context, system, user string, schema []byte, sources []Source, pkg string, named *regexp.Regexp) (verdict, quote, note, raw string) {
 	raw, err := p.call(ctx, p.d.Verifier, "link", system, user, schema)
 	if err != nil {
-		return "unclear", "", "the model call failed: " + truncate(err.Error(), 120)
+		return "unclear", "", "the model call failed: " + truncate(err.Error(), 120), ""
 	}
 	ans, err := ParseJSON[linkAnswer](raw)
 	if err != nil {
 		p.observe(Call{Step: "link", Outcome: OutcomeInvalidJSON})
-		return "unclear", "", "the model's answer could not be read"
+		return "unclear", "", "the model's answer could not be read", raw
 	}
 	switch ans.SamePackage {
 	case "yes":
 		// A wrong yes can raise a priority, so it must point at the text.
 		n := normalizeText(ans.Quote)
 		if len(n) < minQuoteLen || !slices.ContainsFunc(sources, func(s Source) bool { return strings.Contains(normalizeText(s.Text), n) }) {
-			return "unclear", "", "the model said yes but its quote is not in the sources"
+			return "unclear", "", "the model said yes but its quote is not in the sources", raw
 		}
 		// The quote must name our package as the lockfile spells it. Added
 		// after the bundled model called "Requests" and "python-requests"
 		// the same from a sentence that names only the first.
 		if !named.MatchString(n) {
-			return "unclear", "", "the model said yes but its quote does not name the package " + a.Package
+			return "unclear", "", "the model said yes but its quote does not name the package " + pkg, raw
 		}
 	case "no":
+	case "unclear":
+		return "unclear", "", "the model said unclear", raw
 	default:
-		return "unclear", "", ""
+		return "unclear", "", "the model's answer is not yes, no or unclear", raw
 	}
-	// shortcut: the cache lives in this process and is never emptied; move it to Postgres when the workers restart often or the pairs run past tens of thousands.
-	p.links.Store(key, ans)
-	return ans.SamePackage, ans.Quote, ""
+	return ans.SamePackage, ans.Quote, "", raw
 }
 
-// linkNames settles every candidate for the product names of one CVE and
+// linkNames settles every candidate for the product names of one CVE, and
+// every package matched on the exact name with no vendor to compare, and
 // returns the match with the outcome applied:
 //   - yes: the package's assets join the match, judged by version like any other;
-//   - no: they are taken out, if a loose name match had put them in;
+//   - no: they are taken out, if a name match had put them in, and the CVE stays quiet. A known-exploited CVE
+//     keeps an exact-name match the model rejected and goes to review (see keptNames), since a wrong "no" would hide a P1;
 //   - unclear: nothing changes, and the check is listed so the result goes to review.
 //
 // Assets a scan already tied to the CVE (hits) and assets matched with a
-// publisher name are left alone and cost no model call.
-func (p *Pipeline) linkNames(ctx context.Context, rec cve.Record, ext cve.Extraction, sources []Source, m cve.Match, hits []cve.AssetHit) cve.Match {
+// vendor on both sides are left alone and cost no model call.
+func (p *Pipeline) linkNames(ctx context.Context, rec cve.Record, ext cve.Extraction, sources []Source, m cve.Match, hits []cve.AssetHit, kev bool) cve.Match {
 	names := []string{ext.Product}
 	for _, a := range rec.Affected {
 		if !slices.Contains(names, a.Product) {
@@ -121,7 +149,16 @@ func (p *Pipeline) linkNames(ctx context.Context, rec cve.Record, ext cve.Extrac
 	var order []pair
 	groups := map[pair][]match.Asset{}
 	for _, name := range names {
-		for _, a := range p.d.Inventory.Candidates(name) {
+		asks := p.d.Inventory.Candidates(name)
+		// The same name with no vendor to compare on one side is asked too:
+		// a bare name alone does not show it is the same software.
+		for _, a := range p.d.Inventory.Lookup("", name) {
+			same := func(h cve.AssetHit) bool { return h.Name == a.Name && h.NameOnly }
+			if slices.ContainsFunc(m.Assets, same) && !slices.ContainsFunc(asks, func(c match.Asset) bool { return c.Name == a.Name }) {
+				asks = append(asks, a)
+			}
+		}
+		for _, a := range asks {
 			settled := func(h cve.AssetHit) bool { return h.Name == a.Name }
 			if slices.ContainsFunc(hits, settled) || slices.ContainsFunc(m.Assets, func(h cve.AssetHit) bool { return settled(h) && !h.NameOnly }) {
 				continue
@@ -166,7 +203,7 @@ func (p *Pipeline) linkNames(ctx context.Context, rec cve.Record, ext cve.Extrac
 				}
 			}
 		case "no":
-			if slices.ContainsFunc(m.Assets, mine) {
+			if slices.ContainsFunc(m.Assets, mine) && !(kev && check.By == "model") {
 				kept := cve.Match{Affected: cve.No, PreconditionMet: cve.No, NameChecks: m.NameChecks}
 				m = merge(kept, cve.Match{Assets: slices.DeleteFunc(slices.Clone(m.Assets), mine)})
 			}
@@ -177,7 +214,8 @@ func (p *Pipeline) linkNames(ctx context.Context, rec cve.Record, ext cve.Extrac
 
 // osvNamesAnother reports whether the OSV report ties this CVE to a scanned
 // package of the same ecosystem other than pkg. OSV was asked about every
-// scanned package, so it would have named pkg too.
+// scanned package, so it would have named pkg too; a name on the skip list
+// was not asked, but a private package has no OSV entry to miss.
 func (p *Pipeline) osvNamesAnother(cveID, eco, pkg string) bool {
 	return slices.ContainsFunc(p.d.Vulns.ByCVE(cveID), func(v osv.Vuln) bool {
 		return strings.EqualFold(v.Ecosystem, eco) && !strings.EqualFold(v.Package, pkg)
@@ -200,6 +238,19 @@ func labelLinks(m *cve.Match) {
 			a.LinkedBy = "exact"
 		}
 	}
+}
+
+// keptNames lists the exact-name packages the model rejected that are still
+// in the match: linkNames keeps them only for a known-exploited CVE.
+func keptNames(m cve.Match) string {
+	var out []string
+	for _, c := range m.NameChecks {
+		kept := func(h cve.AssetHit) bool { return h.NameOnly && h.Package == c.Package && h.Ecosystem == c.Ecosystem }
+		if c.Verdict == "no" && c.By == "model" && slices.ContainsFunc(m.Assets, kept) {
+			out = append(out, c.Package+" ("+c.Ecosystem+") for "+c.Product)
+		}
+	}
+	return strings.Join(out, ", ")
 }
 
 // unclearNames lists the candidates nobody could confirm or reject.

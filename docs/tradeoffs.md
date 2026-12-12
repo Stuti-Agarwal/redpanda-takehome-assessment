@@ -368,14 +368,14 @@ Built as the most cautious version of each. Rule 1 is settled; the others are no
 | A local OSV mirror (the database is downloadable per ecosystem) | package lists must not leave the network | storage, a sync job, and version matching done here instead of by OSV |
 | trivy or grype instead of syft plus OSV | one tool for images end to end is preferred | a second vulnerability database whose verdicts differ from OSV's in places |
 
-**5. Close names: a pattern finds candidates, the model decides.** Built as the owner asked ("a base regex match and let AI be the final decider"), with guards because a wrong yes can raise a priority: the yes must quote text that names the package, it only links (versions are compared in code), and anything unsettled goes to review.
+**5. Close names: a pattern finds candidates, the model decides.** Built as the owner asked ("a base regex match and let AI be the final decider"), with guards because a wrong yes can raise a priority: the yes must quote text that names the package, it only links (versions are compared in code), and anything unsettled goes to review. A package spelled exactly like the product but with no vendor to compare is asked too. An unclear answer is asked once more. A model "no" drops the package and the CVE stays quiet, as the owner chose; the one exception is a CVE on KEV, which keeps an exact-name package the model rejected and goes to review with that reason first, because a wrong "no" there would hide a P1.
 
 | Alternative | Wins when | Cost |
 |---|---|---|
 | No model: every close name goes to review | reviewers are cheap and model time is not | the review queue grows with every scoped or suffixed package |
-| An alias table kept by hand (the inventory already has one for vendors) | the same few pairs recur | someone must notice each new pair |
+| An alias table kept by hand (the inventory has one for vendor and product names; used for a few publisher names) | the same few pairs recur | someone must notice each new pair |
 | Trust the pattern alone | never, for look-alikes such as `request` and `requests` | wrong links published as matches |
-| Also ask about packages spelled exactly like the product | name-only review is too noisy | a model call per exact match; today those stay under the name-only rule |
+| Send every model "no" to review, not only on KEV | a wrong "no" on a non-exploited CVE costs more than the review queue | every rejected name reaches a person; built and replaced by the KEV-only rule |
 
 **6. Breaking or not: version rules first, release notes read by the model last.** The verdict changes the action (diff, pull request, "needs code changes"), never the priority: how urgent a flaw is does not depend on how hard the fix is.
 

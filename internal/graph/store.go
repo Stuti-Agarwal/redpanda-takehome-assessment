@@ -1,4 +1,4 @@
-// The graph in Postgres: Load replaces the rows of the sources it is given, and three questions are answered by walking edges with recursive queries.
+// The graph in Postgres: Load replaces the rows of the sources it is given and deletes those of sources no longer listed, and three questions are answered by walking edges with recursive queries.
 // BlastRadius: who runs a CVE's package. OpenCVEs: what is open in one repository. Dependents: what needs a package, through any number of hops.
 // Walks over the fixed edge kinds carry their path and a depth limit; the dependency walk keeps a visited set instead, so diamonds and cycles cost nothing extra.
 
@@ -41,13 +41,15 @@ func Open(ctx context.Context, dsn string) (*Store, error) {
 // this one is "graph" in ASCII.
 const loadLock = 0x6772617068
 
-// Load replaces the rows of the sources in r, one transaction per source,
-// and leaves every other source's rows alone; a reader sees a source's old
-// rows or its new ones, never half of each. Then, in one more transaction,
-// it deletes the nodes no edge touches any more, replaces the lookup keys
-// and counts the load in load_version, which tells the workers to read
-// their files again. A failure stops the load; the sources already loaded
-// stay loaded.
+// Load replaces the rows of the sources in r, one transaction per source; a
+// reader sees a source's old rows or its new ones, never half of each. Then,
+// in one more transaction, it deletes the rows of every source not in r (r
+// is the whole config: `scan all` carries forward the sources a run left
+// out, so a missing one was dropped from the config), deletes the nodes no
+// edge touches any more, replaces the lookup keys and counts the load in
+// load_version, which tells the workers to read their files again. An r
+// with no sources (no -graph) loads the lookup keys and leaves the graph
+// alone. A failure stops the load; the sources already loaded stay loaded.
 func (s *Store) Load(ctx context.Context, r Result, keys [][2]string) error {
 	for _, snap := range r.Sources {
 		nodes, edges := Build(Result{Sources: []Snapshot{snap}})
@@ -62,6 +64,15 @@ func (s *Store) Load(ctx context.Context, r Result, keys [][2]string) error {
 	defer tx.Rollback(ctx)
 	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`, loadLock); err != nil {
 		return err
+	}
+	if len(r.Sources) > 0 {
+		names := make([]string, len(r.Sources))
+		for i, snap := range r.Sources {
+			names[i] = snap.Name
+		}
+		if _, err := tx.Exec(ctx, `DELETE FROM edges WHERE source <> ALL($1::text[])`, names); err != nil {
+			return fmt.Errorf("dropped sources: %w", err)
+		}
 	}
 	// Unreachable by any walk; deleted so the table does not grow forever.
 	if _, err := tx.Exec(ctx, `DELETE FROM nodes n

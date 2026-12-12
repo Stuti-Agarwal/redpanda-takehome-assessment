@@ -34,6 +34,9 @@ type Client struct {
 	slots chan struct{}
 	// OnWait, when set, is told how long each call waited for a slot.
 	OnWait func(time.Duration)
+	// OnUsage, when set, is told the tokens the server billed for each
+	// answered call. A server that reports no usage reports zeros.
+	OnUsage func(prompt, completion int)
 }
 
 // New returns a Client. breaker may be shared between clients that talk to
@@ -53,8 +56,9 @@ func (c *Client) Model() string { return c.cfg.Model }
 type chatRequest struct {
 	Model           string          `json:"model"`
 	Messages        []chatMessage   `json:"messages"`
-	Temperature     float64         `json:"temperature"`
-	MaxTokens       int             `json:"max_tokens"`
+	Temperature     *float64        `json:"temperature,omitempty"`
+	MaxTokens       int             `json:"max_tokens,omitempty"`
+	MaxCompletion   int             `json:"max_completion_tokens,omitempty"`
 	ResponseFormat  *responseFormat `json:"response_format,omitempty"`
 	ReasoningEffort string          `json:"reasoning_effort,omitempty"`
 }
@@ -79,6 +83,10 @@ type chatResponse struct {
 	Choices []struct {
 		Message chatMessage `json:"message"`
 	} `json:"choices"`
+	Usage struct {
+		PromptTokens     int `json:"prompt_tokens"`
+		CompletionTokens int `json:"completion_tokens"`
+	} `json:"usage"`
 }
 
 // Complete sends one system and one user message and returns the model's
@@ -92,9 +100,15 @@ func (c *Client) Complete(ctx context.Context, system, user string, schema []byt
 	req := chatRequest{
 		Model:           c.cfg.Model,
 		Messages:        []chatMessage{{Role: "system", Content: system}, {Role: "user", Content: user}},
-		Temperature:     0,
-		MaxTokens:       c.cfg.MaxTokens,
 		ReasoningEffort: c.cfg.ReasoningEffort,
+	}
+	if !c.cfg.OmitTemperature {
+		req.Temperature = new(float64) // 0: the same input should give the same answer
+	}
+	if c.cfg.MaxTokensField == "max_completion_tokens" {
+		req.MaxCompletion = c.cfg.MaxTokens
+	} else {
+		req.MaxTokens = c.cfg.MaxTokens
 	}
 	if len(schema) > 0 {
 		req.ResponseFormat = &responseFormat{Type: "json_schema", JSONSchema: jsonSchema{Name: "answer", Strict: true, Schema: schema}}
@@ -159,6 +173,9 @@ func (c *Client) post(ctx context.Context, body []byte) (string, error) {
 		// The server answered 200 with something that is not a completion.
 		// Retrying may help (a proxy hiccup), so this stays transient.
 		return "", errors.New("model response was not a chat completion")
+	}
+	if c.OnUsage != nil {
+		c.OnUsage(out.Usage.PromptTokens, out.Usage.CompletionTokens)
 	}
 	return out.Choices[0].Message.Content, nil
 }

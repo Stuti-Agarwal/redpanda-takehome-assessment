@@ -1,5 +1,5 @@
 // Metrics struct and NewMetrics: Prometheus counters and histograms on an injected registry.
-// Covers records by outcome, LLM latency and errors, repair attempts, confidence histogram, fetch failures, breaker state.
+// Covers records by outcome, LLM latency and errors, repair attempts, results by status, fetch failures, breaker state.
 // Passed into adapters and glue; pure logic packages take none.
 
 package ops
@@ -14,8 +14,8 @@ type Metrics struct {
 	LLMSeconds     *prometheus.HistogramVec // by step: route, extract, decide, verify; includes LLMWait
 	LLMWait        prometheus.Histogram     // time a call waited for a free slot (LLM_MAX_CONCURRENCY)
 	LLMErrors      *prometheus.CounterVec   // by step
+	LLMTokens      *prometheus.CounterVec   // by direction: prompt, completion; what a hosted model bills
 	Repairs        prometheus.Counter       // extraction repair attempts
-	Confidence     prometheus.Histogram     // final confidence scores
 	Results        *prometheus.CounterVec   // by status and priority
 	FetchFailures  prometheus.Counter       // advisory fetches that failed
 	BreakerOpen    prometheus.Gauge         // 1 while the model is considered down
@@ -37,10 +37,10 @@ func NewMetrics(reg prometheus.Registerer) *Metrics {
 			Name: "triage_llm_wait_seconds", Help: "Time a model call waited for a free slot before it was sent.", Buckets: slow}),
 		LLMErrors: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "triage_llm_errors_total", Help: "Failed model calls by step."}, []string{"step"}),
+		LLMTokens: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "triage_llm_tokens_total", Help: "Tokens reported by the model endpoint, by direction."}, []string{"direction"}),
 		Repairs: prometheus.NewCounter(prometheus.CounterOpts{
 			Name: "triage_repairs_total", Help: "Extraction repair attempts after invalid output."}),
-		Confidence: prometheus.NewHistogram(prometheus.HistogramOpts{
-			Name: "triage_confidence", Help: "Final confidence scores.", Buckets: prometheus.LinearBuckets(0.1, 0.1, 10)}),
 		Results: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "triage_results_total", Help: "Results by status and priority."}, []string{"status", "priority"}),
 		FetchFailures: prometheus.NewCounter(prometheus.CounterOpts{
@@ -48,7 +48,7 @@ func NewMetrics(reg prometheus.Registerer) *Metrics {
 		BreakerOpen: prometheus.NewGauge(prometheus.GaugeOpts{
 			Name: "triage_breaker_open", Help: "1 while the model is considered down."}),
 	}
-	reg.MustRegister(m.Records, m.HandlerSeconds, m.LLMSeconds, m.LLMWait, m.LLMErrors, m.Repairs,
-		m.Confidence, m.Results, m.FetchFailures, m.BreakerOpen)
+	reg.MustRegister(m.Records, m.HandlerSeconds, m.LLMSeconds, m.LLMWait, m.LLMErrors, m.LLMTokens, m.Repairs,
+		m.Results, m.FetchFailures, m.BreakerOpen)
 	return m
 }

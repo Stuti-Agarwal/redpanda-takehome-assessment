@@ -1,6 +1,6 @@
-// Score: weighted sum of quote coverage, model confidence, route/extract agreement and source quality; weights from config.
-// Branch: publish, verify or review by thresholds from config.
-// A heuristic, labelled as one; the weights and thresholds are meant to be tuned on the evaluation set.
+// checks: named tests of a validated extraction, each with a plain-English reason. No score, no weights, no thresholds.
+// A failed check that means a person must look sends the result to review; a softer one to verify (a second extraction).
+// Every check passing publishes. The model's own confidence is not an input: it is the one signal code cannot check.
 
 package triage
 
@@ -11,29 +11,7 @@ import (
 	"cvetriage/internal/cve"
 )
 
-// Inputs are the four signals behind a confidence score, each from 0 to 1.
-type Inputs struct {
-	Coverage  float64 // share of extracted fields backed by a verified quote
-	Model     float64 // the model's own estimate; the least reliable input
-	Agreement float64 // does the extraction fit the route and the CVE's own product data?
-	Source    float64 // how good was the text the model read?
-}
-
-// Weights say how much each input counts. They should add up to 1.
-type Weights struct {
-	Quotes    float64
-	Model     float64
-	Agreement float64
-	Source    float64
-}
-
-// Thresholds split the score into publish, verify and review.
-type Thresholds struct {
-	Publish float64 // at or above: publish
-	Review  float64 // below: review; in between: verify
-}
-
-// Action is what happens to a result at a given confidence.
+// Action is what happens to a result after the checks.
 type Action string
 
 const (
@@ -42,23 +20,86 @@ const (
 	Review  Action = "review"
 )
 
-// Score combines the inputs into one number from 0 to 1. Quote coverage
-// carries the most weight because it is checked by code, not reported by
-// the model.
-func Score(in Inputs, w Weights) float64 {
-	return w.Quotes*in.Coverage + w.Model*in.Model + w.Agreement*in.Agreement + w.Source*in.Source
+// Reasons of the checks. A review reason means the result contradicts
+// itself or has nothing checked behind it; a verify reason means something
+// is missing that a second reading can stand in for.
+const (
+	reasonNoQuote       = "none of the fields the model filled in is backed by a quote found in the sources"
+	reasonOtherProduct  = "the extracted product is not one the CVE's publisher lists"
+	reasonHobby         = "the router called this a hobby project, but we run the publisher's product or it is known to be exploited"
+	reasonSomeQuotes    = "some fields the model filled in had no quote found in the sources and were cleared"
+	reasonNothingStated = "the model stated no affected or fixed versions, preconditions or mitigation"
+	reasonNoPublisher   = "the CVE's publisher lists no product to compare the extracted product with"
+	reasonUnclassified  = "the router could not classify the CVE"
+	reasonNoAdvisory    = "no advisory page was read, only the NVD description"
+)
+
+// check runs every check on one validated extraction and returns the action
+// and the reasons of the checks that failed. claimed and backed are the
+// quote counts from ValidateExtraction; docs are the advisory pages read.
+func check(rec cve.Record, class cve.AssetClass, ext cve.Extraction, claimed, backed int, docs []cve.Document) (Action, []string) {
+	var review, verify []string
+	switch {
+	case claimed > 0 && backed == 0:
+		review = append(review, reasonNoQuote)
+	case backed < claimed:
+		verify = append(verify, reasonSomeQuotes)
+	case claimed == 0:
+		verify = append(verify, reasonNothingStated)
+	}
+	switch publisherLists(rec, ext.Product) {
+	case cve.No:
+		review = append(review, reasonOtherProduct)
+	case cve.Unknown:
+		verify = append(verify, reasonNoPublisher)
+	}
+	switch class {
+	case cve.ClassHobbyProject:
+		review = append(review, reasonHobby)
+	case cve.ClassUnknown:
+		verify = append(verify, reasonUnclassified)
+	}
+	if len(docs) == 0 {
+		verify = append(verify, reasonNoAdvisory)
+	}
+	switch {
+	case len(review) > 0:
+		return Review, append(review, verify...)
+	case len(verify) > 0:
+		return Verify, verify
+	}
+	return Publish, nil
 }
 
-// Branch maps a score to an action: publish at or above the publish
-// threshold, review below the review threshold, verify in between.
-func Branch(score float64, t Thresholds) Action {
-	switch {
-	case score >= t.Publish:
-		return Publish
-	case score < t.Review:
-		return Review
+// Review reasons of the match checks.
+const (
+	reasonNameOnlyPackage = "matched only on a package name with no publisher; confirm it is the same software"
+	reasonUnclearName     = "possible match not confirmed: "
+)
+
+// withMatchChecks adds the checks of what the match established to those
+// of the extraction. Each fails to review: a second extraction cannot
+// settle any of them, so none is a verify reason. Their reasons come first.
+//   - not reached: a code scan found no call path (see notReached).
+//   - name-only package: every affected asset is a scanned package tied to
+//     the CVE by name, with no publisher to confirm it.
+//   - unclear close name: a package whose name is close to the advisory's
+//     was neither confirmed nor rejected (see linkNames).
+func withMatchChecks(action Action, failed []string, f Facts, m cve.Match) (Action, []string) {
+	var review []string
+	if r := notReached(f, m); r != "" {
+		review = append(review, r)
 	}
-	return Verify
+	if nameOnlyMatch(m) {
+		review = append(review, reasonNameOnlyPackage)
+	}
+	if open := unclearNames(m); open != "" {
+		review = append(review, reasonUnclearName+truncate(open, 200))
+	}
+	if len(review) == 0 {
+		return action, failed
+	}
+	return Review, append(review, failed...)
 }
 
 // notReached returns the review remark for a result whose code scan found no
@@ -79,38 +120,34 @@ func notReached(f Facts, m cve.Match) string {
 		" Confirm reachability and set the timeline."
 }
 
-// sourceQuality rates what the model read: the vendor's own advisory is
-// best, any other fetched page is good, the CVE description alone is weakest.
-func sourceQuality(docs []cve.Document) float64 {
-	q := 0.3
-	for _, d := range docs {
-		if d.VendorDomain {
-			return 1
-		}
-		q = 0.6
-	}
-	return q
-}
-
-// agreement checks the extraction against two independent things: the class
-// the router chose and the product named by the CVE's publisher.
-func agreement(rec cve.Record, class cve.AssetClass, ext cve.Extraction) float64 {
-	if ext.Product == "" || class == cve.ClassUnknown || class == cve.ClassHobbyProject {
-		return 0
-	}
+// publisherLists reports whether the CVE's publisher names the extracted
+// product (either name containing the other), and unknown when the
+// publisher names no product at all.
+func publisherLists(rec cve.Record, product string) cve.Tri {
 	known := false
 	for _, a := range rec.Affected {
 		if a.Product == "" || strings.EqualFold(a.Product, "n/a") {
 			continue
 		}
 		known = true
-		x, y := normalizeText(a.Product), normalizeText(ext.Product)
+		x, y := normalizeText(a.Product), normalizeText(product)
 		if strings.Contains(x, y) || strings.Contains(y, x) {
-			return 1
+			return cve.Yes
 		}
 	}
 	if !known {
-		return 0.5 // nothing to compare against
+		return cve.Unknown
 	}
-	return 0
+	return cve.No
+}
+
+// nameOnlyReason is the review reason for a match made by product name
+// under another vendor name.
+const nameOnlyReason = "an asset was matched by product name only: the vendor named with it differs from the inventory's"
+
+// nameOnly reports whether any asset was matched by product name under
+// another vendor name. Such a result goes to review whatever its checks:
+// the match may be another vendor's product. Its priority is not touched.
+func nameOnly(m cve.Match) bool {
+	return slices.ContainsFunc(m.Assets, func(h cve.AssetHit) bool { return h.MatchedBy == cve.MatchedByNameOnly })
 }

@@ -80,8 +80,11 @@ func withScan(m cve.Match, hits []cve.AssetHit) cve.Match {
 		found := false
 		for i := range m.Assets {
 			if m.Assets[i].Name == h.Name {
-				// The scanner's exact match outranks a name match.
+				// The scanner's exact match outranks a name match, the
+				// publisher's vendor name included: the scan tied the CVE
+				// to this exact package and version.
 				m.Assets[i].Affected, m.Assets[i].Reachable, m.Assets[i].NameOnly = cve.Yes, h.Reachable, false
+				m.Assets[i].MatchedBy = ""
 				m.Assets[i].ReachNote, m.Assets[i].ConfirmedBy = h.ReachNote, h.ConfirmedBy
 				m.Assets[i].Fixed = h.Fixed
 				found = true

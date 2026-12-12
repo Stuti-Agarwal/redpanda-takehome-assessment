@@ -22,12 +22,14 @@ Notes for the write-up, not the write-up. Facts only. "Measured" means it was ru
 
 ## 3. One model call or several steps
 
-- **Chosen:** up to four kinds of call per CVE: route (class), extract (facts with quotes; up to 2 repairs), decide (priority and rationale), and a second extraction only for middling confidence.
-- **Alternative:** one prompt that returns class, facts and priority together.
-- **Alternative wins when:** the model is large enough to hold the whole task, or latency per record matters more than cost per record. Fewer calls also means fewer places for an outage to land.
-- **What the steps buy:** route can stop early (hobby project or unknown, not ours, not exploited) before the two expensive calls. Extraction is validated by code before anything depends on it. Decide never sees advisory text, only validated facts, so text from a third-party page cannot argue for a priority.
-- **Measured:** see "Model choice, measured" below.
-- **Where:** `internal/triage/pipeline.go` (`Run`), `route.go`, `extract.go`, `decide.go`, `verify.go`.
+- **Built:** both, behind `TRIAGE_MODE`. `multi` (default): route, extract with up to 2 repairs, decide, and a second extraction when a softer check fails. `single`: one call returns class, facts with quotes, priority and rationale; at most one repair.
+- **What is shared:** everything after the model answers. Quote and version validation, the publisher-product merge, the inventory match, the scan findings, the same-package and breaking-change questions, the hard bounds, the named checks, the unchanged check and the P1 alert are the same functions in both modes.
+- **What the steps buy (multi):** route can stop early before the two expensive calls. Decide never sees advisory text, only validated facts, so a third-party page cannot argue for a priority.
+- **What single gives up, and what replaces it:** the model reads untrusted text in the same call that produces its priority. In its place the priority is recomputed by rules from the validated facts and compared: more than one level apart goes to review at the rule priority. What is left: inside the hard bounds a page can still move the priority by one level (P2 to P1 on something we run). There is no second opinion, so a result that would be verified goes to review. A failed check gets one repair, then the rules decide and nothing from the model is stored.
+- **Single wins when:** the model is large enough to hold the whole task (a hosted model), or calls are billed and latency per record matters. One call sends the sources once; the loop sends them for route, extract and every repair.
+- **Multi wins when:** the model is small and the route step can stop early. After the one repair, a single answer whose product survived validation is kept with the rejected fields cleared (evidence guard `cleaned`), as multi mode does; only invalid JSON or a rejected product ends as `extraction_failed`. Before that change a failure in one field cost the whole answer, and a 4B model lost a quarter of the dev rows that way (table below).
+- **Measured (10 December 2026, draft labels, `qwen3.5:4b`, host Ollama):** on 43 dev rows single took 9.0 s and 1.4 calls per CVE, multi 12.0 s and 4.1 calls; extraction fields were level (in inventory 95% both, affected 83% against 88%); exact priority was 46% for single against 58% for multi. On 22 test rows: 10.3 s against 13.3 s, priority 50% against 63%. Not run against a hosted model: there is no key. Full tables under "Prompts, measured on the labelled set".
+- **Where:** `internal/triage/pipeline.go` (`Run`, `matchInventory`), `single.go` (`runSingle`, `ask`, `comparePriority`), `route.go`, `extract.go`, `decide.go`, `verify.go`.
 
 ## 4. Worker on a topic, or a service called directly
 
@@ -52,10 +54,25 @@ Notes for the write-up, not the write-up. Facts only. "Measured" means it was ru
 - **Filter (measured on the recorded sample):** 60 records in, 25 to the priority lane, 35 ignored, 0 standard. The model never sees the 35. Lanes are fixed rules: rejected or empty, older than `MAX_AGE_DAYS` and not exploited, product in inventory, KEV plus a vendor or missing product data, EPSS, then CVSS 7 or more for a vendor match or missing product data.
 - **EPSS is now itself gated:** the lookup runs only when the lane still depends on it (measured: 5 of 11 synthetic cases made the call; by rule, none of the 25 sample records with a product hit do).
 - **Skip-if-unchanged:** a record whose input hash and prompt version match the stored result makes no model call.
-- **Confidence gating:** the second extraction runs only between the review and publish thresholds (0.5 to 0.8). Below, a person looks; above, it is published.
+- **Confidence gating:** the second extraction runs only when a softer named check fails (see "Confidence: named checks" below). A check that means a person must look sends the result to review; every check passing publishes.
 - **Alternative, batching:** several CVEs per prompt. Wins with a hosted model billed per request or with a large context. Not used: one bad item spoils the whole answer, quote validation per item gets harder, and a 4096-token default context (Ollama) does not hold several advisories.
 - **Alternative, gate everything on confidence:** run a cheap model on all records and escalate. Wins when the feed cannot be filtered by rules. Here the inventory is a better filter than any model and costs nothing.
-- **Where:** `connect/streams/enrich_route.yaml`, `internal/triage/confidence.go` (`Score`, `Branch`), `pipeline.go` (`Prior` check).
+- **Where:** `connect/streams/enrich_route.yaml`, `internal/triage/confidence.go` (`check`), `pipeline.go` (`Prior` check).
+
+## Confidence: named checks, not a score (11 December 2026)
+
+- **Built:** the weighted score (0.4 quotes, 0.2 model, 0.2 agreement, 0.2 source; publish at 0.8, review below 0.5) is gone. No weight or threshold had a measurement behind it. In its place, `check` in `internal/triage/confidence.go` runs named checks, each with a plain-English reason stored on the result as `failed_checks`.
+- **Review (a person must look):** no filled-in field is backed by a quote found in the sources; the extracted product is not one the CVE's publisher lists; the router said hobby project but we run the product or it is exploited.
+- **Verify (a second extraction):** some filled-in fields had no quote and were cleared; the model stated no versions, preconditions or mitigation; the publisher lists no product; the router could not classify; no advisory page was read.
+- **Dropped:** the model's self-reported confidence. Code cannot check it. It is still stored on the extraction.
+- **Known cost:** "no advisory page was read" fails on every row where fetching returns nothing, including every eval row (eval does not fetch). In multi mode those rows make a second extraction; in single mode they go to review.
+- **Measured (11 December 2026, draft labels, `qwen3.5:4b`, thinking off, host Ollama, 43 dev rows, multi mode):** before (saved v5 run, score gates): 42 published, 1 review, 16 through the second extraction, 3.9 calls and 10.8 s per CVE; published rows 95% acceptable priority (40/42), affected 88%, fixed versions 92%. After (named checks): 35 published, 8 review (6 the second extraction disagreed, 2 name-only matches), 41 through the second extraction, 4.7 calls and 15.7 s per CVE; published rows 94% acceptable priority (33/35), affected 91%, fixed versions 97%. The same two published rows have an unacceptable priority in both runs. Every row failed "no advisory page" (eval does not fetch); 16 also failed "nothing stated"; no review check fired. One run each, so a few rows either way is noise. The test split was not run.
+- **Routes not taken (no choice made):**
+  - (a) Fitted weights (logistic regression on the check outcomes). Needs a few hundred reviewed rows, with dev and test kept apart; the 65 draft labels here are far too few. Costs a training step and a refit whenever prompts change.
+  - (b) Keep a score, calibrate its thresholds on dev, report published precision on test. Needs the dev/test split reviewed, not draft. Costs little code; with 43 dev rows a threshold moves on one or two CVEs.
+  - (c) Everything to review until reviewer decisions exist. Needs nothing. Costs reviewer time on every row; it is also how the labels for (a) and (b) would be gathered.
+  - (d) Always run the second extraction and publish only on agreement. Needs no labels. Costs one more extraction call on every CVE that reaches the model (multi mode averaged 3.9 calls per CVE on dev, v5).
+  - (e) Keep the named checks and count, per check, how often a reviewer overturns a result it let through. Needs the reviewer's verdict stored per row, which the board does not record today. Costs a column and a report.
 
 ## Model choice, measured
 
@@ -72,6 +89,193 @@ Same 16 CVEs from the recorded sample, Ollama on the host (Apple silicon, not in
 - With thinking left on, nemotron returned empty content and qwen returned no valid JSON at all.
 - Not measured: whether the published answers are correct. The labelled set for that, `eval/labels.json` (20 CVEs), exists as a draft awaiting the owner's review; no score against it is reported here. "Published" here means "passed every check", not "right".
 - The stricter evidence check added in phase 5 was not re-benchmarked.
+
+## Models looked at (10 December 2026)
+
+Searched the Ollama library and Hugging Face on 10 December 2026; every line is from a fetched page, not memory. No choice is made here. IBM models were left out on request. Machine: Apple M4 Pro, 24 GB; the compose Ollama runs CPU-only in a 10 GB VM.
+
+| Model (tag run) | Base, publisher | Licence | Params | Quant, download | Why on the list | Source |
+|---|---|---|---|---|---|---|
+| `qwen3.5:4b` | Qwen3.5-4B, Alibaba (Feb 2026) | Apache-2.0 | 4.5B | nvfp4, 4.0 GB | current default | ollama.com/library/qwen3.5 |
+| `numind/nuextract3:Q4_K_M` | fine-tune of Qwen3.5-4B, NuMind (Apr 2026) | Apache-2.0 | 4.2B | Q4_K_M, 3.4 GB | trained for structured extraction; its card reports 0.651 against 0.417 for Qwen3.5-4B on NuMind's own 600-document benchmark (not public yet) | ollama.com/numind/nuextract3, huggingface.co/numind/NuExtract3 |
+| `nemotron-3-nano:4b` | NVIDIA | see library page | 4.0B | nvfp4, 2.9 GB | small, already benchmarked here | ollama.com/library/nemotron-3-nano |
+| `gemma4:e2b` | Gemma 4, Google | Apache-2.0 | effective 2B | 7.5 GB | small, already benchmarked here | ollama.com/library/gemma4 |
+| `qwen3.5:9b` | Qwen3.5-9B, Alibaba (Feb 2026) | Apache-2.0 | 9.7B | nvfp4, 7.6 GB | same family, one size up | ollama.com/library/qwen3.5 |
+| `hf.co/unsloth/Qwen3.5-9B-GGUF:Q8_0` | same weights, Unsloth GGUF | Apache-2.0 | 8.95B | Q8_0, 10 GB | second quant level of the same model, to see what quantisation costs | huggingface.co/unsloth/Qwen3.5-9B-GGUF |
+| `gemma4:12b` | Gemma 4 12B, Google (May 2026) | Apache-2.0 | 12.4B | nvfp4, 7.7 GB | mid size from another family | ollama.com/library/gemma4, huggingface.co/google/gemma-4-12B-it |
+| `hf.co/unsloth/Qwen3.8-27B-GGUF:UD-IQ4_XS` | Qwen3.8-27B, Alibaba (Aug 2026), Unsloth dynamic GGUF | Apache-2.0 | 27.3B | IQ4_XS, 15 GB | the largest that fits 24 GB with room for context | huggingface.co/unsloth/Qwen3.8-27B-GGUF |
+
+Looked at and not pulled: `unsloth/gemma-4-26B-A4B-it-GGUF` (UD-IQ4_XS 13.6 GB; next large model to try), `unsloth/Inkling-2-Mini-GGUF` (15.7 GB at IQ4_XS), `unsloth/Qwen4-35B-A3B-GGUF` (about 32 GB at IQ4_XS, does not fit), `LiquidAI/LFM2-1.2B-Extract-GGUF` (licence is "other"), `numind/NuExtract-2.0-8B-GGUF` (MIT, older). All the models above ship with thinking on by default; every run here turned it off (`reasoning_effort: none`).
+
+Decision models (answer a fixed question with a label, no text generated; Ollama `/v1/systemone`): `d3:2b` and `d3:4b` (vLLM Semantic Router, Apache-2.0, 3.1 and 5.6 GB) and `pplx-decider-flash:4b` (Perplexity, built on Qwen3.5-4B, Apache-2.0, 5.6 GB).
+
+## Prompts, measured on the labelled set (10 December 2026)
+
+**The labels are a draft** (65 scored rows, one author, not reviewed), so every accuracy below is a first reading. `qwen3.5:4b`, thinking off, temperature 0, host Ollama (not Docker), default 4,096-token context, one record at a time, no advisory pages fetched. Dev is 43 rows, test 22: one row is 2.3 points on dev and 4.5 on test. Two baseline runs of the same code on dev differed by up to one row per field and three points of priority, so a change of one or two rows is noise.
+
+Before is prompt v3 as merged. After is v4 (`single-v2`) plus the single-call keep-cleaned change.
+
+| Run | Rows | Calls/CVE | Tokens in / out per CVE | s/CVE | First answer valid | Repairs | Bad JSON | Product | In inventory | Affected | Fixed versions | Fix kind | Priority exact | Priority acceptable |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| multi, dev, before | 43 | 4.6 | 3347 / 923 | 18.3 | 29% | 58 | 0 | 97% | 95% | 83% | 86% | 83% | 55% | 97% |
+| multi, dev, after | 43 | 4.1 | 3558 / 600 | 12.0 | 53% | 29 | 0 | 97% | 95% | 88% | 93% | 90% | 58% | 95% |
+| multi, test, before | 22 | 4.3 | 3011 / 776 | 17.5 | 44% | 24 | 0 | 95% | 100% | 81% | 95% | 81% | 59% | 86% |
+| multi, test, after | 22 | 4.3 | 4116 / 652 | 13.3 | 28% | 22 | 0 | 95% | 100% | 90% | 81% | 81% | 63% | 95% |
+| single, dev, before | 43 | 1.8 | 2052 / 633 | 13.3 | 23% | 33 | 0 | 69% | 69% | 62% | 62% | 60% | 37% | 65% |
+| single, dev, keep-cleaned only | 43 | 1.8 | 2055 / 625 | 11.5 | 23% | 33 | 0 | 95% | 95% | 83% | 88% | 81% | 48% | 90% |
+| single, dev, after | 43 | 1.4 | 2214 / 491 | 9.0 | 62% | 16 | 0 | 97% | 95% | 83% | 90% | 88% | 46% | 88% |
+| single, test, before | 22 | 1.8 | 2241 / 681 | 14.2 | 18% | 18 | 0 | 81% | 81% | 77% | 68% | 72% | 54% | 72% |
+| single, test, keep-cleaned only | 22 | 1.9 | 2308 / 706 | 13.2 | 13% | 19 | 0 | 100% | 100% | 90% | 81% | 77% | 68% | 90% |
+| single, test, after | 22 | 1.5 | 2509 / 550 | 10.3 | 45% | 12 | 0 | 95% | 100% | 90% | 72% | 77% | 50% | 81% |
+
+What the numbers support:
+
+- **Cheaper, on both splits.** Multi mode went from 18.3 to 12.0 s per CVE on dev and 17.5 to 13.3 on test, with a third fewer output tokens. Single mode: 13.3 to 9.0 and 14.2 to 10.3.
+- **Field accuracy: no clear change.** On dev every field is equal or up by one to three rows. On test "affected" is up two rows, "fixed versions" is down three, the rest unchanged. That is the dev-to-test gap: the gain in first answers passing validation (29% to 53% on dev) did not carry over (44% to 28% on test).
+- **Why fixed versions fell on test:** the new rule "X in 'before X' is a fixed version" made the model list versions the label does not (lower bounds such as `19.3`, and versions for a row labelled as stating none). It is a real side effect of change 2, seen only after the one test run, and it is left in rather than tuned against test.
+- **Single mode was mostly broken by its own strictness, not by the model.** The keep-cleaned change alone took dev "in inventory" from 69% to 95%. With it, single is level with multi on the extraction fields at 9 to 10 s per CVE and 1.4 to 1.5 calls. Its priority is weaker than multi's (46% and 50% exact against 58% and 63%).
+
+Prompt and validator changes, one at a time, multi mode on dev (each row adds to the one above):
+
+| Run | Rows | Calls/CVE | Tokens in / out per CVE | s/CVE | First answer valid | Repairs | Bad JSON | Product | In inventory | Affected | Fixed versions | Fix kind | Priority exact | Priority acceptable |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| baseline (v3) | 43 | 4.6 | 3347 / 923 | 18.3 | 29% | 58 | 0 | 97% | 95% | 83% | 86% | 83% | 55% | 97% |
+| 1. blank placeholders are not failed checks (code) | 43 | 4.4 | 3102 / 830 | 16.4 | 40% | 47 | 0 | 97% | 95% | 83% | 88% | 83% | 55% | 97% |
+| 2. + range wording rule | 43 | 4.6 | 3576 / 923 | 18.1 | 40% | 52 | 3 | 97% | 95% | 83% | 93% | 83% | 53% | 90% |
+| 3. + tighter evidence rule | 43 | 4.4 | 3455 / 784 | 15.0 | 40% | 46 | 0 | 95% | 93% | 86% | 88% | 86% | 48% | 88% |
+| 4. + two worked examples | 43 | 4.0 | 3495 / 564 | 11.1 | 55% | 28 | 0 | 97% | 95% | 88% | 93% | 88% | 55% | 95% |
+
+- Change 1 is code, not prompt: `""`, `"null"`, `"none"` in a list or a bound, and an evidence entry for a field left empty, are dropped before the checks instead of costing a repair call.
+- Changes 2 and 3 alone are inside the noise. Change 4, two worked examples from invented products, is the one clear step: invented version numbers ("7.4.0 through 7.4.8" answered with 7.4.9) nearly disappeared from the rejections (114 to 0 on dev).
+- **Tried and reverted:** the decide rubric as a four-row table with tie-breaks. On the same saved extraction it moved exact priority from 55% to 62% but acceptable from 97% to 93%, and in a full run to 58% and 88%: the 4B model started answering P1 for high-severity rows that are not exploited. A second wording (cut-offs named by field) was worse (51%, 86%). The decide prompt is unchanged from v3.
+- **Disclosure:** the rejection reasons of the baseline test run were read once before the dev ones. The pattern acted on (invented upper bounds) is also the largest rejection reason on dev. No test row was read when writing a prompt.
+- What was left was mostly not a prompt problem. Three gaps, and what became of them (code only, no prompt or model input changed):
+  - **Fixed: a publisher product under another vendor name was not matched** (Spring Framework filed under "Spring" where the inventory says "VMware"; Debian's redis). `Lookup` required the vendors to agree. Now an agreeing vendor still narrows the answer, and when none agrees the product name alone decides, as the Connect lane rule already did. Both dev rows (CVE-2026-41840, CVE-2022-0543) now match their asset; "in inventory" on dev went from 95% (41/43) to 100% (43/43). The cost: a generic product name can match another vendor's product, so such a match is marked (`matched_by: name_only` on the asset) and the result always goes to review with that reason, in both modes; its priority is not changed. Both rows went to review for that reason in the last dev run.
+  - **Fixed for the wordings seen: "3.13.2 and below" read as a lower bound.** A range holding only a lower bound X is moved to the inclusive upper bound when a source states X as "X and below", "X and earlier", "through X" or "up to X" (`upperBoundAsLower`, in validation). Unit-tested on the wording of CVE-2025-69223 and CVE-2024-23897. In the one live run of CVE-2025-69223 the model did not repeat the misreading (its range was dropped for lack of a quote and the publisher's range confirmed the asset), so the live run does not show the fix at work. Another wording, or any other wrong range from the model, can still clear an asset.
+  - **Tried and reverted: letting the publisher's range overrule a model range that clears an asset.** On dev it helped no row and turned one correct "not affected" into "affected" with a bump proposed (CVE-2026-103004: the text says 16.3.0 to 16.3.7, the publisher says "< 16.3.8", we run 14.1.0). That is the loose publisher data the rule "confirm, never clear" was written for. Dev with it: affected 90% (39/43), against 88% before; without it that row is right again (not re-run).
+  - **Tried and reverted: showing the publisher's version ranges to the model as a quotable source** (prompts v6 / single-v4; one sentence per range such as "Redis before 8.8.0 is affected.", the source added to both schemas). One dev run, multi mode, same settings, against v5:
+
+    | Run | s/CVE | Tokens in / out | First answer valid | Repairs | Bad JSON | Product | Affected | Fixed versions | Fix kind | Priority exact | Priority acceptable |
+    |---|---|---|---|---|---|---|---|---|---|---|---|
+    | v5, dev (43) | 10.8 | not recorded | 59% | 24 | not recorded | not recorded | 88% | 93% | 90% | 55% | 95% |
+    | v6 with publisher ranges, dev (43) | 16.7 | 4295 / 861 | 44% | 36 | 6 | 90% | 90% | 81% | 86% | 65% | 88% |
+
+    Fixed versions fell five rows and two rows ended as `extraction_failed` (none before). Of the three rows it was meant for, one gained its fixed version (CVE-2026-123979) and two did not (CVE-2026-66373, CVE-2025-0282). The 4B model treated the extra sentences as more ranges to quote: rejected range quotes went from 9 to 21, and it listed upper bounds from them as fixed versions on rows where the label has none. Test was not run because dev was worse. The gap stays open; a larger model, or using the publisher's upper bound in code rather than through the model, are the untried routes.
+  - The dev run after the first two fixes plus the reverted one (v4 prompts, same settings): product 97%, in inventory 100%, affected 90%, fixed versions 93%, fix kind 90%, priority exact 62%, acceptable 95%. Apart from "in inventory" every change is one or two rows, which is inside the noise. Test was not run.
+
+### Follow-up: the fixed-version rule narrowed (11 December 2026, prompts v5 / single-v3)
+
+The rule from change 2 now says what is *not* a fixed version: only the X of "before X" or "prior to X" and versions named as fixed count; the start of a range and the Y of "through Y", "Y and earlier" or "Y and below" do not. Multi mode, `qwen3.5:4b`, thinking off, host Ollama, one run each, draft labels.
+
+| Run | s/CVE | First answer valid | Repairs | Affected | Fixed versions | Fix kind | Priority exact | Priority acceptable |
+|---|---|---|---|---|---|---|---|---|
+| v4, dev (43) | 12.0 | 53% | 29 | 88% | 93% | 90% | 58% | 95% |
+| v5, dev (43) | 10.8 | 59% | 24 | 88% | 93% | 90% | 55% | 95% |
+| v4, test (22) | 13.3 | 28% | 22 | 90% | 81% | 81% | 63% | 95% |
+| v5, test (22) | 13.2 | 25% | 25 | 90% | 90% | 86% | 63% | 95% |
+
+- **Test fixed versions recovered two of the three rows lost** (81% to 90%; v3 was 95%). Nothing else moved by more than a row.
+- **Dev could not guide this.** Under v4 no dev row listed an extra fixed version; its four fixed-version errors are all missing ones. So one wording was written and run, not three, and dev only shows that narrowing cost nothing there.
+- **The wording was written knowing the test failures** (a range's lower bound listed as fixed; "2.441 and earlier" treated as a fix), which were read when reporting the v4 test drop. The v5 test number is therefore not a clean held-out result; it needs confirming on rows not yet seen.
+- **Not run:** "rule removed" as a comparison, and single mode on v5 (dev or test). Both were cut for time on a shared model server. The single-mode numbers above are v4 (`single-v2`); the shared rule changed, so they are one wording behind.
+- The numbers in the tables above this section are v4 and are left as measured.
+
+## The decide step as a classifier, measured
+
+Same extraction for every row of a table (the saved multi-mode run), only the decide step repeated (`eval score -load ... -redecide -decider ...`). The rules always clamp the answer afterwards.
+
+| Decider | Dev exact | Dev acceptable | Test exact | Test acceptable | s per decision | Extra memory |
+|---|---|---|---|---|---|---|
+| (a) generative, `qwen3.5:4b`, v3 decide prompt | 55% | 97% | 63% | 95% | 1.6 | none (same model) |
+| (b) rules only (`FallbackPriority`) | 48% | 97% | 68% | 90% | 0 | none |
+| (c) `d3:2b`, choose a label | 69% | 97% | 81% | 90% | 0.4 to 0.5 | 3.1 GB |
+| (c) `d3:2b`, ordered scale | 69% | 97% | 72% | 86% | 0.4 | 3.1 GB |
+| (c) `d3:4b`, choose a label | 69% | 97% | 77% | 90% | 1.1 | 5.6 GB |
+| (c) `d3:4b`, ordered scale | 69% | 97% | 72% | 86% | 1.1 | 5.6 GB |
+| (c) `pplx-decider-flash:4b`, choose a label | 69% | 97% | 72% | 90% | 1.1 | 5.6 GB |
+| (c) `pplx-decider-flash:4b`, ordered scale | 72% | 97% | 77% | 90% | 1.0 | 5.6 GB |
+
+- Dev and test use different saved extractions (v3 prompts for dev, v4 for test), so compare within a column.
+- The decision models were given the four-row priority table as their criteria. That table was written while looking at dev, so their dev numbers flatter them; test is the fairer column, and on 22 rows the spread between them (72% to 81%) is two rows.
+- On test every decision model is one to four rows above the generative call on exact priority and one or two rows below it on acceptable. With draft labels and 22 rows that is a lead worth re-measuring, not a result.
+- Seven dev rows are wrong for every decider: the priority is pinned by the rules from a wrong "affected" or "in inventory", which no decider can change. The test extraction has no such row.
+- **What (c) costs:** a second model in memory (3.1 to 5.6 GB beside the extraction model); an endpoint that is Ollama's own (`/v1/systemone`), not OpenAI-compatible, so a second client and no hosted fallback; no rationale from the model (the code writes one from the facts: assets, affected, suggested action). It is not wired into the worker: `Options.Decide` exists and only `cmd/eval` sets it.
+
+## Model screen (10 December 2026)
+
+Ten dev rows, one run each, multi mode, v4 prompts, thinking off, host Ollama, 4,096-token context unless noted. **One row is 10 points, so this table can only rule a model out, not rank the rest.** Each GGUF from Hugging Face answered a raw JSON-schema request correctly before the run, so its chat template works. Output tokens per second is output tokens divided by wall time, prompt reading included.
+
+| Model | s/CVE | Calls/CVE | Output tokens/s | First answer valid | Bad JSON | Product | Affected | Fixed versions | Priority acceptable | Memory (`ollama ps`) | Download |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| `qwen3.5:4b` (default) | 12.1 | 3.7 | 50 (full dev run) | 53% (full dev run) | 0 | 100% | 80% | 80% | 80% | 4.4 to 9.5 GB | 4.0 GB |
+| `numind/nuextract3:Q4_K_M` | 10.1 | 3.5 | 44 | 72% | 0 | 100% | 70% | 60% | 90% | 8.0 GB (loaded with a 131,072-token context) | 3.4 GB |
+| `nemotron-3-nano:4b` | 20.2 | 4.4 | 62 | 25% | 3 | 90% | 70% | 60% | 60% | 8.1 GB | 2.9 GB |
+| `gemma4:e2b` | 7.1 | 5.0 | 190 | 16% | 0 | 100% | 70% | 60% | 90% | 8.3 GB | 7.5 GB |
+| `qwen3.5:9b` | 19.7 | 4.2 | 55 | 53% | 3 | 90% | 70% | 50% | 70% | 10 GB | 7.6 GB |
+| `hf.co/unsloth/Qwen3.5-9B-GGUF:Q8_0` | 43.8 | 3.9 | 24 | 58% | 3 | 90% | 70% | 50% | 70% | 7.9 GB as reported | 10 GB |
+| `gemma4:12b` | 21.3 | 3.6 | 42 | 72% | 3 | 100% | 70% | 90% | 90% | 16 GB | 7.7 GB |
+| `hf.co/unsloth/Qwen3.8-27B-GGUF:UD-IQ4_XS` | 97.8 | 3.6 | 9 | 54% | 3 | 90% | 70% | 70% | 70% | 13 GB | 15 GB |
+
+- No model beat the 4B default on these rows. The larger ones were slower without being more accurate: the 27B quant took 98 s per CVE against 12 s.
+- `nuextract3` (the extraction fine-tune of the same 4B base) had the most first answers pass validation (72%) at the lowest time per CVE, and lower "affected" and "fixed versions" than the default by one and two rows.
+- `gemma4:12b` had the best "fixed versions" (9 of 10) at 21 s per CVE and 16 GB resident, the edge of what this machine can hold beside anything else.
+- The Q8 and the default quant of Qwen3.5-9B gave the same accuracy to within a row; Q8 took twice as long (44 s against 20 s). On this evidence the heavier quant buys nothing here.
+- `nemotron-3-nano:4b` and `gemma4:e2b` are ruled out again: 16% to 25% of first answers valid.
+- Carried forward to three dev repeats and one test run: `nuextract3` and `gemma4:12b`, beside the default. The 27B model was removed from disk after the screen. Results are under "Screen survivors, full runs".
+- **In the compose stack (CPU only, 10 GB VM): not measured for the new models.** Measured earlier for `qwen3.5:4b` on a 6-CPU VM: 40 to 165 s per call, 4 to 9 minutes per CVE (README). `nuextract3` is the same size and should be close (estimate). `gemma4:12b` held 16 GB on the host and its file is 7.7 GB, so it may not load in 10 GB and would be roughly three times slower per token if it did (estimate from parameter count). The 9B and 27B models are slower still or do not fit.
+
+## Screen survivors, full runs (10 December 2026)
+
+Multi mode, v4 prompts, thinking off, host Ollama. Three runs on dev (43 rows), one on test (22 rows). Draft labels. Each model also makes the route and decide calls here, so the priority columns are that model as decider.
+
+| Run | Rows | Calls/CVE | Tokens in / out per CVE | s/CVE | First answer valid | Repairs | Bad JSON | Product | In inventory | Affected | Fixed versions | Fix kind | Priority exact | Priority acceptable |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| `qwen3.5:4b`, dev, run 1 | 43 | 4.0 | 3495 / 564 | 11.1 | 55% | 28 | 0 | 97% | 95% | 88% | 93% | 88% | 55% | 95% |
+| `qwen3.5:4b`, dev, run 2 | 43 | 4.1 | 3558 / 600 | 12.0 | 53% | 29 | 0 | 97% | 95% | 88% | 93% | 90% | 58% | 95% |
+| `qwen3.5:4b`, dev, run 3 | 43 | 4.0 | 3493 / 563 | 11.2 | 55% | 28 | 0 | 97% | 95% | 88% | 93% | 88% | 58% | 95% |
+| `qwen3.5:4b`, test | 22 | 4.3 | 4116 / 652 | 13.3 | 28% | 22 | 0 | 95% | 100% | 90% | 81% | 81% | 63% | 95% |
+| `nuextract3:Q4_K_M`, dev, run 1 | 43 | 3.9 | 3462 / 501 | 11.3 | 50% | 29 | 0 | 97% | 95% | 83% | 86% | 81% | 53% | 83% |
+| `nuextract3:Q4_K_M`, dev, run 2 | 43 | 3.9 | 3462 / 501 | 11.4 | 50% | 29 | 0 | 97% | 95% | 83% | 86% | 81% | 53% | 83% |
+| `nuextract3:Q4_K_M`, dev, run 3 | 43 | 3.9 | 3462 / 501 | 11.4 | 50% | 29 | 0 | 97% | 95% | 83% | 86% | 81% | 53% | 83% |
+| `nuextract3:Q4_K_M`, test | 22 | 4.1 | 3804 / 481 | 11.6 | 36% | 21 | 0 | 95% | 100% | 95% | 100% | 95% | 50% | 72% |
+| `gemma4:12b`, dev, run 1 | 43 | 3.4 | 2974 / 594 | 16.2 | 81% | 12 | 4 | 95% | 95% | 83% | 90% | 81% | 60% | 90% |
+| `gemma4:12b`, dev, run 2 | 43 | 3.4 | 2928 / 565 | 15.9 | 83% | 11 | 2 | 95% | 95% | 83% | 90% | 81% | 60% | 90% |
+| `gemma4:12b`, dev, run 3 | 43 | 3.4 | 2967 / 569 | 16.0 | 81% | 12 | 2 | 95% | 95% | 83% | 90% | 81% | 60% | 90% |
+| `gemma4:12b`, test | 22 | 3.1 | 2465 / 384 | 13.7 | 100% | 0 | 0 | 90% | 100% | 86% | 95% | 77% | 63% | 86% |
+
+- **Run-to-run spread is small:** `nuextract3` gave the same answers three times; the other two moved by at most one row per field. Differences of one or two rows between models are still inside what 43 and 22 rows can show.
+- **`nuextract3`** costs the same as the default (11 s per CVE, 8.0 GB resident because it loads with a 131,072-token context). Extraction is two to three rows lower on dev and one to four rows higher on test. As decider it is weaker on both splits (acceptable 83% and 72% against 95%).
+- **`gemma4:12b`** has by far the most first answers valid (81% to 83% on dev, every one on test) and the fewest repairs, but it returned two to four non-JSON answers per dev run, takes 16 s per CVE on dev, and held 13 to 16 GB. Accuracy is within two rows of the default everywhere.
+- **Neither is clearly better than `qwen3.5:4b` on accuracy.** What differs is cost and memory, and where each is weak.
+
+## Options per step (no choice made)
+
+| Step | Option | Measured for it | Measured against it |
+|---|---|---|---|
+| Route | `qwen3.5:4b` | asset class right on 100% of dev rows | none seen |
+| Extract | `qwen3.5:4b`, v4 prompt | 11 to 13 s per CVE all steps, 4.4 to 9.5 GB; affected 88% / 90%, fixed 93% / 81% (dev / test) | half of first answers need a repair |
+| Extract | `nuextract3:Q4_K_M` | same time; affected 95%, fixed 100% on test | affected 83%, fixed 86% on dev; weak if also used to decide |
+| Extract | `gemma4:12b` | 81% to 100% of first answers valid, fewest repairs | 13 to 16 GB, 14 to 16 s, some non-JSON answers, unlikely to fit the 10 GB compose VM |
+| Decide | generative, same model as extract | acceptable 95% to 97%, writes the rationale | exact 55% to 63%, 1.6 s |
+| Decide | rules only | free, no model, acceptable 90% to 97% | exact 48% to 68%, rationale is a template |
+| Decide | decision model (`d3:2b` smallest) | exact 69% dev, 72% to 81% test, 0.4 s | second model (+3.1 GB), Ollama-only endpoint, no hosted fallback, rationale from code, acceptable 90% on test, criteria written on dev |
+
+Combined configurations that the numbers above describe, with what each would still need:
+
+| Configuration | Calls per CVE | What it needs before it could be the default |
+|---|---|---|
+| One model, multi mode (today) | about 4 | nothing; it is what runs |
+| One model, single mode | about 1.4 | priority is 8 to 13 points below multi on the local 4B model; meant for a larger hosted model, not measured (no key) |
+| Extraction model + rules deciding | about 3 | reviewed labels, to know whether 90% acceptable is the rules or the labels |
+| Extraction model + decision model | about 3 plus one decision call | a second client in the worker, memory for two models, reviewed labels, and a re-run on a test set larger than 22 rows |
+
+## Tuning a small decision model: not done, and why
+
+- **Not done.** The only labels are the 65 draft rows in `eval/labels.json`, written by one person in one sitting and not reviewed. Tuning on them would teach a model one unreviewed opinion, and using them for both tuning and testing would make the test meaningless.
+- **What it would need.** (1) Reviewed labels: a few hundred decisions at least, spread over the four priorities, each with the facts the decider saw. The natural source is the board's review queue: every time a person confirms or changes a priority, store the facts JSON sent to the decide step, the model's proposal, the person's priority and who decided. Today the result row keeps the extraction and the final decision but not the reviewer's correction as a separate field. (2) A held-out test set that is never tuned on: the 22 test rows here once reviewed, plus newer CVEs. (3) A base model with open weights: Qwen3.5-4B (Apache-2.0) is the base of both the default model and `pplx-decider-flash`.
+- **Method the tooling supports.** Ollama's documentation describes no way to tune a System One decision model; it documents importing a GGUF or Safetensors model with a Modelfile. So the route is a LoRA fine-tune of the base generative model to answer with one of P1 to P4, exported to GGUF and imported. Unsloth documents LoRA training on Apple silicon and GGUF export; it is a Python tool (3.11 to 3.13), so it would live outside this repository as a training job, not in the deliverable.
+- **Bar to clear.** On the held-out test set, exact priority agreement clearly above both the generative decide call and the rules alone, with no drop in "acceptable" answers, at the same or lower latency. With 22 test rows one row is 4.5 points, so "clearly" needs a larger test set first.
+- **Cheaper first step.** The off-the-shelf decision models were measured with the priority table as their criteria (below). That needs no training.
 
 ## Smaller choices made in this phase
 
@@ -224,9 +428,9 @@ Both versions gave the same hits on the same records. The cost: Connect's pre-fi
 
 1. **The model endpoint.** One Ollama instance, seconds per call, up to eight calls per CVE (route, extract plus two repairs, decide, second extraction plus two repairs). A bulk NVD update inside the age window fills the priority lane faster than it drains. Lag grows; nothing is lost. First fix: more workers against a model pool, and a lane-specific deployment so priority is not behind standard.
 2. **NVD rate limits.** 5 requests per 30 s without a key. A long outage is caught up in 24-hour windows, each several pages.
-3. **Inventory matching by name.** Normalised vendor and product strings (now rows in `inventory_keys`). A product the publisher names differently is missed in Connect and never reaches the model. This is a silent miss, the worst kind here.
+3. **Inventory matching by name.** Normalised vendor and product strings (now rows in `inventory_keys`). A product the publisher names differently is missed in Connect and never reaches the model. This is a silent miss, the worst kind here. A different vendor name alone no longer loses the match in the worker (the product name decides when no vendor agrees); the cost is that a generic product name can match another vendor's product.
 4. **Version comparison.** Dotted numbers only. Maven qualifiers, dates and build tags compare as "not known", which pushes results to review rather than to a wrong answer.
-5. **Advisory fetching.** Pages behind JavaScript, logins or bot protection return nothing; the model then reads only the NVD description and confidence drops.
+5. **Advisory fetching.** Pages behind JavaScript, logins or bot protection return nothing; the model then reads only the NVD description, and the "no advisory page was read" check sends the result to a second extraction (multi) or review (single).
 6. **The alert path.** Result and alert are two produces, not one transaction. If the alert write fails after the result was written and stored, the replay is skipped as unchanged and the alert is never sent.
 7. **Re-triage of ignored KEV entries.** A recent KEV entry whose record is rejected or has no description gets no triage row and is refetched from NVD every KEV run until it is 14 days old.
 8. **Prompt size.** Ollama's default context without a GPU is 4096 tokens and a longer prompt is cut silently. Compose sets `OLLAMA_CONTEXT_LENGTH=8192`. A different model server needs its own setting; nothing in the worker detects a cut prompt.

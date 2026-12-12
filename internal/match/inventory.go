@@ -89,22 +89,32 @@ func New(assets []Asset, aliases map[string]string) (*Inventory, error) {
 	return inv, errors.Join(errs...)
 }
 
-// Lookup returns the assets running product. When both sides name a vendor
-// they must agree; a missing vendor on either side is not a mismatch, because
-// CVE records often carry "n/a".
+// Lookup returns the assets running product. A vendor that agrees with one
+// of them narrows the answer to those; a missing vendor on either side
+// agrees, because CVE records often carry "n/a". When no vendor agrees the
+// product name alone decides: publishers file one product under several
+// vendor names (Spring Framework under "Spring" and "VMware", Debian's
+// redis), and a wrong extra match is seen by a person while a miss is silent.
+//
+// shortcut: a generic product name ("Server") can match another vendor's
+// product; key assets by CPE or purl when the inventory carries them.
 func (inv *Inventory) Lookup(vendor, product string) []Asset {
-	want := inv.normalize(vendor)
-	if want == "na" {
-		want = ""
-	}
 	var out []Asset
 	for _, a := range inv.byProduct[inv.normalize(product)] {
-		have := inv.normalize(a.Vendor)
-		if want == "" || have == "" || want == have {
+		if inv.vendorAgrees(vendor, a) {
 			out = append(out, a)
 		}
 	}
+	if len(out) == 0 {
+		return inv.byProduct[inv.normalize(product)]
+	}
 	return out
+}
+
+// vendorAgrees reports whether vendor does not contradict the asset's.
+func (inv *Inventory) vendorAgrees(vendor string, a Asset) bool {
+	want, have := inv.normalize(vendor), inv.normalize(a.Vendor)
+	return want == "" || want == "na" || have == "" || want == have
 }
 
 // ByPackage returns the scanned assets of one repository that pin pkg, the

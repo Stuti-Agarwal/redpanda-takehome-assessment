@@ -1,11 +1,14 @@
 // Bounds table: KEV + in inventory gives P1; not in inventory gives P4; precondition not met caps at P3.
 // FallbackPriority table: severity and exploitation probability inside the same bounds.
-// Score weights and the Branch table at 0.49, 0.50, 0.79 and 0.80.
+// check: one case per named check, and a review reason beating a verify one.
 
 package triage
 
 import (
-	"math"
+	"context"
+	"errors"
+	"slices"
+	"strings"
 	"testing"
 
 	"cvetriage/internal/cve"
@@ -59,31 +62,85 @@ func TestFallbackPriority(t *testing.T) {
 	}
 }
 
-func TestScore(t *testing.T) {
-	w := Weights{Quotes: 0.4, Model: 0.2, Agreement: 0.2, Source: 0.2}
-	for _, c := range []struct {
-		in   Inputs
-		want float64
+// One case per check: every check passing publishes, a contradiction or a
+// fully unbacked answer reviews, something missing verifies.
+func TestCheck(t *testing.T) {
+	ext := cve.Extraction{Product: "Acme Server"}
+	page := []cve.Document{{URL: "https://acme.example/adv"}}
+	noProduct := acme
+	noProduct.Affected = []cve.Affected{{Vendor: "Acme", Product: "n/a"}}
+	for name, c := range map[string]struct {
+		rec             cve.Record
+		class           cve.AssetClass
+		product         string
+		claimed, backed int
+		docs            []cve.Document
+		want            Action
+		reasons         []string
 	}{
-		{Inputs{1, 1, 1, 1}, 1},
-		{Inputs{}, 0},
-		{Inputs{Coverage: 1}, 0.4},
-		{Inputs{Model: 1}, 0.2},
-		{Inputs{Coverage: 0.5, Model: 0.9, Agreement: 1, Source: 0.3}, 0.64},
+		"every check passes":        {acme, cve.ClassVendorProduct, "Acme Server", 2, 2, page, Publish, nil},
+		"nothing backed":            {acme, cve.ClassVendorProduct, "Acme Server", 2, 0, page, Review, []string{reasonNoQuote}},
+		"another product":           {acme, cve.ClassVendorProduct, "Other Thing", 2, 2, page, Review, []string{reasonOtherProduct}},
+		"hobby project we run":      {acme, cve.ClassHobbyProject, "Acme Server", 2, 2, page, Review, []string{reasonHobby}},
+		"some fields cleared":       {acme, cve.ClassVendorProduct, "Acme Server", 2, 1, page, Verify, []string{reasonSomeQuotes}},
+		"nothing stated":            {acme, cve.ClassVendorProduct, "Acme Server", 0, 0, page, Verify, []string{reasonNothingStated}},
+		"publisher names nothing":   {noProduct, cve.ClassVendorProduct, "Acme Server", 2, 2, page, Verify, []string{reasonNoPublisher}},
+		"router could not classify": {acme, cve.ClassUnknown, "Acme Server", 2, 2, page, Verify, []string{reasonUnclassified}},
+		"no advisory page":          {acme, cve.ClassVendorProduct, "Acme Server", 2, 2, nil, Verify, []string{reasonNoAdvisory}},
+		// A review reason wins, and the verify reasons are kept beside it.
+		"review and verify": {acme, cve.ClassUnknown, "Acme Server", 2, 0, nil, Review, []string{reasonNoQuote, reasonUnclassified, reasonNoAdvisory}},
+		// Either name containing the other is the same product.
+		"shorter product name": {acme, cve.ClassVendorProduct, "acme server 5", 2, 2, page, Publish, nil},
 	} {
-		if got := Score(c.in, w); math.Abs(got-c.want) > 1e-9 {
-			t.Errorf("Score(%+v) = %v, want %v", c.in, got, c.want)
+		ext.Product = c.product
+		got, reasons := check(c.rec, c.class, ext, c.claimed, c.backed, c.docs)
+		if got != c.want || !slices.Equal(reasons, c.reasons) {
+			t.Errorf("%s: %s %q, want %s %q", name, got, reasons, c.want, c.reasons)
 		}
 	}
 }
 
-func TestBranch(t *testing.T) {
-	th := Thresholds{Publish: 0.8, Review: 0.5}
-	for score, want := range map[float64]Action{
-		0: Review, 0.49: Review, 0.50: Verify, 0.79: Verify, 0.80: Publish, 1: Publish,
+// One case per match check: each sends the result to review, its reason
+// first and the extraction's reasons kept beside it; none passing changes
+// nothing.
+func TestWithMatchChecks(t *testing.T) {
+	ran := Facts{InInventory: true, Affected: cve.Yes, Reachable: cve.Yes}
+	notRan := Facts{InInventory: true, Affected: cve.Yes, Reachable: cve.No}
+	exact := cve.Match{Assets: []cve.AssetHit{{Name: "billing", Repo: "billing", Affected: cve.Yes}}}
+	noCallPath := cve.Match{Assets: []cve.AssetHit{{Name: "billing", Repo: "billing", Affected: cve.Yes, Reachable: cve.No}}}
+	nameOnlyPkg := cve.Match{Assets: []cve.AssetHit{{Name: "pkg", Affected: cve.Yes, NameOnly: true}}}
+	unclearPkg := exact
+	unclearPkg.NameChecks = []cve.NameCheck{{Product: "Next.js", Ecosystem: "npm", Package: "nextjs", Verdict: "unclear"}}
+	unreached := "a scan of billing found no call path to the vulnerable code"
+	for name, c := range map[string]struct {
+		action Action
+		failed []string
+		f      Facts
+		m      cve.Match
+		want   Action
+		first  string // the first reason; "" means the input comes back unchanged
+	}{
+		"every check passes":       {Publish, nil, ran, exact, Publish, ""},
+		"verify is kept":           {Verify, []string{reasonNoAdvisory}, ran, exact, Verify, ""},
+		"not reached":              {Publish, nil, notRan, noCallPath, Review, unreached},
+		"not reached, exploited":   {Publish, nil, Facts{InInventory: true, Affected: cve.Yes, Reachable: cve.No, KEV: true}, exact, Publish, ""},
+		"name-only package":        {Publish, nil, ran, nameOnlyPkg, Review, reasonNameOnlyPackage},
+		"unclear close name":       {Publish, nil, ran, unclearPkg, Review, reasonUnclearName + "nextjs (npm) for Next.js"},
+		"verify becomes review":    {Verify, []string{reasonNoAdvisory}, notRan, noCallPath, Review, unreached},
+		"after an existing review": {Review, []string{reasonNoQuote}, ran, nameOnlyPkg, Review, reasonNameOnlyPackage},
 	} {
-		if got := Branch(score, th); got != want {
-			t.Errorf("Branch(%v) = %s, want %s", score, got, want)
+		got, reasons := withMatchChecks(c.action, c.failed, c.f, c.m)
+		if got != c.want {
+			t.Errorf("%s: %s, want %s", name, got, c.want)
+		}
+		if c.first == "" {
+			if !slices.Equal(reasons, c.failed) {
+				t.Errorf("%s: reasons %q, want %q unchanged", name, reasons, c.failed)
+			}
+			continue
+		}
+		if len(reasons) != 1+len(c.failed) || !strings.HasPrefix(reasons[0], c.first) || !slices.Equal(reasons[1:], c.failed) {
+			t.Errorf("%s: reasons %q, want %q first, then %q", name, reasons, c.first, c.failed)
 		}
 	}
 }
@@ -107,6 +164,50 @@ func TestAgree(t *testing.T) {
 		change(&b)
 		if Agree(a, b) {
 			t.Errorf("a different %s was reported as agreement", name)
+		}
+	}
+}
+
+func TestDecideHookReplacesTheModelCall(t *testing.T) {
+	// The hook's priority is used and clamped; the model is not asked to decide.
+	for name, c := range map[string]struct {
+		hook cve.Priority
+		err  error
+		kev  bool
+		want cve.Priority
+		by   string
+	}{
+		"hook decides":              {cve.P3, nil, false, cve.P3, "classifier"},
+		"hook is clamped by bounds": {cve.P4, nil, true, cve.P1, "classifier"},
+		"hook fails: rules":         {"", errors.New("down"), false, cve.P2, "rules"},
+		"hook returns nonsense":     {"P9", nil, false, cve.P2, "rules"},
+	} {
+		llm := goodLLM(0.9, "P1")
+		s := setup{llm: llm, kev: fakeKEV{listed: c.kev}}
+		p := s.pipeline(t)
+		p.o.Decide = func(context.Context, string, Facts) (cve.Priority, error) { return c.hook, c.err }
+		res, _, err := p.Run(context.Background(), acme)
+		if err != nil || res.Decision.Priority != c.want || res.Decision.DecidedBy != c.by || llm.calls["decide"] != 0 {
+			t.Errorf("%s: %+v, err %v, decide calls %d", name, res.Decision, err, llm.calls["decide"])
+		}
+		if c.by == "classifier" && !strings.Contains(res.Decision.Rationale, "billing-api") {
+			t.Errorf("%s: rationale %q does not name the asset", name, res.Decision.Rationale)
+		}
+	}
+}
+
+func TestRedecideMatchesTheFirstDecision(t *testing.T) {
+	// Running only the decide step on a stored result gives the same priority
+	// as the full run, for a free and for a rule-pinned decision.
+	for _, kev := range []bool{false, true} {
+		s := setup{llm: goodLLM(0.9, "P3"), kev: fakeKEV{listed: kev}}
+		p := s.pipeline(t)
+		res, _, err := p.Run(context.Background(), acme)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if d := p.Redecide(context.Background(), acme, res); d != res.Decision {
+			t.Errorf("kev %v: redecide %+v, first %+v", kev, d, res.Decision)
 		}
 	}
 }

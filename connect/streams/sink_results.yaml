@@ -18,7 +18,6 @@ pipeline:
         let ok = this.cve_id.string().re_match("^CVE-[0-9]{4}-[0-9]{4,}$") && this.version.type() == "number" &&
           ["P1", "P2", "P3", "P4"].contains(this.decision.priority) &&
           ["published", "review", "extraction_failed", "low_value"].contains(this.status) &&
-          this.decision.confidence.type() == "number" && this.decision.confidence >= 0 && this.decision.confidence <= 1 &&
           this.signals.kev.type() == "bool" &&
           this.input_hash.type() == "string" && this.prompt_version.type() == "string" &&
           this.triaged_at.ts_parse("2006-01-02T15:04:05Z07:00").type() == "timestamp"
@@ -47,16 +46,16 @@ output:
             # triaged_at arrives as an ISO 8601 string, which TIMESTAMPTZ
             # accepts; an epoch number would be rejected.
             query: |
-              INSERT INTO triage (cve_id, priority, status, confidence, kev, input_hash, prompt_version, version, payload, updated_at)
-              VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10::timestamptz)
+              INSERT INTO triage (cve_id, priority, status, kev, input_hash, prompt_version, version, payload, updated_at)
+              VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9::timestamptz)
               ON CONFLICT (cve_id) DO UPDATE SET
-                priority = EXCLUDED.priority, status = EXCLUDED.status, confidence = EXCLUDED.confidence,
+                priority = EXCLUDED.priority, status = EXCLUDED.status,
                 kev = EXCLUDED.kev, input_hash = EXCLUDED.input_hash, prompt_version = EXCLUDED.prompt_version,
                 version = EXCLUDED.version, payload = EXCLUDED.payload, updated_at = EXCLUDED.updated_at
               WHERE triage.version <= EXCLUDED.version
             args_mapping: |
               root = [
-                this.cve_id, this.decision.priority, this.status, this.decision.confidence,
+                this.cve_id, this.decision.priority, this.status,
                 this.signals.kev, this.input_hash, this.prompt_version, this.version,
                 content().string(), this.triaged_at
               ]

@@ -1,4 +1,4 @@
-// Typed settings for both binaries: Worker, API, Kafka, LLM, Fetch, Thresholds, Weights.
+// Typed settings for both binaries: Worker, API, Kafka, LLM, Fetch, Retry.
 // LoadWorker and LoadAPI read from an injected getenv with defaults; every problem is reported together at startup.
 // Redacted() returns a copy safe to log; nothing else in the repo reads the environment.
 
@@ -7,7 +7,6 @@ package config
 import (
 	"errors"
 	"fmt"
-	"math"
 	"strconv"
 	"strings"
 	"time"
@@ -40,6 +39,13 @@ type LLM struct {
 	// MaxConcurrency caps the calls in flight to this endpoint from one
 	// process, whatever the number of partitions. Zero means no cap.
 	MaxConcurrency int
+	// MaxTokensField is the request field that carries MaxTokens:
+	// "max_tokens" (Ollama and most compatible servers) or
+	// "max_completion_tokens" (what OpenAI's newer models require).
+	MaxTokensField string
+	// OmitTemperature leaves temperature out of the request, for hosted
+	// models that reject any value but their default.
+	OmitTemperature bool
 }
 
 // Fetch limits what the advisory fetcher will download.
@@ -50,20 +56,6 @@ type Fetch struct {
 	MaxChars  int
 	UserAgent string
 	CacheTTL  time.Duration
-}
-
-// Weights are the shares of each input in the confidence score. They sum to 1.
-type Weights struct {
-	Quotes    float64
-	Model     float64
-	Agreement float64
-	Source    float64
-}
-
-// Thresholds split the confidence score into publish, verify and review.
-type Thresholds struct {
-	Publish float64 // at or above: publish
-	Review  float64 // below: review; in between: verify
 }
 
 // Retry is the policy for transient infrastructure failures.
@@ -79,9 +71,8 @@ type Worker struct {
 	LLM           LLM
 	Verify        LLM // zero Model means "verify with the main model"
 	Fetch         Fetch
-	Weights       Weights
-	Thresholds    Thresholds
 	Retry         Retry
+	Mode          string // "multi" (route, extract, decide) or "single" (one call)
 	DSN           string
 	InventoryPath string
 	ReachPath     string // optional code-scan report written by `scan reach`
@@ -141,6 +132,8 @@ func LoadWorker(getenv func(string) string) (Worker, error) {
 			MaxTokens:       e.integer("LLM_MAX_TOKENS", 1024),
 			ReasoningEffort: e.str("LLM_REASONING_EFFORT", "none"),
 			MaxConcurrency:  e.integer("LLM_MAX_CONCURRENCY", 2),
+			MaxTokensField:  e.str("LLM_MAX_TOKENS_FIELD", "max_tokens"),
+			OmitTemperature: e.boolean("LLM_OMIT_TEMPERATURE", false),
 		},
 		Verify: LLM{
 			BaseURL:         e.str("VERIFY_BASE_URL", ""),
@@ -150,6 +143,8 @@ func LoadWorker(getenv func(string) string) (Worker, error) {
 			MaxTokens:       e.integer("LLM_MAX_TOKENS", 1024),
 			ReasoningEffort: e.str("LLM_REASONING_EFFORT", "none"),
 			MaxConcurrency:  e.integer("LLM_MAX_CONCURRENCY", 2),
+			MaxTokensField:  e.str("LLM_MAX_TOKENS_FIELD", "max_tokens"),
+			OmitTemperature: e.boolean("LLM_OMIT_TEMPERATURE", false),
 		},
 		Fetch: Fetch{
 			Timeout:   e.duration("FETCH_TIMEOUT", 10*time.Second),
@@ -159,21 +154,12 @@ func LoadWorker(getenv func(string) string) (Worker, error) {
 			UserAgent: e.str("FETCH_USER_AGENT", "cve-triage/0.1"),
 			CacheTTL:  e.duration("FETCH_CACHE_TTL", time.Hour),
 		},
-		Weights: Weights{
-			Quotes:    e.float("WEIGHT_QUOTES", 0.4),
-			Model:     e.float("WEIGHT_MODEL", 0.2),
-			Agreement: e.float("WEIGHT_AGREEMENT", 0.2),
-			Source:    e.float("WEIGHT_SOURCE", 0.2),
-		},
-		Thresholds: Thresholds{
-			Publish: e.float("CONFIDENCE_PUBLISH", 0.8),
-			Review:  e.float("CONFIDENCE_REVIEW", 0.5),
-		},
 		Retry: Retry{
 			Attempts: e.integer("RETRY_ATTEMPTS", 3),
 			Base:     e.duration("RETRY_BASE", time.Second),
 			Max:      e.duration("RETRY_MAX", 30*time.Second),
 		},
+		Mode:              e.str("TRIAGE_MODE", "multi"),
 		DSN:               e.required("DATABASE_URL"),
 		InventoryPath:     e.str("INVENTORY_PATH", "seed/inventory.json"),
 		ReachPath:         e.str("REACH_PATH", ""),
@@ -189,6 +175,16 @@ func LoadWorker(getenv func(string) string) (Worker, error) {
 		FixRepo:           e.str("FIX_REPO", ""),
 		GitHubToken:       e.str("GITHUB_TOKEN", ""),
 	}
+	// "omit" sends no reasoning_effort at all: an unset variable means the
+	// default, so leaving it out needs a word of its own.
+	if w.LLM.ReasoningEffort == "omit" {
+		w.LLM.ReasoningEffort = ""
+	}
+	if w.Verify.ReasoningEffort == "omit" {
+		w.Verify.ReasoningEffort = ""
+	}
+	// The verifier talks to the same kind of endpoint as the main model.
+	w.Verify.MaxTokensField, w.Verify.OmitTemperature = w.LLM.MaxTokensField, w.LLM.OmitTemperature
 	e.errs = append(e.errs, w.validate()...)
 	return w, errors.Join(e.errs...)
 }
@@ -216,12 +212,6 @@ func (w Worker) validate() []error {
 	if (w.Kafka.SASLUser == "") != (w.Kafka.SASLPassword == "") {
 		errs = append(errs, errors.New("KAFKA_SASL_USER and KAFKA_SASL_PASSWORD must be set together"))
 	}
-	if sum := w.Weights.Quotes + w.Weights.Model + w.Weights.Agreement + w.Weights.Source; math.Abs(sum-1) > 1e-9 {
-		errs = append(errs, fmt.Errorf("WEIGHT_*: weights must sum to 1, got %.3f", sum))
-	}
-	if t := w.Thresholds; !(0 <= t.Review && t.Review <= t.Publish && t.Publish <= 1) {
-		errs = append(errs, fmt.Errorf("CONFIDENCE_*: need 0 <= review (%.2f) <= publish (%.2f) <= 1", t.Review, t.Publish))
-	}
 	for name, n := range map[string]int{
 		"RETRY_ATTEMPTS": w.Retry.Attempts, "BREAKER_FAILURES": w.BreakerFailures,
 		"FETCH_MAX_REFS": w.Fetch.MaxRefs, "FETCH_MAX_CHARS": w.Fetch.MaxChars, "LLM_MAX_TOKENS": w.LLM.MaxTokens,
@@ -233,6 +223,12 @@ func (w Worker) validate() []error {
 	}
 	if w.FixRepo != "" && w.GitHubToken != "" && w.FixDir == "" {
 		errs = append(errs, errors.New("FIX_REPO and GITHUB_TOKEN: a pull request needs FIX_MANIFEST_DIR, the checkout the fix is proposed from"))
+	}
+	if w.Mode != "multi" && w.Mode != "single" {
+		errs = append(errs, fmt.Errorf("TRIAGE_MODE: must be multi or single, got %q", w.Mode))
+	}
+	if f := w.LLM.MaxTokensField; f != "max_tokens" && f != "max_completion_tokens" {
+		errs = append(errs, fmt.Errorf("LLM_MAX_TOKENS_FIELD: must be max_tokens or max_completion_tokens, got %q", f))
 	}
 	if w.MaxRepairs < 0 {
 		errs = append(errs, fmt.Errorf("MAX_REPAIRS: must not be negative, got %d", w.MaxRepairs))
@@ -297,10 +293,6 @@ func (e *env) list(key, def string) []string {
 
 func (e *env) integer(key string, def int) int {
 	return parse(e, key, def, strconv.Atoi)
-}
-
-func (e *env) float(key string, def float64) float64 {
-	return parse(e, key, def, func(s string) (float64, error) { return strconv.ParseFloat(s, 64) })
 }
 
 func (e *env) duration(key string, def time.Duration) time.Duration {

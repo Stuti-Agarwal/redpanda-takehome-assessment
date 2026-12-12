@@ -21,8 +21,13 @@ import (
 // It is part of the stored prompt version, so a change re-triages.
 const LinkPromptVersion = "link-v1"
 
-// Prompts is what a result stores as its prompt version.
-const Prompts = PromptVersion + "+" + LinkPromptVersion + "+" + BreakingPromptVersion
+// Prompts and SinglePrompts are what a result stores as its prompt version
+// in multi and single mode. Both modes ask the same-package and
+// breaking-change questions, so both carry those versions.
+const (
+	Prompts       = PromptVersion + "+" + LinkPromptVersion + "+" + BreakingPromptVersion
+	SinglePrompts = SinglePromptVersion + "+" + LinkPromptVersion + "+" + BreakingPromptVersion
+)
 
 // maxNameChecks caps the model questions one CVE may cost. Candidates past
 // the cap are listed as unclear, which sends the result to review.

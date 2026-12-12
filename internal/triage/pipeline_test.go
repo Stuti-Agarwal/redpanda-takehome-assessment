@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -28,7 +29,7 @@ type fakeLLM struct {
 }
 
 func (f *fakeLLM) Complete(_ context.Context, system, user string, _ []byte) (string, error) {
-	step := map[string]string{routeSystem: "route", extractSystem: "extract", extractVerifySystem: "verify", decideSystem: "decide", linkSystem: "link", breakingSystem: "breaking"}[system]
+	step := map[string]string{routeSystem: "route", extractSystem: "extract", extractVerifySystem: "verify", decideSystem: "decide", singleSystem: "single", linkSystem: "link", breakingSystem: "breaking"}[system]
 	if f.calls == nil {
 		f.calls = map[string]int{}
 	}
@@ -84,6 +85,9 @@ var acme = cve.Record{
 	Version:     42,
 }
 
+// advisory is a page read for acme; with it every check can pass.
+var advisory = fakeFetcher{{URL: "https://acme.example/adv", Text: quoteAffected + ". " + quoteFixed + ".", VendorDomain: true}}
+
 // other is a CVE in a product the inventory does not hold.
 var other = cve.Record{
 	ID:          "CVE-2026-10002",
@@ -136,6 +140,7 @@ type setup struct {
 	notes    Fetcher       // when set, release notes are read through it
 	assets   []match.Asset // the inventory; nil means the one hand-written asset below
 	graph    Graph
+	mode     string
 }
 
 func (s setup) pipeline(t *testing.T) *Pipeline {
@@ -159,9 +164,8 @@ func (s setup) pipeline(t *testing.T) *Pipeline {
 	}
 	return New(d, Options{
 		ReleaseNotes: s.notes != nil,
-		Weights:      Weights{Quotes: 0.4, Model: 0.2, Agreement: 0.2, Source: 0.2},
-		Thresholds:   Thresholds{Publish: 0.8, Review: 0.5},
 		MaxRepairs:   2,
+		Mode:         s.mode,
 		Model:        "test-model",
 		Now:          func() time.Time { return time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC) },
 	})
@@ -176,15 +180,15 @@ func run(t *testing.T, s setup, rec cve.Record) cve.Result {
 	return res
 }
 
+// Outcome publish: every check passes, so no second extraction runs.
 func TestRunPublishes(t *testing.T) {
-	s := setup{llm: goodLLM(0.9, "P2"), seen: fakeSeen{priority: "P3"}}
+	s := setup{llm: goodLLM(0.9, "P2"), seen: fakeSeen{priority: "P3"}, docs: advisory}
 	res := run(t, s, acme)
 	if res.Status != cve.StatusPublished || res.Decision.Priority != cve.P2 || res.Decision.DecidedBy != "model" {
 		t.Errorf("decision: %+v status %s", res.Decision, res.Status)
 	}
-	// 0.4 quotes + 0.2*0.9 model + 0.2 agreement + 0.2*0.3 (description only).
-	if got := res.Decision.Confidence; got < 0.839 || got > 0.841 {
-		t.Errorf("confidence = %v, want 0.84", got)
+	if len(res.FailedChecks) != 0 || res.ReviewReason != "" {
+		t.Errorf("failed checks %q, review reason %q, want none", res.FailedChecks, res.ReviewReason)
 	}
 	if !res.Match.InInventory || res.Match.Affected != cve.Yes {
 		t.Errorf("match: %+v", res.Match)
@@ -206,14 +210,9 @@ func TestRunUsesTheAdvisoryText(t *testing.T) {
 	rec.Description = "A flaw in Acme Server allows remote code execution."
 	llm := goodLLM(0.9, "P2")
 	llm.answers["extract"] = []string{strings.ReplaceAll(extractionJSON("Acme Server", 0.9, "5.3.50"), `"source":"nvd"`, `"source":"advisory"`)}
-	docs := fakeFetcher{{URL: "https://acme.example/adv", Text: quoteAffected + ". " + quoteFixed + ".", VendorDomain: true}}
-
-	res := run(t, setup{llm: llm, docs: docs}, rec)
+	res := run(t, setup{llm: llm, docs: advisory}, rec)
 	if res.Status != cve.StatusPublished || len(res.Extraction.FixedVersions) != 1 || len(res.Sources) != 1 {
 		t.Errorf("status %s, extraction %+v, sources %d", res.Status, res.Extraction, len(res.Sources))
-	}
-	if got := res.Decision.Confidence; got < 0.979 || got > 0.981 {
-		t.Errorf("confidence = %v, want 0.98 with a vendor advisory", got)
 	}
 
 	// Fetch failed: the same answer now quotes text nobody read, so the
@@ -293,8 +292,9 @@ func TestUnchangedSkip(t *testing.T) {
 	}
 }
 
+// Outcome verify: no advisory page was read, a softer check, so a second
+// extraction decides.
 func TestVerify(t *testing.T) {
-	// Model confidence 0.5 gives 0.76: between review and publish.
 	agree := extractionJSON("Acme Server", 0.9, "5.3.50")
 	for name, c := range map[string]struct {
 		verifier   *fakeLLM
@@ -307,7 +307,7 @@ func TestVerify(t *testing.T) {
 		"second extraction unusable":  {&fakeLLM{answers: map[string][]string{"verify": {"no idea"}}}, cve.StatusReview, "disagreed", 3},
 		"verify endpoint is down":     {&fakeLLM{errs: map[string]error{"verify": errors.New("connection refused")}}, cve.StatusReview, "did not run", 1},
 	} {
-		res, skip, err := setup{llm: goodLLM(0.5, "P2"), verifier: c.verifier}.pipeline(t).Run(context.Background(), acme)
+		res, skip, err := setup{llm: goodLLM(0.9, "P2"), verifier: c.verifier}.pipeline(t).Run(context.Background(), acme)
 		if err != nil || skip {
 			t.Errorf("%s: a verify problem must not fail the record: skip=%v err=%v", name, skip, err)
 			continue
@@ -321,19 +321,24 @@ func TestVerify(t *testing.T) {
 		if res.Decision.Priority != cve.P2 {
 			t.Errorf("%s: the first decision was lost: %+v", name, res.Decision)
 		}
+		if !slices.Equal(res.FailedChecks, []string{reasonNoAdvisory}) {
+			t.Errorf("%s: failed checks %q", name, res.FailedChecks)
+		}
 	}
 }
 
-func TestLowConfidenceGoesToReview(t *testing.T) {
-	// Nothing claimed (coverage 0.5) and no model confidence: 0.46.
-	llm := goodLLM(0, "P2")
-	llm.answers["extract"] = []string{extractionJSON("Acme Server", 0)}
-	res := run(t, setup{llm: llm}, acme)
-	if res.Status != cve.StatusReview || !strings.Contains(res.ReviewReason, "below the review threshold") {
+// Outcome review: no field the model filled in is backed by a quote, so a
+// person must look and no second extraction runs.
+func TestUnbackedAnswerGoesToReview(t *testing.T) {
+	llm := goodLLM(0.9, "P2")
+	llm.answers["extract"] = []string{strings.ReplaceAll(extractionJSON("Acme Server", 0.9, "5.3.50"), quoteFixed, "Customers should install 5.3.50 at once")}
+	llm.answers["extract"][0] = strings.ReplaceAll(llm.answers["extract"][0], quoteAffected, "Versions before 5.3.50 are at risk")
+	res := run(t, setup{llm: llm, docs: advisory}, acme)
+	if res.Status != cve.StatusReview || !strings.HasPrefix(res.ReviewReason, reasonNoQuote) || res.FailedChecks[0] != reasonNoQuote {
 		t.Errorf("status %s, reason %q", res.Status, res.ReviewReason)
 	}
 	if llm.calls["verify"] != 0 {
-		t.Error("a result below the review threshold must not be verified")
+		t.Error("a result a person must look at was verified")
 	}
 }
 
@@ -508,11 +513,12 @@ func TestNotReachableGoesToReviewWithoutLowering(t *testing.T) {
 			t.Errorf("%s: the verdict must be on the asset, the match and in the input hash: %+v %s", name, res.Match, res.InputHash)
 		}
 	}
-	// Between the thresholds an unknown verdict is verified; "not reachable"
-	// goes to review first, so no second extraction is spent on it.
+	// With a verify reason (no advisory page was read) an unknown verdict is
+	// verified; "not reachable" is a review check, so no second extraction
+	// is spent on it.
 	for r, want := range map[cve.Tri]int{cve.Unknown: 1, cve.No: 0} {
 		verifier := &fakeLLM{answers: map[string][]string{"verify": {extractionJSON("Acme Server", 0.9, "5.3.50")}}}
-		run(t, setup{llm: goodLLM(0.5, "P1"), verifier: verifier, reach: scan(r), assets: []match.Asset{scanned}}, acme)
+		run(t, setup{llm: goodLLM(0.9, "P1"), verifier: verifier, reach: scan(r), assets: []match.Asset{scanned}}, acme)
 		if verifier.calls["verify"] != want {
 			t.Errorf("reachable %q: verify calls = %d, want %d", r, verifier.calls["verify"], want)
 		}
@@ -536,7 +542,7 @@ func TestScanVerdictAppliesOnlyToTheScannedAsset(t *testing.T) {
 		"the module at another version":   {[]match.Asset{otherVersion}, "billing", ""},
 		"the module in another manifest":  {[]match.Asset{otherManifest}, "billing", ""},
 	} {
-		res := run(t, setup{llm: goodLLM(0.9, "P1"), reach: finding(acme.ID, c.repo, cve.No), assets: c.assets}, acme)
+		res := run(t, setup{llm: goodLLM(0.9, "P1"), docs: advisory, reach: finding(acme.ID, c.repo, cve.No), assets: c.assets}, acme)
 		if res.Decision.Priority != cve.P1 || res.Match.Reachable != c.reach || res.Status == cve.StatusReview {
 			t.Errorf("%s: priority %s, reachable %q, review reason %q", name, res.Decision.Priority, res.Match.Reachable, res.ReviewReason)
 		}
@@ -633,7 +639,7 @@ func TestNameOnlyMatchNeedsReview(t *testing.T) {
 		"confirmed by the scan":   {assets: []match.Asset{bare}, reach: finding(acme.ID, "billing", cve.Yes)},
 		"a named asset beside it": {assets: []match.Asset{bare, handWritten}},
 	} {
-		s.llm = goodLLM(0.9, "P1")
+		s.llm, s.docs = goodLLM(0.9, "P1"), advisory
 		if res := run(t, s, acme); res.Status != cve.StatusPublished {
 			t.Errorf("%s: status %s (%s)", name, res.Status, res.ReviewReason)
 		}
@@ -659,7 +665,7 @@ func osvEntry(id string, change func(*osv.Vuln)) *osv.Index {
 // entry for another version, manifest or repository) leaves the name-only
 // rule in force.
 func TestOSVConfirmationReplacesTheNameOnlyRule(t *testing.T) {
-	res := run(t, setup{llm: goodLLM(0.9, "P1"), assets: []match.Asset{bare}, vulns: osvEntry(acme.ID, nil)}, acme)
+	res := run(t, setup{llm: goodLLM(0.9, "P1"), docs: advisory, assets: []match.Asset{bare}, vulns: osvEntry(acme.ID, nil)}, acme)
 	a := res.Match.Assets[0]
 	if res.Status != cve.StatusPublished || a.NameOnly || a.Affected != cve.Yes || a.ConfirmedBy != "osv:GHSA-aaaa-bbbb-cccc" {
 		t.Errorf("confirmed: status %s (%s), asset %+v", res.Status, res.ReviewReason, a)
@@ -723,5 +729,80 @@ func TestCodeScanVerdictWinsOverOSV(t *testing.T) {
 	res := run(t, setup{llm: goodLLM(0.9, "P1"), assets: []match.Asset{scanned}, reach: finding(acme.ID, "billing", cve.No), vulns: ix}, acme)
 	if a := res.Match.Assets[0]; len(res.Match.Assets) != 1 || a.Reachable != cve.No || a.ConfirmedBy != "govulncheck" || res.Decision.Priority != cve.P1 {
 		t.Errorf("assets %+v priority %s", res.Match.Assets, res.Decision.Priority)
+	}
+}
+
+// A product matched under another vendor name is matched, keeps the
+// priority the same facts give under the inventory's vendor name, and goes
+// to review; the same product under the inventory's vendor name publishes.
+func TestNameOnlyMatchGoesToReview(t *testing.T) {
+	for name, c := range map[string]struct {
+		vendor, extVendor string
+		ranges            bool // the Spring row states versions; the Debian redis row does not
+		kev               bool
+		affected          cve.Tri
+		priority          cve.Priority
+		review            bool
+	}{
+		"vendor agrees":                                       {"Acme", "Acme", true, false, cve.Yes, cve.P2, false},
+		"other vendor, versions (Spring)":                     {"Initech", "Initech", true, false, cve.Yes, cve.P2, true},
+		"other vendor, model names no vendor":                 {"Initech", "", true, false, cve.Yes, cve.P2, true},
+		"vendor agrees, exploited, no versions":               {"Acme", "Acme", false, true, cve.Unknown, cve.P1, false},
+		"other vendor, exploited, no versions (Debian redis)": {"Initech", "Initech", false, true, cve.Unknown, cve.P1, true},
+	} {
+		rec := acme
+		rec.Description = "A packaging issue in Acme Server allows remote code execution."
+		rec.Affected = []cve.Affected{{Vendor: c.vendor, Product: "Acme Server"}}
+		ext := cve.Extraction{Vendor: c.extVendor, Product: "Acme Server", AttackVector: "network", Confidence: 0.9}
+		if c.ranges {
+			rec.Description = "Acme Server 5.3.0 through 5.3.48 is vulnerable to denial of service."
+			ext.AffectedRanges = []cve.Range{{From: "5.3.0", ToIncl: "5.3.48"}}
+			ext.Evidence = []cve.Evidence{{Field: "affected_ranges", Quote: "Acme Server 5.3.0 through 5.3.48 is vulnerable", Source: "nvd"}}
+		}
+		b, _ := json.Marshal(ext)
+		for _, mode := range []string{ModeMulti, ModeSingle} {
+			single, _ := json.Marshal(singleAnswer{AssetClass: "vendor_product", Extraction: ext, Priority: string(c.priority), Rationale: "Patch billing-api."})
+			llm := &fakeLLM{answers: map[string][]string{
+				"route": {routeVendor}, "extract": {string(b)}, "decide": {decideJSON(string(c.priority))}, "single": {string(single)}}}
+			res := run(t, setup{llm: llm, kev: fakeKEV{listed: c.kev}, mode: mode}, rec)
+			if !res.Match.InInventory || len(res.Match.Assets) != 1 || res.Match.Affected != c.affected {
+				t.Errorf("%s (%s): match %+v", name, mode, res.Match)
+				continue
+			}
+			if got := res.Match.Assets[0].MatchedBy == cve.MatchedByNameOnly; got != c.review {
+				t.Errorf("%s (%s): matched_by %q", name, mode, res.Match.Assets[0].MatchedBy)
+			}
+			if res.Decision.Priority != c.priority {
+				t.Errorf("%s (%s): priority %s, want %s: a name-only match must not move it", name, mode, res.Decision.Priority, c.priority)
+			}
+			if c.review && (res.Status != cve.StatusReview || res.ReviewReason != nameOnlyReason) {
+				t.Errorf("%s (%s): status %s, reason %q; want review as a name-only match", name, mode, res.Status, res.ReviewReason)
+			}
+			if !c.review && res.ReviewReason == nameOnlyReason {
+				t.Errorf("%s (%s): sent to review as name-only although the vendor agrees", name, mode)
+			}
+		}
+	}
+	// The vendor-agrees run really publishes in multi mode, so the review above is the flag's doing.
+	if res := run(t, setup{llm: goodLLM(0.9, "P2"), docs: advisory}, acme); res.Status != cve.StatusPublished {
+		t.Fatalf("test premise broken: the plain record is %s", res.Status)
+	}
+}
+
+// A scan that ties the CVE to the exact package and version lifts the
+// vendor-name check: the match is no longer name-only, in either mode.
+func TestScanLiftsTheVendorNameCheck(t *testing.T) {
+	rec := acme
+	rec.Affected = []cve.Affected{{Vendor: "Initech", Product: "Acme Server"}}
+	for _, mode := range []string{ModeMulti, ModeSingle} {
+		for _, r := range []*reach.Index{nil, finding(acme.ID, "billing", cve.Yes)} {
+			llm := goodLLM(0.9, "P2")
+			llm.answers["single"] = []string{singleJSON("Acme Server", "P2", 0.9)}
+			res := run(t, setup{llm: llm, docs: advisory, mode: mode, reach: r, assets: []match.Asset{scanned}}, rec)
+			lifted := r != nil
+			if got := res.Match.Assets[0].MatchedBy == ""; got != lifted || (res.ReviewReason == nameOnlyReason) == lifted {
+				t.Errorf("%s, scanned %v: matched_by %q, status %s (%s)", mode, lifted, res.Match.Assets[0].MatchedBy, res.Status, res.ReviewReason)
+			}
+		}
 	}
 }

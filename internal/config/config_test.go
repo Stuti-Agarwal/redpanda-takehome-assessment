@@ -1,5 +1,5 @@
 // Defaults load with an empty environment.
-// Invalid values (bad duration, thresholds out of order, missing broker) are reported together.
+// Invalid values (bad duration, missing broker, unpaired SASL settings) are reported together.
 // Redacted() never contains the API key or DSN password.
 
 package config
@@ -23,12 +23,12 @@ func TestWorkerDefaults(t *testing.T) {
 	if w.LLM.Model != "qwen3.5:4b" || w.LLM.ReasoningEffort != "none" || w.LLM.MaxConcurrency != 2 {
 		t.Errorf("model defaults: %q, %q", w.LLM.Model, w.LLM.ReasoningEffort)
 	}
-	if w.Thresholds != (Thresholds{Publish: 0.8, Review: 0.5}) || w.Weights != (Weights{0.4, 0.2, 0.2, 0.2}) {
-		t.Errorf("scoring defaults: %+v %+v", w.Thresholds, w.Weights)
-	}
 	if w.MaxRepairs != 2 || w.Kafka.InputTopic != "cve.priority" || w.Kafka.DLQTopic != "triage.dlq" ||
 		w.Fetch.MaxRefs != 2 || w.LLM.Timeout != 120*time.Second || w.Pprof {
 		t.Errorf("defaults: %+v", w)
+	}
+	if w.Mode != "multi" || w.LLM.MaxTokensField != "max_tokens" || w.LLM.OmitTemperature {
+		t.Errorf("mode and request defaults: %q %+v", w.Mode, w.LLM)
 	}
 	// The verifier is off unless a model is named.
 	if w.Verify.Model != "" {
@@ -38,19 +38,16 @@ func TestWorkerDefaults(t *testing.T) {
 
 func TestWorkerReportsEveryError(t *testing.T) {
 	_, err := LoadWorker(fromMap(map[string]string{
-		"LLM_TIMEOUT":        "soon",
-		"MAX_REPAIRS":        "-1",
-		"CONFIDENCE_PUBLISH": "0.4",
-		"CONFIDENCE_REVIEW":  "0.6",
-		"WEIGHT_QUOTES":      "0.9",
-		"KAFKA_BROKERS":      " , ",
-		"KAFKA_SASL_USER":    "svc",
-		"RETRY_ATTEMPTS":     "0",
+		"LLM_TIMEOUT":     "soon",
+		"MAX_REPAIRS":     "-1",
+		"KAFKA_BROKERS":   " , ",
+		"KAFKA_SASL_USER": "svc",
+		"RETRY_ATTEMPTS":  "0",
 	}))
 	if err == nil {
 		t.Fatal("no error")
 	}
-	for _, key := range []string{"DATABASE_URL", "LLM_TIMEOUT", "MAX_REPAIRS", "CONFIDENCE_", "WEIGHT_", "KAFKA_BROKERS", "KAFKA_SASL_USER", "RETRY_ATTEMPTS"} {
+	for _, key := range []string{"DATABASE_URL", "LLM_TIMEOUT", "MAX_REPAIRS", "KAFKA_BROKERS", "KAFKA_SASL_USER", "RETRY_ATTEMPTS"} {
 		if !strings.Contains(err.Error(), key) {
 			t.Errorf("error does not mention %s:\n%v", key, err)
 		}
@@ -100,5 +97,20 @@ func TestRedactedHidesSecrets(t *testing.T) {
 	}
 	if w.DSN != "postgres://u:dbsecret@db/x" {
 		t.Error("Redacted must not change the original")
+	}
+}
+
+func TestHostedModelSettings(t *testing.T) {
+	w, err := LoadWorker(fromMap(map[string]string{"DATABASE_URL": "postgres://u:p@db/x", "TRIAGE_MODE": "single",
+		"LLM_REASONING_EFFORT": "omit", "LLM_MAX_TOKENS_FIELD": "max_completion_tokens", "LLM_OMIT_TEMPERATURE": "true"}))
+	if err != nil || w.Mode != "single" || w.LLM.ReasoningEffort != "" || w.Verify.ReasoningEffort != "" ||
+		w.LLM.MaxTokensField != "max_completion_tokens" || !w.LLM.OmitTemperature {
+		t.Errorf("%+v, %v", w.LLM, err)
+	}
+	_, err = LoadWorker(fromMap(map[string]string{"DATABASE_URL": "postgres://u:p@db/x", "TRIAGE_MODE": "both", "LLM_MAX_TOKENS_FIELD": "tokens"}))
+	for _, want := range []string{"TRIAGE_MODE", "LLM_MAX_TOKENS_FIELD"} {
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("error %v does not name %s", err, want)
+		}
 	}
 }

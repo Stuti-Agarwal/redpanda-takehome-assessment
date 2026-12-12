@@ -138,7 +138,8 @@ type Extraction struct {
 	AuthRequired   *bool      `json:"auth_required"`
 	Mitigation     string     `json:"mitigation"`
 	Evidence       []Evidence `json:"evidence"`
-	// Confidence is the model's own estimate, one input among several.
+	// Confidence is the model's own estimate. It is stored but decides
+	// nothing: it is the one answer code cannot check.
 	Confidence float64 `json:"confidence"`
 }
 
@@ -172,6 +173,10 @@ type AssetHit struct {
 	// fixed version a scanner named for this asset.
 	Ecosystem string `json:"ecosystem,omitempty"`
 	Fixed     string `json:"fixed,omitempty"`
+	// MatchedBy is MatchedByNameOnly when the product name matched but the
+	// vendor named with it differs from the inventory's. Such a result is
+	// sent to review; its priority is not changed.
+	MatchedBy string `json:"matched_by,omitempty"`
 }
 
 // NameCheck is one question "is this scanned package the advisory's
@@ -207,6 +212,9 @@ type Holder struct {
 	// Path is the chain of graph nodes that ties the CVE to the holder.
 	Path []string `json:"path"`
 }
+
+// MatchedByNameOnly marks an asset matched by product name under another vendor name.
+const MatchedByNameOnly = "name_only"
 
 // Match is the answer to "does this affect us?".
 type Match struct {
@@ -306,9 +314,8 @@ type Fix struct {
 
 // Decision is the final call on one CVE.
 type Decision struct {
-	Priority   Priority `json:"priority"`
-	Rationale  string   `json:"rationale"`
-	Confidence float64  `json:"confidence"`
+	Priority  Priority `json:"priority"`
+	Rationale string   `json:"rationale"`
 	// DecidedBy is "model" when the model's proposal was used (within the
 	// rule bounds) and "rules" when the fallback decided alone.
 	DecidedBy string `json:"decided_by"`
@@ -329,6 +336,13 @@ type Result struct {
 	Reason      string       `json:"reason,omitempty"`
 	// ReviewReason says why a result with status review was not published.
 	ReviewReason string `json:"review_reason,omitempty"`
+	// FailedChecks are the reasons of the confidence checks that failed,
+	// empty when all passed or the checks did not run. A published result
+	// with failed checks was published after a second extraction agreed.
+	FailedChecks []string `json:"failed_checks,omitempty"`
+	// Guards lists the checks the single-call mode ran on the model's
+	// answer, in order, so a reader can see which one changed the outcome.
+	Guards []Guard `json:"guards,omitempty"`
 	// PreviousPriority is the priority stored before this triage, empty for
 	// a first triage. An alert is raised only when a CVE becomes P1.
 	PreviousPriority Priority `json:"previous_priority,omitempty"`
@@ -342,6 +356,13 @@ type Result struct {
 	InputHash     string    `json:"input_hash"`
 	TriagedAt     time.Time `json:"triaged_at"`
 	Version       int64     `json:"version"`
+}
+
+// Guard is one check and what it found.
+type Guard struct {
+	Name    string `json:"name"`
+	Outcome string `json:"outcome"`
+	Detail  string `json:"detail,omitempty"`
 }
 
 // normalizeLabel trims and lowercases a label and joins words with

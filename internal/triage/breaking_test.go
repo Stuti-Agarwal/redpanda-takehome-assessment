@@ -133,7 +133,7 @@ func TestBreakingReadsOnlyTheFixedVersionsReleasePage(t *testing.T) {
 // The verdict informs the action only: the priority decision is not shown it.
 func TestDecisionIsNotShownTheBreakingVerdict(t *testing.T) {
 	llm := goodLLM(0.9, "P1")
-	res := run(t, setup{llm: llm, assets: []match.Asset{scanned}, reach: finding(acme.ID, "billing", cve.Yes)}, acme)
+	res := run(t, setup{llm: llm, docs: advisory, assets: []match.Asset{scanned}, reach: finding(acme.ID, "billing", cve.Yes)}, acme)
 	if res.Remediation == nil || res.Remediation.Breaking != cve.BreakNo || len(res.Remediation.Assets) != 1 || llm.calls["decide"] != 1 {
 		t.Fatalf("remediation %+v, %d decide calls", res.Remediation, llm.calls["decide"])
 	}

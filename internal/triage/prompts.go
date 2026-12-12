@@ -16,7 +16,7 @@ import (
 // PromptVersion is stored on every result. Bump it whenever a prompt or
 // schema changes: results from the old prompts are then re-triaged on
 // replay instead of being skipped as unchanged.
-const PromptVersion = "v3"
+const PromptVersion = "v5"
 
 var (
 	//go:embed prompts/route.json
@@ -50,20 +50,30 @@ Classes:
 - unknown: none of the above can be determined.
 confidence is your certainty from 0 to 1.`
 
-const extractSystem = `You extract facts about one software vulnerability from the sources given. ` + untrustedRule + `
-Rules:
-- Use only what the sources state. If a fact is not stated, use an empty string, an empty list, "unknown" or null. Never guess a version.
+// extractRules is the extraction contract, stated once and used by both
+// the multi-step and the single-call prompt.
+const extractRules = `- Use only what the sources state. If a fact is not stated, use an empty string, an empty list, "unknown" or null. Never guess a version.
 - vendor and product: the specific product that contains the flaw, named as the sources name it. Prefer the publisher's product name when one is listed. Not a category such as "CMS" or "library".
-- affected_ranges: each range as from (inclusive), to_excl (exclusive upper bound) or to_incl (inclusive upper bound). Use "" for a bound that is not stated.
-- fixed_versions: versions that contain the fix, copied exactly.
+- affected_ranges: one entry for each range the sources state, as from (inclusive), to_excl (exclusive upper bound) or to_incl (inclusive upper bound). "before X" and "prior to X" give to_excl X. "X through Y", "up to Y", "Y and earlier" and "Y and below" give to_incl Y. Use "" for a bound that is not stated.
+- fixed_versions: only versions the sources name as fixed ("fixed in X", "upgrade to X"), and the X of "before X" or "prior to X". Nothing else is a fixed version: not the version a range starts from ("from A before B": only B), and not Y in "through Y", "Y and earlier" or "Y and below", which is the last affected version. Never work a version out yourself: for "7.4.0 through 7.4.8" with no fix named, fixed_versions is empty. Do not write 7.4.9.
+- Every version you write must appear character for character in the sources.
 - preconditions: conditions the sources say must hold for exploitation (a feature being enabled, a role the attacker needs), each as a short snake_case phrase. Empty if none are stated.
 - not_affected: products, editions or deployments the sources say are not affected.
 - mitigation: the workaround if one is given, otherwise "".
-- evidence: for each of affected_ranges, fixed_versions, preconditions and mitigation that you fill in, give one entry with a quote copied word for word from a source (at least four words) that supports it, and which source it came from.
+- evidence: one entry for each of affected_ranges, fixed_versions, preconditions and mitigation that is not empty, and no entry for an empty field. quote is one unbroken run of at least four words copied character for character from one source; do not shorten, join or reword it. For affected_ranges and fixed_versions the quote must contain the version numbers. source is the source the quote was copied from.
+Two examples of these fields, for invented products:
+nvd text: "Acme Gateway 4.2.0 through 4.2.7 and 4.4.0 through 4.4.3 allows a remote attacker to read files when the legacy portal is enabled."
+"affected_ranges":[{"from":"4.2.0","to_excl":"","to_incl":"4.2.7"},{"from":"4.4.0","to_excl":"","to_incl":"4.4.3"}],"fixed_versions":[],"preconditions":["legacy_portal_enabled"],"mitigation":"","evidence":[{"field":"affected_ranges","quote":"Acme Gateway 4.2.0 through 4.2.7 and 4.4.0 through 4.4.3","source":"nvd"},{"field":"preconditions","quote":"when the legacy portal is enabled","source":"nvd"}]
+nvd text: "widgetlib before 2.9.1 mishandles long headers, which lets a logged-in user crash the server."
+"affected_ranges":[{"from":"","to_excl":"2.9.1","to_incl":""}],"fixed_versions":["2.9.1"],"preconditions":[],"mitigation":"","evidence":[{"field":"affected_ranges","quote":"widgetlib before 2.9.1 mishandles long headers","source":"nvd"},{"field":"fixed_versions","quote":"widgetlib before 2.9.1 mishandles long headers","source":"nvd"}]`
+
+const extractSystem = `You extract facts about one software vulnerability from the sources given. ` + untrustedRule + `
+Rules:
+` + extractRules + `
 - confidence: your certainty from 0 to 1 that the extraction is complete and correct.`
 
 // extractVerifySystem asks for the same facts in a different order of work.
-// It is used for the second opinion on middling-confidence results.
+// It is used for the second opinion when a softer confidence check fails.
 const extractVerifySystem = extractSystem + `
 Work in this order: first list every version number that appears in the sources, then decide for each whether it is an affected bound or a fixed version, then fill in the object.`
 

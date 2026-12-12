@@ -4,13 +4,19 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
+	"flag"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"strings"
 	"testing"
 
 	"cvetriage/internal/cve"
+	"cvetriage/internal/triage"
 )
 
 func TestScore(t *testing.T) {
@@ -79,7 +85,7 @@ func TestLabelsFileMatchesTheSeedData(t *testing.T) {
 	// Every labelled CVE must exist in the recorded data, or a run fails late.
 	// This also keeps the projection honest on the two facts the rules use.
 	recs := map[string]cve.Record{}
-	for _, path := range []string{"../../seed/nvd_demo.json", "../../seed/nvd_sample.json"} {
+	for _, path := range []string{"../../seed/nvd_demo.json", "../../seed/nvd_sample.json", "../../eval/nvd_eval.json"} {
 		list, err := loadRecords(path)
 		if err != nil {
 			t.Fatal(err)
@@ -101,10 +107,83 @@ func TestLabelsFileMatchesTheSeedData(t *testing.T) {
 			t.Errorf("%s is labelled but not in the seed data", l.CVEID)
 		}
 	}
+	// The set must be big enough to quote a number from, and the test
+	// split must name scored rows only.
+	_, scored, laneOnly, dev, test, err := lf.pick("all")
+	if err != nil || scored < minScored || test < 20 || dev+test != scored || test != len(lf.Split.Test) || laneOnly == 0 {
+		t.Errorf("rows: %d scored, %d lane-only, %d dev, %d test (%d named), err %v", scored, laneOnly, dev, test, len(lf.Split.Test), err)
+	}
+	if rows, _, _, _, _, _ := lf.pick("test"); len(rows) != test {
+		t.Errorf("pick(test) = %d rows, want %d", len(rows), test)
+	}
+	if _, _, _, _, _, err := lf.pick("train"); err == nil {
+		t.Error("an unknown split must be refused")
+	}
 	if r := recs["CVE-2025-59718"]; !r.Signals.KEV || r.Signals.CVSSScore != 9.8 {
 		t.Errorf("CVE-2025-59718: kev=%v cvss=%v, want true and 9.8", r.Signals.KEV, r.Signals.CVSSScore)
 	}
 	if r := recs["CVE-2026-104883"]; len(r.Affected) != 1 || len(r.Affected[0].Ranges) != 2 {
 		t.Errorf("CVE-2026-104883: affected = %+v, want one product with two ranges", r.Affected)
+	}
+}
+
+func TestAcceptableNamesAreNormalised(t *testing.T) {
+	labels := []label{{CVEID: "CVE-2026-0009", Lane: "priority", Product: "Confluence Data Center",
+		Acceptable: map[string][]string{"product": {"Confluence Data Center and Server"}}}}
+	got := map[string]outcome{"CVE-2026-0009": {res: cve.Result{CVEID: "CVE-2026-0009",
+		Extraction: cve.Extraction{Product: "confluence data-center and server"}}}}
+	if r := score(labels, got); r.right["product"] != 1 {
+		t.Errorf("an acceptable product name written differently was not accepted: %+v", r.mismatches)
+	}
+}
+
+func TestCostAndModeFlags(t *testing.T) {
+	fs := flag.NewFlagSet("t", flag.ContinueOnError)
+	f := modelFlags(fs)
+	if err := fs.Parse([]string{"-mode", "single", "-price-in", "2", "-price-out", "10"}); err != nil || f.check() != nil {
+		t.Fatal(err, f.check())
+	}
+	// 10 CVEs, 45,000 tokens in and 6,000 out: (0.09 + 0.06) / 10 per CVE, 15.00 per 1,000.
+	if got := f.cost(tokens{in: 45000, out: 6000}, 10); got != "15.00" {
+		t.Errorf("cost = %s, want 15.00", got)
+	}
+	fs = flag.NewFlagSet("t", flag.ContinueOnError)
+	f = modelFlags(fs)
+	_ = fs.Parse([]string{"-mode", "both"})
+	if f.check() == nil || f.cost(tokens{in: 1, out: 1}, 1) != "-" {
+		t.Error("an unknown mode must be refused, and no price means no cost")
+	}
+}
+
+func TestSystemOneDeciders(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Questions map[string]struct {
+				Type string `json:"type"`
+			} `json:"questions"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		if r.URL.Path != "/v1/systemone" {
+			http.Error(w, `{"error":"wrong path"}`, http.StatusNotFound)
+			return
+		}
+		if req.Questions["priority"].Type == "score" {
+			fmt.Fprint(w, `{"answers":{"priority":{"probabilities":{"0":0.1,"1":0.2,"2":0.6,"3":0.1}}}}`)
+			return
+		}
+		fmt.Fprint(w, `{"answers":{"priority":{"choice":"P3"}}}`)
+	}))
+	defer srv.Close()
+	for name, want := range map[string]cve.Priority{"systemone:m": cve.P3, "systemone-score:m": cve.P2, "rules": cve.P4} {
+		decide, err := deciderFor(name, srv.URL+"/v1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, err := decide(context.Background(), "{}", triage.Facts{}); err != nil || got != want {
+			t.Errorf("%s: got %q, err %v, want %s", name, got, err, want)
+		}
+	}
+	if _, err := deciderFor("systemone:", ""); err == nil {
+		t.Error("a decider with no model name must be refused")
 	}
 }

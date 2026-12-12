@@ -1,6 +1,6 @@
 // ValidateExtraction: enum and version checks; every version must appear in a source as a whole version, and every quote in the source it names.
 // Fields that fail are dropped and reported; normalizeText handles case, whitespace and unicode punctuation.
-// It also returns the evidence coverage: the share of claimed fields backed by a valid quote, the main confidence input.
+// It also counts the fields the model filled in and how many of them a valid quote backs; the confidence checks read both.
 
 package triage
 
@@ -46,8 +46,9 @@ var evidenced = []string{"affected_ranges", "fixed_versions", "preconditions", "
 //     as is a version quote that contains none of the versions it backs;
 //   - a field left without a valid quote is cleared.
 //
-// coverage is the share of fields the model filled in that survived.
-func ValidateExtraction(e cve.Extraction, sources []Source) (clean cve.Extraction, coverage float64, errs []FieldError) {
+// claimed counts the fields that need a quote and that the model filled in;
+// backed, those a valid quote supports.
+func ValidateExtraction(e cve.Extraction, sources []Source) (clean cve.Extraction, claimed, backed int, errs []FieldError) {
 	texts := make([]string, len(sources))
 	for i, s := range sources {
 		texts[i] = normalizeText(s.Text)
@@ -86,6 +87,23 @@ func ValidateExtraction(e cve.Extraction, sources []Source) (clean cve.Extractio
 	reject := func(field, reason string, args ...any) {
 		errs = append(errs, FieldError{field, fmt.Sprintf(reason, args...)})
 	}
+
+	// A model that has nothing to say often writes "" or "null" where the
+	// schema wants a value. That is "not stated", not an invented value:
+	// it is dropped here, before the checks, so it costs no repair call.
+	e.Mitigation = blank(e.Mitigation)
+	e.FixedVersions = slices.DeleteFunc(slices.Clone(e.FixedVersions), func(v string) bool { return blank(v) == "" })
+	e.Preconditions = slices.DeleteFunc(slices.Clone(e.Preconditions), func(v string) bool { return blank(v) == "" })
+	ranges := make([]cve.Range, 0, len(e.AffectedRanges))
+	for _, r := range e.AffectedRanges {
+		if r = (cve.Range{From: blank(r.From), ToExcl: blank(r.ToExcl), ToIncl: blank(r.ToIncl)}); r != (cve.Range{}) {
+			if r.ToExcl == "" && r.ToIncl == "" && slices.ContainsFunc(texts, func(t string) bool { return upperBoundAsLower(t, r.From) }) {
+				r = cve.Range{ToIncl: r.From}
+			}
+			ranges = append(ranges, r)
+		}
+	}
+	e.AffectedRanges = ranges
 
 	clean = e
 	clean.Vendor = strings.TrimSpace(e.Vendor)
@@ -130,7 +148,6 @@ func ValidateExtraction(e cve.Extraction, sources []Source) (clean cve.Extractio
 	}
 	clean.AffectedRanges = nil
 	for _, r := range e.AffectedRanges {
-		r = cve.Range{From: strings.TrimSpace(r.From), ToExcl: strings.TrimSpace(r.ToExcl), ToIncl: strings.TrimSpace(r.ToIncl)}
 		ok := r != cve.Range{}
 		for _, bound := range []string{r.From, r.ToExcl, r.ToIncl} {
 			if bound != "" && !versionInSource(bound) {
@@ -153,9 +170,18 @@ func ValidateExtraction(e cve.Extraction, sources []Source) (clean cve.Extractio
 	for _, r := range clean.AffectedRanges {
 		values["affected_ranges"] = append(values["affected_ranges"], r.From, r.ToExcl, r.ToIncl)
 	}
-	backed := map[string]bool{}
+	quoted := map[string]bool{}
 	clean.Evidence = nil
+	stated := map[string]bool{
+		"affected_ranges": len(e.AffectedRanges) > 0, "fixed_versions": len(e.FixedVersions) > 0,
+		"preconditions": len(e.Preconditions) > 0, "mitigation": strings.TrimSpace(e.Mitigation) != "",
+	}
 	for _, ev := range e.Evidence {
+		// An entry for a field the model left empty supports nothing:
+		// schemas make some models list every field. Ignored, not failed.
+		if !stated[ev.Field] && blank(ev.Quote) == "" {
+			continue
+		}
 		ev.Source = strings.ToLower(strings.TrimSpace(ev.Source))
 		known, found := quoteIn(ev.Source, ev.Quote)
 		vals, versioned := values[ev.Field]
@@ -170,12 +196,11 @@ func ValidateExtraction(e cve.Extraction, sources []Source) (clean cve.Extractio
 			reject(ev.Field, "the quote %q contains none of the versions given for this field", truncate(ev.Quote, 80))
 		default:
 			clean.Evidence = append(clean.Evidence, ev)
-			backed[ev.Field] = true
+			quoted[ev.Field] = true
 		}
 	}
 
 	// A filled-in field with no valid quote behind it is cleared.
-	claimed, kept := 0, 0
 	for _, field := range evidenced {
 		var filled bool
 		switch field {
@@ -192,8 +217,8 @@ func ValidateExtraction(e cve.Extraction, sources []Source) (clean cve.Extractio
 			continue
 		}
 		claimed++
-		if backed[field] {
-			kept++
+		if quoted[field] {
+			backed++
 			continue
 		}
 		reject(field, "no valid evidence quote supports this field")
@@ -208,13 +233,17 @@ func ValidateExtraction(e cve.Extraction, sources []Source) (clean cve.Extractio
 			clean.Mitigation = ""
 		}
 	}
-	// Nothing claimed means nothing to doubt, but also nothing learned
-	// beyond the product name, so it counts as half covered.
-	coverage = 0.5
-	if claimed > 0 {
-		coverage = float64(kept) / float64(claimed)
+	return clean, claimed, backed, errs
+}
+
+// blank trims s and maps the words models write for "nothing" to "".
+func blank(s string) string {
+	s = strings.TrimSpace(s)
+	switch strings.ToLower(s) {
+	case "null", "none", "n/a", "unknown", "-":
+		return ""
 	}
-	return clean, coverage, errs
+	return s
 }
 
 // containsVersion reports whether the normalised text holds v as a whole
@@ -276,4 +305,18 @@ func truncate(s string, n int) string {
 		return s
 	}
 	return string(r[:n]) + "…"
+}
+
+// upperBoundAsLower reports whether the normalised text states v as an
+// upper bound ("v and below", "v and earlier", "through v", "up to v").
+// Small models write such a v as the lower bound of an open range, which
+// would clear every version under it: the dangerous direction.
+func upperBoundAsLower(text, v string) bool {
+	v = regexp.QuoteMeta(normalizeText(v))
+	if v == "" {
+		return false
+	}
+	re, err := regexp.Compile(`(^|[^0-9.])v?` + v + `,? (and|or) (below|earlier|prior|older|lower)\b` +
+		`|(\b(through|up to|up to and including)|<=) ?v?` + v + `(\.?[^0-9.]|\.?$)`)
+	return err == nil && re.MatchString(text)
 }

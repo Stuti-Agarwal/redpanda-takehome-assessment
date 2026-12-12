@@ -1069,13 +1069,19 @@
           "Microsoft Exchange Server 2019 Cumulative Update 13"
         ],
         "affected": [
-          "unknown"
+          "unknown",
+          "no"
+        ],
+        "priority": [
+          "P1",
+          "P4"
         ],
         "fixed_versions": [
           "15.2.1544.004"
         ],
         "remediation": [
-          "upgrade"
+          "upgrade",
+          "none"
         ]
       },
       "label_confidence": "medium",
@@ -1172,10 +1178,16 @@
           "Ivanti Connect Secure and Ivanti Policy Secure"
         ],
         "affected": [
-          "yes"
+          "yes",
+          "no"
+        ],
+        "priority": [
+          "P1",
+          "P4"
         ],
         "remediation": [
-          "upgrade"
+          "upgrade",
+          "none"
         ]
       },
       "label_confidence": "medium",

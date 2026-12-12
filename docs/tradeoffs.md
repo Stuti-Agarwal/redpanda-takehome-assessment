@@ -180,6 +180,26 @@ The rule from change 2 now says what is *not* a fixed version: only the X of "be
 - **Not run:** "rule removed" as a comparison, and single mode on v5 (dev or test). Both were cut for time on a shared model server. The single-mode numbers above are v4 (`single-v2`); the shared rule changed, so they are one wording behind.
 - The numbers in the tables above this section are v4 and are left as measured.
 
+### Follow-up: known vendor names, "X and below" as an exclusive bound, publisher ranges in the prompt (12 December 2026, prompts v7 / single-v5)
+
+Three changes. Multi mode, `qwen3.5:4b`, thinking off, host Ollama, one run, dev only, draft labels.
+
+- **Known other vendor names match fully.** The inventory file gains `"spring": "vmware"` in `aliases` and a `repackagers` list (Debian, Canonical, Ubuntu, Red Hat, SUSE, Fedora Project) whose names agree with any asset's vendor. CVE-2022-0543 (Debian's redis) and CVE-2026-41840 (Spring) are no longer name-only matches and no longer go to review for it. Any other vendor mismatch still matches by name only and goes to review. The cost: a repackager's CVE for a product we run from upstream matches it too.
+- **A `to_excl` X stated as "X and below", "up to and including X" or "<= X" becomes `to_incl` X**, as a lone lower bound already did. Unit-tested; no dev row exercises it.
+- **The publisher's version ranges are shown to the model** as an untrusted, non-quotable block pairing each matched asset's version with the publisher's ranges: in the decide prompt (multi) and the one prompt (single). It made the priority worse.
+
+| Run | s/CVE | Tokens in / out | First answer valid | Repairs | Affected | Fixed versions | Priority exact | Priority acceptable | Published / review |
+|---|---|---|---|---|---|---|---|---|---|
+| v5, dev (43) | 15.7 | 4542 / 812 | 64% | 32 | 93% | 93% | 60% | 95% | 35 / 8 |
+| v7, dev (43) | 26.1 | 4943 / 873 | 58% | 37 | 93% | 93% | 53% | 79% | 35 / 8 |
+| v7 extraction, decide again with the block | 2.6 per decision | 799 / 61 | | | | | 53% | 79% | |
+| v7 extraction, decide again without the block | 2.2 per decision | 687 / 59 | | | | | 60% | 95% | |
+
+- **The block alone moved nine priorities, all upward** (on the same extraction, every one returns without it): CVE-2026-104881 P4 to P3, CVE-2026-119348 P4 to P2, CVE-2026-123979 P3 to P1, CVE-2026-137194 P3 to P2, CVE-2026-14664 P2 to P1, CVE-2026-146813 P4 to P3, CVE-2026-41840 P3 to P2, CVE-2026-42055 P3 to P1, CVE-2026-44486 P2 to P1. On every one the code had already worked out "affected: yes"; the 4B model read the confirming ranges as a reason to raise urgency.
+- **Extraction did not change in score.** CVE-2024-21762 and CVE-2025-59718 went from published to review ("the second extraction disagreed"), and CVE-2022-0543 and CVE-2026-41840 from review to published; the first pair is run-to-run noise in the second extraction (the block is not in the extract prompts).
+- s/CVE is not comparable: the run shared the machine with another workload.
+- **Not run:** single mode, and the test split.
+
 ## The decide step as a classifier, measured
 
 Same extraction for every row of a table (the saved multi-mode run), only the decide step repeated (`eval score -load ... -redecide -decider ...`). The rules always clamp the answer afterwards.

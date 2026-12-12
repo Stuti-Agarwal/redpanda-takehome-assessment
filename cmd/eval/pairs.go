@@ -53,9 +53,22 @@ func runPairs(ctx context.Context, args []string, out io.Writer) error {
 		return fmt.Errorf("%s: %w", *path, err)
 	}
 	client := llm.New(config.LLM{BaseURL: *baseURL, Model: *model, APIKey: *apiKey, Timeout: *timeout, MaxTokens: 1024, ReasoningEffort: *effort}, nil)
-	right, wrongYes := scorePairs(ctx, triage.New(triage.Deps{LLM: client}, triage.Options{}), file.Pairs, out)
+	var in, outTok, calls int
+	var took time.Duration
+	client.OnUsage = func(i, o int) { in, outTok = in+i, outTok+o }
+	// Each row is its own advisory text, so each row is one CVE here.
+	count := func(c triage.Call) {
+		if c.Outcome == triage.OutcomeCalled {
+			calls++
+			took += c.Duration
+		}
+	}
+	right, wrongYes := scorePairs(ctx, triage.New(triage.Deps{LLM: client}, triage.Options{Observe: count}), file.Pairs, out)
 	fmt.Fprintf(out, "%s on %d pairs (%s): %d right; %d wrong \"yes\" (the answer that can link a package that is not ours)\n",
 		*model, len(file.Pairs), file.Status, right, wrongYes)
+	if n := len(file.Pairs); n > 0 {
+		fmt.Fprintf(out, "%d calls (%.2f a row), %d tokens in, %d out, %.1f s of model time\n", calls, float64(calls)/float64(n), in, outTok, took.Seconds())
+	}
 	return ctx.Err()
 }
 

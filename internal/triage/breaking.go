@@ -1,5 +1,5 @@
 // fixVerdicts: for each affected asset, would moving to the fixed version break the code that uses it? no, likely, yes or unknown, with reasons.
-// The version numbers decide first (match.BreakingByRules). Only when release notes could be read is the model asked, and it is boxed in: it never clears a major bump, and every answer needs a quote found in the notes.
+// The version numbers decide first (match.BreakingByRules). Only when release notes could be read is the model asked, and it is boxed in: it can lower a major bump to "likely", never to "no", and every answer needs a quote found in the notes.
 // The verdict informs the action (diff, pull request, "needs code changes"). It never changes a priority.
 
 package triage
@@ -71,9 +71,7 @@ func (p *Pipeline) fixVerdicts(ctx context.Context, res *cve.Result) {
 func (p *Pipeline) Breaking(ctx context.Context, cveID string, a cve.AssetHit, to string) cve.AssetFix {
 	fix := cve.AssetFix{Asset: a.Name, Package: a.Package, From: a.Version, To: to, BreakingDecidedBy: "rules"}
 	fix.Breaking, fix.BreakingReasons = match.BreakingByRules(a.Ecosystem, a.Package, a.Version, to)
-	// A new major version is breaking by its own contract; nothing a
-	// changelog says can take that back, so the model is not asked.
-	if fix.Breaking == cve.BreakYes || a.Package == "" {
+	if a.Package == "" {
 		return fix
 	}
 	note := func(why string) cve.AssetFix {
@@ -94,6 +92,8 @@ func (p *Pipeline) Breaking(ctx context.Context, cveID string, a cve.AssetHit, t
 	} else {
 		// The release page of the fixed version, under the two usual tag forms.
 		docs := p.d.Fetcher.Advisories(ctx, []cve.Reference{{URL: repo + "/releases/tag/v" + to}, {URL: repo + "/releases/tag/" + to}}, "")
+		// A tag with no release is served as a 200 page holding only the tag's commit message under "<who> tagged this"; seen live for lodash 4.17.21.
+		docs = slices.DeleteFunc(docs, func(d cve.Document) bool { return strings.Contains(d.Text, " tagged this ") })
 		if len(docs) == 0 {
 			return note("no release page for " + to + " could be fetched from " + repo)
 		}
@@ -135,10 +135,13 @@ func (p *Pipeline) Breaking(ctx context.Context, cveID string, a cve.AssetHit, t
 
 // combineBreaking applies a quoted model answer ("yes" or "no") to what
 // the rules said. The model can settle likely and unknown either way. It
-// can raise a rules "no" to "likely", never to "yes" on its own, and it
-// can never lower a rules "yes".
+// can move a rules "no" or "yes" one step, to "likely", never across: a
+// major bump is never cleared to "no" and a same-major step is never "yes"
+// on the model's word alone.
 func combineBreaking(rules cve.Breaking, model string) (verdict cve.Breaking, byModel bool) {
 	switch {
+	case model == "no" && rules == cve.BreakYes:
+		return cve.BreakLikely, true
 	case rules == cve.BreakYes:
 	case model == "yes" && rules == cve.BreakNo:
 		return cve.BreakLikely, true

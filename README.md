@@ -410,7 +410,7 @@ _(placeholder)_
 | `scripts/` | `drills.sh`, the failure drills; `lib.sh`, its helpers; `fixtures/`, two made-up CVE records the drills send. |
 | `connect/tests/` | Unit tests for the Bloblang mappings. |
 | `db/` | `migrations/`: the versioned Postgres schema (tables, history trigger, grants), applied by goose on every start. `roles.sh`: the four database roles and their passwords. |
-| `eval/` | The labelled evaluation set (`labels.json`, a draft until its status says reviewed) and its review sheet. Scored with `go run ./cmd/eval score`. |
+| `eval/` | The labelled evaluation set (`labels.json`, a draft until its status says reviewed). Scored with `go run ./cmd/eval score`. |
 | `internal/graph` | The dependency graph: `graph.go` builds nodes and edges from scan results, `store.go` loads them into Postgres and answers the three questions, `keys.go` builds Connect's lookup keys. |
 | `seed/` | Data shipped with the repo: the software inventory, a recorded NVD sample for offline runs, the demo fixtures and `sample-repo/`, manifests for `scan inventory`. |
 | `.github/workflows/` | CI: vet, tests, vulnerability scan, Connect lint and the evaluation gate. |

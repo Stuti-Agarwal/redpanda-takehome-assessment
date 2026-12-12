@@ -83,7 +83,7 @@ type Call struct {
 type Pipeline struct {
 	d Deps
 	o Options
-	// links caches same-package answers; see SamePackage.
+	// links caches same-package answers; see SamePackages.
 	links sync.Map
 	// breaks caches breaking-change answers; see Breaking.
 	breaks sync.Map

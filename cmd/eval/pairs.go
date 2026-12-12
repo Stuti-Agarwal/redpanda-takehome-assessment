@@ -1,5 +1,5 @@
 // `eval pairs`: put the same-package question to a model for each row of eval/name_pairs.json and count how many answers match the expected one.
-// It calls the same prompt, schema and quote check as the worker (triage.Pipeline.SamePackage).
+// It calls the same prompt, schema and quote check as the worker (triage.Pipeline.SamePackages), one row per call.
 
 package main
 
@@ -14,8 +14,8 @@ import (
 	"time"
 
 	"cvetriage/internal/config"
+	"cvetriage/internal/cve"
 	"cvetriage/internal/llm"
-	"cvetriage/internal/match"
 	"cvetriage/internal/triage"
 )
 
@@ -78,8 +78,9 @@ func scorePairs(ctx context.Context, p *triage.Pipeline, pairs []namePair, out i
 	tw := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
 	fmt.Fprintln(tw, "product\tpackage\texpected\tgot\tnote")
 	for _, row := range pairs {
-		got, _, note := p.SamePackage(ctx, row.Product, match.Asset{Ecosystem: row.Ecosystem, Package: row.Package},
-			[]triage.Source{{Name: "advisory", Text: row.Text}})
+		c := []cve.NameCheck{{Product: row.Product, Ecosystem: row.Ecosystem, Package: row.Package}}
+		p.SamePackages(ctx, c, []triage.Source{{Name: "advisory", Text: row.Text}})
+		got, note := c[0].Verdict, c[0].Note
 		if got == row.Expect {
 			right++
 		} else if got == "yes" {

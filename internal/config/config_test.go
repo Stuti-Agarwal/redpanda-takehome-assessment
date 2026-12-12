@@ -101,6 +101,7 @@ func TestRedactedHidesSecrets(t *testing.T) {
 	for repo, ok := range map[string]bool{
 		"acme/web-app": true, "payments=acme/payments, search=acme/search": true,
 		"acme": false, "acme/a,acme/b": false, "payments=acme": false, "=acme/a": false, "payments=acme/a,": false,
+		"payments=acme/a,payments=acme/b": false, "payments=acme/a,search=acme/a": false,
 	} {
 		_, err := LoadWorker(fromMap(map[string]string{"DATABASE_URL": "postgres://u:p@db/x", "FIX_REPO": repo}))
 		if (err == nil) != ok {

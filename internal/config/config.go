@@ -239,6 +239,7 @@ func (w Worker) validate() []error {
 		if perRepo {
 			entries = strings.Split(w.FixRepo, ",")
 		}
+		seen := map[string]bool{}
 		for _, kv := range entries {
 			repo := strings.TrimSpace(kv)
 			if perRepo {
@@ -247,6 +248,12 @@ func (w Worker) validate() []error {
 					repo = ""
 				}
 				repo = strings.TrimSpace(repo)
+				// Each scanned repository once, each GitHub one once: a pull request
+				// edits the manifest at its path in the scanned checkout.
+				if scanned, repo = strings.TrimSpace(scanned), strings.ToLower(repo); seen["s:"+scanned] || seen["r:"+repo] {
+					errs = append(errs, fmt.Errorf("FIX_REPO: %q is listed twice", kv))
+				}
+				seen["s:"+scanned], seen["r:"+repo] = true, true
 			}
 			if owner, name, _ := strings.Cut(repo, "/"); owner == "" || name == "" || strings.Contains(name, "/") {
 				errs = append(errs, fmt.Errorf("FIX_REPO: %q is not owner/name or scanned=owner/name", kv))

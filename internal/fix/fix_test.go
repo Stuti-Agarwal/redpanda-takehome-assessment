@@ -582,6 +582,10 @@ func TestFixerOpensOnePullRequestPerRepository(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	os.Mkdir(filepath.Join(dir, "payments", "tool"), 0o700)
+	if err := os.WriteFile(filepath.Join(dir, "payments", "tool", "go.mod"), []byte(mod("tool", "0.3.5")), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	result := func() cve.Result {
 		res := cve.Result{CVEID: "CVE-2021-38561",
 			Remediation: &cve.Remediation{Action: cve.ActionBump, From: "0.3.5", To: "0.3.7", Breaking: cve.BreakNo}}
@@ -595,6 +599,10 @@ func TestFixerOpensOnePullRequestPerRepository(t *testing.T) {
 			res.Match.Assets = append(res.Match.Assets, a)
 			res.Remediation.Assets = append(res.Remediation.Assets, cve.AssetFix{Asset: a.Name, Package: a.Package, From: a.Version, To: "0.3.7", Breaking: b})
 		}
+		// A second go.mod in payments: the pull request there is for go.mod, so this one keeps its diff only.
+		a := cve.AssetHit{Name: "payments/tool/go.mod:golang.org/x/text@0.3.5", Version: "0.3.5", Affected: cve.Yes, Package: "golang.org/x/text", Source: "tool/go.mod", Repo: "payments"}
+		res.Match.Assets = append(res.Match.Assets, a)
+		res.Remediation.Assets = append(res.Remediation.Assets, cve.AssetFix{Asset: a.Name, Package: a.Package, From: a.Version, To: "0.3.7", Breaking: cve.BreakNo})
 		return res
 	}
 	g := &repos{t: t, mods: map[string]string{"payments": mod("payments", "0.3.5"), "search": mod("search", "0.3.6"), "reports": mod("reports", "0.3.5")}}
@@ -617,6 +625,9 @@ func TestFixerOpensOnePullRequestPerRepository(t *testing.T) {
 	}
 	if a[3].PullRequest != "" || a[3].Diff == "" {
 		t.Errorf("reports' fix may break and must keep only its diff: %+v", a[3])
+	}
+	if a[4].PullRequest != "" || a[4].File != "tool/go.mod" || a[4].Diff == "" {
+		t.Errorf("a second manifest in payments must keep only its diff: %+v", a[4])
 	}
 	if pulls := strings.Count(strings.Join(g.calls, "\n"), "/pulls"); pulls != 2 {
 		t.Errorf("%d pull requests opened, want 2:\n%s", pulls, strings.Join(g.calls, "\n"))

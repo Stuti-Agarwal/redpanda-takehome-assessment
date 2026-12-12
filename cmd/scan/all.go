@@ -5,6 +5,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -203,6 +204,33 @@ type options struct {
 	now     time.Time
 }
 
+// goModGraph runs `go mod graph` in dir, which scan.GoDeps fills with a
+// copy of one go.mod and its go.sum and nothing else. A variable so a test
+// can stand in for it.
+//
+// It runs no code from the repository: there is no source file to build or
+// run, and the command only reads module requirements (go.mod files from
+// the module proxy, or the local module cache). GOTOOLCHAIN=local: a
+// "toolchain" or newer "go" line fails instead of downloading another Go and
+// running it. GOVCS=*:off: no git or hg is started for a module the proxy
+// does not serve; that go.mod then gets no pairs. GOWORK=off: no go.work
+// is read. GOAUTH=off, NETRC=/dev/null, GIT_TERMINAL_PROMPT=0: no
+// credential is sent or asked for. GOFLAGS=-mod=mod: an untidy go.mod is
+// completed in the copy instead of failing. The run's -timeout bounds it.
+var goModGraph = func(ctx context.Context, dir string) ([]byte, error) {
+	cmd := exec.CommandContext(ctx, "go", "mod", "graph")
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(), "GOTOOLCHAIN=local", "GOFLAGS=-mod=mod", "GOWORK=off", "GOVCS=*:off",
+		"GOAUTH=off", "NETRC=/dev/null", "GIT_TERMINAL_PROMPT=0")
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if err != nil {
+		return nil, fmt.Errorf("go mod graph: %w: %s", err, lastLine(stderr.String()))
+	}
+	return out, nil
+}
+
 // scanSource scans one source. An error means nothing usable was produced;
 // a call-path scan that fails is not an error, the snapshot only says
 // reach_scanned false and why.
@@ -223,6 +251,13 @@ func scanSource(ctx context.Context, s Source, o options) (graph.Snapshot, error
 		return snap, err
 	}
 	snap.Assets, snap.Deps = assets, deps
+	// Without the module graph the Go packages only lack DEPENDS_ON edges;
+	// the inventory is complete, so the source is not marked stale.
+	goDeps, err := scan.GoDeps(ctx, dir, assets, goModGraph)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "scan: %s: no Go dependency pairs: %v\n", s.Name, err)
+	}
+	snap.Deps = append(snap.Deps, goDeps...)
 	for _, ref := range s.Images {
 		_, found, err := imageSBOM(ctx, ref)
 		if err != nil {

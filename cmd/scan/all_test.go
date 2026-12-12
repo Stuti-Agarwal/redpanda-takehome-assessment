@@ -147,9 +147,14 @@ func TestCloneRunsNothingFromTheRepository(t *testing.T) {
 	}
 }
 
-func stubReach(t *testing.T) {
-	real := scanModule
-	t.Cleanup(func() { scanModule = real })
+// stubGo stands in for the two go commands a scan runs: govulncheck and
+// go mod graph.
+func stubGo(t *testing.T) {
+	real, realGraph := scanModule, goModGraph
+	t.Cleanup(func() { scanModule, goModGraph = real, realGraph })
+	goModGraph = func(context.Context, string) ([]byte, error) {
+		return []byte("golang.org/x/text@v0.3.5 golang.org/x/tools@v0.0.0-20180917221912-90fa682c2a6e\n"), nil
+	}
 	scanModule = func(_ context.Context, dir string, _ []string) ([]reach.Finding, error) {
 		f := reach.Finding{CVE: "CVE-2021-38561", Module: "golang.org/x/text", FixedVersion: "v0.3.7", FoundVersion: "v0.3.6", Reachable: cve.No}
 		if filepath.Base(dir) == "payments" {
@@ -160,7 +165,7 @@ func stubReach(t *testing.T) {
 }
 
 func TestScanAllKeepsTheLastSnapshotOfAFailedSource(t *testing.T) {
-	stubReach(t)
+	stubGo(t)
 	sources, err := loadConfig("../../seed/repos.json")
 	if err != nil {
 		t.Fatal(err)
@@ -214,7 +219,7 @@ func TestScanAllKeepsTheLastSnapshotOfAFailedSource(t *testing.T) {
 }
 
 func TestAllWritesTheWorkersFilesFromTheGraph(t *testing.T) {
-	stubReach(t)
+	stubGo(t)
 	out := t.TempDir()
 	// Left by an earlier run that did ask OSV.
 	os.WriteFile(filepath.Join(out, "vulns.json"), []byte(`{"vulns": []}`), 0o600)

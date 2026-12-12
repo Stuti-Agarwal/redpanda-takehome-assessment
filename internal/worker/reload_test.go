@@ -26,13 +26,12 @@ func TestReloadingRebuildsAfterALoad(t *testing.T) {
 		load     int64 = 1
 		dbErr    error
 		builds   int
-		builtAt  int64
 		next     Runner = named("first")
 		buildErr error
 	)
 	r, err := NewReloading(ctx,
 		func(context.Context) (int64, error) { return load, dbErr },
-		func(v int64) (Runner, error) { builds, builtAt = builds+1, v; return next, buildErr },
+		func() (Runner, error) { builds++; return next, buildErr },
 		slog.New(slog.NewTextHandler(io.Discard, nil)))
 	if err != nil {
 		t.Fatal(err)
@@ -45,8 +44,8 @@ func TestReloadingRebuildsAfterALoad(t *testing.T) {
 		}
 		return res.CVEID
 	}
-	if got := ran(); got != "first" || builds != 1 || builtAt != 1 {
-		t.Errorf("no load yet: ran %s, %d builds at load %d", got, builds, builtAt)
+	if got := ran(); got != "first" || builds != 1 {
+		t.Errorf("no load yet: ran %s, %d builds", got, builds)
 	}
 
 	// A load lands mid-batch: the batch's records keep the pipeline they started on.
@@ -55,8 +54,8 @@ func TestReloadingRebuildsAfterALoad(t *testing.T) {
 		t.Errorf("a record rebuilt the pipeline: ran %s, %d builds", got, builds)
 	}
 	r.Reload(ctx)
-	if got := ran(); got != "second" || builds != 2 || builtAt != 2 {
-		t.Errorf("next batch: ran %s, %d builds at load %d", got, builds, builtAt)
+	if got := ran(); got != "second" || builds != 2 {
+		t.Errorf("next batch: ran %s, %d builds", got, builds)
 	}
 	r.Reload(ctx)
 	if builds != 2 {

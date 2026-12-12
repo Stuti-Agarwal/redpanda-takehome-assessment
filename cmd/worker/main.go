@@ -121,10 +121,10 @@ func run(ctx context.Context, getenv func(string) string) error {
 	// The pipeline reads the inventory and the two optional reports from
 	// files. It is built again after every `scan load` (see worker.Reloading),
 	// so a new inventory needs no restart. Every pipeline shares one cache of
-	// model answers; an answer is reused only by a pipeline of the same load.
+	// model answers, which do not depend on the graph.
 	graphStore := &graph.Store{Pool: db.Pool()}
 	cache := &triage.Cache{}
-	build := func(version int64) (worker.Runner, error) {
+	build := func() (worker.Runner, error) {
 		inventory, err := match.Load(cfg.InventoryPath)
 		if err != nil {
 			return nil, err
@@ -148,7 +148,6 @@ func run(ctx context.Context, getenv func(string) string) error {
 			// Empty until `scan load -graph` has run; then every result lists who holds the package.
 			Graph: graphStore, Cache: cache,
 		}, triage.Options{
-			GraphVersion: version,
 			MaxRepairs:   cfg.MaxRepairs,
 			Mode:         cfg.Mode,
 			Model:        cfg.LLM.Model,

@@ -11,11 +11,10 @@ import (
 	"cvetriage/internal/cve"
 )
 
-// Reloading is a Runner that rebuilds its pipeline after a load. build is
-// given the load count the pipeline is built at.
+// Reloading is a Runner that rebuilds its pipeline after a load.
 type Reloading struct {
 	version func(ctx context.Context) (int64, error)
-	build   func(version int64) (Runner, error)
+	build   func() (Runner, error)
 	log     *slog.Logger
 
 	mu   sync.Mutex // guards seen and cur: Reload writes them, every partition reads cur
@@ -25,12 +24,12 @@ type Reloading struct {
 
 // NewReloading builds the first pipeline. The count is read before the
 // files, so a load that lands in between is picked up by the next batch.
-func NewReloading(ctx context.Context, version func(context.Context) (int64, error), build func(version int64) (Runner, error), log *slog.Logger) (*Reloading, error) {
+func NewReloading(ctx context.Context, version func(context.Context) (int64, error), build func() (Runner, error), log *slog.Logger) (*Reloading, error) {
 	seen, err := version(ctx)
 	if err != nil {
 		return nil, err
 	}
-	cur, err := build(seen)
+	cur, err := build()
 	if err != nil {
 		return nil, err
 	}
@@ -48,7 +47,7 @@ func (r *Reloading) Reload(ctx context.Context) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if v, err := r.version(ctx); err == nil && v != r.seen {
-		if next, err := r.build(v); err != nil {
+		if next, err := r.build(); err != nil {
 			r.log.Error("reload failed, keeping the inventory loaded before", "load", v, "err", err)
 		} else {
 			r.cur = next

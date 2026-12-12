@@ -194,9 +194,9 @@ func TestBreakingAnswerIsCached(t *testing.T) {
 	}
 }
 
-// A pipeline rebuilt at the same graph load reuses the answers of the one
-// before; one built after a new load asks again.
-func TestCachedAnswersFollowTheGraphLoad(t *testing.T) {
+// A pipeline rebuilt after a graph load, handed the same Cache, reuses the
+// answers of the one before: they do not depend on the graph.
+func TestCachedAnswersSurviveARebuild(t *testing.T) {
 	a, ix := lib("pypi", "0.3.5", "0.4.0")
 	llm := goodLLM(0.9, "P2")
 	llm.answers["breaking"] = []string{breakingJSON("no", quoteFixOnly, "")}
@@ -212,12 +212,7 @@ func TestCachedAnswersFollowTheGraphLoad(t *testing.T) {
 		t.Fatalf("%d questions", n)
 	}
 	if n := asked(New(first.d, first.o)); n != 1 {
-		t.Errorf("rebuilt at the same load: %d questions, want the cached answer", n)
-	}
-	next := first.o
-	next.GraphVersion++
-	if n := asked(New(first.d, next)); n != 2 {
-		t.Errorf("built after a new load: %d questions, want a new one", n)
+		t.Errorf("rebuilt with the same cache: %d questions, want the cached answer", n)
 	}
 }
 

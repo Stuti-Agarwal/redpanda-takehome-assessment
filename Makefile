@@ -1,4 +1,4 @@
-# Short aliases: up, up-offline, down, logs and ps for the compose stack; inventory and repo-check for the repository scan; test (Go and Connect unit tests) and lint (gofmt, go vet, connect lint).
+# Short aliases: demo (scan, then start with the results), up, up-offline, down, logs and ps for the compose stack; inventory and repo-check for the repository scan; test (Go and Connect unit tests) and lint (gofmt, go vet, connect lint).
 # Every target is a thin wrapper over one command so the README can show either form.
 # No build logic lives here that CI does not also run.
 
@@ -13,7 +13,24 @@ SCAN = go run ./cmd/scan
 # The image `make repo-check` scans. It must already be in the local Docker daemon; nothing is pulled for you.
 IMAGE ?= alpine:3.14.0
 
-.PHONY: up up-offline down clean logs ps migrate migrate-status test test-go test-connect lint replay-dlq inventory repo-check repo-graph
+.PHONY: demo up up-offline down clean logs ps migrate migrate-status test test-go test-connect lint replay-dlq inventory repo-check repo-graph
+
+# The whole demo from a clean clone, with nothing but Docker and make: the three-repository graph scan
+# (`make repo-graph`, run in the Go image the Dockerfile builds with, as your user so seed/graph/ stays yours),
+# then the stack in offline mode with those results loaded. The scan needs the network: the Go module proxy,
+# vuln.go.dev and api.osv.dev. Every run downloads its Go modules again; nothing is cached between runs.
+GO_IMAGE ?= golang:1.27
+demo:
+	@echo "==> 1/2 scanning the repositories in seed/repos.json into seed/graph/ (in $(GO_IMAGE))"
+	docker run --rm -u "$$(id -u):$$(id -g)" -e HOME=/tmp -e GOCACHE=/tmp/gocache -e GOPATH=/tmp/go \
+		-v "$(CURDIR):/src" -w /src $(GO_IMAGE) make repo-graph
+	@echo "==> 2/2 starting the stack offline with the graph loaded (first start downloads the model, about 3.3 GB)"
+	INVENTORY_PATH=/seed/graph/inventory.json REACH_PATH=/seed/graph/reach.json VULNS_PATH=/seed/graph/vulns.json \
+		GRAPH_PATH=/seed/graph/scan.json FIX_MANIFEST_DIR=/seed/repos $(MAKE) up-offline
+	@echo "==> running. The workers are triaging the recorded CVEs; on the bundled CPU model that takes several minutes."
+	@echo "    board:    http://127.0.0.1:$${API_PORT:-8080}/"
+	@echo "    console:  http://127.0.0.1:$${CONSOLE_PORT:-8081}/  (Redpanda Console: topics, records, consumer lag)"
+	@echo "    progress: make drill-status    logs: make logs    stop: make down"
 
 # Builds the image and starts everything. The first start downloads the model (about 3.3 GB).
 up:

@@ -1,5 +1,5 @@
-# The whole system: redpanda, topic-init, postgres, db-roles + migrate, inventory, ollama + model-pull, connect (streams mode), worker-priority, worker-standard, api and a webhook stand-in.
-# Healthchecks and depends_on conditions order the start, so `docker-compose up -d` needs no manual step and no .env; only the API is published, on 127.0.0.1.
+# The whole system: redpanda, console, topic-init, postgres, db-roles + migrate, inventory, ollama + model-pull, connect (streams mode), worker-priority, worker-standard, api and a webhook stand-in.
+# Healthchecks and depends_on conditions order the start, so `docker-compose up -d` needs no manual step and no .env; only the API and Redpanda Console are published, on 127.0.0.1.
 # Every setting has a default here and is listed in .env.example. The passwords below are development defaults for a local, loopback-only database.
 
 name: uc1
@@ -88,6 +88,18 @@ services:
       interval: 5s
       timeout: 10s
       retries: 20
+
+  # Redpanda Console, to browse the topics, their records and the consumer
+  # groups' lag. No login: it is published on the loopback address only.
+  console:
+    image: docker.redpanda.com/redpandadata/console:v3.15.0
+    depends_on:
+      redpanda: { condition: service_healthy }
+    environment:
+      KAFKA_BROKERS: redpanda:9092
+    ports:
+      - "127.0.0.1:${CONSOLE_PORT:-8081}:8080"
+    restart: unless-stopped
 
   # Creates every topic with its partition count and cleanup policy, then exits.
   topic-init:
@@ -244,7 +256,14 @@ services:
         cp /connect/streams/*.yaml /tmp/streams/
         # Offline also turns off the catch-up for recent known-exploited
         # CVEs we never triaged: it would fetch a dozen or more from NVD.
-        if [ "$$NVD_OFFLINE" = "1" ]; then cp /connect/offline/ingest_nvd.yaml /tmp/streams/ingest_nvd.yaml; export KEV_RECENT_DAYS=0; fi
+        # It measures CVE age from the page's top-level "timestamp" (NVD
+        # writes it before the records, so it is the first in the file).
+        if [ "$$NVD_OFFLINE" = "1" ]; then
+          cp /connect/offline/ingest_nvd.yaml /tmp/streams/ingest_nvd.yaml
+          export KEV_RECENT_DAYS=0
+          export AGE_AS_OF="$$(grep -o '"timestamp": *"[^"]*"' "$$NVD_SAMPLE_PATH" | head -n 1 | cut -d '"' -f 4)"
+          [ -n "$$AGE_AS_OF" ] || { echo "no timestamp in $$NVD_SAMPLE_PATH" >&2; exit 1; }
+        fi
         exec /redpanda-connect streams -r /connect/resources.yaml /tmp/streams
     environment:
       REDPANDA_BROKERS: redpanda:9092

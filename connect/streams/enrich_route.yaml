@@ -109,7 +109,11 @@ pipeline:
         # NVD re-touches thousands of old CVEs in bulk. A record published
         # long ago is only worth a model call if it is known to be exploited
         # or names a product we run (and then only in the standard lane).
-        let age_days = (now().ts_unix() - this.published.ts_parse("2006-01-02T15:04:05.000").ts_unix().catch(now().ts_unix())) / 86400
+        # Offline mode sets AGE_AS_OF to when the replayed page was recorded,
+        # so a recording routes the same whatever day it is replayed.
+        let as_of = "${AGE_AS_OF:}"
+        let now_unix = if $as_of == "" { now().ts_unix() } else { $as_of.ts_parse("2006-01-02T15:04:05.000").ts_unix() }
+        let age_days = ($now_unix - this.published.ts_parse("2006-01-02T15:04:05.000").ts_unix().catch($now_unix)) / 86400
         let stale = $age_days > ${MAX_AGE_DAYS:30} && !this.signals.kev
 
         meta no_product_data = $no_product_data

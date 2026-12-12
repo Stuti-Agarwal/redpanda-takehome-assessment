@@ -237,6 +237,18 @@ tests:
         - metadata_equals: {lane: standard}
           json_contains: {id: CVE-2026-10043, signals: {epss: 0, vendor_hit: true}}
 
+  - name: AGE_AS_OF measures age from the recording, not from today
+    target_processors: '../streams/enrich_route.yaml#/pipeline/processors'
+    environment:
+      AGE_AS_OF: "2020-01-15T00:00:00.000"
+    mocks: *epss
+    input_batch:
+      # Old by today's clock (standard), 14 days old by the recording's.
+      - metadata: {kafka_offset: 1, kafka_key: a}
+        json_content: {id: CVE-2020-10045, published: "2020-01-01T00:00:00.000", descriptions: [{lang: en, value: "A flaw."}], affected: [{affectedData: [{vendor: Fortinet, product: FortiOS}]}]}
+    output_batches:
+      - - metadata_equals: {lane: priority}
+
   - name: lane ignored - no product data and CVSS just under the threshold
     target_processors: '../streams/enrich_route.yaml#/pipeline/processors'
     mocks: *epss

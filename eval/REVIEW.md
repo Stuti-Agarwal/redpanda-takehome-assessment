@@ -137,3 +137,20 @@ Still draft: no label was changed after a model was run. These are the rows wher
 - `CVE-2026-44486` assets: labelled as two assets; the run also lists `ocp-prod` and `rhel9-fleet` because the publisher lists those products too. Decide which is right.
 - Priority throughout: 16 rows are low-confidence and 23 medium. Exact priority agreement was 55% to 63% for the model and 48% to 68% for the rules alone, while "acceptable" was 86% to 97%, so the P2/P3 and P3/P4 lines are where a reviewer's time goes furthest.
 
+
+## Decisions (12 December 2026)
+
+Rule used throughout: the primary label is the vendor-checked truth. Where the description (all the pipeline reads) has no version that clears a known-exploited CVE, the hard-rule answer (unknown, P1) stays accepted, so "priority" measures truth and "priority (acceptable)" measures the safe answer. `status` stays draft. The dev/test split is unchanged.
+
+- CVE-2026-111357: unknown, P1 (yes also accepted; P4 no longer). Volexity says the chain affects "versions up to 22.8R2.4", the latest at the time, so the one named version is not a lower bound. https://www.volexity.com/blog/2026/10/13/a-series-of-unauthenticated-events-chained-exploitation-of-ivanti-connect-secure-zero-days/
+- CVE-2023-34048: no, P4 (unknown, P1 still accepted). 8.0.3 is 8.0 Update 3 (`8.0.3.00000-24022515`), later than the 8.0U2 fix. https://techdocs.broadcom.com/us/en/vmware-cis/vsphere/vsphere/8-0/release-notes/vcenter-server-update-and-patch-release-notes/vsphere-vcenter-server-803-release-notes.html
+- CVE-2023-4966: no, P4 (unknown, P1 still accepted). Citrix writes release-build (`14.1-43.56`), so 14.1.25 is build 25, past the fix 14.1-8.50. https://nvd.nist.gov/vuln/detail/CVE-2025-5777
+- CVE-2021-26855, CVE-2023-22527: unchanged, no, P4 with P1 accepted. The text has no version, so the KEV hard rule correctly gives P1 from the text alone. https://nvd.nist.gov/vuln/detail/CVE-2021-26855
+- CVE-2022-0543: not in inventory, P4; P1 no longer accepted ("in inventory, not affected" still is). redis-cache is vendor Redis with no distribution package, and the flaw is only in Debian's packaging. https://www.debian.org/security/2022/dsa-5081
+- CVE-2026-145693: unchanged, not in inventory, P4 with P1 accepted. Microsoft lists only Subscription Edition, but Exchange 2019 is out of support and not evaluated, and the text says just "Exchange Server". https://msrc.microsoft.com/update-guide/vulnerability/CVE-2026-145693
+- Spelling policy: "not in inventory" is no longer accepted when only the spelling differs (CVE-2024-21410, CVE-2026-59310, CVE-2024-21887, and CVE-2026-15815, CVE-2026-71366). P4 stays accepted on CVE-2024-21410 and CVE-2024-21887 only on version grounds. On CVE-2026-59310 it is no longer accepted, because 8.0.3 may be below 8.0 U3k. https://nvd.nist.gov/vuln/detail/CVE-2024-21887
+- CVE-2026-15815, CVE-2026-71366, CVE-2026-41840: add inventory aliases (Grafana OSS to Grafana; AAP 2.5 for RHEL 8 and 9 to AAP 2; vendor Spring to VMware), done on the alias branch, not here. CVE-2026-71366 also drops "no" and P4, because Red Hat's default status is affected. https://access.redhat.com/security/cve/CVE-2026-71366
+- CVE-2026-43954: unchanged, P4 with P3 accepted. A local user can only crash a password check (CVSS 5.5), and the rules alone give P4. https://access.redhat.com/security/cve/CVE-2026-43954
+- CVE-2026-15307: unknown, P3; "no" and P4 are no longer accepted, and bump is now accepted. The text says unsupported 4.2.x "may also be affected", and we run 4.2.11. https://docs.djangoproject.com/en/dev/releases/security/
+- CVE-2026-126253: P2, with P1 also accepted; P3 no longer. Unauthenticated, CVSS 9.3, internet facing; P3 needs OSPF known to be off, and the inventory does not say. The fix is 7.4.13. https://fortiguard.fortinet.com/psirt/FG-IR-26-267
+- CVE-2026-42530: no, P4, asset nginx-edge (unknown, P3 still accepted). F5 lists only 1.31.0 to 1.31.2, and Red Hat marks RHEL 9's nginx 1.26 stream unaffected. https://access.redhat.com/security/cve/CVE-2026-42530

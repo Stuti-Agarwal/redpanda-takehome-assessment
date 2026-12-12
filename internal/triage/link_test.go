@@ -156,6 +156,29 @@ func TestExactNameWithoutVendorIsAsked(t *testing.T) {
 	}
 }
 
+// A model "no" on an exact name with no vendor keeps the match only when the
+// CVE is known exploited; a look-alike is dropped either way.
+func TestExploitedCVEKeepsARejectedExactName(t *testing.T) {
+	for name, c := range map[string]struct {
+		product string
+		kev     bool
+		kept    bool
+		reason  string
+	}{
+		"exact name, exploited":     {"Next", true, true, "the model said next (npm) for Next is not the same software; the match was kept because the CVE is known exploited"},
+		"exact name, not exploited": {"Next", false, false, "next (npm) for Next, which the model rejected"},
+		"look-alike, exploited":     {"Next.js", true, false, "next (npm) for Next.js, which the model rejected"},
+	} {
+		res := run(t, setup{llm: linkLLM(c.product, no), kev: fakeKEV{listed: c.kev}, assets: []match.Asset{pkg("npm", "next", "5.3.10")}}, advisory(c.product))
+		if (len(res.Match.Assets) == 1) != c.kept || res.Status != cve.StatusReview || !strings.Contains(res.ReviewReason, c.reason) {
+			t.Errorf("%s: assets %+v, status %s (%s)", name, res.Match.Assets, res.Status, res.ReviewReason)
+		}
+		if c.kept && res.Decision.Priority != cve.P1 {
+			t.Errorf("%s: priority %s, want P1", name, res.Decision.Priority)
+		}
+	}
+}
+
 // One recheck settles a first answer that was unclear; the recheck carries
 // the first answer and its reason, as the extraction repair does.
 func TestRecheckSettlesAnUnclearAnswer(t *testing.T) {

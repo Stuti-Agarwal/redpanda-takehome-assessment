@@ -127,12 +127,13 @@ func (p *Pipeline) askLink(ctx context.Context, system, user string, schema []by
 // every package matched on the exact name with no vendor to compare, and
 // returns the match with the outcome applied:
 //   - yes: the package's assets join the match, judged by version like any other;
-//   - no: they are taken out, if a name match had put them in; a model "no" is listed so the result goes to review;
+//   - no: they are taken out, if a name match had put them in; a model "no" is listed so the result goes to review.
+//     A known-exploited CVE keeps an exact-name match the model rejected (see keptNames), since a wrong "no" would hide a P1;
 //   - unclear: nothing changes, and the check is listed so the result goes to review.
 //
 // Assets a scan already tied to the CVE (hits) and assets matched with a
 // vendor on both sides are left alone and cost no model call.
-func (p *Pipeline) linkNames(ctx context.Context, rec cve.Record, ext cve.Extraction, sources []Source, m cve.Match, hits []cve.AssetHit) cve.Match {
+func (p *Pipeline) linkNames(ctx context.Context, rec cve.Record, ext cve.Extraction, sources []Source, m cve.Match, hits []cve.AssetHit, kev bool) cve.Match {
 	names := []string{ext.Product}
 	for _, a := range rec.Affected {
 		if !slices.Contains(names, a.Product) {
@@ -197,7 +198,7 @@ func (p *Pipeline) linkNames(ctx context.Context, rec cve.Record, ext cve.Extrac
 				}
 			}
 		case "no":
-			if slices.ContainsFunc(m.Assets, mine) {
+			if slices.ContainsFunc(m.Assets, mine) && !(kev && check.By == "model") {
 				kept := cve.Match{Affected: cve.No, PreconditionMet: cve.No, NameChecks: m.NameChecks}
 				m = merge(kept, cve.Match{Assets: slices.DeleteFunc(slices.Clone(m.Assets), mine)})
 			}
@@ -232,6 +233,19 @@ func labelLinks(m *cve.Match) {
 			a.LinkedBy = "exact"
 		}
 	}
+}
+
+// keptNames lists the exact-name packages the model rejected that are still
+// in the match: linkNames keeps them only for a known-exploited CVE.
+func keptNames(m cve.Match) string {
+	var out []string
+	for _, c := range m.NameChecks {
+		kept := func(h cve.AssetHit) bool { return h.NameOnly && h.Package == c.Package && h.Ecosystem == c.Ecosystem }
+		if c.Verdict == "no" && c.By == "model" && slices.ContainsFunc(m.Assets, kept) {
+			out = append(out, c.Package+" ("+c.Ecosystem+") for "+c.Product)
+		}
+	}
+	return strings.Join(out, ", ")
 }
 
 // openNames lists the candidates a person must settle: unclear ones, and

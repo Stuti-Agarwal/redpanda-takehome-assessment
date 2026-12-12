@@ -242,7 +242,7 @@ func (p *Pipeline) Run(ctx context.Context, rec cve.Record) (res cve.Result, ski
 	}
 	// Packages whose name is only close to the advisory's: the model says
 	// whether they are the same software, code decides the rest.
-	res.Match = p.linkNames(ctx, rec, got.ext, sources, res.Match, hits)
+	res.Match = p.linkNames(ctx, rec, got.ext, sources, res.Match, hits, kev)
 	if ctx.Err() != nil {
 		return cve.Result{}, false, ctx.Err()
 	}
@@ -327,6 +327,11 @@ func (p *Pipeline) Run(ctx context.Context, rec cve.Record) (res cve.Result, ski
 	if open := openNames(res.Match); open != "" && res.Status != cve.StatusReview {
 		res.Status = cve.StatusReview
 		res.ReviewReason = "possible match not confirmed: " + truncate(open, 200)
+	}
+	// Last, so this reason replaces any other: it is the one a person must act on.
+	if kept := keptNames(res.Match); kept != "" {
+		res.Status = cve.StatusReview
+		res.ReviewReason = "the model said " + truncate(kept, 200) + " is not the same software; the match was kept because the CVE is known exploited. Confirm it."
 	}
 	return res, false, nil
 }

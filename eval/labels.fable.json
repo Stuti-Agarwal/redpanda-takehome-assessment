@@ -1,6 +1,6 @@
 {
   "status": "draft - model-made labels (Claude Fable), not human-reviewed",
-  "note": "Labelled by a model (Claude Fable) from the NVD record, seed/sbom.json and the hard rules only; no advisory page, no network source, no model output. 51 of the 65 scored rows were labelled without sight of the other file; 14 were not (listed in eval/FABLE_REVIEW.md). Same ids, lanes and dev/test split as eval/labels.json; lanes are carried over, not re-derived. See eval/FABLE_REVIEW.md.",
+  "note": "Labelled by a model (Claude Fable) from the NVD record, seed/sbom.json and the hard rules only; no advisory page, no network source, no model output. 51 of the 65 scored rows were labelled without sight of the other file; 14 were not, because the draft's review sheet showing their draft values was read first: CVE-2026-146739, CVE-2026-123979, CVE-2026-104883, CVE-2026-82401, CVE-2025-4437, CVE-2026-146815, CVE-2026-43954, CVE-2026-141399, CVE-2026-104881, CVE-2026-137194, CVE-2026-84362, CVE-2025-59718, CVE-2026-137192, CVE-2026-142383. Same ids, lanes and dev/test split as eval/labels.json; lanes are carried over, not re-derived.",
   "split": {
     "rule": "Copied from eval/labels.json so runs are comparable.",
     "test": [

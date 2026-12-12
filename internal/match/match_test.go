@@ -183,3 +183,25 @@ func TestLookupPrefersTheAgreeingVendor(t *testing.T) {
 		t.Errorf("no agreeing vendor: found %d, want both", len(got))
 	}
 }
+
+// The shipped alias table: the publisher's name for a product we run under
+// another name gives a full match, and a neighbouring release does not.
+func TestShippedProductAliases(t *testing.T) {
+	inv, err := Load("../../seed/infrastructure.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct{ vendor, product, asset string }{
+		{"Grafana", "Grafana OSS", "grafana-ops"},
+		{"Red Hat", "Red Hat Ansible Automation Platform 2.5 for RHEL 8", "aap-controller"},
+		{"Red Hat", "Red Hat Ansible Automation Platform 2.5 for RHEL 9", "aap-controller"},
+	} {
+		m := Match(inv, cve.Extraction{Vendor: c.vendor, Product: c.product})
+		if len(m.Assets) != 1 || m.Assets[0].Name != c.asset || m.Assets[0].MatchedBy != "" {
+			t.Errorf("%s: %+v, want a full match on %s", c.product, m.Assets, c.asset)
+		}
+	}
+	if m := Match(inv, cve.Extraction{Vendor: "Red Hat", Product: "Red Hat Ansible Automation Platform 2.6 for RHEL 9"}); m.InInventory {
+		t.Errorf("2.6 matched %+v; we run 2.5", m.Assets)
+	}
+}

@@ -192,6 +192,9 @@
     "theapachesoftwarefoundation": "apachesoftwarefoundation",
     "microsoftcorporation": "microsoft",
     "fortinetinc": "fortinet",
-    "citrixsystemsinc": "citrix"
+    "citrixsystemsinc": "citrix",
+    "grafanaoss": "grafana",
+    "redhatansibleautomationplatform25forrhel8": "redhatansibleautomationplatform2",
+    "redhatansibleautomationplatform25forrhel9": "redhatansibleautomationplatform2"
   }
 }

@@ -319,3 +319,36 @@ func TestOfflineSkipsGoModGraph(t *testing.T) {
 		t.Errorf("offline: %d go mod graph runs, %v", calls, err)
 	}
 }
+
+// A carried snapshot, left out by -only or kept after a failed scan, takes
+// its owner and service from the config, not from the run that made it.
+func TestCarriedSnapshotsTakeOwnerAndServiceFromTheConfig(t *testing.T) {
+	stubGo(t)
+	sources, err := loadConfig("../../seed/repos.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	o := options{offline: true, now: time.Date(2026, 12, 10, 9, 0, 0, 0, time.UTC)}
+	previous := map[string]graph.Snapshot{}
+	for _, s := range scanAll(context.Background(), sources, nil, 2, o).Sources {
+		s.Owner, s.Service = "old-team", "old-service"
+		previous[s.Name] = s
+	}
+	defer func(real func(context.Context, Source, options) (graph.Snapshot, error)) { scanOne = real }(scanOne)
+	scanOne = func(context.Context, Source, options) (graph.Snapshot, error) {
+		return graph.Snapshot{}, errors.New("git clone: exit status 128")
+	}
+	// payments is left out; search is scanned and fails.
+	o.only = map[string]bool{"search": true}
+	for _, s := range scanAll(context.Background(), sources, previous, 2, o).Sources {
+		var want Source
+		for _, c := range sources {
+			if c.Name == s.Name {
+				want = c
+			}
+		}
+		if s.Owner != want.Owner || s.Service != want.Service {
+			t.Errorf("%s: owner %q service %q, config says %q %q", s.Name, s.Owner, s.Service, want.Owner, want.Service)
+		}
+	}
+}

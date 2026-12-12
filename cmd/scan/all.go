@@ -309,7 +309,8 @@ func scanSource(ctx context.Context, s Source, o options) (graph.Snapshot, error
 // snapshot per source in the order given. previous holds the last run's
 // snapshots by name. A source o.only leaves out keeps its previous snapshot
 // as it was, so the result always lists the whole config: `scan load`
-// deletes the rows of a source the result does not list.
+// deletes the rows of a source the result does not list. A carried
+// snapshot, left out or failed, takes Owner and Service from the config.
 func scanAll(ctx context.Context, sources []Source, previous map[string]graph.Snapshot, jobs int, o options) graph.Result {
 	out := make([]graph.Snapshot, len(sources))
 	var g errgroup.Group
@@ -318,9 +319,10 @@ func scanAll(ctx context.Context, sources []Source, previous map[string]graph.Sn
 		if o.only != nil && !o.only[s.Name] {
 			old, ok := previous[s.Name]
 			if !ok {
-				old = graph.Snapshot{Name: s.Name, Owner: s.Owner, Service: s.Service, ScannedAt: o.now, Stale: true,
+				old = graph.Snapshot{Name: s.Name, ScannedAt: o.now, Stale: true,
 					Error: "never scanned: left out by -only"}
 			}
+			old.Owner, old.Service = s.Owner, s.Service
 			out[i] = old
 			continue
 		}
@@ -330,9 +332,9 @@ func scanAll(ctx context.Context, sources []Source, previous map[string]graph.Sn
 				fmt.Fprintf(os.Stderr, "scan: %s failed, previous snapshot kept: %v\n", s.Name, err)
 				old, ok := previous[s.Name]
 				if !ok {
-					old = graph.Snapshot{Name: s.Name, Owner: s.Owner, Service: s.Service, ScannedAt: o.now}
+					old = graph.Snapshot{Name: s.Name, ScannedAt: o.now}
 				}
-				old.Stale, old.Error = true, err.Error()
+				old.Stale, old.Error, old.Owner, old.Service = true, err.Error(), s.Owner, s.Service
 				snap = old
 			}
 			out[i] = snap

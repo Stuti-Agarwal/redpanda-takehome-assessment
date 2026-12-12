@@ -1,0 +1,3 @@
+# Consume `cve.raw` in batches; drop Rejected and empty-description records (`root = this` first); stamp `raw_offset` as the version.
+# Add signals: KEV hint from the cache, EPSS for the whole batch in one call (cast with .number()), one CVSS score chosen by rule, inventory vendor/ecosystem hit.
+# `switch` output by fixed rules to `cve.priority`, `cve.standard` or `cve.ignored`; thresholds come from env.

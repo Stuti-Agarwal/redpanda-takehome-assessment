@@ -1,0 +1,3 @@
+# Consume `kev.events` and look up the CVE in Postgres.
+# Continue only if it is already triaged with kev = false; everything else is dropped.
+# Refetch that CVE from NVD by ID, tag `reason: kev_added`, and write it to `cve.raw` so it takes the normal path.

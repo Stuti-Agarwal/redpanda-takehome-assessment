@@ -1,0 +1,3 @@
+# On every push: go vet, go test -race ./..., govulncheck.
+# Lints the Connect configs and runs their unit tests using the connect image.
+# Runs the eval gate (cmd/eval) against a stubbed model so a prompt change that regresses quality fails the build.

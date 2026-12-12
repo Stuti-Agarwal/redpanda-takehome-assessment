@@ -1,0 +1,3 @@
+# Every 2 minutes: read the cursor, build a lastModified window (capped at 24 h), ask NVD for the result count, then fetch each page under the rate limit.
+# Explode `vulnerabilities`, project to the CVE object and key by CVE ID.
+# Output is sequential: write to `cve.raw` first, then save the cursor, so a crash replays the window instead of skipping it.

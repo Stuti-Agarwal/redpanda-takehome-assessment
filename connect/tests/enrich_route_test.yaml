@@ -1,0 +1,3 @@
+# Connect unit tests for the mappings in enrich_route.
+# Cases: CVSS choice order (4.0 > 3.1 > 3.0, Primary first), EPSS string to number, Rejected dropped, no field lost by a mapping.
+# Cases for the three lane rules, including the EPSS threshold boundary.

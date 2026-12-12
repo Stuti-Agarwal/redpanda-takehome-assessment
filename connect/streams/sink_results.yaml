@@ -1,0 +1,3 @@
+# Consume `triage.results` and upsert into the `triage` table with parameterised SQL.
+# Version guard `WHERE triage.version <= EXCLUDED.version` so stale or replayed results never overwrite newer ones.
+# Timestamps are converted to ISO 8601 before the insert; Postgres outages back up into the topic.

@@ -272,6 +272,8 @@ Lockfiles are out of scope, `go.sum` included (run `go mod tidy` after applying 
 
 **Real pull requests** need two more settings, and both must be set: `FIX_REPO=owner/name` and `GITHUB_TOKEN`. Use a fine-grained token limited to that one repository with "Contents: read and write" and "Pull requests: read and write". The worker then opens one pull request per CVE on branch `cve-fix/<cve_id>`; if that branch exists it does nothing, so a re-triage cannot open a second one. The change is recomputed from the default branch, not copied from the local checkout. A failed pull request is logged and the triage result is unaffected. This path is tested against a stand-in server only; it has never been run against GitHub.
 
+Compose passes both settings to the workers, so a `GITHUB_TOKEN` exported in your shell now reaches the worker containers; without `FIX_REPO` it is never used, and the worker never logs it.
+
 ## Several repositories: the dependency graph
 
 `scan all` scans every repository in a config file and joins the results into one graph: which repository pins which package, which package needs which, which image holds which, and which CVE affects which exact version.

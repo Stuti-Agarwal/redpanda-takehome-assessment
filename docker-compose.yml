@@ -23,6 +23,9 @@ x-worker-env: &worker-env
   VULNS_PATH: ${VULNS_PATH:-}
   RELEASE_NOTES_FETCH: ${RELEASE_NOTES_FETCH:-false}
   FIX_MANIFEST_DIR: ${FIX_MANIFEST_DIR:-}
+  # Real pull requests need both of these and FIX_MANIFEST_DIR; either one alone does nothing.
+  FIX_REPO: ${FIX_REPO:-}
+  GITHUB_TOKEN: ${GITHUB_TOKEN:-}
   LLM_BASE_URL: ${LLM_BASE_URL:-http://ollama:11434/v1}
   LLM_MODEL: ${LLM_MODEL:-qwen3.5:4b}
   LLM_API_KEY: ${LLM_API_KEY:-}

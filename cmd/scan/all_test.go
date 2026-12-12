@@ -109,6 +109,42 @@ func TestCloneRunsNothingFromTheRepository(t *testing.T) {
 	if sub, _ := os.ReadDir(filepath.Join(dir, "sub")); len(sub) != 0 {
 		t.Error("a submodule was fetched")
 	}
+
+	// The next run fetches into the kept copy instead of cloning again, and
+	// leaves nothing of what the run before left.
+	os.WriteFile(filepath.Join(origin, "go.mod"), []byte("module example.com/y\n"), 0o600)
+	git(t, origin, "commit", "-q", "-am", "two")
+	os.WriteFile(filepath.Join(dir, ".git", "kept"), nil, 0o600) // gone if cloned again
+	os.WriteFile(filepath.Join(dir, "untracked.txt"), nil, 0o600)
+	os.WriteFile(filepath.Join(dir, ".gitmodules"), []byte("edited"), 0o600)
+	dir, second, err := clone(context.Background(), cache, src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if second == commit || len(second) != 40 {
+		t.Errorf("second run at %q, first at %q", second, commit)
+	}
+	if _, err := os.Stat(filepath.Join(dir, ".git", "kept")); err != nil {
+		t.Error("cloned again instead of fetching into the kept copy")
+	}
+	if b, _ := os.ReadFile(filepath.Join(dir, "go.mod")); string(b) != "module example.com/y\n" {
+		t.Errorf("go.mod after the fetch: %q", b)
+	}
+	if b, _ := os.ReadFile(filepath.Join(dir, ".gitmodules")); string(b) == "edited" {
+		t.Error("a changed file survived the checkout")
+	}
+	if _, err := os.Stat(filepath.Join(dir, "untracked.txt")); err == nil {
+		t.Error("a file from the run before survived")
+	}
+	if hooks, _ := os.ReadDir(filepath.Join(dir, ".git", "hooks")); len(hooks) != 0 {
+		t.Errorf("hooks installed: %v", hooks)
+	}
+
+	// A copy that cannot be fetched into is replaced by a fresh clone.
+	os.WriteFile(filepath.Join(dir, ".git", "HEAD"), []byte("broken"), 0o600)
+	if _, third, err := clone(context.Background(), cache, src); err != nil || third != second {
+		t.Errorf("after a broken copy: %q %v", third, err)
+	}
 }
 
 func stubReach(t *testing.T) {

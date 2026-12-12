@@ -1,4 +1,4 @@
-// The graph in Postgres: Load replaces it, and three questions are answered by walking edges with recursive queries.
+// The graph in Postgres: Load replaces the rows of the sources it is given, and three questions are answered by walking edges with recursive queries.
 // BlastRadius: who runs a CVE's package. OpenCVEs: what is open in one repository. Dependents: what needs a package, through any number of hops.
 // Walks over the fixed edge kinds carry their path and a depth limit; the dependency walk keeps a visited set instead, so diamonds and cycles cost nothing extra.
 
@@ -36,17 +36,65 @@ func Open(ctx context.Context, dsn string) (*Store, error) {
 	return &Store{Pool: pool}, nil
 }
 
-// Load replaces the whole graph and the lookup keys in one transaction, so
-// a reader sees the old graph or the new one, never half of each.
-// shortcut: a full reload per run (about a second per 100,000 edges), replace only the changed source's rows when runs get frequent or the graph large.
-func (s *Store) Load(ctx context.Context, nodes []Node, edges []Edge, keys [][2]string) error {
+// loadLock serialises loads, so the orphan sweep of one never sees the
+// nodes of another before their edges are committed. Any constant works;
+// this one is "graph" in ASCII.
+const loadLock = 0x6772617068
+
+// Load replaces the rows of the sources in r, one transaction per source,
+// and leaves every other source's rows alone; a reader sees a source's old
+// rows or its new ones, never half of each. Then, in one more transaction,
+// it deletes the nodes no edge touches any more, replaces the lookup keys
+// and counts the load in load_version, which tells the workers to read
+// their files again. A failure stops the load; the sources already loaded
+// stay loaded.
+func (s *Store) Load(ctx context.Context, r Result, keys [][2]string) error {
+	for _, snap := range r.Sources {
+		nodes, edges := Build(Result{Sources: []Snapshot{snap}})
+		if err := s.loadSource(ctx, snap.Name, nodes, edges); err != nil {
+			return fmt.Errorf("load %s: %w", snap.Name, err)
+		}
+	}
 	tx, err := s.Pool.Begin(ctx)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback(ctx)
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`, loadLock); err != nil {
+		return err
+	}
+	// Unreachable by any walk; deleted so the table does not grow forever.
+	if _, err := tx.Exec(ctx, `DELETE FROM nodes n
+		WHERE NOT EXISTS (SELECT 1 FROM edges WHERE src = n.key) AND NOT EXISTS (SELECT 1 FROM edges WHERE dst = n.key)`); err != nil {
+		return fmt.Errorf("orphan nodes: %w", err)
+	}
 	// DELETE, not TRUNCATE: TRUNCATE needs a stronger grant and locks out readers.
-	if _, err := tx.Exec(ctx, `DELETE FROM edges; DELETE FROM nodes; DELETE FROM inventory_keys`); err != nil {
+	if _, err := tx.Exec(ctx, `DELETE FROM inventory_keys`); err != nil {
+		return err
+	}
+	if _, err := tx.CopyFrom(ctx, pgx.Identifier{"inventory_keys"}, []string{"kind", "key"},
+		pgx.CopyFromSlice(len(keys), func(i int) ([]any, error) { return []any{keys[i][0], keys[i][1]}, nil })); err != nil {
+		return fmt.Errorf("load keys: %w", err)
+	}
+	if _, err := tx.Exec(ctx, `INSERT INTO load_version (version) VALUES (1)
+		ON CONFLICT (one) DO UPDATE SET version = load_version.version + 1`); err != nil {
+		return fmt.Errorf("count the load: %w", err)
+	}
+	return tx.Commit(ctx)
+}
+
+// loadSource replaces one source's edges. Nodes are shared between sources
+// (a package two repositories pin), so they are upserted, never deleted here.
+func (s *Store) loadSource(ctx context.Context, source string, nodes []Node, edges []Edge) error {
+	tx, err := s.Pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`, loadLock); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM edges WHERE source = $1`, source); err != nil {
 		return err
 	}
 	attrs := func(b json.RawMessage) string {
@@ -55,29 +103,41 @@ func (s *Store) Load(ctx context.Context, nodes []Node, edges []Edge, keys [][2]
 		}
 		return string(b)
 	}
-	if _, err := tx.CopyFrom(ctx, pgx.Identifier{"nodes"}, []string{"key", "kind", "name", "attrs"},
-		pgx.CopyFromSlice(len(nodes), func(i int) ([]any, error) {
-			return []any{nodes[i].Key, nodes[i].Kind, nodes[i].Name, attrs(nodes[i].Attrs)}, nil
-		})); err != nil {
-		return fmt.Errorf("load nodes: %w", err)
+	var key, kind, name, attr []string
+	for _, n := range nodes {
+		key, kind, name, attr = append(key, n.Key), append(kind, n.Kind), append(name, n.Name), append(attr, attrs(n.Attrs))
 	}
-	if _, err := tx.CopyFrom(ctx, pgx.Identifier{"edges"}, []string{"src", "dst", "kind", "by", "scanned_at", "attrs"},
+	// COPY cannot upsert; one INSERT over arrays can.
+	if _, err := tx.Exec(ctx, `INSERT INTO nodes (key, kind, name, attrs)
+		SELECT k, ki, n, a::jsonb FROM unnest($1::text[], $2::text[], $3::text[], $4::text[]) AS u (k, ki, n, a)
+		ON CONFLICT (key) DO UPDATE SET kind = EXCLUDED.kind, name = EXCLUDED.name, attrs = EXCLUDED.attrs`,
+		key, kind, name, attr); err != nil {
+		return fmt.Errorf("nodes: %w", err)
+	}
+	if _, err := tx.CopyFrom(ctx, pgx.Identifier{"edges"}, []string{"src", "dst", "kind", "by", "scanned_at", "attrs", "source"},
 		pgx.CopyFromSlice(len(edges), func(i int) ([]any, error) {
 			e := edges[i]
-			return []any{e.Src, e.Dst, e.Kind, e.By, e.ScannedAt, attrs(e.Attrs)}, nil
+			return []any{e.Src, e.Dst, e.Kind, e.By, e.ScannedAt, attrs(e.Attrs), source}, nil
 		})); err != nil {
-		return fmt.Errorf("load edges: %w", err)
-	}
-	if _, err := tx.CopyFrom(ctx, pgx.Identifier{"inventory_keys"}, []string{"kind", "key"},
-		pgx.CopyFromSlice(len(keys), func(i int) ([]any, error) { return []any{keys[i][0], keys[i][1]}, nil })); err != nil {
-		return fmt.Errorf("load keys: %w", err)
+		return fmt.Errorf("edges: %w", err)
 	}
 	return tx.Commit(ctx)
 }
 
+// Version is the number of loads so far, 0 before the first.
+func (s *Store) Version(ctx context.Context) (int64, error) {
+	ctx, cancel := context.WithTimeout(ctx, queryTimeout)
+	defer cancel()
+	var v int64
+	err := s.Pool.QueryRow(ctx, `SELECT coalesce((SELECT version FROM load_version), 0)`).Scan(&v)
+	return v, err
+}
+
 // walk follows edges from $1: forward over the kinds in $2, backward over
 // those in $3, at most $4 steps, never through a node already on the path.
-// One row per path, with the edge that reached its last node.
+// One row per path, with the edge that reached its last node. An edge two
+// sources both hold is followed once, with the copy of the source first by
+// name, as Build keeps it.
 const walk = `
 WITH RECURSIVE walk (key, path, depth, kind, by, scanned_at, attrs) AS (
     SELECT $1::text, ARRAY[$1::text], 0, '', '', NULL::timestamptz, '{}'::jsonb
@@ -85,9 +145,11 @@ WITH RECURSIVE walk (key, path, depth, kind, by, scanned_at, attrs) AS (
     SELECT e.next, w.path || e.next, w.depth + 1, e.kind, e.by, e.scanned_at, e.attrs
     FROM walk w
     JOIN LATERAL (
-        SELECT dst AS next, kind, by, scanned_at, attrs FROM edges WHERE src = w.key AND kind = ANY($2::text[])
+        (SELECT DISTINCT ON (dst, kind, by) dst AS next, kind, by, scanned_at, attrs FROM edges
+         WHERE src = w.key AND kind = ANY($2::text[]) ORDER BY dst, kind, by, source)
       UNION ALL
-        SELECT src, kind, by, scanned_at, attrs FROM edges WHERE dst = w.key AND kind = ANY($3::text[])
+        (SELECT DISTINCT ON (src, kind, by) src, kind, by, scanned_at, attrs FROM edges
+         WHERE dst = w.key AND kind = ANY($3::text[]) ORDER BY src, kind, by, source)
     ) e ON true
     WHERE w.depth < $4 AND e.next <> ALL (w.path)
 )

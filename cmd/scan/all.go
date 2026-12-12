@@ -1,5 +1,5 @@
 // `scan all`: every source in a config file is scanned (inventory, call paths, images, OSV), a few at a time, into one result.
-// A source that fails keeps its previous snapshot, marked stale with the error; one left out by -only keeps it unchanged; the others are not touched.
+// A source that fails keeps its previous snapshot, marked stale with the error; one left out by -only keeps it, with owner and service from the config; the others are not touched.
 // Writes scan.json (the snapshots), plus inventory.json, reach.json and vulns.json for the worker, all derived from the same graph.
 
 package main

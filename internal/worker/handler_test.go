@@ -43,13 +43,15 @@ func TestOutputs(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
-		if out[0].Topic != "triage.results" || string(out[0].Key) != "CVE-2026-10001" {
-			t.Errorf("%s: first record %s key %q", name, out[0].Topic, out[0].Key)
+		// The result is last: once it is stored the CVE counts as done.
+		last := out[len(out)-1]
+		if last.Topic != "triage.results" || string(last.Key) != "CVE-2026-10001" {
+			t.Errorf("%s: last record %s key %q", name, last.Topic, last.Key)
 		}
 		if alerted := len(out) == 2; alerted != c.alert {
 			t.Errorf("%s: alert sent = %v, want %v", name, alerted, c.alert)
-		} else if alerted && (out[1].Topic != "triage.alerts" || string(out[1].Key) != "CVE-2026-10001" || string(out[1].Value) != string(out[0].Value)) {
-			t.Errorf("%s: alert record %+v", name, out[1])
+		} else if alerted && (out[0].Topic != "triage.alerts" || string(out[0].Key) != "CVE-2026-10001" || string(out[0].Value) != string(last.Value)) {
+			t.Errorf("%s: alert record %+v", name, out[0])
 		}
 	}
 }

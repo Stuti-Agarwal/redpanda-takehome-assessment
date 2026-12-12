@@ -27,6 +27,7 @@ type fakeClient struct {
 	fetches    []kgo.Fetches
 	stop       context.CancelFunc
 	produceErr error
+	failTopic  string // when set, produces to this topic fail with produceErr
 	events     []string
 	produced   []*kgo.Record
 	polls      int
@@ -50,11 +51,15 @@ func (f *fakeClient) ProduceSync(_ context.Context, rs ...*kgo.Record) kgo.Produ
 	defer f.mu.Unlock()
 	var out kgo.ProduceResults
 	for _, r := range rs {
-		if f.produceErr == nil {
+		err := f.produceErr
+		if f.failTopic != "" && r.Topic != f.failTopic {
+			err = nil
+		}
+		if err == nil {
 			f.events = append(f.events, "produce "+r.Topic)
 			f.produced = append(f.produced, r)
 		}
-		out = append(out, kgo.ProduceResult{Record: r, Err: f.produceErr})
+		out = append(out, kgo.ProduceResult{Record: r, Err: err})
 	}
 	return out
 }
@@ -334,5 +339,39 @@ func TestEachRecordIsCommittedBeforeTheNextStarts(t *testing.T) {
 	}
 	if got := strings.Join(before, ", "); got != "produce triage.results, commit 0/5" {
 		t.Errorf("when record 2 started: %q, want record 1 produced and committed", got)
+	}
+}
+
+// The alert produce fails after the triage: the record is not committed,
+// and its replay still sends the alert. The handler stands in for the
+// worker: it puts the alert before the result, and skips a CVE whose
+// result is already stored, as the pipeline's unchanged check does.
+func TestFailedAlertIsSentOnReplay(t *testing.T) {
+	c, run := start(t, nil, fetch(rec(0, 5)))
+	fake := c.Client.(*fakeClient)
+	fake.produceErr, fake.failTopic = errors.New("alerts partition offline"), "triage.alerts"
+	c.Handle = func(_ context.Context, in *kgo.Record) ([]*kgo.Record, error) {
+		fake.mu.Lock()
+		defer fake.mu.Unlock()
+		for _, r := range fake.produced {
+			if r.Topic == "triage.results" && string(r.Key) == string(in.Key) {
+				return nil, nil
+			}
+		}
+		return []*kgo.Record{{Topic: "triage.alerts", Key: in.Key}, {Topic: "triage.results", Key: in.Key}}, nil
+	}
+	if _, err := run(); err == nil {
+		t.Fatal("a failed alert produce must fail the run so the record is replayed")
+	}
+	// The process restarts and the uncommitted record is fetched again.
+	fake.mu.Lock()
+	fake.produceErr, fake.failTopic, fake.fetches = nil, "", []kgo.Fetches{fetch(rec(0, 5))}
+	fake.mu.Unlock()
+	if _, err := run(); err != nil {
+		t.Fatal(err)
+	}
+	want := "produce triage.alerts, produce triage.results, commit 0/5"
+	if got := strings.Join(fake.events, ", "); got != want {
+		t.Errorf("events:\n got %s\nwant %s", got, want)
 	}
 }

@@ -86,10 +86,12 @@ func outputs(res cve.Result, t Topics) ([]*kgo.Record, error) {
 		return nil, retry.Permanent(fmt.Errorf("encode result: %w", err))
 	}
 	key := []byte(res.CVEID)
-	out := []*kgo.Record{{Topic: t.Results, Key: key, Value: value}}
+	var out []*kgo.Record
 	if res.Decision.Priority == cve.P1 && res.PreviousPriority != cve.P1 {
+		// Alert before result: a stored result makes the replay skip the CVE, so the worst case is a duplicate alert, never a lost one.
 		out = append(out, &kgo.Record{Topic: t.Alerts, Key: key, Value: value})
 	}
+	out = append(out, &kgo.Record{Topic: t.Results, Key: key, Value: value})
 	if res.Fix != nil && t.Fixes != "" {
 		// The proposal alone, for whatever applies fixes; the result keeps
 		// its own copy for the page.

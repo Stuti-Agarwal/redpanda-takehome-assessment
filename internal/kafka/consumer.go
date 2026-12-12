@@ -17,7 +17,8 @@ import (
 	"cvetriage/internal/retry"
 )
 
-// Handler turns one input record into zero or more output records. A
+// Handler turns one input record into zero or more output records, which
+// are produced in order, each acknowledged before the next. A
 // retry.Permanent error goes straight to the dead-letter topic; any other
 // error is retried first.
 type Handler func(ctx context.Context, rec *kgo.Record) ([]*kgo.Record, error)
@@ -154,8 +155,12 @@ func (c *Consumer) processPartition(ctx context.Context, recs []*kgo.Record) err
 		case len(out) == 0:
 			outcome = "skipped"
 		}
-		if len(out) > 0 {
-			if perr := c.Client.ProduceSync(ctx, out...).FirstErr(); perr != nil {
+		// One at a time, in the handler's order, each acknowledged before
+		// the next: a failure part-way leaves the later outputs unsent and
+		// the record uncommitted, so the replay sends them (see outputs in
+		// internal/worker for why the alert goes first).
+		for _, r := range out {
+			if perr := c.Client.ProduceSync(ctx, r).FirstErr(); perr != nil {
 				if ctx.Err() != nil {
 					return nil
 				}

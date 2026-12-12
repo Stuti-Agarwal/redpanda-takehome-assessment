@@ -196,8 +196,8 @@ Three changes. Multi mode, `qwen3.5:4b`, thinking off, host Ollama, one run, dev
 | v7 extraction, decide again without the block | 2.2 per decision | 687 / 59 | | | | | 60% | 95% | |
 
 - **The block alone moved nine priorities, all upward** (on the same extraction, every one returns without it): CVE-2026-104881 P4 to P3, CVE-2026-119348 P4 to P2, CVE-2026-123979 P3 to P1, CVE-2026-137194 P3 to P2, CVE-2026-14664 P2 to P1, CVE-2026-146813 P4 to P3, CVE-2026-41840 P3 to P2, CVE-2026-42055 P3 to P1, CVE-2026-44486 P2 to P1. On every one the code had already worked out "affected: yes"; the 4B model read the confirming ranges as a reason to raise urgency.
-- **Extraction did not change in score.** CVE-2024-21762 and CVE-2025-59718 went from published to review ("the second extraction disagreed"), and CVE-2022-0543 and CVE-2026-41840 from review to published; the first pair is run-to-run noise in the second extraction (the block is not in the extract prompts).
-- s/CVE is not comparable: the run shared the machine with another workload.
+- **Extraction did not change in score.** CVE-2024-21762 and CVE-2025-59718 went from published to review ("the second extraction disagreed"), and CVE-2022-0543 and CVE-2026-41840 from review to published. The first pair is run-to-run variation in the second extraction (the block is not in the extract prompts); the second pair is the vendor-name fix.
+- s/CVE rose from 15.7 to 26.1 with only about 9% more tokens; the cause was not checked (other work on the machine is possible), so the time is not a finding.
 - **Not run:** single mode, and the test split.
 
 ## The decide step as a classifier, measured

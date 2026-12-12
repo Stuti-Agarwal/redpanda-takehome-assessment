@@ -34,7 +34,14 @@ type Deps struct {
 	Vulns *osv.Index
 	// Graph is the optional multi-repository graph; nil means none.
 	Graph Graph
+	// Cache keeps model answers across pipelines: the worker builds a new
+	// one after every graph load and hands each the same Cache. Nil means
+	// a new one.
+	Cache *Cache
 }
+
+// Cache holds the same-package and breaking-change answers.
+type Cache struct{ links, breaks sync.Map }
 
 // Options are the tunable parts of the pipeline.
 type Options struct {
@@ -58,6 +65,9 @@ type Options struct {
 	Observe func(Call)
 	// Now is the clock; tests replace it.
 	Now func() time.Time
+	// GraphVersion is the graph load the pipeline was built at; a cached
+	// answer stored at another load is not reused.
+	GraphVersion int64
 }
 
 // Outcomes reported through Options.Observe.
@@ -84,10 +94,34 @@ type Pipeline struct {
 	d Deps
 	o Options
 	// links caches same-package answers; see SamePackage.
-	links sync.Map
+	links answers
 	// breaks caches breaking-change answers; see Breaking.
-	breaks sync.Map
+	breaks answers
 }
+
+// answers is one of Cache's maps as one pipeline sees it: each entry carries
+// the graph load it was stored at, and one from another load is not
+// returned. A Store replaces the entry of its key, so the map holds one
+// entry per key, as before.
+type answers struct {
+	m  *sync.Map
+	at int64
+}
+
+type stamped struct {
+	at int64
+	v  any
+}
+
+func (a answers) Load(key string) (any, bool) {
+	e, ok := a.m.Load(key)
+	if !ok || e.(stamped).at != a.at {
+		return nil, false
+	}
+	return e.(stamped).v, true
+}
+
+func (a answers) Store(key string, v any) { a.m.Store(key, stamped{a.at, v}) }
 
 // New returns a Pipeline.
 func New(d Deps, o Options) *Pipeline {
@@ -97,7 +131,10 @@ func New(d Deps, o Options) *Pipeline {
 	if o.Now == nil {
 		o.Now = time.Now
 	}
-	return &Pipeline{d: d, o: o}
+	if d.Cache == nil {
+		d.Cache = &Cache{}
+	}
+	return &Pipeline{d: d, o: o, links: answers{&d.Cache.links, o.GraphVersion}, breaks: answers{&d.Cache.breaks, o.GraphVersion}}
 }
 
 // promptVersion is stored on every result and compared by the unchanged

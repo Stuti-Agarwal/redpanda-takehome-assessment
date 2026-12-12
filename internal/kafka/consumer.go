@@ -1,5 +1,5 @@
 // Consumer and Handler type: poll, process each partition in order (partitions in parallel); per record: produce outputs, wait for acks, then commit.
-// Gate blocks processing while a dependency is down, so the backlog waits in Redpanda instead of flooding the DLQ.
+// Gate blocks processing while a dependency is down, so the backlog waits in Redpanda instead of flooding the DLQ. BeforeBatch runs once per poll, before its records.
 // Transient handler errors are retried, then sent to the DLQ; knows nothing about CVEs.
 
 package kafka
@@ -52,6 +52,10 @@ type Consumer struct {
 	// the gate reopens instead of being dead-lettered: the failure says
 	// nothing about the record.
 	Down func(err error) bool
+	// BeforeBatch, when set, is called once per poll, before any of its
+	// records is handled and after every record of the poll before has
+	// finished, so whatever it changes holds for one whole batch.
+	BeforeBatch func(ctx context.Context)
 	// Observe, when set, is told the outcome of each record and how long
 	// it took, so this package needs no metrics library.
 	Observe func(outcome string, took time.Duration)
@@ -82,6 +86,9 @@ func (c *Consumer) Run(ctx context.Context) error {
 			}
 		}
 
+		if c.BeforeBatch != nil {
+			c.BeforeBatch(ctx)
+		}
 		// Records of one partition are handled in order, which keeps every
 		// update for a CVE in sequence. Partitions run side by side.
 		var (

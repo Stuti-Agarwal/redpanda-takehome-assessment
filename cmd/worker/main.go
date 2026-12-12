@@ -120,9 +120,11 @@ func run(ctx context.Context, getenv func(string) string) error {
 
 	// The pipeline reads the inventory and the two optional reports from
 	// files. It is built again after every `scan load` (see worker.Reloading),
-	// so a new inventory needs no restart.
+	// so a new inventory needs no restart. Every pipeline shares one cache of
+	// model answers; an answer is reused only by a pipeline of the same load.
 	graphStore := &graph.Store{Pool: db.Pool()}
-	build := func() (worker.Runner, error) {
+	cache := &triage.Cache{}
+	build := func(version int64) (worker.Runner, error) {
 		inventory, err := match.Load(cfg.InventoryPath)
 		if err != nil {
 			return nil, err
@@ -144,8 +146,9 @@ func run(ctx context.Context, getenv func(string) string) error {
 		return triage.New(triage.Deps{
 			LLM: model, Verifier: verifier, Fetcher: fetcher, KEV: db, Seen: db, Inventory: inventory, Reach: scans, Vulns: vulns,
 			// Empty until `scan load -graph` has run; then every result lists who holds the package.
-			Graph: graphStore,
+			Graph: graphStore, Cache: cache,
 		}, triage.Options{
+			GraphVersion: version,
 			MaxRepairs:   cfg.MaxRepairs,
 			Mode:         cfg.Mode,
 			Model:        cfg.LLM.Model,
@@ -222,6 +225,8 @@ func run(ctx context.Context, getenv func(string) string) error {
 		Down: func(err error) bool {
 			return breaker.Open() || errors.Is(err, llm.ErrOpen) || !dbUp(context.Background())
 		},
+		// A new graph load takes effect at the next poll batch.
+		BeforeBatch: pipeline.Reload,
 		Observe: func(outcome string, took time.Duration) {
 			metrics.Records.WithLabelValues(outcome).Inc()
 			metrics.HandlerSeconds.Observe(took.Seconds())

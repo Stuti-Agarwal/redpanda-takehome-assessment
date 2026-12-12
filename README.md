@@ -171,18 +171,18 @@ Every remediation with a version to move to carries a verdict, one per affected 
 | From, to | Verdict | Why |
 |---|---|---|
 | same major, 1 or above | no | the version contract promises compatibility |
-| a new major | yes | where incompatible changes are released; in Go also a new module path (`/vN`), so every import changes |
+| a new major | yes | where incompatible changes are released; in Go also a new module path (`/vN`), so every import changes. Release notes can lower it to `likely`, never to `no` |
 | 0.x to another 0.x minor | likely | below 1.0 nothing is promised |
 | 0.x patch | no | nothing is promised, but package managers treat it as compatible |
 | pre-releases, Go pseudo-versions, `+incompatible`, PEP 440 epochs, calendar versions | unknown | no rule applies |
 | image (distribution) packages, declared appliances | unknown | their versions follow other rules |
 
-2. **The model, only with text to read** (`internal/triage/breaking.go`, prompt version `breaking-v1`, off unless `RELEASE_NOTES_FETCH=true`). The worker fetches the fixed version's release page from the package's GitHub repository, through the same guarded fetcher as advisories, and asks one question: breaking yes, no or unclear, with quotes and what a user must change. The repository is the one the OSV advisory names, or the module path for a Go module on GitHub. Limits on the model:
+2. **The model, only with text to read** (`internal/triage/breaking.go`, prompt version `breaking-v1`, on by default; `RELEASE_NOTES_FETCH=false` turns it off). The worker fetches the fixed version's release page from the package's GitHub repository, through the same guarded fetcher as advisories, and asks one question: breaking yes, no or unclear, with quotes and what a user must change. The repository is the one the OSV advisory names, or the module path for a Go module on GitHub. Limits on the model:
    - every answer needs at least one quote found in the fetched notes, or it counts as unclear and the rules' verdict stands;
    - it settles `likely` and `unknown` either way;
    - it can raise a rules `no` to `likely`, never straight to `yes`;
-   - it is never asked about a rules `yes`: a major bump stays breaking;
-   - nothing fetched: the verdict stays as the rules left it and the reason says so.
+   - it can lower a rules `yes` (a major bump) to `likely` when the notes say nothing breaks, never to `no`: a major bump never gets a pull request on the model's word;
+   - nothing fetched: the verdict stays as the rules left it and the reason says so. A tag with no GitHub release counts as nothing fetched: its page holds only the tag's commit message;
    Answers are kept in memory per (ecosystem, package, from, to).
 
 3. **What the verdict does:**
@@ -195,11 +195,13 @@ Every remediation with a version to move to carries a verdict, one per affected 
 
 The fixed version suggested is the lowest fix above the version in use, which is the lowest one in the current major whenever such a fix exists; each asset gets the fix OSV names for its own version.
 
-**What leaves the machine:** with `RELEASE_NOTES_FETCH=true`, requests to `github.com/<owner>/<repo>/releases/tag/<version>`, which tell GitHub which package version is being looked at. Nothing else is sent.
+**What leaves the machine:** unless `RELEASE_NOTES_FETCH=false`, requests to `github.com/<owner>/<repo>/releases/tag/<version>`, which tell GitHub which package version is being looked at. Nothing else is sent.
 
 **What the verdict cannot know:** behaviour that changes with no API change; breakage in the fixed version's own dependencies; anything the release notes leave out; releases between the two versions (only the fixed version's page is read); packages whose notes are not GitHub releases. No code is compared: `scan` does not yet diff the exported API of the two versions (Go's `apidiff` could; see `docs/tradeoffs.md`). Runtime floors (npm `engines`, `requires-python`, the `go` directive) are not checked, because the lockfile records them for the installed version only.
 
 `go run ./cmd/eval breaking [-model <name>]` scores it on `eval/breaking_rows.json` (12 draft bumps of real packages with their recorded release notes).
+
+`RELEASE_NOTES_LIVE=1 go test ./internal/triage -run Live` runs the fetch path against github.com, unauthenticated, on five rows (at most 10 page requests). Measured on 12 December 2026: the release pages of jinja2 3.1.3, logrus 1.9.3 and flask 3.0.0 were read with their notes intact; a missing tag (jinja 9.9.9) gave two 404s and the rules' verdict; lodash 4.17.21, a tag with no release, came back as a 200 page and was given to the model until the tag-page check above was added. These are web pages, not the REST API: its 60-an-hour quota stayed at 60. No rate limit was hit; a 429 is handled like a 404, with no retry.
 
 ### Reachability
 

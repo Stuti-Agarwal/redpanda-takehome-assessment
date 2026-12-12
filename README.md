@@ -10,20 +10,39 @@ NVD, CISA KEV ──> Redpanda Connect ──> cve.raw ──> Connect: enrich +
                          board + JSON API <── Postgres <── Connect sink <── triage.results      triage.alerts ──> webhook
 ```
 
+## What you will see
+
+`make demo` scans three small fixture repositories (`seed/repos/`), starts the stack and replays 11 recorded NVD records. The one to follow is CVE-2021-38561, a flaw in `golang.org/x/text`:
+
+1. **By name it would be dropped.** NVD's record names no product ("n/a") and is from 2022, so the name rules alone ignore it.
+2. **The reachability check finds it.** govulncheck ran on each Go repository: `payments` pins 0.3.5 and calls `language.Parse`; `search` pins 0.3.6 and never calls it. That ties the CVE to us, so it reaches a worker.
+3. **The blast radius.** The worker asks the graph who holds the package: both repositories, each with its owner, service, version, reachability verdict and fixed version.
+4. **The fix.** For each repository, the one `go.mod` line the upgrade changes, and whether the upgrade looks breaking. A proposal only: no pull request is opened unless `FIX_REPO` and `GITHUB_TOKEN` are set.
+5. **The detail page.** Open the CVE on the board (http://127.0.0.1:8080/): what the advisory says, the quoted evidence, the blast radius, the proposed change and the history.
+
+With `make demo`, five of the eleven reach a worker: CVE-2021-38561; Jinja2's CVE-2024-22195, tied to `reports` by OSV; FortiOS's known-exploited CVE-2025-59718 (priority lane); OpenShift's CVE-2025-4437; FortiWeb's CVE-2026-142383. The other six are ignored by rule. The scan covers `seed/repos/` only, so the Contao and protobuf.js records, whose packages are in `seed/sample-repo/`, are ignored here; `make up-offline` sends them to the priority lane.
+
+Then break something on purpose (see [Failure drills](#failure-drills)):
+
+- `make drill-kev` puts an already-triaged CVE on the known-exploited list. It is fetched again, re-triaged with `kev=true` and reason `kev_added`, and one alert reaches the webhook stand-in (`docker-compose logs webhook`).
+- `make drill-model-down` stops the model. The breaker opens, records wait in their lane, nothing is dead-lettered, and work resumes by itself when the model is back.
+
 ## Run it
 
-Needs Docker with about 8 GB of memory for the VM (the model alone uses 5.5 GB), and `docker-compose` (or `docker compose`).
+Needs Docker with about 8 GB of memory for the VM (the model alone uses 5.5 GB), `docker-compose` (or `docker compose`) and `make`. No Go toolchain: the scan runs in the `golang:1.27` image. On colima or Docker Desktop, clone somewhere under your home directory; only that is shared with the VM by default.
 
 ```sh
-git clone git@github.com:Stuti-Agarwal/redpanda-takehome-assessment.git && cd redpanda-takehome-assessment
-make up-offline        # or: NVD_OFFLINE=1 docker-compose up -d --build
-open http://127.0.0.1:8080/
+git clone https://github.com/Stuti-Agarwal/redpanda-takehome-assessment.git && cd redpanda-takehome-assessment
+make demo              # scan the three fixture repositories, then start the stack offline with the results loaded
+open http://127.0.0.1:8080/    # the board; Redpanda Console is on http://127.0.0.1:8081/
 ```
+
+`make demo` is `make repo-graph` (run in the Go image, as your user) followed by `make up-offline` with the graph's files set, the same two commands as in [Several repositories](#several-repositories-the-dependency-graph). The scan needs the network: the Go module proxy, vuln.go.dev and api.osv.dev. `make up-offline` alone starts the same stack without the scan, on the inventory of `seed/sample-repo`.
 
 What to expect:
 
 - **First start:** the model download (about 3.3 GB) decides it. Measured here: every service healthy 4 min 36 s after a clean start, 4 min 30 s of which was the download at 12 MB/s. Later starts take under a minute.
-- **Offline mode** replays 8 recorded CVEs (`seed/nvd_demo.json`, one per routing path; see `seed/README.md`), so the run does not depend on NVD. Five of them reach the model; three are ignored by rule and never appear on the board. Offline mode also skips the catch-up that fetches recently exploited CVEs from NVD (`KEV_RECENT_DAYS`); the known-exploited list itself is still downloaded from CISA. `NVD_SAMPLE_PATH=/seed/nvd_sample.json make up-offline` replays the full 60-record recording instead. `make up` polls the live NVD API, starting two hours back.
+- **Offline mode** replays 11 recorded CVEs (`seed/nvd_demo.json`, one per routing path; see `seed/README.md`), so the run does not depend on NVD. With `make up-offline`, five of them reach the model and six are ignored by rule and never appear on the board; three of those six (CVE-2021-38561, CVE-2024-22195, CVE-2021-36159) reach the model only when a scan report links them to a package we hold. A record's age is measured from when the page was recorded (9 December 2026), not from today, so the set routes the same on any day. Offline mode also skips the catch-up that fetches recently exploited CVEs from NVD (`KEV_RECENT_DAYS`); the known-exploited list itself is still downloaded from CISA. `NVD_SAMPLE_PATH=/seed/nvd_sample.json make up-offline` replays the full 60-record recording instead. `make up` polls the live NVD API, starting two hours back.
 - **Speed:** the bundled model runs on CPU inside the Docker VM. That is slow: measured on a 6-CPU VM, a model call took 40 to 165 s and a CVE took 4 to 9 minutes. The first result appears about three and a half minutes after the workers start. The board fills one CVE at a time. Measured for the demo set on 10 December 2026 with the model already downloaded: first result 2 min 51 s after the workers started, four of the five triaged CVEs on the board after 7 min 3 s. The fifth was refused by the model (prompt longer than the 8k context) and dead-lettered; with advisory text capped at `FETCH_MAX_CHARS=6000`, the compose default then (now 7300, derived in `docker-compose.yml`), it was replayed and stored 93 s later. The full set was not timed again in one clean run after that fix.
 - **Faster:** on a Mac, Docker cannot use the GPU. Run Ollama on the host (`OLLAMA_HOST=0.0.0.0 ollama serve`, `ollama pull qwen3.5:4b`) and start with `LLM_BASE_URL=http://host.docker.internal:11434/v1 LLM_MAX_CONCURRENCY=2 make up-offline`. The bundled Ollama still starts; it is simply not used. Measured the same way with the host's Ollama: five CVEs in about two and a half minutes.
 - **Container health:** a worker is `healthy` while its process is alive (`/healthz`), including while it is holding records through a model or database outage; the API is `healthy` only when it can serve (`/readyz`: database and its own listener). Dependency state for a worker is on `/readyz` on its ops port.
@@ -34,6 +53,7 @@ Useful commands:
 | Command | What it does |
 |---|---|
 | `make ps` | Every service and its health |
+| http://127.0.0.1:8081/ | Redpanda Console: the topics, their records and each consumer group's lag (`CONSOLE_PORT`) |
 | `make logs` | Follow all logs |
 | `docker-compose logs webhook` | The P1 alerts that were sent (the default webhook is a stand-in that prints them) |
 | `curl -s http://127.0.0.1:8080/api/cves` | Results as JSON |
@@ -101,7 +121,7 @@ Twelve rows in `eval/labels.json` were open questions; they were settled on 12 D
 
 | Drill | Command | Expected | Observed |
 |---|---|---|---|
-| Happy path, full recorded sample (run before offline mode defaulted to the 8-record demo set and stopped fetching recent known-exploited CVEs) | `NVD_SAMPLE_PATH=/seed/nvd_sample.json make up-offline`, then `make drill-status` | Every CVE a lane hands to a worker ends as a row; board and API answer | 70 records in `cve.raw` (60 sample, 10 re-queued from the KEV list), 32 priority, 3 standard, 35 ignored. All 35 lane CVEs stored, eight of them after `make replay-dlq` (the two defects below had dead-lettered them); board 200, API 200 |
+| Happy path, full recorded sample (run before offline mode defaulted to the demo set and stopped fetching recent known-exploited CVEs) | `NVD_SAMPLE_PATH=/seed/nvd_sample.json make up-offline`, then `make drill-status` | Every CVE a lane hands to a worker ends as a row; board and API answer | 70 records in `cve.raw` (60 sample, 10 re-queued from the KEV list), 32 priority, 3 standard, 35 ignored. All 35 lane CVEs stored, eight of them after `make replay-dlq` (the two defects below had dead-lettered them); board 200, API 200 |
 | Live NVD poll | `make up` | One poll writes what NVD lists for the window, then moves the cursor | Cursor `00:04:53Z` to `02:34:06Z`; `cve.raw` +91; NVD's own count for that window: 91; missing: 0 |
 | Connect killed between the write and the cursor save | `make drill-connect-kill` (kills at once); the run here stopped Postgres during the page fetch so the save could not happen, then `kill -9` | Cursor unchanged after the crash; the window is polled again; no CVE missing; duplicates are fine | 2,601 records written (six pages of 500), cursor still `05:36:20Z` after the crash; restart wrote the 2,601 again and moved the cursor; 2,601 ids listed by NVD, 0 missing |
 | Worker killed mid-record | `make drill-worker-kill` | The unfinished records are processed again; no dead letters; one row per CVE | Killed with 3 records unfinished; after restart results 49 to 52, rows 44 to 47, dead letters unchanged |

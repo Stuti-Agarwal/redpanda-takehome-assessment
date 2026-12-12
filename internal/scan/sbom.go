@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -139,8 +140,8 @@ func fromComponent(c component) (Asset, error) {
 	// (debian, alpine), not who wrote the software, so it is no vendor.
 	a := asset(kind, "", name, name, version)
 	// OSV lists distribution advisories under the source package and a
-	// release-scoped ecosystem: "Alpine:v3.14", "Debian:12". The SBOM tool
-	// gives both as qualifiers: upstream=openssl, distro=alpine-3.14.0.
+	// release-scoped ecosystem: "Alpine:v3.14", "Debian:12", "Ubuntu:24.04:LTS".
+	// The SBOM tool gives both as qualifiers: upstream=openssl, distro=alpine-3.14.0.
 	distro, release, _ := strings.Cut(qualifiers.Get("distro"), "-")
 	parts := strings.Split(release, ".")
 	switch {
@@ -148,6 +149,14 @@ func fromComponent(c component) (Asset, error) {
 		a.OSVEcosystem = "Alpine:v" + parts[0] + "." + parts[1]
 	case kind == "deb" && distro == "debian" && parts[0] != "":
 		a.OSVEcosystem = "Debian:" + parts[0]
+	case kind == "deb" && distro == "ubuntu" && len(parts) == 2:
+		// OSV requires ":LTS" on LTS releases, which Canonical cuts every second
+		// April: YY.04 with YY even (14.04 to 26.04 in OSV; 26.10 has none).
+		// shortcut: Ubuntu Pro (ESM) fixes sit under "Ubuntu:Pro:<release>:LTS" and are not asked for; add it when images run Pro.
+		a.OSVEcosystem = "Ubuntu:" + release
+		if y, err := strconv.Atoi(parts[0]); err == nil && y%2 == 0 && parts[1] == "04" {
+			a.OSVEcosystem += ":LTS"
+		}
 	}
 	if a.OSVEcosystem != "" {
 		a.OSVName = name

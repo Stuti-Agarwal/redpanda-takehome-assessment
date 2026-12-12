@@ -63,6 +63,12 @@ Priority, decided last and only from the facts you extracted, the DEPLOYMENT blo
 - confidence: your certainty from 0 to 1 that the whole answer is complete and correct.
 ` + publisherRangesRule
 
+// publisherRangesRule explains the publisher version ranges block in the
+// one prompt. The decide prompt (multi mode) has no such block: there it
+// moved nine dev priorities upward (docs/tradeoffs.md).
+const publisherRangesRule = `The block labelled "publisher version ranges", when present, lists for each asset we run its version next to the version ranges the CVE's publisher marks as affected. ` +
+	`Publishers fill these loosely: use them to judge whether the version we run is affected, never as a source to quote or copy versions from.`
+
 // singleAnswer is the one object the model returns: an extraction plus the
 // class and the decision.
 type singleAnswer struct {

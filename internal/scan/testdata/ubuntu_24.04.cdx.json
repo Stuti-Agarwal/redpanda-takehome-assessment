@@ -1,0 +1,306 @@
+{
+  "bomFormat": "CycloneDX",
+  "specVersion": "1.7",
+  "metadata": {
+    "component": {
+      "type": "container",
+      "name": "ubuntu:24.04",
+      "version": "sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391"
+    }
+  },
+  "components": [
+    {
+      "bom-ref": "pkg:deb/ubuntu/bash@5.2.21-2ubuntu4?arch=arm64&distro=ubuntu-24.04&package-id=bdf480a03919727f",
+      "type": "library",
+      "publisher": "Ubuntu Developers <ubuntu-devel-discuss@lists.ubuntu.com>",
+      "name": "bash",
+      "version": "5.2.21-2ubuntu4",
+      "cpe": "cpe:2.3:a:bash:bash:5.2.21-2ubuntu4:*:*:*:*:*:*:*",
+      "purl": "pkg:deb/ubuntu/bash@5.2.21-2ubuntu4?arch=arm64&distro=ubuntu-24.04",
+      "properties": [
+        {
+          "name": "syft:package:foundBy",
+          "value": "dpkg-db-cataloger"
+        },
+        {
+          "name": "syft:package:type",
+          "value": "deb"
+        },
+        {
+          "name": "syft:package:metadataType",
+          "value": "dpkg-db-entry"
+        },
+        {
+          "name": "syft:location:0:layerID",
+          "value": "sha256:b36fd2f8685339f2e948335d6a25fd6fed0b7370c7bbf7a68f600d701eca682e"
+        },
+        {
+          "name": "syft:location:0:path",
+          "value": "/var/lib/dpkg/status"
+        },
+        {
+          "name": "syft:location:1:layerID",
+          "value": "sha256:b36fd2f8685339f2e948335d6a25fd6fed0b7370c7bbf7a68f600d701eca682e"
+        },
+        {
+          "name": "syft:location:1:path",
+          "value": "/usr/share/doc/bash/copyright"
+        },
+        {
+          "name": "syft:location:2:layerID",
+          "value": "sha256:b36fd2f8685339f2e948335d6a25fd6fed0b7370c7bbf7a68f600d701eca682e"
+        },
+        {
+          "name": "syft:location:2:path",
+          "value": "/var/lib/dpkg/info/bash.conffiles"
+        },
+        {
+          "name": "syft:location:3:layerID",
+          "value": "sha256:b36fd2f8685339f2e948335d6a25fd6fed0b7370c7bbf7a68f600d701eca682e"
+        },
+        {
+          "name": "syft:location:3:path",
+          "value": "/var/lib/dpkg/info/bash.md5sums"
+        },
+        {
+          "name": "syft:location:4:layerID",
+          "value": "sha256:b36fd2f8685339f2e948335d6a25fd6fed0b7370c7bbf7a68f600d701eca682e"
+        },
+        {
+          "name": "syft:location:4:path",
+          "value": "/var/lib/dpkg/info/bash.list"
+        },
+        {
+          "name": "syft:location:5:layerID",
+          "value": "sha256:b36fd2f8685339f2e948335d6a25fd6fed0b7370c7bbf7a68f600d701eca682e"
+        },
+        {
+          "name": "syft:location:5:path",
+          "value": "/var/lib/dpkg/info/bash.postinst"
+        },
+        {
+          "name": "syft:location:6:layerID",
+          "value": "sha256:b36fd2f8685339f2e948335d6a25fd6fed0b7370c7bbf7a68f600d701eca682e"
+        },
+        {
+          "name": "syft:location:6:path",
+          "value": "/var/lib/dpkg/info/bash.postrm"
+        },
+        {
+          "name": "syft:location:7:layerID",
+          "value": "sha256:b36fd2f8685339f2e948335d6a25fd6fed0b7370c7bbf7a68f600d701eca682e"
+        },
+        {
+          "name": "syft:location:7:path",
+          "value": "/var/lib/dpkg/info/bash.prerm"
+        },
+        {
+          "name": "syft:metadata:installedSize",
+          "value": "2044"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:deb/ubuntu/libc6@2.39-0ubuntu8.12?arch=arm64&distro=ubuntu-24.04&package-id=065aae14921027bc&upstream=glibc",
+      "type": "library",
+      "publisher": "Ubuntu Developers <ubuntu-devel-discuss@lists.ubuntu.com>",
+      "name": "libc6",
+      "version": "2.39-0ubuntu8.12",
+      "cpe": "cpe:2.3:a:libc6:libc6:2.39-0ubuntu8.12:*:*:*:*:*:*:*",
+      "purl": "pkg:deb/ubuntu/libc6@2.39-0ubuntu8.12?arch=arm64&distro=ubuntu-24.04&upstream=glibc",
+      "externalReferences": [
+        {
+          "url": "pkg:deb/ubuntu/glibc@2.39-0ubuntu8.12?arch=source&distro=ubuntu-24.04",
+          "type": "source-distribution"
+        }
+      ],
+      "properties": [
+        {
+          "name": "syft:package:foundBy",
+          "value": "dpkg-db-cataloger"
+        },
+        {
+          "name": "syft:package:type",
+          "value": "deb"
+        },
+        {
+          "name": "syft:package:metadataType",
+          "value": "dpkg-db-entry"
+        },
+        {
+          "name": "syft:location:0:layerID",
+          "value": "sha256:b36fd2f8685339f2e948335d6a25fd6fed0b7370c7bbf7a68f600d701eca682e"
+        },
+        {
+          "name": "syft:location:0:path",
+          "value": "/var/lib/dpkg/status"
+        },
+        {
+          "name": "syft:location:1:layerID",
+          "value": "sha256:b36fd2f8685339f2e948335d6a25fd6fed0b7370c7bbf7a68f600d701eca682e"
+        },
+        {
+          "name": "syft:location:1:path",
+          "value": "/usr/share/doc/libc6/copyright"
+        },
+        {
+          "name": "syft:location:2:layerID",
+          "value": "sha256:b36fd2f8685339f2e948335d6a25fd6fed0b7370c7bbf7a68f600d701eca682e"
+        },
+        {
+          "name": "syft:location:2:path",
+          "value": "/var/lib/dpkg/info/libc6:arm64.conffiles"
+        },
+        {
+          "name": "syft:location:3:layerID",
+          "value": "sha256:b36fd2f8685339f2e948335d6a25fd6fed0b7370c7bbf7a68f600d701eca682e"
+        },
+        {
+          "name": "syft:location:3:path",
+          "value": "/var/lib/dpkg/info/libc6:arm64.md5sums"
+        },
+        {
+          "name": "syft:metadata:installedSize",
+          "value": "23353"
+        },
+        {
+          "name": "syft:metadata:source",
+          "value": "glibc"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:deb/ubuntu/tar@1.35%2Bdfsg-3ubuntu0.4?arch=arm64&distro=ubuntu-24.04&package-id=d4063962761af2a2",
+      "type": "library",
+      "publisher": "Ubuntu Developers <ubuntu-devel-discuss@lists.ubuntu.com>",
+      "name": "tar",
+      "version": "1.35+dfsg-3ubuntu0.4",
+      "cpe": "cpe:2.3:a:tar:tar:1.35\\+dfsg-3ubuntu0.4:*:*:*:*:*:*:*",
+      "purl": "pkg:deb/ubuntu/tar@1.35%2Bdfsg-3ubuntu0.4?arch=arm64&distro=ubuntu-24.04",
+      "properties": [
+        {
+          "name": "syft:package:foundBy",
+          "value": "dpkg-db-cataloger"
+        },
+        {
+          "name": "syft:package:type",
+          "value": "deb"
+        },
+        {
+          "name": "syft:package:metadataType",
+          "value": "dpkg-db-entry"
+        },
+        {
+          "name": "syft:location:0:layerID",
+          "value": "sha256:b36fd2f8685339f2e948335d6a25fd6fed0b7370c7bbf7a68f600d701eca682e"
+        },
+        {
+          "name": "syft:location:0:path",
+          "value": "/var/lib/dpkg/status"
+        },
+        {
+          "name": "syft:location:1:layerID",
+          "value": "sha256:b36fd2f8685339f2e948335d6a25fd6fed0b7370c7bbf7a68f600d701eca682e"
+        },
+        {
+          "name": "syft:location:1:path",
+          "value": "/usr/share/doc/tar/copyright"
+        },
+        {
+          "name": "syft:location:2:layerID",
+          "value": "sha256:b36fd2f8685339f2e948335d6a25fd6fed0b7370c7bbf7a68f600d701eca682e"
+        },
+        {
+          "name": "syft:location:2:path",
+          "value": "/var/lib/dpkg/info/tar.md5sums"
+        },
+        {
+          "name": "syft:location:3:layerID",
+          "value": "sha256:b36fd2f8685339f2e948335d6a25fd6fed0b7370c7bbf7a68f600d701eca682e"
+        },
+        {
+          "name": "syft:location:3:path",
+          "value": "/var/lib/dpkg/info/tar.list"
+        },
+        {
+          "name": "syft:location:4:layerID",
+          "value": "sha256:b36fd2f8685339f2e948335d6a25fd6fed0b7370c7bbf7a68f600d701eca682e"
+        },
+        {
+          "name": "syft:location:4:path",
+          "value": "/var/lib/dpkg/info/tar.postinst"
+        },
+        {
+          "name": "syft:location:5:layerID",
+          "value": "sha256:b36fd2f8685339f2e948335d6a25fd6fed0b7370c7bbf7a68f600d701eca682e"
+        },
+        {
+          "name": "syft:location:5:path",
+          "value": "/var/lib/dpkg/info/tar.prerm"
+        },
+        {
+          "name": "syft:metadata:installedSize",
+          "value": "760"
+        }
+      ]
+    },
+    {
+      "bom-ref": "os:ubuntu@24.04",
+      "type": "operating-system",
+      "name": "ubuntu",
+      "version": "24.04",
+      "description": "Ubuntu 24.04.5 LTS",
+      "swid": {
+        "tagId": "ubuntu",
+        "name": "ubuntu",
+        "version": "24.04"
+      },
+      "externalReferences": [
+        {
+          "url": "https://bugs.launchpad.net/ubuntu/",
+          "type": "issue-tracker"
+        },
+        {
+          "url": "https://www.ubuntu.com/",
+          "type": "website"
+        },
+        {
+          "url": "https://help.ubuntu.com/",
+          "comment": "support",
+          "type": "other"
+        },
+        {
+          "url": "https://www.ubuntu.com/legal/terms-and-policies/privacy-policy",
+          "comment": "privacyPolicy",
+          "type": "other"
+        }
+      ],
+      "properties": [
+        {
+          "name": "syft:distro:extendedSupport",
+          "value": "false"
+        },
+        {
+          "name": "syft:distro:id",
+          "value": "ubuntu"
+        },
+        {
+          "name": "syft:distro:idLike:0",
+          "value": "debian"
+        },
+        {
+          "name": "syft:distro:prettyName",
+          "value": "Ubuntu 24.04.5 LTS"
+        },
+        {
+          "name": "syft:distro:versionCodename",
+          "value": "noble"
+        },
+        {
+          "name": "syft:distro:versionID",
+          "value": "24.04"
+        }
+      ]
+    }
+  ]
+}

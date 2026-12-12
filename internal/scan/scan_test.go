@@ -627,6 +627,41 @@ func TestCycloneDXImage(t *testing.T) {
 	}
 }
 
+// Ubuntu, from `scan image -ref ubuntu:24.04` (syft 1.57.2) cut to three
+// packages and the operating-system entry: OSV names the release
+// "Ubuntu:24.04:LTS" (checked against api.osv.dev), and an interim release
+// carries no ":LTS".
+func TestCycloneDXUbuntu(t *testing.T) {
+	b, err := os.ReadFile("testdata/ubuntu_24.04.cdx.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := CycloneDX(b, "ignored", "ignored.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	interim, err := fromComponent(component{Name: "zlib1g", Version: "1.3", PURL: "pkg:deb/ubuntu/zlib1g@1.3?distro=ubuntu-26.10&upstream=zlib"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wanted := map[string][3]string{ // package -> version, OSV ecosystem, OSV name
+		"bash":   {"5.2.21-2ubuntu4", "Ubuntu:24.04:LTS", "bash"},
+		"libc6":  {"2.39-0ubuntu8.12", "Ubuntu:24.04:LTS", "glibc"},
+		"tar":    {"1.35+dfsg-3ubuntu0.4", "Ubuntu:24.04:LTS", "tar"},
+		"ubuntu": {"24.04", "", ""}, // the operating-system entry: no package URL, not checked
+		"zlib1g": {"1.3", "Ubuntu:26.10", "zlib"},
+	}
+	got = append(got, interim)
+	if len(got) != len(wanted) {
+		t.Fatalf("%d assets: %+v", len(got), got)
+	}
+	for _, a := range got {
+		if [3]string{a.Version, a.OSVEcosystem, a.OSVName} != wanted[a.Package] {
+			t.Errorf("%s: %+v", a.Package, a)
+		}
+	}
+}
+
 func TestDeps(t *testing.T) {
 	npm := npmDeps([]byte(`{"lockfileVersion": 3, "packages": {
 		"": {"dependencies": {"express": "^4"}},

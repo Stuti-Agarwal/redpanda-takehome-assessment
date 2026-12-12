@@ -6,6 +6,7 @@ package triage
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"slices"
 	"strings"
@@ -458,6 +459,43 @@ func (p *Pipeline) publisherRanges(rec cve.Record, matched []cve.AssetHit) []cve
 		}
 	}
 	return out
+}
+
+// publisherRangeFacts puts, for each asset, the version we run next to the
+// ranges the publisher marks affected for its product. The ranges come from
+// the CVE record, so the block is wrapped as untrusted data and cut to the
+// size of one source. "" when the publisher lists none for these assets.
+func (p *Pipeline) publisherRangeFacts(rec cve.Record, assets []cve.AssetHit) string {
+	type entry struct {
+		Asset   string      `json:"asset"`
+		Version string      `json:"version_we_run"`
+		Ranges  []cve.Range `json:"publisher_affected_ranges"`
+	}
+	var out []entry
+	for _, h := range assets {
+		if r := p.publisherRanges(rec, []cve.AssetHit{h}); len(r) > 0 {
+			out = append(out, entry{h.Name, h.Version, r})
+		}
+	}
+	if len(out) == 0 {
+		return ""
+	}
+	b, _ := json.MarshalIndent(out, "", " ")
+	return wrapUntrusted("publisher version ranges", truncate(string(b), maxSourceChars))
+}
+
+// lookupHits lists, once each, the assets the publisher's product data
+// matches: what single mode has in place of the match step.
+func (p *Pipeline) lookupHits(rec cve.Record) []cve.AssetHit {
+	var hits []cve.AssetHit
+	for _, a := range rec.Affected {
+		for _, asset := range p.d.Inventory.Lookup(a.Vendor, a.Product) {
+			if !slices.ContainsFunc(hits, func(h cve.AssetHit) bool { return h.Name == asset.Name }) {
+				hits = append(hits, cve.AssetHit{Name: asset.Name, Version: asset.Version})
+			}
+		}
+	}
+	return hits
 }
 
 // publisherProducts lists the vendor and product names the CVE's publisher

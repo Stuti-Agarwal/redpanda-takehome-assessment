@@ -97,8 +97,15 @@ func ValidateExtraction(e cve.Extraction, sources []Source) (clean cve.Extractio
 	ranges := make([]cve.Range, 0, len(e.AffectedRanges))
 	for _, r := range e.AffectedRanges {
 		if r = (cve.Range{From: blank(r.From), ToExcl: blank(r.ToExcl), ToIncl: blank(r.ToIncl)}); r != (cve.Range{}) {
-			if r.ToExcl == "" && r.ToIncl == "" && slices.ContainsFunc(texts, func(t string) bool { return upperBoundAsLower(t, r.From) }) {
+			stated := func(v string) bool {
+				return slices.ContainsFunc(texts, func(t string) bool { return upperBoundAsLower(t, v) })
+			}
+			switch {
+			case r.ToExcl == "" && r.ToIncl == "" && stated(r.From):
 				r = cve.Range{ToIncl: r.From}
+			case r.ToExcl != "" && r.ToIncl == "" && stated(r.ToExcl):
+				// "X and below" written as "before X" leaves X itself out.
+				r.ToExcl, r.ToIncl = "", r.ToExcl
 			}
 			ranges = append(ranges, r)
 		}
@@ -308,9 +315,10 @@ func truncate(s string, n int) string {
 }
 
 // upperBoundAsLower reports whether the normalised text states v as an
-// upper bound ("v and below", "v and earlier", "through v", "up to v").
-// Small models write such a v as the lower bound of an open range, which
-// would clear every version under it: the dangerous direction.
+// inclusive upper bound ("v and below", "v and earlier", "through v", "up
+// to (and including) v", "<= v"). Small models write such a v as the lower
+// bound of an open range, which would clear every version under it, or as
+// an exclusive bound, which clears v itself: the dangerous direction.
 func upperBoundAsLower(text, v string) bool {
 	v = regexp.QuoteMeta(normalizeText(v))
 	if v == "" {

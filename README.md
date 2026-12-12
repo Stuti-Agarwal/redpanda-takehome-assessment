@@ -232,7 +232,7 @@ Every remediation with a version to move to carries a verdict, one per affected 
 | pre-releases, Go pseudo-versions, `+incompatible`, PEP 440 epochs, calendar versions | unknown | no rule applies |
 | image (distribution) packages, declared appliances | unknown | their versions follow other rules |
 
-2. **The model, only with text to read** (`internal/triage/breaking.go`, prompt version `breaking-v1`, on by default; `RELEASE_NOTES_FETCH=false` turns it off). The worker fetches the fixed version's release page from the package's GitHub repository, through the same guarded fetcher as advisories, and asks one question: breaking yes, no or unclear, with quotes and what a user must change. The repository is the one the OSV advisory names, or the module path for a Go module on GitHub. Limits on the model:
+2. **The model, only with text to read** (`internal/triage/breaking.go`, prompt version `breaking-v2`, on by default; `RELEASE_NOTES_FETCH=false` turns it off). The worker fetches the fixed version's release page from the package's GitHub repository, through the same guarded fetcher as advisories, and asks one question: breaking yes, no or unclear, with quotes and what a user must change. The repository is the one the OSV advisory names, or the module path for a Go module on GitHub. Limits on the model:
    - every answer needs at least one quote found in the fetched notes, or it counts as unclear and the rules' verdict stands;
    - it settles `likely` and `unknown` either way;
    - it can raise a rules `no` to `likely`, never straight to `yes`;

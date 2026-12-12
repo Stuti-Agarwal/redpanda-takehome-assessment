@@ -54,14 +54,14 @@ inventory:
 #   image     -> seed/images/<image>.cdx.json  (syft, pinned, in a container with no network)
 #   inventory -> seed/inventory.json
 #   reach     -> seed/reach.json               (Go modules; needs the Go toolchain, the module proxy and vuln.go.dev)
-#   vulns     -> seed/vulns.json               (sends ecosystem, package name and version of each scanned package to api.osv.dev; OSV_OFFLINE=1 skips it)
+#   vulns     -> seed/vulns.json               (sends ecosystem, package name and version of each scanned package not matched by seed/osv_skip.json to api.osv.dev; OSV_OFFLINE=1 skips it)
 # A step that cannot run says so and writes no file; a missing file means "not checked" to the stack, never "nothing found".
 repo-check:
 	mkdir -p seed/images
 	$(SCAN) image -ref $(IMAGE) -out seed/images/$(subst /,_,$(subst :,_,$(IMAGE))).cdx.json
 	$(MAKE) inventory
 	$(SCAN) reach -repo $(SAMPLE_REPO) -out seed/reach.json
-	$(SCAN) vulns -inventory seed/inventory.json -out seed/vulns.json
+	$(SCAN) vulns -inventory seed/inventory.json -out seed/vulns.json -osv-skip seed/osv_skip.json
 	@echo "start the stack with the results:"
 	@echo "  INVENTORY_PATH=/seed/inventory.json REACH_PATH=/seed/reach.json VULNS_PATH=/seed/vulns.json FIX_MANIFEST_DIR=/$(SAMPLE_REPO) make up-offline"
 
@@ -92,6 +92,6 @@ drill-%:
 # scan.json holds one snapshot per source; inventory.json, reach.json and vulns.json are derived from it for the worker.
 # A source that fails keeps its previous snapshot, marked stale. The stack loads the graph into Postgres at start (service graph-load).
 repo-graph:
-	$(SCAN) all -config seed/repos.json -out seed/graph -merge seed/infrastructure.json
+	$(SCAN) all -config seed/repos.json -out seed/graph -merge seed/infrastructure.json -osv-skip seed/osv_skip.json
 	@echo "start the stack with the results:"
 	@echo "  INVENTORY_PATH=/seed/graph/inventory.json REACH_PATH=/seed/graph/reach.json VULNS_PATH=/seed/graph/vulns.json GRAPH_PATH=/seed/graph/scan.json FIX_MANIFEST_DIR=/seed/repos make up-offline"

@@ -254,9 +254,9 @@ func TestQueries(t *testing.T) {
 	}
 }
 
-// A load given one source replaces that source's rows and keeps the
-// others'; an edge two sources hold is walked once.
-func TestLoadReplacesOnlyItsSources(t *testing.T) {
+// A load replaces each source's rows and deletes the rows of a source it no
+// longer lists; an edge two sources hold is walked once.
+func TestLoadFollowsTheConfig(t *testing.T) {
 	s := open(t)
 	ctx := context.Background()
 	full := fixture()
@@ -276,9 +276,8 @@ func TestLoadReplacesOnlyItsSources(t *testing.T) {
 	}
 
 	// payments now pins no Go module: only its rows change.
-	payments := full.Sources[0]
-	payments.Assets, payments.Findings, payments.Vulns = payments.Assets[1:], nil, payments.Vulns[1:]
-	load(t, s, Result{Sources: []Snapshot{payments}})
+	full.Sources[0].Assets, full.Sources[0].Findings, full.Sources[0].Vulns = full.Sources[0].Assets[1:], nil, full.Sources[0].Vulns[1:]
+	load(t, s, full)
 	if v, _ := s.Version(ctx); v != 2 {
 		t.Errorf("version after two loads: %d", v)
 	}
@@ -286,7 +285,7 @@ func TestLoadReplacesOnlyItsSources(t *testing.T) {
 		t.Errorf("x/text after payments dropped it: %+v %v", got, err)
 	}
 	if open, _ := s.OpenCVEs(ctx, "reports"); fmt.Sprint(ids(open)) != "[CVE-2024-22195 jinja2@3.1.2]" {
-		t.Errorf("reports was not loaded again and must keep its rows: %+v", open)
+		t.Errorf("reports must keep its rows: %+v", open)
 	}
 	if img, err := s.BlastRadius(ctx, "CVE-2021-36159"); err != nil || len(img) != 1 || !reflect.DeepEqual(img[0].Services, []string{"checkout", "web-api"}) {
 		t.Errorf("the image both run: %+v %v", img, err)
@@ -294,6 +293,21 @@ func TestLoadReplacesOnlyItsSources(t *testing.T) {
 	var orphan bool
 	if err := s.Pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM nodes WHERE key = 'pkg:go/golang.org/x/text@0.3.5')`).Scan(&orphan); err != nil || orphan {
 		t.Errorf("a node no edge touches was kept: %v %v", orphan, err)
+	}
+
+	// web is taken out of the config: its rows go, the image's other holder stays.
+	load(t, s, Result{Sources: full.Sources[:len(full.Sources)-1]})
+	if img, err := s.BlastRadius(ctx, "CVE-2021-36159"); err != nil || len(img) != 1 || !reflect.DeepEqual(img[0].Services, []string{"checkout"}) {
+		t.Errorf("the image after web was dropped: %+v %v", img, err)
+	}
+	var left int
+	if err := s.Pool.QueryRow(ctx, `SELECT count(*) FROM edges WHERE source = 'web'`).Scan(&left); err != nil || left != 0 {
+		t.Errorf("%d edges of the dropped source left (%v)", left, err)
+	}
+	// A load with no graph (no -graph) keeps every source.
+	load(t, s, Result{})
+	if open, _ := s.OpenCVEs(ctx, "reports"); fmt.Sprint(ids(open)) != "[CVE-2024-22195 jinja2@3.1.2]" {
+		t.Errorf("a keys-only load changed the graph: %+v", open)
 	}
 }
 

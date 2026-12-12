@@ -213,3 +213,18 @@ func TestKnownVendorNamesAreNotNameOnly(t *testing.T) {
 		t.Error("a repackager is not a vendor we buy from")
 	}
 }
+
+// The shipped inventory file carries the alias and the repackager list, so
+// the two real rows match fully once the file is loaded.
+func TestSeedInventoryKnowsSpringAndDebian(t *testing.T) {
+	inv, err := Load("../../seed/sbom.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range [][2]string{{"Spring", "Spring Framework"}, {"Debian", "redis"}} {
+		m := Match(inv, cve.Extraction{Vendor: c[0], Product: c[1]})
+		if len(m.Assets) == 0 || m.Assets[0].MatchedBy != "" {
+			t.Errorf("%s %s: %+v, want a full match", c[0], c[1], m.Assets)
+		}
+	}
+}

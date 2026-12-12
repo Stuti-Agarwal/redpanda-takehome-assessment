@@ -324,7 +324,7 @@ func (p *Pipeline) Run(ctx context.Context, rec cve.Record) (res cve.Result, ski
 		res.Status = cve.StatusReview
 		res.ReviewReason = "matched only on a package name with no publisher; confirm it is the same software"
 	}
-	if open := unclearNames(res.Match); open != "" && res.Status != cve.StatusReview {
+	if open := openNames(res.Match); open != "" && res.Status != cve.StatusReview {
 		res.Status = cve.StatusReview
 		res.ReviewReason = "possible match not confirmed: " + truncate(open, 200)
 	}
@@ -365,7 +365,9 @@ func (p *Pipeline) observe(c Call) {
 // merge adds to m the assets of add that m does not hold yet.
 func merge(m, add cve.Match) cve.Match {
 	for _, h := range add.Assets {
-		if slices.ContainsFunc(m.Assets, func(have cve.AssetHit) bool { return have.Name == h.Name }) {
+		if i := slices.IndexFunc(m.Assets, func(have cve.AssetHit) bool { return have.Name == h.Name }); i >= 0 {
+			// A vendor compared under another name settles the name-only doubt.
+			m.Assets[i].NameOnly = m.Assets[i].NameOnly && h.NameOnly
 			continue
 		}
 		if !m.InInventory {

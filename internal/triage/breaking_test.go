@@ -74,19 +74,21 @@ func TestBreakingVerdict(t *testing.T) {
 		reason        string
 		asked         int
 	}{
-		"rules alone: same major":           {"pypi", "3.1.2", "3.1.3", "", "", cve.BreakNo, "rules", "no release page for 3.1.3 could be fetched", 0},
-		"unknown to yes, with a real quote": {"pypi", "2023.7.22", "2024.2.2", flask, breakingJSON("yes", quoteRemoved, "Stop using the removed names."), cve.BreakYes, "model", "to change: Stop using the removed names.", 1},
-		"unknown to no":                     {"pypi", "2023.7.22", "2024.2.2", jinja, breakingJSON("no", quoteFixOnly, ""), cve.BreakNo, "model", quoteFixOnly, 1},
-		"likely to no":                      {"pypi", "0.3.5", "0.4.0", jinja, breakingJSON("no", quoteFixOnly, ""), cve.BreakNo, "model", quoteFixOnly, 1},
-		"likely to yes":                     {"pypi", "0.3.5", "0.4.0", flask, breakingJSON("yes", quoteRemoved, ""), cve.BreakYes, "model", quoteRemoved, 1},
-		"no becomes likely, never yes":      {"pypi", "2.3.3", "2.4.0", flask, breakingJSON("yes", quoteRemoved, ""), cve.BreakLikely, "model", quoteRemoved, 1},
-		"no stays no":                       {"pypi", "3.1.2", "3.1.3", jinja, breakingJSON("no", quoteFixOnly, ""), cve.BreakNo, "rules", "they change nothing", 1},
-		"a major bump is never asked about": {"pypi", "2.3.3", "3.0.0", jinja, breakingJSON("no", quoteFixOnly, ""), cve.BreakYes, "rules", "major version 2 to 3", 0},
-		"fabricated quote":                  {"pypi", "0.3.5", "0.4.0", jinja, breakingJSON("no", "No breaking changes in this release", ""), cve.BreakLikely, "rules", "answer was unclear or its quotes are not in them", 1},
-		"quote too short":                   {"pypi", "0.3.5", "0.4.0", jinja, breakingJSON("no", "fix release", ""), cve.BreakLikely, "rules", "unclear", 1},
-		"no quote":                          {"pypi", "0.3.5", "0.4.0", jinja, `{"breaking":"no","quotes":[],"must_change":""}`, cve.BreakLikely, "rules", "unclear", 1},
-		"unclear":                           {"pypi", "0.3.5", "0.4.0", jinja, breakingJSON("unclear", quoteFixOnly, ""), cve.BreakLikely, "rules", "unclear", 1},
-		"not JSON":                          {"pypi", "0.3.5", "0.4.0", jinja, "no, it is fine", cve.BreakLikely, "rules", "unclear", 1},
+		"rules alone: same major":            {"pypi", "3.1.2", "3.1.3", "", "", cve.BreakNo, "rules", "no release page for 3.1.3 could be fetched", 0},
+		"unknown to yes, with a real quote":  {"pypi", "2023.7.22", "2024.2.2", flask, breakingJSON("yes", quoteRemoved, "Stop using the removed names."), cve.BreakYes, "model", "to change: Stop using the removed names.", 1},
+		"unknown to no":                      {"pypi", "2023.7.22", "2024.2.2", jinja, breakingJSON("no", quoteFixOnly, ""), cve.BreakNo, "model", quoteFixOnly, 1},
+		"likely to no":                       {"pypi", "0.3.5", "0.4.0", jinja, breakingJSON("no", quoteFixOnly, ""), cve.BreakNo, "model", quoteFixOnly, 1},
+		"likely to yes":                      {"pypi", "0.3.5", "0.4.0", flask, breakingJSON("yes", quoteRemoved, ""), cve.BreakYes, "model", quoteRemoved, 1},
+		"no becomes likely, never yes":       {"pypi", "2.3.3", "2.4.0", flask, breakingJSON("yes", quoteRemoved, ""), cve.BreakLikely, "model", quoteRemoved, 1},
+		"no stays no":                        {"pypi", "3.1.2", "3.1.3", jinja, breakingJSON("no", quoteFixOnly, ""), cve.BreakNo, "rules", "they change nothing", 1},
+		"major cleared by the notes: likely": {"pypi", "2.3.3", "3.0.0", jinja, breakingJSON("no", quoteFixOnly, ""), cve.BreakLikely, "model", quoteFixOnly, 1},
+		"major confirmed stays yes":          {"pypi", "2.3.3", "3.0.0", flask, breakingJSON("yes", quoteRemoved, ""), cve.BreakYes, "rules", "major version 2 to 3", 1},
+		"major, fabricated quote: stays yes": {"pypi", "2.3.3", "3.0.0", jinja, breakingJSON("no", "No breaking changes in this release", ""), cve.BreakYes, "rules", "quotes are not in them", 1},
+		"fabricated quote":                   {"pypi", "0.3.5", "0.4.0", jinja, breakingJSON("no", "No breaking changes in this release", ""), cve.BreakLikely, "rules", "answer was unclear or its quotes are not in them", 1},
+		"quote too short":                    {"pypi", "0.3.5", "0.4.0", jinja, breakingJSON("no", "fix release", ""), cve.BreakLikely, "rules", "unclear", 1},
+		"no quote":                           {"pypi", "0.3.5", "0.4.0", jinja, `{"breaking":"no","quotes":[],"must_change":""}`, cve.BreakLikely, "rules", "unclear", 1},
+		"unclear":                            {"pypi", "0.3.5", "0.4.0", jinja, breakingJSON("unclear", quoteFixOnly, ""), cve.BreakLikely, "rules", "unclear", 1},
+		"not JSON":                           {"pypi", "0.3.5", "0.4.0", jinja, "no, it is fine", cve.BreakLikely, "rules", "unclear", 1},
 	} {
 		n := &notes{}
 		if c.notes != "" {
@@ -144,11 +146,18 @@ func TestDecisionIsNotShownTheBreakingVerdict(t *testing.T) {
 
 func TestBreakingWithoutNotes(t *testing.T) {
 	a, ix := lib("pypi", "0.3.5", "0.4.0")
-	// Switched off (the default): nothing is fetched and the model is not asked.
+	// Switched off: nothing is fetched and the model is not asked.
 	llm := goodLLM(0.9, "P2")
 	res := run(t, setup{llm: llm, assets: []match.Asset{a}, vulns: ix}, other)
 	if f := res.Remediation.Assets[0]; f.Breaking != cve.BreakLikely || !strings.Contains(strings.Join(f.BreakingReasons, "; "), "switched off") || llm.calls["breaking"] != 0 {
 		t.Errorf("off: %+v", f)
+	}
+	// A tag with no release: GitHub's page holds the tag's commit message, not notes (lodash 4.17.21, seen live).
+	tagOnly := &notes{text: "Release 4.17.21 · lodash/lodash · GitHub ... View all tags bnjmnt4n tagged this 20 Feb 15:33 Bump to v4.17.21 Assets 2"}
+	llm.answers["breaking"] = []string{breakingJSON("no", "Bump to v4.17.21", "")}
+	res = run(t, setup{llm: llm, assets: []match.Asset{a}, vulns: ix, notes: tagOnly}, other)
+	if f := res.Remediation.Assets[0]; f.Breaking != cve.BreakLikely || !strings.Contains(strings.Join(f.BreakingReasons, "; "), "no release page") || llm.calls["breaking"] != 0 {
+		t.Errorf("tag only: %+v", f)
 	}
 	// No repository known: the advisory named none and the package is not a Go module on GitHub.
 	// Another package's repository is not ours.
@@ -214,7 +223,7 @@ func TestCombineBreaking(t *testing.T) {
 		want    cve.Breaking
 		byModel bool
 	}{
-		{cve.BreakYes, "no", cve.BreakYes, false},
+		{cve.BreakYes, "no", cve.BreakLikely, true},
 		{cve.BreakYes, "yes", cve.BreakYes, false},
 		{cve.BreakNo, "yes", cve.BreakLikely, true},
 		{cve.BreakNo, "no", cve.BreakNo, false},

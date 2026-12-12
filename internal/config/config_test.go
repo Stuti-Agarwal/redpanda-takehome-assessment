@@ -24,7 +24,7 @@ func TestWorkerDefaults(t *testing.T) {
 		t.Errorf("model defaults: %q, %q", w.LLM.Model, w.LLM.ReasoningEffort)
 	}
 	if w.MaxRepairs != 2 || w.Kafka.InputTopic != "cve.priority" || w.Kafka.DLQTopic != "triage.dlq" ||
-		w.Fetch.MaxRefs != 2 || w.LLM.Timeout != 120*time.Second || w.Pprof {
+		w.Fetch.MaxRefs != 2 || w.LLM.Timeout != 120*time.Second || w.Pprof || !w.ReleaseNotesFetch {
 		t.Errorf("defaults: %+v", w)
 	}
 	if w.Mode != "multi" || w.LLM.MaxTokensField != "max_tokens" || w.LLM.OmitTemperature {

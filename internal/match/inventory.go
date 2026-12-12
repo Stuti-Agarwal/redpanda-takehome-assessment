@@ -127,7 +127,8 @@ func (inv *Inventory) ByPackage(repo, pkg string) []Asset {
 func packageKey(repo, pkg string) string { return repo + "\x00" + strings.ToLower(pkg) }
 
 // normalize makes names comparable and applies the alias table, so
-// "Octopus Deploy, Inc." and "octopus" can be configured to match.
+// "Octopus Deploy, Inc." and "octopus" can be configured to match. Product
+// names go through the same table ("Grafana OSS" for Grafana).
 func (inv *Inventory) normalize(name string) string {
 	c := clean(name)
 	if to, ok := inv.aliases[c]; ok {

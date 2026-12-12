@@ -4,7 +4,7 @@ Data shipped with the repository.
 
 | File | What it is |
 |---|---|
-| `infrastructure.json` | The declared half of the inventory: 21 appliances, platforms and servers that no repository lists. Each carries `notes` (deployment facts such as `active_directory_auth_enabled: yes`) used to test advisory preconditions. `aliases` maps alternative vendor spellings to one name; keys and values are lowercase letters and digits only, the form names are compared in. |
+| `infrastructure.json` | The declared half of the inventory: 21 appliances, platforms and servers that no repository lists. Each carries `notes` (deployment facts such as `active_directory_auth_enabled: yes`) used to test advisory preconditions. `aliases` maps alternative vendor spellings, and a publisher's other name for a product we run ("Grafana OSS" for Grafana), to one name; keys and values are lowercase letters and digits only, the form names are compared in. |
 | `sample-repo/` | The scanned half: dependency manifests, an SBOM and one small Go service. `scan inventory` turns it into assets. See its README. |
 | `inventory.json` | Generated, git-ignored: `infrastructure.json` plus the scan of `sample-repo/`. Written by `make inventory`; compose builds the same file into a volume at start. Read by the Go worker; the `graph-load` service turns the same file into the keys the Connect pre-filter looks up, so there is one source of truth. |
 | `reach.json`, `vulns.json`, `images/` | Generated, git-ignored, written by `make repo-check`: the reachability report, the OSV report and one CycloneDX file per scanned image. |

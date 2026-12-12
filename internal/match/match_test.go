@@ -71,7 +71,7 @@ func testInventory(t *testing.T) *Inventory {
 		{Name: "intranet", Vendor: "Acme", Product: "Acme Server", Version: "5.4.0"},
 		{Name: "web", Vendor: "", Product: "left-pad", Version: "1.2.0"},
 		{Name: "build-box", Vendor: "Octopus Deploy", Product: "Octopus Server", Version: "2024.3-lts"},
-	}, map[string]string{"Acme Corporation": "acme"}, nil)
+	}, map[string]string{"Acme Corporation": "acme"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -100,7 +100,7 @@ func TestInventoryLookup(t *testing.T) {
 	if !inv.HasVendor("acme corporation") || inv.HasVendor("Initech") {
 		t.Error("HasVendor")
 	}
-	if _, err := New([]Asset{{Name: "x"}}, nil, nil); err == nil {
+	if _, err := New([]Asset{{Name: "x"}}, nil); err == nil {
 		t.Error("an asset without a product must be rejected")
 	}
 }
@@ -174,7 +174,7 @@ func TestLookupPrefersTheAgreeingVendor(t *testing.T) {
 	inv, err := New([]Asset{
 		{Name: "a", Vendor: "Acme", Product: "Server", Version: "1.0"},
 		{Name: "b", Vendor: "Initech", Product: "Server", Version: "2.0"},
-	}, nil, nil)
+	}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -183,48 +183,5 @@ func TestLookupPrefersTheAgreeingVendor(t *testing.T) {
 	}
 	if got := inv.Lookup("Globex", "Server"); len(got) != 2 {
 		t.Errorf("no agreeing vendor: found %d, want both", len(got))
-	}
-}
-
-// A known other name for the vendor (an alias, or a distribution that
-// repackages the product) is a vendor match; any other vendor still
-// matches by product name, marked name-only.
-func TestKnownVendorNamesAreNotNameOnly(t *testing.T) {
-	inv, err := New([]Asset{
-		{Name: "billing-svc", Vendor: "VMware", Product: "Spring Framework", Version: "6.1.6"},
-		{Name: "redis-cache", Vendor: "Redis", Product: "Redis", Version: "7.2.5"},
-	}, map[string]string{"spring": "vmware"}, []string{"Debian"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, c := range []struct {
-		vendor, product, matchedBy string
-	}{
-		{"Spring", "Spring Framework", ""},
-		{"Debian", "redis", ""},
-		{"Initech", "redis", cve.MatchedByNameOnly},
-	} {
-		m := Match(inv, cve.Extraction{Vendor: c.vendor, Product: c.product, AffectedRanges: []cve.Range{{ToIncl: "9.0"}}})
-		if len(m.Assets) != 1 || m.Assets[0].MatchedBy != c.matchedBy || m.Affected != cve.Yes {
-			t.Errorf("%s %s: %+v, want one affected asset matched by %q", c.vendor, c.product, m, c.matchedBy)
-		}
-	}
-	if inv.HasVendor("Debian") {
-		t.Error("a repackager is not a vendor we buy from")
-	}
-}
-
-// The shipped inventory file carries the alias and the repackager list, so
-// the two real rows match fully once the file is loaded.
-func TestSeedInventoryKnowsSpringAndDebian(t *testing.T) {
-	inv, err := Load("../../seed/sbom.json")
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, c := range [][2]string{{"Spring", "Spring Framework"}, {"Debian", "redis"}} {
-		m := Match(inv, cve.Extraction{Vendor: c[0], Product: c[1]})
-		if len(m.Assets) == 0 || m.Assets[0].MatchedBy != "" {
-			t.Errorf("%s %s: %+v, want a full match", c[0], c[1], m.Assets)
-		}
 	}
 }

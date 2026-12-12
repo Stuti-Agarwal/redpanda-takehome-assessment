@@ -338,8 +338,6 @@
     "theapachesoftwarefoundation": "apachesoftwarefoundation",
     "microsoftcorporation": "microsoft",
     "fortinetinc": "fortinet",
-    "citrixsystemsinc": "citrix",
-    "spring": "vmware"
-  },
-  "repackagers": ["Debian", "Canonical", "Ubuntu", "Red Hat", "SUSE", "Fedora Project"]
+    "citrixsystemsinc": "citrix"
+  }
 }

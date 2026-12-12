@@ -377,6 +377,21 @@ Built as the most cautious version of each. Rule 1 is settled; the others are no
 | Trust the pattern alone | never, for look-alikes such as `request` and `requests` | wrong links published as matches |
 | Send every model "no" to review, not only on KEV | a wrong "no" on a non-exploited CVE costs more than the review queue | every rejected name reaches a person; built and replaced by the KEV-only rule |
 
+*Batched, 12 December 2026 (`link-v3`, the owner's decision).* Rules in code settle what the facts already settle: a candidate in another ecosystem than every package a scan tied the CVE to is a "no" (`by: rule`), one OSV settles is a "no" (`by: osv`), and one package reached through two spellings is asked once. The names left, at most 10 per CVE (the owner's number), go to the model in one call; the unclear ones are asked again together in one more call. Names past the cap are dropped unasked and counted (`name_checks_dropped`); before, they were listed as unclear and sent the result to review. A rule "no" is not kept on KEV, as an OSV "no" is not. Measured on `eval/name_pairs.json`, qwen3.5:4b, reasoning off. Each row is its own CVE with one name, so this set cannot show fewer calls; it shows what one name costs in the batch form.
+
+| Prompt | Right | Wrong `yes` | Calls | Tokens in / out | Model seconds |
+|---|---|---|---|---|---|
+| `link-v2`, one call per name | 8 of 9 | 0 | 10 | 2976 / 321 | 13.1 |
+| `link-v3`, one call per CVE | 8 of 9 | 1 | 10 | 3357 / 512 | 19.7 |
+
+The wrong `yes` is PyYAML against the package `yaml` (expected unclear; `link-v2` said no): the model quoted "processing untrusted YAML files", which names `yaml` as a word, so the quote guard let it through. A second `link-v3` run gave the same answers and tokens in 18.1 model seconds (temperature 0). Nine draft rows, so this is a sign, not a rate.
+
+| Alternative | Wins when | Cost |
+|---|---|---|
+| One call per name (`link-v2`) | few names per CVE, or the batch form keeps losing accuracy | one call per name, two when unclear |
+| Require the quote to name the package in a package context (registry, lockfile, "package") | common-word packages (`yaml`, `config`) keep drawing a wrong yes | some right yes answers lose their quote and go to review |
+| Ask exact-name packages on a KEV CVE one by one, the rest in a batch | the batch form proves worse only where a wrong answer costs most | two prompt shapes to keep |
+
 **6. Breaking or not: version rules first, release notes read by the model last.** The verdict changes the action (diff, pull request, "needs code changes"), never the priority: how urgent a flaw is does not depend on how hard the fix is.
 
 | Alternative | Wins when | Cost |
@@ -386,7 +401,7 @@ Built as the most cautious version of each. Rule 1 is settled; the others are no
 | Read the changelog file or every release between the two versions | the fixed version is several releases ahead | more fetches and more untrusted text per fix |
 | Ask the registry (npm, PyPI) for the repository instead of taking it from OSV | packages whose advisories name no repository | package names go to one more outside service |
 
-- **Where:** `internal/triage/scan.go` (`scanHits`, `withScan`, `nameOnlyMatch`), `internal/triage/decide.go` (`Bounds`), `internal/osv`, `cmd/scan/vulns.go`, `cmd/scan/image.go`, `internal/match/candidates.go` (`Stem`), `internal/triage/link.go` (`linkNames`, `SamePackage`), `internal/match/breaking.go` (`BreakingByRules`), `internal/triage/breaking.go` (`fixVerdicts`, `Breaking`, `combineBreaking`), `connect/streams/enrich_route.yaml` (`scan_hit`, `stem`).
+- **Where:** `internal/triage/scan.go` (`scanHits`, `withScan`, `nameOnlyMatch`), `internal/triage/decide.go` (`Bounds`), `internal/osv`, `cmd/scan/vulns.go`, `cmd/scan/image.go`, `internal/match/candidates.go` (`Stem`), `internal/triage/link.go` (`linkNames`, `SamePackages`), `internal/match/breaking.go` (`BreakingByRules`), `internal/triage/breaking.go` (`fixVerdicts`, `Breaking`, `combineBreaking`), `connect/streams/enrich_route.yaml` (`scan_hit`, `stem`).
 
 ## Several repositories: a graph in Postgres, not a graph database (10 December 2026)
 

@@ -376,6 +376,11 @@ func TestRulesBeforeTheModel(t *testing.T) {
 	if len(res.Match.Assets) != 1 || res.Match.Assets[0].Ecosystem != "pypi" {
 		t.Errorf("other ecosystem: assets %+v", res.Match.Assets)
 	}
+	// The KEV keep is for a model "no" only: a rule "no" drops an exact name too.
+	res = run(t, setup{llm: linkLLM("Next", no), kev: fakeKEV{listed: true}, assets: []match.Asset{pkg("npm", "next", "5.3.10"), pyNext}, vulns: vulns}, advisoryFor("Next"))
+	if c := res.Match.NameChecks; len(c) != 1 || c[0].By != "rule" || len(res.Match.Assets) != 1 || res.Match.Assets[0].Ecosystem != "pypi" {
+		t.Errorf("other ecosystem on KEV: checks %+v, assets %+v", c, res.Match.Assets)
+	}
 	// Two spellings of the product reach one package: one question, under
 	// the extracted name.
 	rec := advisoryFor("Next.js")

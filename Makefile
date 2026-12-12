@@ -20,13 +20,14 @@ IMAGE ?= alpine:3.14.0
 # then the stack in offline mode with those results loaded. The scan needs the network: the Go module proxy,
 # vuln.go.dev and api.osv.dev. Every run downloads its Go modules again; nothing is cached between runs.
 GO_IMAGE ?= golang:1.27
+# The settings that point the stack at the scan results; `make repo-graph` prints them, `make demo` uses them.
+GRAPH_ENV = INVENTORY_PATH=/seed/graph/inventory.json REACH_PATH=/seed/graph/reach.json VULNS_PATH=/seed/graph/vulns.json GRAPH_PATH=/seed/graph/scan.json FIX_MANIFEST_DIR=/seed/repos
 demo:
 	@echo "==> 1/2 scanning the repositories in seed/repos.json into seed/graph/ (in $(GO_IMAGE))"
 	docker run --rm -u "$$(id -u):$$(id -g)" -e HOME=/tmp -e GOCACHE=/tmp/gocache -e GOPATH=/tmp/go \
 		-v "$(CURDIR):/src" -w /src $(GO_IMAGE) make repo-graph
 	@echo "==> 2/2 starting the stack offline with the graph loaded (first start downloads the model, about 3.3 GB)"
-	INVENTORY_PATH=/seed/graph/inventory.json REACH_PATH=/seed/graph/reach.json VULNS_PATH=/seed/graph/vulns.json \
-		GRAPH_PATH=/seed/graph/scan.json FIX_MANIFEST_DIR=/seed/repos $(MAKE) up-offline
+	$(GRAPH_ENV) $(MAKE) up-offline
 	@echo "==> running. The workers are triaging the recorded CVEs; on the bundled CPU model that takes several minutes."
 	@echo "    board:    http://127.0.0.1:$${API_PORT:-8080}/"
 	@echo "    console:  http://127.0.0.1:$${CONSOLE_PORT:-8081}/  (Redpanda Console: topics, records, consumer lag)"
@@ -111,4 +112,4 @@ drill-%:
 repo-graph:
 	$(SCAN) all -config seed/repos.json -out seed/graph -merge seed/infrastructure.json -osv-skip seed/osv_skip.json
 	@echo "start the stack with the results:"
-	@echo "  INVENTORY_PATH=/seed/graph/inventory.json REACH_PATH=/seed/graph/reach.json VULNS_PATH=/seed/graph/vulns.json GRAPH_PATH=/seed/graph/scan.json FIX_MANIFEST_DIR=/seed/repos make up-offline"
+	@echo "  $(GRAPH_ENV) make up-offline"

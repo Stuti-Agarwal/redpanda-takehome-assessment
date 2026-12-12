@@ -27,7 +27,7 @@ func TestWorkerDefaults(t *testing.T) {
 		t.Errorf("scoring defaults: %+v %+v", w.Thresholds, w.Weights)
 	}
 	if w.MaxRepairs != 2 || w.Kafka.InputTopic != "cve.priority" || w.Kafka.DLQTopic != "triage.dlq" ||
-		w.Fetch.MaxRefs != 2 || w.LLM.Timeout != 120*time.Second || w.Pprof {
+		w.Fetch.MaxRefs != 2 || w.LLM.Timeout != 120*time.Second || w.Pprof || !w.ReleaseNotesFetch {
 		t.Errorf("defaults: %+v", w)
 	}
 	// The verifier is off unless a model is named.

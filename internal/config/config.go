@@ -87,8 +87,8 @@ type Worker struct {
 	ReachPath     string // optional code-scan report written by `scan reach`
 	VulnsPath     string // optional OSV report written by `scan vulns`
 	// ReleaseNotesFetch lets the worker read a package's release page on
-	// github.com to judge whether a fix is breaking. Off by default: it
-	// tells GitHub which package versions we look at.
+	// github.com to judge whether a fix is breaking. On by default; turning
+	// it off stops telling GitHub which package versions we look at.
 	ReleaseNotesFetch bool
 	OpsAddr           string
 	LogLevel          string
@@ -178,7 +178,7 @@ func LoadWorker(getenv func(string) string) (Worker, error) {
 		InventoryPath:     e.str("INVENTORY_PATH", "seed/inventory.json"),
 		ReachPath:         e.str("REACH_PATH", ""),
 		VulnsPath:         e.str("VULNS_PATH", ""),
-		ReleaseNotesFetch: e.boolean("RELEASE_NOTES_FETCH", false),
+		ReleaseNotesFetch: e.boolean("RELEASE_NOTES_FETCH", true),
 		OpsAddr:           e.str("OPS_ADDR", ":9100"),
 		LogLevel:          e.str("LOG_LEVEL", "info"),
 		Pprof:             e.boolean("PPROF_ENABLED", false),

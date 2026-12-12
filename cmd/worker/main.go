@@ -73,24 +73,6 @@ func run(ctx context.Context, getenv func(string) string) error {
 	log.Info("starting", "config", cfg.Redacted())
 	metrics := ops.NewMetrics(prometheus.DefaultRegisterer)
 
-	inventory, err := match.Load(cfg.InventoryPath)
-	if err != nil {
-		return err
-	}
-	// Optional: a code-scan report (`scan reach`). Unset means no report.
-	var scans *reach.Index
-	if cfg.ReachPath != "" {
-		if scans, err = reach.Load(cfg.ReachPath); err != nil {
-			return err
-		}
-	}
-	// Optional: an OSV report (`scan vulns`). Unset means no report.
-	var vulns *osv.Index
-	if cfg.VulnsPath != "" {
-		if vulns, err = osv.Load(cfg.VulnsPath); err != nil {
-			return err
-		}
-	}
 	db, err := store.New(ctx, cfg.DSN)
 	if err != nil {
 		return err
@@ -132,30 +114,58 @@ func run(ctx context.Context, getenv func(string) string) error {
 	fetcher := fetch.New(cfg.Fetch, log)
 	fetcher.OnFailure = metrics.FetchFailures.Inc
 
-	pipeline := triage.New(triage.Deps{
-		LLM: model, Verifier: verifier, Fetcher: fetcher, KEV: db, Seen: db, Inventory: inventory, Reach: scans, Vulns: vulns,
-		// Empty until `scan load -graph` has run; then every result lists who holds the package.
-		Graph: &graph.Store{Pool: db.Pool()},
-	}, triage.Options{
-		Weights:      triage.Weights(cfg.Weights),
-		Thresholds:   triage.Thresholds(cfg.Thresholds),
-		MaxRepairs:   cfg.MaxRepairs,
-		Model:        cfg.LLM.Model,
-		ReleaseNotes: cfg.ReleaseNotesFetch,
-		Observe: func(c triage.Call) {
-			switch {
-			case c.Outcome != triage.OutcomeCalled:
-				log.Warn("model answer rejected", "step", c.Step, "outcome", c.Outcome)
-			case c.Err != nil:
-				metrics.LLMErrors.WithLabelValues(c.Step).Inc()
-			default:
-				metrics.LLMSeconds.WithLabelValues(c.Step).Observe(c.Duration.Seconds())
-				if c.Step == "repair" {
-					metrics.Repairs.Inc()
-				}
+	// The pipeline reads the inventory and the two optional reports from
+	// files. It is built again after every `scan load` (see worker.Reloading),
+	// so a new inventory needs no restart.
+	graphStore := &graph.Store{Pool: db.Pool()}
+	build := func() (worker.Runner, error) {
+		inventory, err := match.Load(cfg.InventoryPath)
+		if err != nil {
+			return nil, err
+		}
+		// Optional: a code-scan report (`scan reach`). Unset means no report.
+		var scans *reach.Index
+		if cfg.ReachPath != "" {
+			if scans, err = reach.Load(cfg.ReachPath); err != nil {
+				return nil, err
 			}
-		},
-	})
+		}
+		// Optional: an OSV report (`scan vulns`). Unset means no report.
+		var vulns *osv.Index
+		if cfg.VulnsPath != "" {
+			if vulns, err = osv.Load(cfg.VulnsPath); err != nil {
+				return nil, err
+			}
+		}
+		return triage.New(triage.Deps{
+			LLM: model, Verifier: verifier, Fetcher: fetcher, KEV: db, Seen: db, Inventory: inventory, Reach: scans, Vulns: vulns,
+			// Empty until `scan load -graph` has run; then every result lists who holds the package.
+			Graph: graphStore,
+		}, triage.Options{
+			Weights:      triage.Weights(cfg.Weights),
+			Thresholds:   triage.Thresholds(cfg.Thresholds),
+			MaxRepairs:   cfg.MaxRepairs,
+			Model:        cfg.LLM.Model,
+			ReleaseNotes: cfg.ReleaseNotesFetch,
+			Observe: func(c triage.Call) {
+				switch {
+				case c.Outcome != triage.OutcomeCalled:
+					log.Warn("model answer rejected", "step", c.Step, "outcome", c.Outcome)
+				case c.Err != nil:
+					metrics.LLMErrors.WithLabelValues(c.Step).Inc()
+				default:
+					metrics.LLMSeconds.WithLabelValues(c.Step).Observe(c.Duration.Seconds())
+					if c.Step == "repair" {
+						metrics.Repairs.Inc()
+					}
+				}
+			},
+		}), nil
+	}
+	pipeline, err := worker.NewReloading(ctx, graphStore.Version, build, log)
+	if err != nil {
+		return err
+	}
 
 	// The worker reads the database at the start of every record (KEV and
 	// the previous result). Like a model outage, a database outage says

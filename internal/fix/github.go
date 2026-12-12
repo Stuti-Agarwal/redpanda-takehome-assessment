@@ -1,6 +1,6 @@
 // OpenPR: opt-in, called only when GITHUB_TOKEN and FIX_REPO are both set.
-// One PR per CVE on branch cve-fix/<cve_id>, checked before creating so re-triage cannot open duplicates.
-// Uses a fine-grained token scoped to that one repository.
+// One PR per CVE per repository on branch cve-fix/<cve_id>, checked before creating so re-triage cannot open duplicates.
+// Uses a fine-grained token scoped to the repositories FIX_REPO names.
 
 package fix
 
@@ -20,12 +20,14 @@ import (
 )
 
 // GitHub holds what OpenPR needs. The token should be a fine-grained
-// personal access token limited to Repo, with "Contents: read and write"
+// personal access token limited to the repositories in Repo, with "Contents: read and write"
 // and "Pull requests: read and write" and nothing else: the worker then
 // cannot touch any other repository, settings, secrets or workflows.
 type GitHub struct {
-	API    string // "https://api.github.com"; tests point it at a local server
-	Repo   string // "owner/name"
+	API string // "https://api.github.com"; tests point it at a local server
+	// "owner/name" sends every fix there. "scanned=owner/name,..." sends
+	// each scanned repository's fix to its own; one not listed gets none.
+	Repo   string
 	Token  string
 	Client *http.Client
 }
@@ -35,6 +37,25 @@ var repoName = regexp.MustCompile(`^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$`)
 // Enabled reports whether real pull requests were asked for. Both settings
 // are needed, so a token left in the environment does nothing by itself.
 func (g GitHub) Enabled() bool { return g.Token != "" && g.Repo != "" }
+
+// PerRepository reports whether Repo lists a repository per scanned one.
+func (g GitHub) PerRepository() bool { return strings.Contains(g.Repo, "=") }
+
+// In is g for the fixes of the scanned repository: Repo is that
+// repository's entry, or empty (and Enabled false) when it has none.
+func (g GitHub) In(scanned string) GitHub {
+	if !g.PerRepository() {
+		return g
+	}
+	repo := ""
+	for _, kv := range strings.Split(g.Repo, ",") {
+		if k, v, _ := strings.Cut(kv, "="); strings.TrimSpace(k) == scanned && scanned != "" {
+			repo = strings.TrimSpace(v)
+		}
+	}
+	g.Repo = repo
+	return g
+}
 
 // OpenPR opens one pull request for the proposal and returns its URL. It
 // makes no request at all unless Enabled. If the branch cve-fix/<cve_id>
@@ -56,7 +77,7 @@ func (g GitHub) OpenPR(ctx context.Context, cveID string, p Proposal) (url strin
 		return "", nil
 	}
 	if !repoName.MatchString(g.Repo) || strings.Contains(g.Repo, "..") || !cve.ValidID(cveID) {
-		return "", errors.New("fix: FIX_REPO must be owner/name and the CVE id well formed")
+		return "", errors.New("fix: each repository in FIX_REPO must be owner/name and the CVE id well formed")
 	}
 	repo := g.API + "/repos/" + g.Repo
 	branch := "cve-fix/" + cveID

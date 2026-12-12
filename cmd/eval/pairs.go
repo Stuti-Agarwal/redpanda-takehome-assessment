@@ -1,5 +1,5 @@
 // `eval pairs`: put the same-package question to a model for each row of eval/name_pairs.json and count how many answers match the expected one.
-// It calls the same prompt, schema and quote check as the worker (triage.Pipeline.SamePackage).
+// It calls the same prompt, schema and quote check as the worker (triage.Pipeline.SamePackages), one row per call.
 
 package main
 
@@ -14,8 +14,8 @@ import (
 	"time"
 
 	"cvetriage/internal/config"
+	"cvetriage/internal/cve"
 	"cvetriage/internal/llm"
-	"cvetriage/internal/match"
 	"cvetriage/internal/triage"
 )
 
@@ -53,9 +53,22 @@ func runPairs(ctx context.Context, args []string, out io.Writer) error {
 		return fmt.Errorf("%s: %w", *path, err)
 	}
 	client := llm.New(config.LLM{BaseURL: *baseURL, Model: *model, APIKey: *apiKey, Timeout: *timeout, MaxTokens: 1024, ReasoningEffort: *effort}, nil)
-	right, wrongYes := scorePairs(ctx, triage.New(triage.Deps{LLM: client}, triage.Options{}), file.Pairs, out)
+	var in, outTok, calls int
+	var took time.Duration
+	client.OnUsage = func(i, o int) { in, outTok = in+i, outTok+o }
+	// Each row is its own advisory text, so each row is one CVE here.
+	count := func(c triage.Call) {
+		if c.Outcome == triage.OutcomeCalled {
+			calls++
+			took += c.Duration
+		}
+	}
+	right, wrongYes := scorePairs(ctx, triage.New(triage.Deps{LLM: client}, triage.Options{Observe: count}), file.Pairs, out)
 	fmt.Fprintf(out, "%s on %d pairs (%s): %d right; %d wrong \"yes\" (the answer that can link a package that is not ours)\n",
 		*model, len(file.Pairs), file.Status, right, wrongYes)
+	if n := len(file.Pairs); n > 0 {
+		fmt.Fprintf(out, "%d calls (%.2f a row), %d tokens in, %d out, %.1f s of model time\n", calls, float64(calls)/float64(n), in, outTok, took.Seconds())
+	}
 	return ctx.Err()
 }
 
@@ -65,8 +78,9 @@ func scorePairs(ctx context.Context, p *triage.Pipeline, pairs []namePair, out i
 	tw := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
 	fmt.Fprintln(tw, "product\tpackage\texpected\tgot\tnote")
 	for _, row := range pairs {
-		got, _, note := p.SamePackage(ctx, row.Product, match.Asset{Ecosystem: row.Ecosystem, Package: row.Package},
-			[]triage.Source{{Name: "advisory", Text: row.Text}})
+		c := []cve.NameCheck{{Product: row.Product, Ecosystem: row.Ecosystem, Package: row.Package}}
+		p.SamePackages(ctx, c, []triage.Source{{Name: "advisory", Text: row.Text}})
+		got, note := c[0].Verdict, c[0].Note
 		if got == row.Expect {
 			right++
 		} else if got == "yes" {

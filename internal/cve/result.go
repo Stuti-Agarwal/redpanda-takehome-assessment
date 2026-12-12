@@ -186,7 +186,7 @@ type NameCheck struct {
 	Ecosystem string `json:"ecosystem"`
 	Package   string `json:"package"`
 	Verdict   string `json:"verdict"` // yes, no or unclear; unclear needs a person, as does a model no kept for a KEV CVE
-	By        string `json:"by"`      // model, osv, or none when it was not asked
+	By        string `json:"by"`      // model, osv, or rule (a scan ties the CVE to another ecosystem)
 	Quote     string `json:"quote,omitempty"`
 	Note      string `json:"note,omitempty"`
 }
@@ -233,6 +233,9 @@ type Match struct {
 	ReachRepo    string   `json:"reach_repo,omitempty"`    // the repository that was scanned
 	// NameChecks records every close-name candidate and how it was settled.
 	NameChecks []NameCheck `json:"name_checks,omitempty"`
+	// NameChecksDropped counts the names past the cap on model questions
+	// for one CVE: dropped unasked, with no review.
+	NameChecksDropped int `json:"name_checks_dropped,omitempty"`
 	// BlastRadius lists every repository, service and image the dependency
 	// graph says holds an affected package version (`scan all`); empty when
 	// no graph is loaded.

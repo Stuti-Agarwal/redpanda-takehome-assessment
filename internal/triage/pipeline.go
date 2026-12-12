@@ -34,7 +34,14 @@ type Deps struct {
 	Vulns *osv.Index
 	// Graph is the optional multi-repository graph; nil means none.
 	Graph Graph
+	// Cache keeps model answers across pipelines: the worker builds a new
+	// one after every graph load and hands each the same Cache, since
+	// neither answer depends on the graph. Nil means a new one.
+	Cache *Cache
 }
+
+// Cache holds the same-package and breaking-change answers.
+type Cache struct{ links, breaks sync.Map }
 
 // Options are the tunable parts of the pipeline.
 type Options struct {
@@ -83,10 +90,10 @@ type Call struct {
 type Pipeline struct {
 	d Deps
 	o Options
-	// links caches same-package answers; see SamePackage.
-	links sync.Map
+	// links caches same-package answers; see SamePackages.
+	links *sync.Map
 	// breaks caches breaking-change answers; see Breaking.
-	breaks sync.Map
+	breaks *sync.Map
 }
 
 // New returns a Pipeline.
@@ -97,7 +104,10 @@ func New(d Deps, o Options) *Pipeline {
 	if o.Now == nil {
 		o.Now = time.Now
 	}
-	return &Pipeline{d: d, o: o}
+	if d.Cache == nil {
+		d.Cache = &Cache{}
+	}
+	return &Pipeline{d: d, o: o, links: &d.Cache.links, breaks: &d.Cache.breaks}
 }
 
 // promptVersion is stored on every result and compared by the unchanged

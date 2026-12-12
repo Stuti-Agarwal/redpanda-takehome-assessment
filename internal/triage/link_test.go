@@ -5,6 +5,7 @@ package triage
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"os"
@@ -40,11 +41,19 @@ func linkLLM(product, answer string) *fakeLLM {
 	return l
 }
 
-func yes(quote string) string { return `{"same_package":"yes","quote":"` + quote + `"}` }
+// answer is the model's answer for the name with the given id.
+func answer(id int, verdict, quote string) string {
+	return fmt.Sprintf(`{"id":%d,"same_package":"%s","quote":"%s"}`, id, verdict, quote)
+}
 
-const (
-	no      = `{"same_package":"no","quote":""}`
-	unclear = `{"same_package":"unclear","quote":""}`
+// answers wraps one answer per name into the batched reply.
+func answers(list ...string) string { return `{"answers":[` + strings.Join(list, ",") + `]}` }
+
+func yes(quote string) string { return answers(answer(1, "yes", quote)) }
+
+var (
+	no      = answers(answer(1, "no", ""))
+	unclear = answers(answer(1, "unclear", ""))
 )
 
 func TestModelLinksACloseName(t *testing.T) {
@@ -62,7 +71,7 @@ func TestModelLinksACloseName(t *testing.T) {
 			t.Errorf("%s: check %+v", product, c)
 		}
 		// Only ecosystem and exact name go to the model as facts.
-		if q := llm.users[len(llm.users)-2]; !strings.HasPrefix(q, `FACTS {"advisory_product":"`+product+`","ecosystem":"npm","package":"`+name+`"}`) {
+		if q := llm.users[len(llm.users)-2]; !strings.HasPrefix(q, `FACTS {"packages":[{"id":1,"advisory_product":"`+product+`","ecosystem":"npm","package":"`+name+`"}]}`) {
 			t.Errorf("%s: question %q", product, q[:120])
 		}
 		if r := res.Remediation; r == nil || r.Action != cve.ActionBump || r.From != "5.3.10" || r.To != "5.3.50" {
@@ -108,7 +117,8 @@ func TestUnsettledNameGoesToReview(t *testing.T) {
 		"quote without our package": linkLLM("Next.js", yes("Versions before 5.3.50 are affected")),
 		"quote too short":           linkLLM("Next.js", yes("next")),
 		"not JSON":                  linkLLM("Next.js", "yes, same thing"),
-		"a value outside the list":  linkLLM("Next.js", `{"same_package":"probably","quote":"`+quoteNext+`"}`),
+		"a value outside the list":  linkLLM("Next.js", answers(answer(1, "probably", quoteNext))),
+		"no answer for the name":    linkLLM("Next.js", answers(answer(2, "yes", quoteNext))),
 		"the call failed":           failing,
 	} {
 		res := run(t, setup{llm: llm, assets: []match.Asset{pkg("npm", "next", "5.3.10")}}, advisoryFor("Next.js"))
@@ -288,18 +298,97 @@ func TestOSVOutranksTheModel(t *testing.T) {
 	}
 }
 
-func TestQuestionsPerCVEAreCapped(t *testing.T) {
+// Names past the cap are dropped unasked, counted on the result, and do not
+// send it to review; the ones within it all go in one call.
+func TestNamesPastTheCapAreDropped(t *testing.T) {
 	var assets []match.Asset
-	for _, eco := range []string{"npm", "pypi", "go", "maven", "composer", "apk", "deb"} {
-		assets = append(assets, pkg(eco, "next", "5.3.10"))
+	var list []string
+	for i := range maxNameChecks + 2 {
+		assets = append(assets, pkg(fmt.Sprintf("eco%d", i), "next", "5.3.10"))
+		list = append(list, answer(i+1, "no", ""))
 	}
-	llm := linkLLM("Next.js", no)
+	llm := linkLLM("Next.js", answers(list...))
 	res := run(t, setup{llm: llm, assets: assets}, advisoryFor("Next.js"))
-	if llm.calls["link"] != maxNameChecks || len(res.Match.NameChecks) != 7 || res.Status != cve.StatusReview {
-		t.Fatalf("%d questions, %d checks, status %s", llm.calls["link"], len(res.Match.NameChecks), res.Status)
+	if llm.calls["link"] != 1 || len(res.Match.NameChecks) != maxNameChecks || res.Match.NameChecksDropped != 2 || strings.Contains(res.ReviewReason, "possible match") {
+		t.Fatalf("%d questions, %d checks, %d dropped, status %s (%s)", llm.calls["link"], len(res.Match.NameChecks), res.Match.NameChecksDropped, res.Status, res.ReviewReason)
 	}
-	if last := res.Match.NameChecks[6]; last.Verdict != "unclear" || last.By != "none" {
-		t.Errorf("past the cap: %+v", last)
+}
+
+// Every name of a CVE goes in one call; only the unclear ones are asked
+// again, together, in one recheck that keeps their ids.
+func TestNamesAreAskedInOneCall(t *testing.T) {
+	var assets []match.Asset
+	for _, eco := range []string{"npm", "pypi", "go", "maven"} {
+		a := pkg(eco, "next", "5.3.10")
+		a.Name = eco + ":" + a.Name
+		assets = append(assets, a)
+	}
+	llm := linkLLM("Next.js", "")
+	llm.answers["link"] = []string{
+		answers(answer(1, "yes", quoteNext), answer(2, "no", ""), answer(3, "unclear", ""), answer(4, "unclear", "")),
+		answers(answer(3, "no", ""), answer(4, "unclear", "")),
+	}
+	res := run(t, setup{llm: llm, docs: advisory, assets: assets}, advisoryFor("Next.js"))
+	if llm.calls["link"] != 2 || len(res.Match.NameChecks) != 4 {
+		t.Fatalf("%d questions, checks %+v", llm.calls["link"], res.Match.NameChecks)
+	}
+	got := map[string]string{}
+	for _, c := range res.Match.NameChecks {
+		got[c.Ecosystem] = c.Verdict + ": " + c.Note
+	}
+	want := map[string]string{"npm": "yes: ", "pypi": "no: ",
+		"go":    "no: first answer: the model said unclear; recheck: no",
+		"maven": "unclear: first answer: the model said unclear; recheck: the model said unclear"}
+	for eco, w := range want {
+		if got[eco] != w {
+			t.Errorf("%s: %q, want %q", eco, got[eco], w)
+		}
+	}
+	if len(res.Match.Assets) != 1 || res.Match.Assets[0].LinkedBy != "model" || res.Status != cve.StatusReview {
+		t.Errorf("assets %+v, status %s, checks %+v", res.Match.Assets, res.Status, res.Match.NameChecks)
+	}
+	// The recheck lists only the two unclear names, under their first ids.
+	var recheck string
+	for _, u := range llm.users {
+		if strings.Contains(u, "Your previous answer was:") {
+			recheck = u
+		}
+	}
+	if !strings.HasPrefix(recheck, `FACTS {"packages":[{"id":3,"advisory_product":"Next.js","ecosystem":"go","package":"next"},{"id":4,`) || strings.Contains(recheck, `"id":1,"advisory`) {
+		t.Errorf("recheck prompt: %q", recheck[:min(len(recheck), 300)])
+	}
+}
+
+// The rules settle what the facts already settle, before any model call.
+func TestRulesBeforeTheModel(t *testing.T) {
+	// A scan ties the CVE to a PyPI package we run: the npm look-alike is
+	// not the advisory's software.
+	pyNext := pkg("pypi", "next", "2.0.0")
+	pyNext.Name, pyNext.Source = "shop/api/requirements.txt:next@2.0.0", "api/requirements.txt"
+	vulns := osv.NewIndex([]osv.Vuln{{Repo: "shop", Source: pyNext.Source, Package: "next", Version: "2.0.0", Ecosystem: "PyPI", Name: "next",
+		ID: "PYSEC-2026-1", CVEs: []string{"CVE-2026-10003"}, Fixed: "2.0.1"}})
+	llm := linkLLM("Next.js", yes(quoteNext))
+	res := run(t, setup{llm: llm, assets: []match.Asset{pkg("npm", "next", "5.3.10"), pyNext}, vulns: vulns}, advisoryFor("Next.js"))
+	c := res.Match.NameChecks
+	if llm.calls["link"] != 0 || len(c) != 1 || c[0].Ecosystem != "npm" || c[0].Verdict != "no" || c[0].By != "rule" {
+		t.Errorf("other ecosystem: %d questions, checks %+v", llm.calls["link"], c)
+	}
+	if len(res.Match.Assets) != 1 || res.Match.Assets[0].Ecosystem != "pypi" {
+		t.Errorf("other ecosystem: assets %+v", res.Match.Assets)
+	}
+	// The KEV keep is for a model "no" only: a rule "no" drops an exact name too.
+	res = run(t, setup{llm: linkLLM("Next", no), kev: fakeKEV{listed: true}, assets: []match.Asset{pkg("npm", "next", "5.3.10"), pyNext}, vulns: vulns}, advisoryFor("Next"))
+	if c := res.Match.NameChecks; len(c) != 1 || c[0].By != "rule" || len(res.Match.Assets) != 1 || res.Match.Assets[0].Ecosystem != "pypi" {
+		t.Errorf("other ecosystem on KEV: checks %+v, assets %+v", c, res.Match.Assets)
+	}
+	// Two spellings of the product reach one package: one question, under
+	// the extracted name.
+	rec := advisoryFor("Next.js")
+	rec.Affected[0].Product = "NextJS"
+	llm = linkLLM("Next.js", yes(quoteNext))
+	res = run(t, setup{llm: llm, docs: advisory, assets: []match.Asset{pkg("npm", "next", "5.3.10")}}, rec)
+	if c := res.Match.NameChecks; llm.calls["link"] != 1 || len(c) != 1 || c[0].Product != "Next.js" || c[0].Verdict != "yes" {
+		t.Errorf("two spellings: %d questions, checks %+v", llm.calls["link"], c)
 	}
 }
 

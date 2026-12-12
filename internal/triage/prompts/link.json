@@ -1,12 +1,23 @@
 {
   "type": "object",
   "properties": {
-    "same_package": {
-      "type": "string",
-      "enum": ["yes", "no", "unclear"]
-    },
-    "quote": { "type": "string" }
+    "answers": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "integer" },
+          "same_package": {
+            "type": "string",
+            "enum": ["yes", "no", "unclear"]
+          },
+          "quote": { "type": "string" }
+        },
+        "required": ["id", "same_package", "quote"],
+        "additionalProperties": false
+      }
+    }
   },
-  "required": ["same_package", "quote"],
+  "required": ["answers"],
   "additionalProperties": false
 }

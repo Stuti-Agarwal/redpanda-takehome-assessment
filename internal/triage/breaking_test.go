@@ -194,6 +194,28 @@ func TestBreakingAnswerIsCached(t *testing.T) {
 	}
 }
 
+// A pipeline rebuilt after a graph load, handed the same Cache, reuses the
+// answers of the one before: they do not depend on the graph.
+func TestCachedAnswersSurviveARebuild(t *testing.T) {
+	a, ix := lib("pypi", "0.3.5", "0.4.0")
+	llm := goodLLM(0.9, "P2")
+	llm.answers["breaking"] = []string{breakingJSON("no", quoteFixOnly, "")}
+	first := setup{llm: llm, assets: []match.Asset{a}, vulns: ix, notes: recorded(t, "jinja2_3.1.3")}.pipeline(t)
+	asked := func(p *Pipeline) int {
+		t.Helper()
+		if _, _, err := p.Run(context.Background(), other); err != nil {
+			t.Fatal(err)
+		}
+		return llm.calls["breaking"]
+	}
+	if n := asked(first); n != 1 {
+		t.Fatalf("%d questions", n)
+	}
+	if n := asked(New(first.d, first.o)); n != 1 {
+		t.Errorf("rebuilt with the same cache: %d questions, want the cached answer", n)
+	}
+}
+
 // Each asset gets its own verdict: the same package at two versions can be
 // a patch for one and a major bump for the other.
 func TestBreakingIsPerAsset(t *testing.T) {

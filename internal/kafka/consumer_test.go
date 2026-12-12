@@ -1,6 +1,6 @@
 // Uses a fake client to assert ordering: produce ack happens before commit, and a failed produce never commits.
 // A handler error after retries yields one DLQ record with the right headers and the offset still commits.
-// Shutdown mid-record and a closed gate leave records uncommitted; an outage holds a record instead of dead-lettering it; a fetch error does not spin.
+// Shutdown mid-record and a closed gate leave records uncommitted; an outage holds a record instead of dead-lettering it; a fetch error does not spin; BeforeBatch runs once per poll.
 
 package kafka
 
@@ -373,5 +373,30 @@ func TestFailedAlertIsSentOnReplay(t *testing.T) {
 	want := "produce triage.alerts, produce triage.results, commit 0/5"
 	if got := strings.Join(fake.events, ", "); got != want {
 		t.Errorf("events:\n got %s\nwant %s", got, want)
+	}
+}
+
+// BeforeBatch runs once per poll, before that poll's records and after
+// every record of the poll before has finished.
+func TestBeforeBatchRunsOncePerPoll(t *testing.T) {
+	c, run := start(t, result, fetch(rec(0, 5), rec(1, 9), rec(0, 6)), fetch(rec(0, 7)))
+	fake := c.Client.(*fakeClient)
+	c.BeforeBatch = func(context.Context) {
+		fake.mu.Lock()
+		fake.events = append(fake.events, "batch")
+		fake.mu.Unlock()
+	}
+	if _, err := run(); err != nil {
+		t.Fatal(err)
+	}
+	var at []int
+	for i, e := range fake.events {
+		if e == "batch" {
+			at = append(at, i)
+		}
+	}
+	// Three records of two events each between the two batches.
+	if fmt.Sprint(at) != "[0 7]" || len(fake.events) != 10 {
+		t.Errorf("events: %v", fake.events)
 	}
 }

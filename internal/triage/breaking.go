@@ -17,7 +17,7 @@ import (
 )
 
 // BreakingPromptVersion is the version of the breaking-change prompt and schema.
-const BreakingPromptVersion = "breaking-v1"
+const BreakingPromptVersion = "breaking-v2"
 
 //go:embed prompts/breaking.json
 var breakingSchema []byte

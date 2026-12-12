@@ -292,7 +292,7 @@ Combined configurations that the numbers above describe, with what each would st
 
 ## Tuning a small decision model: not done, and why
 
-- **Not done.** The only labels are the 65 draft rows in `eval/labels.json`, written by one person in one sitting and not reviewed. Tuning on them would teach a model one unreviewed opinion, and using them for both tuning and testing would make the test meaningless.
+- **Not done.** The only labels are the 65 draft rows in `eval/labels.json`, not reviewed; since 12 December 2026 their primaries are the model-made ones of `eval/labels.fable.json`. Tuning on them would teach a model one unreviewed opinion, and using them for both tuning and testing would make the test meaningless.
 - **What it would need.** (1) Reviewed labels: a few hundred decisions at least, spread over the four priorities, each with the facts the decider saw. The natural source is the board's review queue: every time a person confirms or changes a priority, store the facts JSON sent to the decide step, the model's proposal, the person's priority and who decided. Today the result row keeps the extraction and the final decision but not the reviewer's correction as a separate field. (2) A held-out test set that is never tuned on: the 22 test rows here once reviewed, plus newer CVEs. (3) A base model with open weights: Qwen3.5-4B (Apache-2.0) is the base of both the default model and `pplx-decider-flash`.
 - **Method the tooling supports.** Ollama's documentation describes no way to tune a System One decision model; it documents importing a GGUF or Safetensors model with a Modelfile. So the route is a LoRA fine-tune of the base generative model to answer with one of P1 to P4, exported to GGUF and imported. Unsloth documents LoRA training on Apple silicon and GGUF export; it is a Python tool (3.11 to 3.13), so it would live outside this repository as a training job, not in the deliverable.
 - **Bar to clear.** On the held-out test set, exact priority agreement clearly above both the generative decide call and the rules alone, with no drop in "acceptable" answers, at the same or lower latency. With 22 test rows one row is 4.5 points, so "clearly" needs a larger test set first.
@@ -377,6 +377,21 @@ Built as the most cautious version of each. Rule 1 is settled; the others are no
 | Trust the pattern alone | never, for look-alikes such as `request` and `requests` | wrong links published as matches |
 | Send every model "no" to review, not only on KEV | a wrong "no" on a non-exploited CVE costs more than the review queue | every rejected name reaches a person; built and replaced by the KEV-only rule |
 
+*Batched, 12 December 2026 (`link-v3`, the owner's decision).* Rules in code settle what the facts already settle: a candidate in another ecosystem than every package a scan tied the CVE to is a "no" (`by: rule`), one OSV settles is a "no" (`by: osv`), and one package reached through two spellings is asked once. The names left, at most 10 per CVE (the owner's number), go to the model in one call; the unclear ones are asked again together in one more call. Names past the cap are dropped unasked and counted (`name_checks_dropped`); before, they were listed as unclear and sent the result to review. A rule "no" is not kept on KEV, as an OSV "no" is not. Measured on `eval/name_pairs.json`, qwen3.5:4b, reasoning off. Each row is its own CVE with one name, so this set cannot show fewer calls; it shows what one name costs in the batch form.
+
+| Prompt | Right | Wrong `yes` | Calls | Tokens in / out | Model seconds |
+|---|---|---|---|---|---|
+| `link-v2`, one call per name | 8 of 9 | 0 | 10 | 2976 / 321 | 13.1 |
+| `link-v3`, one call per CVE | 8 of 9 | 1 | 10 | 3357 / 512 | 19.7 |
+
+The wrong `yes` is PyYAML against the package `yaml` (expected unclear; `link-v2` said no): the model quoted "processing untrusted YAML files", which names `yaml` as a word, so the quote guard let it through. A second `link-v3` run gave the same answers and tokens in 18.1 model seconds (temperature 0). Nine draft rows, so this is a sign, not a rate.
+
+| Alternative | Wins when | Cost |
+|---|---|---|
+| One call per name (`link-v2`) | few names per CVE, or the batch form keeps losing accuracy | one call per name, two when unclear |
+| Require the quote to name the package in a package context (registry, lockfile, "package") | common-word packages (`yaml`, `config`) keep drawing a wrong yes | some right yes answers lose their quote and go to review |
+| Ask exact-name packages on a KEV CVE one by one, the rest in a batch | the batch form proves worse only where a wrong answer costs most | two prompt shapes to keep |
+
 **6. Breaking or not: version rules first, release notes read by the model last.** The verdict changes the action (diff, pull request, "needs code changes"), never the priority: how urgent a flaw is does not depend on how hard the fix is.
 
 | Alternative | Wins when | Cost |
@@ -386,7 +401,7 @@ Built as the most cautious version of each. Rule 1 is settled; the others are no
 | Read the changelog file or every release between the two versions | the fixed version is several releases ahead | more fetches and more untrusted text per fix |
 | Ask the registry (npm, PyPI) for the repository instead of taking it from OSV | packages whose advisories name no repository | package names go to one more outside service |
 
-- **Where:** `internal/triage/scan.go` (`scanHits`, `withScan`, `nameOnlyMatch`), `internal/triage/decide.go` (`Bounds`), `internal/osv`, `cmd/scan/vulns.go`, `cmd/scan/image.go`, `internal/match/candidates.go` (`Stem`), `internal/triage/link.go` (`linkNames`, `SamePackage`), `internal/match/breaking.go` (`BreakingByRules`), `internal/triage/breaking.go` (`fixVerdicts`, `Breaking`, `combineBreaking`), `connect/streams/enrich_route.yaml` (`scan_hit`, `stem`).
+- **Where:** `internal/triage/scan.go` (`scanHits`, `withScan`, `nameOnlyMatch`), `internal/triage/decide.go` (`Bounds`), `internal/osv`, `cmd/scan/vulns.go`, `cmd/scan/image.go`, `internal/match/candidates.go` (`Stem`), `internal/triage/link.go` (`linkNames`, `SamePackages`), `internal/match/breaking.go` (`BreakingByRules`), `internal/triage/breaking.go` (`fixVerdicts`, `Breaking`, `combineBreaking`), `connect/streams/enrich_route.yaml` (`scan_hit`, `stem`).
 
 ## Several repositories: a graph in Postgres, not a graph database (10 December 2026)
 
@@ -416,6 +431,14 @@ The first version of the dependents query kept one row per (package, parent, dep
 2. `scan all` re-clones and re-scans every source on every run. Next step: skip a source whose commit has not changed.
 3. The workers hold the whole inventory in memory and read it at start (a few hundred bytes per package: fine at 100,000 packages, wasteful at millions, and a restart is needed to see a new scan). Next step: match in the database, as Connect now does.
 4. One `AFFECTS` edge per CVE and package version: OSV data for 100,000 packages is the largest part of the graph.
+
+### Graph rules (decided 12 December 2026)
+
+- **The config is the list of sources.** `scan load` deletes the rows of every source its `scan.json` does not list. Objection: a hand-cut `scan.json` wipes the sources it leaves out. Verdict: kept; `scan all` always writes the whole config, so the only way to get a short file is to cut it by hand, and the README says not to.
+- **Rescanning a subset carries the rest forward.** `scan all -only a,b` scans those sources; the others keep their last snapshot (not marked stale), with owner and service taken from the config, as a failed source's is. Objection: a carried snapshot can be old and is not marked as such. Verdict: kept; every snapshot has `scanned_at`, and a source left out with no snapshot is listed empty and stale.
+- **`go mod graph` uses the network by default; `-offline` skips it.** The existing `-offline` (OSV) now covers it too, since both send package names out. Objection: someone who set `OSV_OFFLINE=1` only to keep names from OSV now also loses the Go pairs. Verdict: kept; the run prints that the step was skipped.
+- **The load counter is read once per poll batch** (`kafka.Consumer.BeforeBatch`), between polls, when no record is in flight. A load takes effect at the next batch, and one batch never mixes two inventories. Objection: a batch can be up to 24 records of model time, so a load can wait minutes. Verdict: kept; the inventory changes per scan run, not per minute.
+- **Cached model answers survive a reload and are reused.** Every pipeline the worker builds shares one cache of "same package?" and "breaking change?" answers. Objection: an answer given before a load could be stale after it. Verdict: kept; neither answer depends on the graph (one reads the advisory, the other the release notes of a fixed version). A first version stamped each answer with the load counter and asked again after every load; dropped, since that cost one model call per pair per load for nothing. The caches stay unbounded, as before: one entry per pair ever asked, until the worker restarts.
 
 ### Connect: a keyed lookup instead of the whole inventory per record
 

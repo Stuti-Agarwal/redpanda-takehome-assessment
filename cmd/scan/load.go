@@ -90,7 +90,7 @@ func load(args []string) error {
 	inventory := fs.String("inventory", "", "inventory file the worker loads (required)")
 	reachPath := fs.String("reach", "", "reachability report, if any")
 	vulnsPath := fs.String("vulns", "", "OSV report, if any")
-	graphPath := fs.String("graph", "", "scan.json written by `scan all`: the rows of its sources are replaced, other sources' rows are kept; without it only the lookup keys are loaded")
+	graphPath := fs.String("graph", "", "scan.json written by `scan all`: the rows of its sources are replaced and those of any source it does not list are deleted; without it only the lookup keys are loaded")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}

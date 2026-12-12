@@ -1,5 +1,5 @@
 // `scan all`: every source in a config file is scanned (inventory, call paths, images, OSV), a few at a time, into one result.
-// A source that fails keeps its previous snapshot, marked stale with the error; the others are not touched.
+// A source that fails keeps its previous snapshot, marked stale with the error; one left out by -only keeps it unchanged; the others are not touched.
 // Writes scan.json (the snapshots), plus inventory.json, reach.json and vulns.json for the worker, all derived from the same graph.
 
 package main
@@ -198,11 +198,14 @@ func lastLine(s string) string {
 
 // options of one run.
 type options struct {
-	cache   string
+	cache string
+	// offline: no OSV lookup and no go mod graph.
 	offline bool
-	osv     osv.Client
-	skip    osv.Skip
-	now     time.Time
+	// only, when set, names the sources to scan; the rest are carried forward.
+	only map[string]bool
+	osv  osv.Client
+	skip osv.Skip
+	now  time.Time
 }
 
 // goModGraph runs `go mod graph` in dir, which scan.GoDeps fills with a
@@ -254,11 +257,13 @@ func scanSource(ctx context.Context, s Source, o options) (graph.Snapshot, error
 	snap.Assets, snap.Deps = assets, deps
 	// Without the module graph the Go packages only lack DEPENDS_ON edges;
 	// the inventory is complete, so the source is not marked stale.
-	goDeps, err := scan.GoDeps(ctx, dir, assets, goModGraph)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "scan: %s: no Go dependency pairs: %v\n", s.Name, err)
+	if !o.offline {
+		goDeps, err := scan.GoDeps(ctx, dir, assets, goModGraph)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "scan: %s: no Go dependency pairs: %v\n", s.Name, err)
+		}
+		snap.Deps = append(snap.Deps, goDeps...)
 	}
-	snap.Deps = append(snap.Deps, goDeps...)
 	for _, ref := range s.Images {
 		_, found, err := imageSBOM(ctx, ref)
 		if err != nil {
@@ -302,12 +307,23 @@ func scanSource(ctx context.Context, s Source, o options) (graph.Snapshot, error
 
 // scanAll scans every source, at most jobs at once, and returns one
 // snapshot per source in the order given. previous holds the last run's
-// snapshots by name.
+// snapshots by name. A source o.only leaves out keeps its previous snapshot
+// as it was, so the result always lists the whole config: `scan load`
+// deletes the rows of a source the result does not list.
 func scanAll(ctx context.Context, sources []Source, previous map[string]graph.Snapshot, jobs int, o options) graph.Result {
 	out := make([]graph.Snapshot, len(sources))
 	var g errgroup.Group
 	g.SetLimit(jobs)
 	for i, s := range sources {
+		if o.only != nil && !o.only[s.Name] {
+			old, ok := previous[s.Name]
+			if !ok {
+				old = graph.Snapshot{Name: s.Name, Owner: s.Owner, Service: s.Service, ScannedAt: o.now, Stale: true,
+					Error: "never scanned: left out by -only"}
+			}
+			out[i] = old
+			continue
+		}
 		g.Go(func() error {
 			snap, err := scanOne(ctx, s, o)
 			if err != nil {
@@ -337,7 +353,8 @@ func all(args []string) error {
 	cache := fs.String("cache", "", "directory for clones, kept between runs and fetched into (default: <out>/clones)")
 	merge := fs.String("merge", "", "existing inventory to keep: its assets and aliases come first")
 	jobs := fs.Int("jobs", 4, "sources scanned at once")
-	offline := fs.Bool("offline", os.Getenv("OSV_OFFLINE") == "1", "send nothing to OSV; no package then counts as checked")
+	offline := fs.Bool("offline", os.Getenv("OSV_OFFLINE") == "1", "no network for OSV or go mod graph: no package counts as checked, and Go modules get no dependency pairs")
+	only := fs.String("only", "", "scan only these sources (comma separated); the others keep their snapshot from the last run's scan.json")
 	skipFile := fs.String("osv-skip", "", "JSON file of name patterns never sent to OSV (see seed/osv_skip.json)")
 	timeout := fs.Duration("timeout", 30*time.Minute, "give up after this long")
 	if err := fs.Parse(args); err != nil {
@@ -349,6 +366,20 @@ func all(args []string) error {
 	sources, err := loadConfig(*config)
 	if err != nil {
 		return err
+	}
+	var selected map[string]bool
+	if *only != "" {
+		listed := map[string]bool{}
+		for _, s := range sources {
+			listed[s.Name] = true
+		}
+		selected = map[string]bool{}
+		for _, name := range strings.Split(*only, ",") {
+			if !listed[name] {
+				return fmt.Errorf("all: -only names %q, which is not a source in %s", name, *config)
+			}
+			selected[name] = true
+		}
 	}
 	skip, err := loadSkip(*skipFile)
 	if err != nil {
@@ -370,9 +401,12 @@ func all(args []string) error {
 			previous[s.Name] = s
 		}
 	}
+	if *offline {
+		fmt.Fprintln(os.Stderr, "scan: offline: OSV not asked and go mod graph skipped, so Go modules get no dependency pairs")
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), *timeout)
 	defer cancel()
-	result := scanAll(ctx, sources, previous, *jobs, options{cache: *cache, offline: *offline, skip: skip, now: time.Now().UTC().Truncate(time.Second)})
+	result := scanAll(ctx, sources, previous, *jobs, options{cache: *cache, offline: *offline, only: selected, skip: skip, now: time.Now().UTC().Truncate(time.Second)})
 
 	// The worker's three files are read back out of the graph, so they
 	// cannot disagree with it.

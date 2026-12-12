@@ -7,12 +7,15 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
 
 	"cvetriage/internal/cve"
 	"cvetriage/internal/graph"
+	"cvetriage/internal/osv"
 	"cvetriage/internal/reach"
 )
 
@@ -255,5 +258,64 @@ func TestAllWritesTheWorkersFilesFromTheGraph(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(out, "scan.json")); err != nil {
 		t.Error(err)
+	}
+}
+
+// -only scans the sources it names; the others keep their last snapshot
+// unchanged, so a one-source rescan does not drop the rest from the graph.
+// A source no longer in the config is not carried.
+func TestOnlyCarriesTheOtherSourcesForward(t *testing.T) {
+	stubGo(t)
+	sources, err := loadConfig("../../seed/repos.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	o := options{offline: true, now: time.Date(2026, 12, 10, 9, 0, 0, 0, time.UTC)}
+	first := scanAll(context.Background(), sources, nil, 2, o)
+	previous := map[string]graph.Snapshot{"gone": {Name: "gone"}}
+	for _, s := range first.Sources {
+		previous[s.Name] = s
+	}
+	later := o
+	later.now, later.only = o.now.Add(time.Hour), map[string]bool{"search": true}
+	second := scanAll(context.Background(), sources, previous, 2, later)
+	if len(second.Sources) != 3 {
+		t.Fatalf("sources: %+v", second.Sources)
+	}
+	for i, s := range second.Sources {
+		switch {
+		case s.Name == "search" && !s.ScannedAt.Equal(later.now):
+			t.Errorf("search was not rescanned: %v", s.ScannedAt)
+		case s.Name != "search" && !reflect.DeepEqual(s, first.Sources[i]):
+			t.Errorf("%s was not carried forward unchanged: %+v", s.Name, s)
+		}
+	}
+	// Left out with no snapshot to carry: listed, empty and stale.
+	if never := scanAll(context.Background(), sources, nil, 2, later).Sources[0]; !never.Stale || len(never.Assets) != 0 || never.Error == "" {
+		t.Errorf("never scanned: %+v", never)
+	}
+	if err := all([]string{"-config", "../../seed/repos.json", "-out", t.TempDir(), "-offline", "-only", "search,nope"}); err == nil || !strings.Contains(err.Error(), `"nope"`) {
+		t.Errorf("an unknown -only name: %v", err)
+	}
+}
+
+// go mod graph needs the network, so -offline skips it.
+func TestOfflineSkipsGoModGraph(t *testing.T) {
+	stubGo(t)
+	calls, stub := 0, goModGraph
+	goModGraph = func(ctx context.Context, dir string) ([]byte, error) { calls++; return stub(ctx, dir) }
+	sources, err := loadConfig("../../seed/repos.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	payments := sources[0]
+	// Every name is on the skip list, so OSV is not asked when online either.
+	online := options{skip: osv.Skip{regexp.MustCompile(`^.*$`)}}
+	if _, err := scanSource(context.Background(), payments, online); err != nil || calls == 0 {
+		t.Fatalf("online: %d go mod graph runs, %v", calls, err)
+	}
+	calls = 0
+	if _, err := scanSource(context.Background(), payments, options{offline: true}); err != nil || calls != 0 {
+		t.Errorf("offline: %d go mod graph runs, %v", calls, err)
 	}
 }

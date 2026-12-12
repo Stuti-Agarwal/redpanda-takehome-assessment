@@ -20,11 +20,11 @@ func TestWorkerDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if w.LLM.Model != "qwen3.5:4b" || w.LLM.ReasoningEffort != "none" || w.LLM.MaxConcurrency != 2 {
+	if w.LLM.Model != "qwen3.5:4b" || w.LLM.ReasoningEffort != "none" || w.LLM.MaxConcurrency != 1 {
 		t.Errorf("model defaults: %q, %q", w.LLM.Model, w.LLM.ReasoningEffort)
 	}
 	if w.MaxRepairs != 2 || w.Kafka.InputTopic != "cve.priority" || w.Kafka.DLQTopic != "triage.dlq" ||
-		w.Fetch.MaxRefs != 2 || w.LLM.Timeout != 120*time.Second || w.Pprof || !w.ReleaseNotesFetch {
+		w.Fetch.MaxRefs != 2 || w.Fetch.MaxChars != 7300 || w.LLM.Timeout != 330*time.Second || w.Pprof || !w.ReleaseNotesFetch {
 		t.Errorf("defaults: %+v", w)
 	}
 	if w.Mode != "multi" || w.LLM.MaxTokensField != "max_tokens" || w.LLM.OmitTemperature {

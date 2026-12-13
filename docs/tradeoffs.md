@@ -504,4 +504,3 @@ Run on the compose stack with the workers pointed at the host's Ollama. The dril
 - **More than one worker per lane, and a rebalance while records are in flight.**
 - **A hosted model endpoint** (needs a key), TLS and SASL to the broker.
 - **`docker compose` (the plugin) and Docker Desktop.** Only `docker-compose` 5.8.1 on colima.
-- **CI.** The workflow file is still a header comment.

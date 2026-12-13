@@ -475,4 +475,4 @@ _(placeholder)_
 | `eval/` | The labelled evaluation set (`labels.json`, a draft until its status says reviewed) and a second, model-made set (`labels.fable.json`), whose primaries `labels.json` adopted on 12 December 2026. Scored with `go run ./cmd/eval score`. |
 | `internal/graph` | The dependency graph: `graph.go` builds nodes and edges from scan results, `store.go` loads them into Postgres and answers the three questions, `keys.go` builds Connect's lookup keys. |
 | `seed/` | Data shipped with the repo: the software inventory, a recorded NVD sample for offline runs, the demo fixtures and `sample-repo/`, manifests for `scan inventory`. |
-| `.github/workflows/` | CI: vet, tests, vulnerability scan, Connect lint and the evaluation gate. |
+| `.github/workflows/` | CI on every push (`ci.yml`): `make lint` (gofmt, `go vet`, Connect lint), `make test` (`go test -race` with the store and graph tests against a Postgres 16 service container, and the Connect unit tests) and `govulncheck ./...`. It does not run the model or the evaluation. |

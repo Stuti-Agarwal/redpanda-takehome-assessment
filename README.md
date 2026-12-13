@@ -71,13 +71,15 @@ Score it against the labels and get a cost from the tokens the endpoint reports 
 go run ./cmd/eval score -mode single -model <model> -base-url https://<endpoint>/v1 -price-in <in> -price-out <out>
 ```
 
-Measured with the local 4B model on the draft labels (43 dev rows, prompts v4; not re-run after the v5 wording change): single mode took 9.0 s and 1.4 calls per CVE against 12.0 s and 4.1 calls for multi, with the same extraction accuracy and a weaker priority (46% exact against 58%). The tables are in `docs/tradeoffs.md`.
+Measured with the local 4B model on the draft labels (43 dev rows, prompts v4; not re-run after the v5 wording change): single mode took 9.0 s and 1.4 calls per CVE against 12.0 s and 4.1 calls for multi, with the same extraction accuracy and a weaker priority (46% exact against 58%). The tables are in `docs/tradeoffs.md`. These figures were measured against an older generated inventory and older labels, not comparable with a run on the current ones.
 
 Cost per CVE = (tokens in x price in + tokens out x price out) / 1,000,000. The same command with `-mode multi` gives the figure for the several-step loop. Not run against a hosted endpoint here: no key was available.
 
 ## Label decisions
 
 Twelve rows in `eval/labels.json` were open questions; they were settled on 12 December 2026 from vendor sources. Rule: the primary label is the vendor-checked truth. Where the description (all the pipeline reads) has no version that clears a known-exploited CVE, the hard-rule answer (unknown, P1) stays in `acceptable`, so `priority` measures truth and `priority (acceptable)` measures the safe answer. `status` stays draft; the dev/test split is unchanged. Later the same day the owner adopted the primaries of `eval/labels.fable.json` (27 scored rows changed) and kept these acceptable lists, so on 4966, 34048, 0543, 21887 and 21410 the lines below give the vendor-checked answer, which is no longer the primary (the model-made unknown or yes, P1 and mitigate are), and the product spellings on 145693, 59310, 15815 and 71366 are the model-made ones; on CVE-2022-0543 the vendor-checked affected no and P4 are no longer accepted at all (not in inventory still is).
+
+**The labels as they are now.** The adoption was then undone on the 12 of those 27 rows that the vendor checks had settled (4966, 34048, 0543, 21887, 21410, 145693, 59310, 15815, 71366, 43954, 15307, 42530): their primaries are the vendor-checked answers in the lines below again, yes stays accepted on 21887 and 21410, and on CVE-2022-0543 affected no and P4 are accepted again. The other 15 keep the model-made primaries. The four dev rows on the billing service's packages name the assets the scan produces, not `billing-svc`: `billing-svc/bom.cdx.json:org.apache.tomcat.embed:tomcat-embed-core@10.1.24` on 24813, 101296 and 101356, and `billing-svc/bom.cdx.json:org.springframework:spring-core@6.1.6` on 41840.
 
 - **CVE-2026-111357: unknown, P1** (yes accepted, P4 no longer). Volexity: "versions up to 22.8R2.4", so our 22.7.2 is not cleared. [Volexity](https://www.volexity.com/blog/2026/10/13/a-series-of-unauthenticated-events-chained-exploitation-of-ivanti-connect-secure-zero-days/)
 - **CVE-2023-34048: no, P4** (unknown, P1 still accepted). 8.0.3 is 8.0 Update 3 (8.0.3.00000-24022515), past U2. [Broadcom](https://techdocs.broadcom.com/us/en/vmware-cis/vsphere/vsphere/8-0/release-notes/vcenter-server-update-and-patch-release-notes/vsphere-vcenter-server-803-release-notes.html)
@@ -472,7 +474,7 @@ _(placeholder)_
 | `scripts/` | `drills.sh`, the failure drills; `lib.sh`, its helpers; `fixtures/`, two made-up CVE records the drills send. |
 | `connect/tests/` | Unit tests for the Bloblang mappings. |
 | `db/` | `migrations/`: the versioned Postgres schema (tables, history trigger, grants), applied by goose on every start. `roles.sh`: the four database roles and their passwords. |
-| `eval/` | The labelled evaluation set (`labels.json`, a draft until its status says reviewed) and a second, model-made set (`labels.fable.json`), whose primaries `labels.json` adopted on 12 December 2026. Scored with `go run ./cmd/eval score`. |
+| `eval/` | The labelled evaluation set (`labels.json`, a draft until its status says reviewed) and a second, model-made set (`labels.fable.json`); `labels.json` takes its primaries on 15 rows and keeps the vendor-checked ones on the rows settled from vendor advisories (see Label decisions). Scored with `go run ./cmd/eval score`. |
 | `internal/graph` | The dependency graph: `graph.go` builds nodes and edges from scan results, `store.go` loads them into Postgres and answers the three questions, `keys.go` builds Connect's lookup keys. |
 | `seed/` | Data shipped with the repo: the software inventory, a recorded NVD sample for offline runs, the demo fixtures and `sample-repo/`, manifests for `scan inventory`. |
 | `.github/workflows/` | CI: vet, tests, vulnerability scan, Connect lint and the evaluation gate. |

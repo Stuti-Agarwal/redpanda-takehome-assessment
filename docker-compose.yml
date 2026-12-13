@@ -210,6 +210,9 @@ services:
     # gemma4:e4b-it-q4_K_M as published does not load under this limit on CPU: Ollama turns off mmap there and loads the
     # model (5.6 GiB of buffers), its image/audio projector (0.9 GiB) and draft model, and the cgroup killed every load
     # (13 December 2026, colima, 6 CPUs, 8k context).
+    # LLM_MODEL=gemma4:e4b-it-q4_K_M-text (built by model-pull from the same download, without the projector and draft
+    # model) loads at 6.3 GB. On the five demo CVEs the cgroup still killed llama-server twice while it answered; the
+    # workers' retries covered both, so nothing was dead-lettered, at 141 s per CVE (wall clock, both workers sharing the one server).
     mem_limit: 7g
     restart: unless-stopped
     healthcheck:
@@ -228,10 +231,14 @@ services:
       OLLAMA_HOST: http://ollama:11434
       LLM_BASE_URL: ${LLM_BASE_URL:-http://ollama:11434/v1}
       LLM_MODEL: ${LLM_MODEL:-gemma4:e4b-it-q4_K_M}
+    volumes:
+      # Read-only: a -text build reads the downloaded model file the server names; the server does the writing.
+      - ollama-models:/root/.ollama:ro
+      - ./scripts/model-pull.sh:/model-pull.sh:ro
     entrypoint:
       - /bin/sh
       - -c
-      - case "$$LLM_BASE_URL" in http://ollama:*) exec ollama pull "$$LLM_MODEL";; *) echo "LLM_BASE_URL is not the bundled ollama, nothing to pull";; esac
+      - case "$$LLM_BASE_URL" in http://ollama:*) exec /bin/sh /model-pull.sh;; *) echo "LLM_BASE_URL is not the bundled ollama, nothing to pull";; esac
 
   # Stand-in for a chat or pager webhook: prints each alert it receives.
   # Used when ALERT_WEBHOOK_URL is not set; see `docker-compose logs webhook`.

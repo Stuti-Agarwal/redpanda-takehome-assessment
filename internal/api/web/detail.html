@@ -1,5 +1,48 @@
-<!--
+{{/*
   One CVE: decision and rationale, extraction fields with their evidence quotes, match, remediation and priority history.
-  Advisory links are https only with rel=noopener noreferrer.
-  Shows the fix diff when a proposal exists.
--->
+  Advisory links are https only with rel="noopener noreferrer".
+  Every value is escaped by html/template; quotes and rationales are untrusted text.
+*/}}
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{.Summary.CVEID}}</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <p><a href="/">← Board</a></p>
+  <h1>{{.Summary.CVEID}} <span class="tag">{{.Summary.Priority}}</span> <span class="tag">{{.Summary.Status}}</span></h1>
+  <p>{{.Result.Decision.Rationale}}</p>
+  <p class="meta">Confidence {{printf "%.2f" .Result.Decision.Confidence}} · decided by {{.Result.Decision.DecidedBy}} ·
+    model {{.Result.Model}} · prompt {{.Result.PromptVersion}}</p>
+
+  <h2>What the advisory says</h2>
+  <dl>
+    <dt>Product</dt><dd>{{.Result.Extraction.Vendor}} {{.Result.Extraction.Product}} ({{.Result.AssetClass}})</dd>
+    <dt>Affected versions</dt>
+    <dd>{{range .Result.Extraction.AffectedRanges}}from {{or .From "any"}} to {{or .ToExcl .ToIncl "any"}}; {{else}}not stated{{end}}</dd>
+    <dt>Fixed in</dt><dd>{{range .Result.Extraction.FixedVersions}}{{.}} {{else}}not stated{{end}}</dd>
+    <dt>Preconditions</dt><dd>{{range .Result.Extraction.Preconditions}}{{.}}; {{else}}none stated{{end}}</dd>
+  </dl>
+
+  <h2>Evidence</h2>
+  {{range .Result.Extraction.Evidence}}
+  <blockquote><strong>{{.Field}}</strong> ({{.Source}}): “{{.Quote}}”</blockquote>
+  {{else}}<p class="meta">No quoted evidence.</p>{{end}}
+  {{range .Links}}<p><a href="{{.}}" rel="noopener noreferrer">{{.}}</a></p>{{end}}
+
+  <h2>Does it affect us?</h2>
+  <p>In inventory: {{.Result.Match.InInventory}} · affected: {{.Result.Match.Affected}} · precondition met: {{.Result.Match.PreconditionMet}}</p>
+  <ul>{{range .Result.Match.Assets}}<li>{{.Name}} at {{.Version}}: affected {{.Affected}}</li>{{end}}</ul>
+
+  {{with .Result.Remediation}}
+  <h2>Fix</h2>
+  <p>{{.Action}}{{if .To}} from {{.From}} to {{.To}}{{end}}{{if eq .Action "bump"}} ({{if .Breaking}}new major version{{else}}claimed non-breaking{{end}}){{end}}{{if .Workaround}} · {{.Workaround}}{{end}}</p>
+  {{end}}
+
+  <h2>History</h2>
+  <ul>{{range .History}}<li>{{.ChangedAt.Format "2006-01-02 15:04 MST"}}: {{.Priority}} ({{.Status}}){{if .Reason}}, {{.Reason}}{{end}}</li>{{end}}</ul>
+</body>
+</html>

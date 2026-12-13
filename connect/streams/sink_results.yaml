@@ -1,3 +1,50 @@
 # Consume `triage.results` and upsert into the `triage` table with parameterised SQL.
 # Version guard `WHERE triage.version <= EXCLUDED.version` so stale or replayed results never overwrite newer ones.
-# Timestamps are converted to ISO 8601 before the insert; Postgres outages back up into the topic.
+# Malformed records go to `triage.dlq`; a Postgres outage is retried, so results back up in the topic and are never lost.
+
+input:
+  redpanda:
+    seed_brokers: ["${REDPANDA_BROKERS:redpanda:9092}"]
+    topics: [triage.results]
+    consumer_group: sink-results
+
+pipeline:
+  processors:
+    # Check the shape before the database sees it. A record that could never
+    # be inserted is dead-lettered instead of being retried forever.
+    - mapping: |
+        root = this
+        let ok = this.cve_id.type() == "string" && this.version.type() == "number" &&
+          ["P1", "P2", "P3", "P4"].contains(this.decision.priority) &&
+          ["published", "review", "extraction_failed", "low_value"].contains(this.status)
+        root = if !$ok { throw("result does not match the triage schema") }
+
+output:
+  switch:
+    cases:
+      - check: errored()
+        output:
+          redpanda:
+            seed_brokers: ["${REDPANDA_BROKERS:redpanda:9092}"]
+            topic: triage.dlq
+            key: ${! meta("kafka_key") }
+      - output:
+          sql_raw:
+            driver: postgres
+            dsn: ${CONNECT_DSN}
+            # triaged_at arrives as an ISO 8601 string, which TIMESTAMPTZ
+            # accepts; an epoch number would be rejected.
+            query: |
+              INSERT INTO triage (cve_id, priority, status, confidence, kev, input_hash, prompt_version, version, payload, updated_at)
+              VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10::timestamptz)
+              ON CONFLICT (cve_id) DO UPDATE SET
+                priority = EXCLUDED.priority, status = EXCLUDED.status, confidence = EXCLUDED.confidence,
+                kev = EXCLUDED.kev, input_hash = EXCLUDED.input_hash, prompt_version = EXCLUDED.prompt_version,
+                version = EXCLUDED.version, payload = EXCLUDED.payload, updated_at = EXCLUDED.updated_at
+              WHERE triage.version <= EXCLUDED.version
+            args_mapping: |
+              root = [
+                this.cve_id, this.decision.priority, this.status, this.decision.confidence,
+                this.signals.kev, this.input_hash, this.prompt_version, this.version,
+                content().string(), this.triaged_at
+              ]

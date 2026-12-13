@@ -3,3 +3,6 @@
 // Exits non-zero when results fall below the committed baseline, so CI can gate prompt changes.
 
 package main
+
+// main is filled in with the LLM workflow in the next phase.
+func main() {}

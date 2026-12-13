@@ -1,5 +1,45 @@
 // NewClient: franz-go client from config, with TLS and SASL when the env provides them.
-// Manual offset commits and a rebalance callback are configured here.
+// Offsets are committed manually by the Consumer, so auto-commit is off.
 // The only place that knows broker settings.
 
 package kafka
+
+import (
+	"fmt"
+
+	"github.com/twmb/franz-go/pkg/kgo"
+	"github.com/twmb/franz-go/pkg/sasl/scram"
+
+	"cvetriage/internal/config"
+)
+
+// NewClient connects to the brokers as a member of the configured consumer
+// group. The same client produces results, so one connection pool serves both.
+func NewClient(cfg config.Kafka, extra ...kgo.Opt) (*kgo.Client, error) {
+	opts := []kgo.Opt{
+		kgo.SeedBrokers(cfg.Brokers...),
+		kgo.ConsumerGroup(cfg.Group),
+		kgo.ConsumeTopics(cfg.InputTopic),
+		// The Consumer commits an offset only after the outputs for that
+		// record are acknowledged. Auto-commit would commit on a timer and
+		// could lose a record that was fetched but not yet processed.
+		kgo.DisableAutoCommit(),
+		// A new consumer group starts from the oldest retained record so a
+		// first start does not skip the backlog.
+		kgo.ConsumeResetOffset(kgo.NewOffset().AtStart()),
+		// Wait for all in-sync replicas: a result must not be lost after its
+		// input offset is committed.
+		kgo.RequiredAcks(kgo.AllISRAcks()),
+	}
+	if cfg.TLS {
+		opts = append(opts, kgo.DialTLS())
+	}
+	if cfg.SASLUser != "" {
+		opts = append(opts, kgo.SASL(scram.Auth{User: cfg.SASLUser, Pass: cfg.SASLPassword}.AsSha256Mechanism()))
+	}
+	cl, err := kgo.NewClient(append(opts, extra...)...)
+	if err != nil {
+		return nil, fmt.Errorf("kafka client: %w", err)
+	}
+	return cl, nil
+}

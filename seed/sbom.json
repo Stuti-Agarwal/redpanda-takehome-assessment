@@ -1,0 +1,343 @@
+{
+  "assets": [
+    {
+      "name": "octopus-prod-01",
+      "vendor": "Octopus Deploy",
+      "product": "Octopus Server",
+      "version": "2026.2.11000",
+      "notes": {
+        "active_directory_auth_enabled": "yes",
+        "internet_facing": "no"
+      }
+    },
+    {
+      "name": "ocp-prod",
+      "vendor": "Red Hat",
+      "product": "Red Hat OpenShift Container Platform 4",
+      "version": "4.16.8",
+      "notes": {
+        "internet_facing": "yes"
+      }
+    },
+    {
+      "name": "ocp-lab",
+      "vendor": "Red Hat",
+      "product": "Red Hat OpenShift Container Platform 5",
+      "version": "5.1.0",
+      "notes": {
+        "internet_facing": "no"
+      }
+    },
+    {
+      "name": "rhel9-fleet",
+      "vendor": "Red Hat",
+      "product": "Red Hat Enterprise Linux 9",
+      "version": "9.4"
+    },
+    {
+      "name": "aap-controller",
+      "vendor": "Red Hat",
+      "product": "Red Hat Ansible Automation Platform 2",
+      "version": "2.5"
+    },
+    {
+      "name": "sap-cc-01",
+      "vendor": "SAP_SE",
+      "product": "SAP Cloud Connector",
+      "version": "2.17.1",
+      "notes": {
+        "internet_facing": "yes"
+      }
+    },
+    {
+      "name": "misp-intel",
+      "vendor": "MISP",
+      "product": "MISP",
+      "version": "2.5.10",
+      "notes": {
+        "internet_facing": "no"
+      }
+    },
+    {
+      "name": "gogs-internal",
+      "vendor": "gogs",
+      "product": "gogs",
+      "version": "0.13.2",
+      "notes": {
+        "internet_facing": "no",
+        "registration_enabled": "no"
+      }
+    },
+    {
+      "name": "print-hosts",
+      "vendor": "HP Inc.",
+      "product": "HP Linux Imaging and Printing Software (HPLIP)",
+      "version": "3.24.4"
+    },
+    {
+      "name": "exchange-01",
+      "vendor": "Microsoft",
+      "product": "Microsoft Exchange Server 2019",
+      "version": "15.2.1544",
+      "notes": {
+        "internet_facing": "yes"
+      }
+    },
+    {
+      "name": "fw-edge",
+      "vendor": "Fortinet",
+      "product": "FortiOS",
+      "version": "7.4.4",
+      "notes": {
+        "internet_facing": "yes",
+        "ssl_vpn_enabled": "yes"
+      }
+    },
+    {
+      "name": "adc-01",
+      "vendor": "Citrix",
+      "product": "NetScaler ADC",
+      "version": "14.1.25",
+      "notes": {
+        "internet_facing": "yes",
+        "gateway_enabled": "yes"
+      }
+    },
+    {
+      "name": "vpn-01",
+      "vendor": "Ivanti",
+      "product": "Connect Secure",
+      "version": "22.7.2",
+      "notes": {
+        "internet_facing": "yes"
+      }
+    },
+    {
+      "name": "jira-dc",
+      "vendor": "Atlassian",
+      "product": "Jira Data Center",
+      "version": "9.12.8",
+      "notes": {
+        "internet_facing": "no"
+      }
+    },
+    {
+      "name": "confluence-dc",
+      "vendor": "Atlassian",
+      "product": "Confluence Data Center",
+      "version": "8.5.9",
+      "notes": {
+        "internet_facing": "no"
+      }
+    },
+    {
+      "name": "gitlab-ee",
+      "vendor": "GitLab",
+      "product": "GitLab",
+      "version": "17.3.2",
+      "notes": {
+        "internet_facing": "yes"
+      }
+    },
+    {
+      "name": "jenkins-ci",
+      "vendor": "Jenkins Project",
+      "product": "Jenkins",
+      "version": "2.462.1",
+      "notes": {
+        "internet_facing": "no"
+      }
+    },
+    {
+      "name": "grafana-ops",
+      "vendor": "Grafana",
+      "product": "Grafana",
+      "version": "11.1.4",
+      "notes": {
+        "internet_facing": "no",
+        "anonymous_access_enabled": "no"
+      }
+    },
+    {
+      "name": "pg-main",
+      "vendor": "PostgreSQL",
+      "product": "PostgreSQL",
+      "version": "16.4"
+    },
+    {
+      "name": "redis-cache",
+      "vendor": "Redis",
+      "product": "Redis",
+      "version": "7.2.5",
+      "notes": {
+        "internet_facing": "no"
+      }
+    },
+    {
+      "name": "nginx-edge",
+      "vendor": "F5",
+      "product": "NGINX Open Source",
+      "version": "1.26.2",
+      "notes": {
+        "internet_facing": "yes"
+      }
+    },
+    {
+      "name": "vcenter-01",
+      "vendor": "VMware",
+      "product": "vCenter Server",
+      "version": "8.0.3",
+      "notes": {
+        "internet_facing": "no"
+      }
+    },
+    {
+      "name": "web-app",
+      "vendor": "protobufjs",
+      "product": "protobuf.js",
+      "version": "7.2.4",
+      "ecosystem": "npm"
+    },
+    {
+      "name": "web-app",
+      "vendor": "fb55",
+      "product": "css-what",
+      "version": "6.1.0",
+      "ecosystem": "npm"
+    },
+    {
+      "name": "web-app",
+      "vendor": "lodash",
+      "product": "lodash",
+      "version": "4.17.20",
+      "ecosystem": "npm"
+    },
+    {
+      "name": "web-app",
+      "vendor": "expressjs",
+      "product": "express",
+      "version": "4.18.2",
+      "ecosystem": "npm"
+    },
+    {
+      "name": "web-app",
+      "vendor": "axios",
+      "product": "axios",
+      "version": "1.6.2",
+      "ecosystem": "npm"
+    },
+    {
+      "name": "web-app",
+      "vendor": "vercel",
+      "product": "next.js",
+      "version": "14.1.0",
+      "ecosystem": "npm"
+    },
+    {
+      "name": "web-app",
+      "vendor": "auth0",
+      "product": "jsonwebtoken",
+      "version": "9.0.0",
+      "ecosystem": "npm"
+    },
+    {
+      "name": "data-api",
+      "vendor": "djangoproject",
+      "product": "Django",
+      "version": "4.2.11",
+      "ecosystem": "pypi"
+    },
+    {
+      "name": "data-api",
+      "vendor": "pallets",
+      "product": "Flask",
+      "version": "3.0.2",
+      "ecosystem": "pypi"
+    },
+    {
+      "name": "data-api",
+      "vendor": "psf",
+      "product": "requests",
+      "version": "2.31.0",
+      "ecosystem": "pypi"
+    },
+    {
+      "name": "data-api",
+      "vendor": "pyca",
+      "product": "cryptography",
+      "version": "42.0.5",
+      "ecosystem": "pypi"
+    },
+    {
+      "name": "data-api",
+      "vendor": "encode",
+      "product": "starlette",
+      "version": "0.37.2",
+      "ecosystem": "pypi"
+    },
+    {
+      "name": "data-api",
+      "vendor": "aio-libs",
+      "product": "aiohttp",
+      "version": "3.9.3",
+      "ecosystem": "pypi"
+    },
+    {
+      "name": "billing-svc",
+      "vendor": "Apache Software Foundation",
+      "product": "Apache Log4j",
+      "version": "2.17.1",
+      "ecosystem": "maven"
+    },
+    {
+      "name": "billing-svc",
+      "vendor": "VMware",
+      "product": "Spring Framework",
+      "version": "6.1.6",
+      "ecosystem": "maven"
+    },
+    {
+      "name": "billing-svc",
+      "vendor": "FasterXML",
+      "product": "jackson-databind",
+      "version": "2.15.3",
+      "ecosystem": "maven"
+    },
+    {
+      "name": "billing-svc",
+      "vendor": "Apache Software Foundation",
+      "product": "Apache Tomcat",
+      "version": "10.1.24",
+      "ecosystem": "maven"
+    },
+    {
+      "name": "billing-svc",
+      "vendor": "Apache Software Foundation",
+      "product": "Apache Commons Text",
+      "version": "1.10.0",
+      "ecosystem": "maven"
+    },
+    {
+      "name": "cms-site",
+      "vendor": "contao",
+      "product": "contao",
+      "version": "5.3.10",
+      "ecosystem": "composer",
+      "notes": {
+        "internet_facing": "yes"
+      }
+    }
+  ],
+  "aliases": {
+    "redhat": "redhat",
+    "redhatinc": "redhat",
+    "sap": "sapse",
+    "octopus": "octopusdeploy",
+    "hp": "hpinc",
+    "apache": "apachesoftwarefoundation",
+    "theapachesoftwarefoundation": "apachesoftwarefoundation",
+    "microsoftcorporation": "microsoft",
+    "fortinetinc": "fortinet",
+    "citrixsystemsinc": "citrix"
+  }
+}

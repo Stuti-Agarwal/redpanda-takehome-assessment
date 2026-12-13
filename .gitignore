@@ -44,3 +44,5 @@ go.work.sum
 .vscode/
 # Local code-graph output.
 graphify-out/
+# Scratch space for local dry runs.
+.tmp/

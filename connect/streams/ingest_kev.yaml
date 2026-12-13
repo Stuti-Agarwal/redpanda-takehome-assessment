@@ -1,3 +1,52 @@
 # Every hour: GET the CISA KEV snapshot and explode it into one message per entry.
-# Project to cveID, dateAdded, dueDate and ransomware use.
-# Upsert every entry into the `kev` table and write it to compacted `kev.events`; no dedupe, so a missed run heals on the next.
+# Project to cve_id, date_added, due_date and ransomware use.
+# Upsert every entry into the `kev` table, then write it to compacted `kev.events`; no dedupe, so a missed run heals on the next.
+
+input:
+  generate:
+    interval: ${KEV_POLL_INTERVAL:1h}
+    mapping: root = {}
+
+pipeline:
+  processors:
+    - try:
+        - http:
+            url: ${KEV_URL:https://raw.githubusercontent.com/cisagov/kev-data/develop/known_exploited_vulnerabilities.json}
+            verb: GET
+            headers:
+              User-Agent: ${HTTP_USER_AGENT:cve-triage/0.1}
+            timeout: 60s
+            retries: 4
+            backoff_on: [429, 503]
+        - mapping: |
+            root = this.vulnerabilities.map_each(v -> {
+              "cve_id": v.cveID,
+              "date_added": v.dateAdded,
+              "due_date": v.dueDate,
+              "ransomware": v.knownRansomwareCampaignUse.or("Unknown")
+            })
+        - unarchive:
+            format: json_array
+    - mapping: |
+        root = if errored() { deleted() }
+
+output:
+  broker:
+    # The table first: by the time a consumer reacts to the event, the row
+    # it will look up already exists.
+    pattern: fan_out_sequential
+    outputs:
+      - sql_raw:
+          driver: postgres
+          dsn: ${CONNECT_DSN}
+          query: |
+            INSERT INTO kev (cve_id, entry) VALUES ($1, $2)
+            ON CONFLICT (cve_id) DO UPDATE SET entry = EXCLUDED.entry, updated_at = now()
+          args_mapping: root = [ this.cve_id, content().string() ]
+          batching:
+            count: 200
+            period: 1s
+      - redpanda:
+          seed_brokers: ["${REDPANDA_BROKERS:redpanda:9092}"]
+          topic: kev.events
+          key: ${! this.cve_id }

@@ -3,3 +3,145 @@
 // Maps rows to small structs; no business rules.
 
 package store
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+)
+
+// ErrNotFound is returned when a CVE has no triage row.
+var ErrNotFound = errors.New("not found")
+
+// MaxLimit caps how many rows one List call returns.
+const MaxLimit = 200
+
+// Filter narrows List. Zero values mean "no filter".
+type Filter struct {
+	Priority string
+	Status   string
+	Since    time.Time
+	Limit    int
+}
+
+// Summary is one row of the board.
+type Summary struct {
+	CVEID      string    `json:"cve_id"`
+	Priority   string    `json:"priority"`
+	Status     string    `json:"status"`
+	Confidence float64   `json:"confidence"`
+	KEV        bool      `json:"kev"`
+	Product    string    `json:"product"`
+	Rationale  string    `json:"rationale"`
+	UpdatedAt  time.Time `json:"updated_at"`
+}
+
+// Detail is one CVE with its full result payload.
+type Detail struct {
+	Summary
+	Payload json.RawMessage `json:"result"`
+}
+
+// Change is one entry in a CVE's priority history.
+type Change struct {
+	Priority  string    `json:"priority"`
+	Status    string    `json:"status"`
+	Reason    string    `json:"reason,omitempty"`
+	ChangedAt time.Time `json:"changed_at"`
+}
+
+const summaryColumns = `cve_id, priority, status, confidence, kev,
+	coalesce(payload #>> '{extraction,product}', ''),
+	coalesce(payload #>> '{decision,rationale}', ''),
+	updated_at`
+
+// List returns triage rows, newest first. Empty filter fields are ignored by
+// the query itself, so there is one statement and no string building.
+func (s *Store) List(ctx context.Context, f Filter) ([]Summary, error) {
+	limit := f.Limit
+	if limit <= 0 || limit > MaxLimit {
+		limit = MaxLimit
+	}
+	rows, err := s.pool.Query(ctx, `
+		SELECT `+summaryColumns+`
+		FROM triage
+		WHERE ($1 = '' OR priority = $1)
+		  AND ($2 = '' OR status = $2)
+		  AND updated_at >= $3
+		ORDER BY updated_at DESC
+		LIMIT $4`, f.Priority, f.Status, f.Since, limit)
+	if err != nil {
+		return nil, fmt.Errorf("list triage: %w", err)
+	}
+	out, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (Summary, error) {
+		var sm Summary
+		err := row.Scan(&sm.CVEID, &sm.Priority, &sm.Status, &sm.Confidence, &sm.KEV, &sm.Product, &sm.Rationale, &sm.UpdatedAt)
+		return sm, err
+	})
+	if err != nil {
+		return nil, fmt.Errorf("list triage: %w", err)
+	}
+	return out, nil
+}
+
+// Get returns one CVE or ErrNotFound.
+func (s *Store) Get(ctx context.Context, id string) (Detail, error) {
+	var d Detail
+	err := s.pool.QueryRow(ctx, `SELECT `+summaryColumns+`, payload FROM triage WHERE cve_id = $1`, id).
+		Scan(&d.CVEID, &d.Priority, &d.Status, &d.Confidence, &d.KEV, &d.Product, &d.Rationale, &d.UpdatedAt, &d.Payload)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Detail{}, ErrNotFound
+	}
+	if err != nil {
+		return Detail{}, fmt.Errorf("get triage %s: %w", id, err)
+	}
+	return d, nil
+}
+
+// History returns a CVE's priority and status changes, newest first.
+func (s *Store) History(ctx context.Context, id string) ([]Change, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT priority, status, coalesce(reason, ''), changed_at
+		FROM triage_history WHERE cve_id = $1
+		ORDER BY changed_at DESC LIMIT $2`, id, MaxLimit)
+	if err != nil {
+		return nil, fmt.Errorf("history %s: %w", id, err)
+	}
+	out, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (Change, error) {
+		var c Change
+		err := row.Scan(&c.Priority, &c.Status, &c.Reason, &c.ChangedAt)
+		return c, err
+	})
+	if err != nil {
+		return nil, fmt.Errorf("history %s: %w", id, err)
+	}
+	return out, nil
+}
+
+// Listed reports whether a CVE is on CISA's Known Exploited Vulnerabilities
+// list. The pipeline calls this when it decides, so the P1 rule uses the
+// table's current state rather than a flag stamped earlier in the flow.
+func (s *Store) Listed(ctx context.Context, id string) (bool, error) {
+	var ok bool
+	if err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM kev WHERE cve_id = $1)`, id).Scan(&ok); err != nil {
+		return false, fmt.Errorf("kev lookup %s: %w", id, err)
+	}
+	return ok, nil
+}
+
+// Unchanged reports whether this exact input was already triaged with this
+// prompt version, in which case running the model again would change nothing.
+func (s *Store) Unchanged(ctx context.Context, id, inputHash, promptVersion string) (bool, error) {
+	var ok bool
+	err := s.pool.QueryRow(ctx, `
+		SELECT EXISTS (SELECT 1 FROM triage WHERE cve_id = $1 AND input_hash = $2 AND prompt_version = $3)`,
+		id, inputHash, promptVersion).Scan(&ok)
+	if err != nil {
+		return false, fmt.Errorf("unchanged lookup %s: %w", id, err)
+	}
+	return ok, nil
+}

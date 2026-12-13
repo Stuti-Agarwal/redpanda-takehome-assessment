@@ -3,3 +3,119 @@
 // InputHash: stable hash of the fields that matter, used to skip unchanged records. Imports nothing else from this repo.
 
 package cve
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"regexp"
+	"sort"
+	"strings"
+	"time"
+)
+
+// Record is one CVE as projected by the enrich_route pipeline.
+type Record struct {
+	ID           string      `json:"id"`
+	Description  string      `json:"description"`
+	VulnStatus   string      `json:"vuln_status"`
+	LastModified string      `json:"last_modified"`
+	References   []Reference `json:"references"`
+	Affected     []Affected  `json:"affected"`
+	Signals      Signals     `json:"signals"`
+	// Reason is set when the record was re-queued, for example "kev_added".
+	Reason string `json:"reason,omitempty"`
+	// Version is the record's offset in cve.raw. It only ever increases for a
+	// given CVE, so the sink uses it to reject stale results.
+	Version int64 `json:"version"`
+}
+
+// Reference is a link published with the CVE.
+type Reference struct {
+	URL  string   `json:"url"`
+	Tags []string `json:"tags,omitempty"`
+}
+
+// Affected is the product data supplied by the CVE's publisher, when present.
+type Affected struct {
+	Vendor  string  `json:"vendor"`
+	Product string  `json:"product"`
+	Ranges  []Range `json:"ranges,omitempty"`
+}
+
+// Signals are the cheap, structured facts added before any model call.
+type Signals struct {
+	// KEV is Connect's routing hint. The pipeline re-checks the store before
+	// applying the P1 rule, so this field alone never decides a priority.
+	KEV         bool    `json:"kev"`
+	EPSS        float64 `json:"epss"`
+	CVSSVersion string  `json:"cvss_version,omitempty"`
+	CVSSScore   float64 `json:"cvss_score,omitempty"`
+}
+
+// Document is the text of a fetched advisory page.
+type Document struct {
+	URL       string    `json:"url"`
+	Text      string    `json:"-"`
+	Hash      string    `json:"hash"`
+	FetchedAt time.Time `json:"fetched_at"`
+	// VendorDomain is true when the page is hosted on a domain that matches
+	// the vendor. Only those pages count as a high-quality source.
+	VendorDomain bool `json:"vendor_domain"`
+}
+
+var idPattern = regexp.MustCompile(`^CVE-\d{4}-\d{4,}$`)
+
+// ValidID reports whether s is a well-formed CVE identifier.
+func ValidID(s string) bool { return idPattern.MatchString(s) }
+
+// ParseRecord decodes and validates one input record.
+func ParseRecord(b []byte) (Record, error) {
+	var r Record
+	if err := json.Unmarshal(b, &r); err != nil {
+		return Record{}, fmt.Errorf("decode record: %w", err)
+	}
+	if err := r.Validate(); err != nil {
+		return Record{}, err
+	}
+	return r, nil
+}
+
+// Validate checks the fields the pipeline cannot work without.
+func (r Record) Validate() error {
+	var errs []error
+	if !ValidID(r.ID) {
+		errs = append(errs, fmt.Errorf("invalid cve id %q", r.ID))
+	}
+	if strings.TrimSpace(r.Description) == "" {
+		errs = append(errs, errors.New("empty description"))
+	}
+	if r.Version < 0 {
+		errs = append(errs, fmt.Errorf("negative version %d", r.Version))
+	}
+	return errors.Join(errs...)
+}
+
+// InputHash identifies the content a triage decision depends on. Two records
+// with the same hash would produce the same result, so the second is skipped.
+// kev is passed in because the caller holds the authoritative value.
+func (r Record) InputHash(kev bool) string {
+	urls := make([]string, len(r.References))
+	for i, ref := range r.References {
+		urls[i] = ref.URL
+	}
+	sort.Strings(urls)
+	// Marshalling a fixed struct gives a stable byte sequence; the error is
+	// impossible for these field types.
+	b, _ := json.Marshal(struct {
+		Desc     string
+		URLs     []string
+		Affected []Affected
+		KEV      bool
+		Reason   string
+	}{r.Description, urls, r.Affected, kev, r.Reason})
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:])
+}

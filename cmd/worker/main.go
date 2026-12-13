@@ -3,3 +3,6 @@
 // On SIGTERM: stop polling, finish in-flight records, commit, close clients, exit non-zero only on error.
 
 package main
+
+// main is filled in with the LLM workflow in the next phase.
+func main() {}

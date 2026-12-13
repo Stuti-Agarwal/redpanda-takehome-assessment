@@ -1,5 +1,56 @@
 // Entry point for the read-only JSON API and web page.
-// run(): load config, open the store with the api_ro role, build the handler, start http.Server with explicit timeouts.
+// run(): load config, open the store with the api_ro role, build the handler, start the public and ops servers.
 // Graceful shutdown on SIGTERM; /healthz, /readyz and /metrics come from internal/ops.
 
 package main
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"os/signal"
+	"syscall"
+
+	"github.com/prometheus/client_golang/prometheus"
+	"golang.org/x/sync/errgroup"
+
+	"cvetriage/internal/api"
+	"cvetriage/internal/config"
+	"cvetriage/internal/ops"
+	"cvetriage/internal/store"
+)
+
+func main() {
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+	if err := run(ctx, os.Getenv); err != nil {
+		fmt.Fprintln(os.Stderr, "api:", err)
+		os.Exit(1)
+	}
+}
+
+// run holds everything main does, so it can return errors instead of exiting
+// and deferred cleanup always happens.
+func run(ctx context.Context, getenv func(string) string) error {
+	cfg, err := config.LoadAPI(getenv)
+	if err != nil {
+		return fmt.Errorf("config: %w", err)
+	}
+	log := ops.NewLogger(os.Stdout, cfg.LogLevel, "api")
+	log.Info("starting", "config", cfg.Redacted())
+
+	db, err := store.New(ctx, cfg.DSN)
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+
+	// Two listeners: the API is what users reach; health and metrics stay on
+	// a separate port that is never published outside the cluster.
+	g, ctx := errgroup.WithContext(ctx)
+	g.Go(func() error { return ops.ListenAndServe(ctx, cfg.Addr, api.New(db, log)) })
+	g.Go(func() error {
+		return ops.ListenAndServe(ctx, cfg.OpsAddr, ops.Handler(prometheus.DefaultGatherer, db.Ping))
+	})
+	return g.Wait()
+}

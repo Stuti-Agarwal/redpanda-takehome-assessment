@@ -1,5 +1,37 @@
 // Store, New, Close and Ping over a pgx pool.
 // Opened with a read-only role; the service never writes to Postgres (Connect does).
-// Pool size and timeouts from config.
+// Every query takes a context, so callers bound how long the database may block them.
 
 package store
+
+import (
+	"context"
+	"fmt"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+// Store is a read-only view of the triage database.
+type Store struct {
+	pool *pgxpool.Pool
+}
+
+// New opens a connection pool and checks the database answers.
+func New(ctx context.Context, dsn string) (*Store, error) {
+	pool, err := pgxpool.New(ctx, dsn)
+	if err != nil {
+		// pgx can echo parts of the DSN; the caller logs only this message.
+		return nil, fmt.Errorf("open database pool: invalid DATABASE_URL")
+	}
+	if err := pool.Ping(ctx); err != nil {
+		pool.Close()
+		return nil, fmt.Errorf("ping database: %w", err)
+	}
+	return &Store{pool: pool}, nil
+}
+
+// Close releases every connection.
+func (s *Store) Close() { s.pool.Close() }
+
+// Ping reports whether the database answers; used by readiness checks.
+func (s *Store) Ping(ctx context.Context) error { return s.pool.Ping(ctx) }

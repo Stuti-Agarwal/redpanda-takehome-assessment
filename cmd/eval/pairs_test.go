@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"encoding/json"
+	"os"
 	"strings"
 	"testing"
 
@@ -63,5 +65,52 @@ func TestScoreBreaking(t *testing.T) {
 	out.Reset()
 	if right, _ := scoreBreaking(context.Background(), nil, rows, &out); right != 1 || !strings.Contains(out.String(), "switched off") {
 		t.Errorf("rules alone: right %d\n%s", right, out.String())
+	}
+}
+
+func TestScoreNotes(t *testing.T) {
+	const repo = "https://github.com/x/y"
+	pages := map[string]notesPage{repo: {Text: "x released this 02 Oct 10:12 v1.2.3 Security: fixed CVE-2026-1 in the parser. " +
+		"x released this 01 Oct 10:12 v1.2.2 Same class of bug as CVE-2026-2."}}
+	rows := []notesRow{
+		{CVE: "CVE-2026-1", Repository: repo, Expect: "1.2.3"}, // right
+		{CVE: "CVE-2026-1", Repository: repo, Expect: "1.2.3"}, // unclear: sent to review
+		{CVE: "CVE-2026-2", Repository: repo, Expect: ""},      // a release that does not fix it: wrong
+		{CVE: "CVE-2026-3", Repository: repo, Expect: ""},      // not on the page: no call, right
+	}
+	llm := answers{
+		`{"verdict":"fixed","release":"v1.2.3","quote":"Security: fixed CVE-2026-1 in the parser"}`,
+		`{"verdict":"unclear","release":"","quote":""}`,
+		`{"verdict":"fixed","release":"1.2.2","quote":"Same class of bug as CVE-2026-2"}`,
+	}
+	var out strings.Builder
+	right, wrong, review := scoreNotes(context.Background(), &llm, pages, rows, &out)
+	if right != 2 || wrong != 1 || review != 1 || len(llm) != 0 {
+		t.Errorf("right %d, wrong %d, review %d, %d answers left\n%s", right, wrong, review, len(llm), out.String())
+	}
+}
+
+// Every row of the notes eval set names a CVE its page names, and expects a
+// release the page holds.
+func TestNotesRowsMatchTheirPages(t *testing.T) {
+	b, err := os.ReadFile("../../eval/notes_rows.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var file struct {
+		Pages map[string]notesPage `json:"pages"`
+		Rows  []notesRow           `json:"rows"`
+	}
+	if err := json.Unmarshal(b, &file); err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range file.Rows {
+		p, ok := file.Pages[r.Repository]
+		if !ok || p.URL != r.Repository+"/releases" || p.Fetched == "" || !strings.Contains(p.Text, r.CVE) {
+			t.Errorf("%s %s: no page naming it", r.Repository, r.CVE)
+		}
+		if r.Expect != "" && !strings.Contains(p.Text, r.Expect) || r.Why == "" {
+			t.Errorf("%s %s: expect %q not on the page, or no reason", r.Repository, r.CVE, r.Expect)
+		}
 	}
 }

@@ -23,12 +23,16 @@ import (
 
 type notesRow struct {
 	CVE        string `json:"cve"`
-	Repository string `json:"repository"`
-	URL        string `json:"url"`
-	Fetched    string `json:"fetched"`
-	Expect     string `json:"expect"` // the release that fixes the CVE; "" when the page names none
-	Why        string `json:"why"`    // the reader's reason for Expect
-	Text       string `json:"text"`   // the page as the worker's fetcher returned it
+	Repository string `json:"repository"` // a key of pages
+	Expect     string `json:"expect"`     // the release that fixes the CVE; "" when the page names none
+	Why        string `json:"why"`        // the reader's reason for Expect
+}
+
+// notesPage is a releases page as the worker's fetcher returned it.
+type notesPage struct {
+	URL     string `json:"url"`
+	Fetched string `json:"fetched"`
+	Text    string `json:"text"`
 }
 
 func runNotes(ctx context.Context, args []string, out io.Writer) error {
@@ -50,14 +54,15 @@ func runNotes(ctx context.Context, args []string, out io.Writer) error {
 		return err
 	}
 	var file struct {
-		Status string     `json:"status"`
-		Rows   []notesRow `json:"rows"`
+		Status string               `json:"status"`
+		Pages  map[string]notesPage `json:"pages"`
+		Rows   []notesRow           `json:"rows"`
 	}
 	if err := json.Unmarshal(b, &file); err != nil {
 		return fmt.Errorf("%s: %w", *path, err)
 	}
 	client := llm.New(config.LLM{BaseURL: *baseURL, Model: *model, APIKey: *apiKey, Timeout: *timeout, MaxTokens: 1024, ReasoningEffort: *effort}, nil)
-	right, wrong, review := scoreNotes(ctx, client, file.Rows, out)
+	right, wrong, review := scoreNotes(ctx, client, file.Pages, file.Rows, out)
 	fmt.Fprintf(out, "%s on %d rows (%s): %d right; %d wrong release (the answer that can clear an asset); %d sent to review where a release was expected\n",
 		*model, len(file.Rows), file.Status, right, wrong, review)
 	return ctx.Err()
@@ -65,12 +70,12 @@ func runNotes(ctx context.Context, args []string, out io.Writer) error {
 
 // scoreNotes prints one line per row. wrong counts a release other than the
 // expected one; review counts no release where one was expected.
-func scoreNotes(ctx context.Context, model triage.LLM, rows []notesRow, out io.Writer) (right, wrong, review int) {
+func scoreNotes(ctx context.Context, model triage.LLM, pages map[string]notesPage, rows []notesRow, out io.Writer) (right, wrong, review int) {
 	tw := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
 	fmt.Fprintln(tw, "cve\trepository\texpected\tgot\twhy not")
 	for _, row := range rows {
 		hit := cve.AssetHit{Name: row.Repository, Package: row.Repository, Ecosystem: "eval", Repo: "eval", Source: "eval"}
-		p := triage.New(triage.Deps{LLM: model, Fetcher: recordedNotes(row.Text),
+		p := triage.New(triage.Deps{LLM: model, Fetcher: recordedNotes(pages[row.Repository].Text),
 			Vulns: osv.NewIndex([]osv.Vuln{{Repo: "eval", Source: "eval", Package: row.Repository, CVEs: []string{row.CVE}, Repository: row.Repository}}),
 		}, triage.Options{ReleaseNotes: true})
 		got, why := p.FixFromNotes(ctx, row.CVE, hit)

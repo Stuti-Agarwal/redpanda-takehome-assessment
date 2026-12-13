@@ -38,20 +38,35 @@ type notesAnswer struct {
 // notesResult is a cached FixFromNotes answer.
 type notesResult struct{ fix, why string }
 
-// releaseTag is the first dotted version after "released this" on a GitHub
-// releases page ("… released this 11 Oct 00:56 v3.14.5 …").
-var releaseTag = regexp.MustCompile(`\bv?(\d+(?:\.\d+)+)\b`)
+// releaseHead is how a release starts after "<who> released this" on a GitHub
+// releases page fetched as text: the date and time, a note GitHub may add,
+// then the tag ("11 Oct 00:56 v3.14.5", "27 Nov 21:17 Immutable release. …
+// v1.6.0"). A release whose heading has another shape is skipped, so its fix
+// is not found and the result goes to review.
+var releaseHead = regexp.MustCompile(`^\d{1,2} [A-Z][a-z]{2} \d{1,2}:\d{2} (?:· \d+ commits to \S+ since this release )?(?:Immutable release\. Only release title and notes can be modified\. )?(\S+)`)
+
+// tagVersion is the version in a tag or an answer: "docker-v29.10.2",
+// "release-1.31.9", "R_2_8_3", "v1.6.0-rc.2", "7.1.2-37".
+var tagVersion = regexp.MustCompile(`\d+(?:[._]\d+)+(?:-?[A-Za-z][0-9A-Za-z.]*|-\d+)?`)
+
+func tagToVersion(tag string) string {
+	return strings.ReplaceAll(tagVersion.FindString(tag), "_", ".")
+}
 
 // release is one release on a releases page: its tag's version and its notes.
 type release struct{ version, notes string }
 
 // releases splits a GitHub releases page (as text, one line) into its
-// releases. Each starts after "<who> released this <date>", its tag first.
+// releases. A release whose tag holds no version ("nightly") is skipped.
 func releases(page string) []release {
 	var out []release
 	for _, s := range strings.Split(page, " released this ")[1:] {
-		if t := releaseTag.FindStringSubmatchIndex(s); t != nil {
-			out = append(out, release{version: s[t[2]:t[3]], notes: s[t[1]:]})
+		h := releaseHead.FindStringSubmatchIndex(s)
+		if h == nil {
+			continue
+		}
+		if v := tagToVersion(s[h[2]:h[3]]); v != "" {
+			out = append(out, release{version: v, notes: s[h[1]:]})
 		}
 	}
 	return out
@@ -119,7 +134,7 @@ func judgeNotes(ans notesAnswer, cveID string, named []release) notesResult {
 	default:
 		return notesResult{why: "the model could not tell from the release notes which release fixes " + cveID}
 	}
-	version := strings.TrimPrefix(strings.TrimSpace(ans.Release), "v")
+	version := tagToVersion(ans.Release)
 	q := normalizeText(ans.Quote)
 	for _, r := range named {
 		if r.version != version {

@@ -63,6 +63,38 @@ Useful commands:
 | `make migrate` / `make migrate-status` | Apply pending schema migrations (every start already does); list each migration as applied or pending |
 | `make down` / `make clean` | Stop; stop and delete the data and the downloaded model |
 
+## Demo on Redpanda's own repos
+
+```sh
+make demo-redpanda
+```
+
+The same demo, run on code Redpanda ships. Each repository is pinned at its latest GitHub release on 12 December 2026:
+
+| Repository | Release | Commit |
+|---|---|---|
+| `redpanda-data/connect` | v4.123.0 | `9dee29e51c79ca949876b454dc663a16b2df5789` |
+| `redpanda-data/console` | v3.15.0 | `783b726d365b66ecc3b8b78f40b624a751c60a75` |
+| `redpanda-data/redpanda`, only `src/go/rpk` | v26.2.2 | `fd30e45b31e0c5e9595e530121a0896e3ddd12a3` |
+
+`make redpanda-repos` fetches them into `seed/redpanda-repos/` (git-ignored, 98 MB). The scan writes to `seed/graph-redpanda/`, and the stack replays `seed/nvd_redpanda.json`: three real NVD records, one known-exploited, one whose code is called and one whose code is not. `seed/README.md` gives the rule that picked them. Connect is scanned for packages and known vulnerabilities only, not for call paths, because govulncheck on its main module needs about 7 GB and 23 minutes. Console's frontend lockfiles (`bun.lock`, `yarn.lock`) have no parser, so only its Go backend is scanned.
+
+Measured on 12 December 2026 in a 10 GiB colima VM, with the model on the host's Ollama (see "Faster" above) and already downloaded:
+
+- **Fetch:** 16 s the first time; a copy already at the pinned commit is kept.
+- **Scan:** 5 min 21 s. It found 2,208 packages (Connect 1,807, Console 212, rpk 189), 522 OSV entries and 47 govulncheck findings, 14 of them called.
+- **Triage:** all three CVEs were on the board 2 min 20 s after the stack started.
+
+What you will see:
+
+| CVE | Priority | Where | Proposed fix |
+|---|---|---|---|
+| `CVE-2026-59822` (LiteLLM, known-exploited) | P1 | litellm 1.65.1 in Connect's agent template, `internal/agent/template/uv.lock` | bump to 1.84.0; no diff, because `uv.lock` is not a file the fixer edits |
+| `CVE-2026-97044` (`golang.org/x/net`, hostname conversion) | P3 | called in Console (0.62.0) and rpk (0.55.0), also held in six Connect modules | `golang.org/x/net` to 0.64.0, one `go.mod` diff for each module |
+| `CVE-2026-97047` (`golang.org/x/net`, ReverseProxy trailers) | P3 | the same modules, with no call path | the same bump |
+
+Read these results with care. The P1 is a template that users copy, not a library that Connect runs. One of the Connect modules is under `testdata/`. For both `golang.org/x/net` CVEs the model got the attack vector wrong ("local").
+
 ## Hosted model, one call
 
 Off by default. `TRIAGE_MODE=single` replaces the route, extract and decide calls with one call that returns the class, the facts with their quotes, a priority and a rationale. It is meant for a model large enough to hold the whole task, which in practice means a hosted one. Any OpenAI-compatible endpoint works; there is no second client.

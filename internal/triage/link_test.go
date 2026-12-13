@@ -172,19 +172,19 @@ func TestYesNeedsThePackageNamedAsAPackage(t *testing.T) {
 }
 
 // A first yes the package-context check rejects goes to review with the
-// package, what the check found and the recheck's answer, whatever the
-// recheck says: never linked by the model, never dropped. "A flaw in
-// Next.js" names next only as a word.
+// package, what the check found and the recheck's answer, unless the
+// recheck gives a yes that passes the guards: never linked, never dropped.
+// "A flaw in Next.js" names next only as a word.
 func TestRejectedFirstYesGoesToReview(t *testing.T) {
 	for name, c := range map[string]struct {
 		product, recheck, said string
 		kev, kept              bool // kept: an exact name stays in the match, name-only
 	}{
-		"recheck no":                {"Next.js", no, "no", false, false},
-		"recheck yes":               {"Next.js", yes(quoteNext), "yes", false, false},
-		"recheck unclear":           {"Next.js", unclear, "unclear (the model said unclear)", false, false},
-		"exact name, recheck no":    {"Next", no, "no", false, true},
-		"exact name, exploited, no": {"Next", no, "no", true, true},
+		"recheck no":                 {"Next.js", no, "no", false, false},
+		"recheck yes, word only too": {"Next.js", yes("A flaw in Next.js allows remote code execution"), "unclear (" + wordOnly("next") + ")", false, false},
+		"recheck unclear":            {"Next.js", unclear, "unclear (the model said unclear)", false, false},
+		"exact name, recheck no":     {"Next", no, "no", false, true},
+		"exact name, exploited, no":  {"Next", no, "no", true, true},
 	} {
 		llm := linkLLM(c.product, "")
 		llm.answers["link"] = []string{yes("A flaw in " + c.product + " allows remote code execution"), c.recheck}
@@ -199,6 +199,38 @@ func TestRejectedFirstYesGoesToReview(t *testing.T) {
 		if (len(res.Match.Assets) == 1) != c.kept || c.kept && res.Match.Assets[0].LinkedBy != "name_only" {
 			t.Errorf("%s: assets %+v", name, res.Match.Assets)
 		}
+	}
+}
+
+// A recheck yes that passes every guard after a word-only first yes links
+// the package, marked model_recheck on the check and the asset, and the
+// cached answer keeps the mark.
+func TestCleanRecheckYesLinksOnRecheck(t *testing.T) {
+	first := yes("A flaw in Next.js allows remote code execution")
+	llm := linkLLM("Next.js", "")
+	llm.answers["link"] = []string{first, yes(quoteNext)}
+	res := run(t, setup{llm: llm, docs: advisory, assets: []match.Asset{pkg("npm", "next", "5.3.10")}}, advisoryFor("Next.js"))
+	c := res.Match.NameChecks[0]
+	if llm.calls["link"] != 2 || c.Verdict != "yes" || c.By != LinkedOnRecheck || c.Note != "first answer: "+wordOnly("next")+"; recheck: yes" {
+		t.Errorf("%d questions, check %+v", llm.calls["link"], c)
+	}
+	if len(res.Match.Assets) != 1 || res.Match.Assets[0].LinkedBy != LinkedOnRecheck || res.Status != cve.StatusPublished || res.Remediation == nil {
+		t.Errorf("assets %+v, status %s (%s), remediation %+v", res.Match.Assets, res.Status, res.ReviewReason, res.Remediation)
+	}
+
+	l := linkLLM("Next.js", "")
+	l.answers["link"] = []string{first, yes(quoteNext)}
+	p := New(Deps{LLM: l}, Options{})
+	src := []Source{{Name: "advisory", Text: advisoryFor("Next.js").Description}}
+	for range 2 {
+		checks := []cve.NameCheck{{Product: "Next.js", Ecosystem: "npm", Package: "next"}}
+		p.SamePackages(context.Background(), checks, src)
+		if checks[0].Verdict != "yes" || checks[0].By != LinkedOnRecheck {
+			t.Errorf("check %+v", checks[0])
+		}
+	}
+	if l.calls["link"] != 2 {
+		t.Errorf("%d questions, want the second ask answered from the cache", l.calls["link"])
 	}
 }
 

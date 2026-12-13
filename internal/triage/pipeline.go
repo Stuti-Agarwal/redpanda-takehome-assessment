@@ -345,7 +345,7 @@ func (p *Pipeline) matchInventory(ctx context.Context, rec cve.Record, ext cve.E
 		return facts, ctx.Err()
 	}
 	byModel = res.Match.InInventory && res.Match.Affected != cve.No && (byModel ||
-		slices.ContainsFunc(res.Match.Assets, func(a cve.AssetHit) bool { return a.LinkedBy == "model" }))
+		slices.ContainsFunc(res.Match.Assets, func(a cve.AssetHit) bool { return a.LinkedBy == "model" || a.LinkedBy == LinkedOnRecheck }))
 	// The model's fixed versions fit only an asset the model's name matched.
 	if byModel {
 		res.Remediation = match.Remediate(res.Match, ext, class)

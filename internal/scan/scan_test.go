@@ -584,7 +584,7 @@ dependencies = [
 [[package]]
 name = "local-lib"
 version = "0.2.0"
-source = { editable = "libs/local" }
+source = { editable = "libs/github-url-registry" }
 `))
 	if err != nil {
 		t.Fatal(err)
@@ -807,6 +807,87 @@ func TestDevFlag(t *testing.T) {
 		"[[package]]\nname = \"httpx\"\nversion = \"0.27.0\"\ngroups = [\"main\", \"dev\"]\n\n" +
 		"[[package]]\nname = \"pytest\"\nversion = \"7.0.0\"\ncategory = \"dev\"\n\n" +
 		"[[package]]\nname = \"wrapped\"\nversion = \"1.0.0\"\ngroups = [\n"))
+	// bun.lock and uv.lock mark nothing dev: the walk from the roots does.
+	bun, err := parseBunLock([]byte(`{
+  "workspaces": {
+    "": {
+      "dependencies": { "clsx": "^2.1.1" },
+      "devDependencies": { "@babel/core": "^7.29.7", "vite": "^5.0.0", "@types/node": "^22.0.0" },
+      "peerDependencies": { "react": "^18.0.0" },
+    },
+    "packages/ui": { "name": "ui", "dependencies": { "lodash": "^4.17.0" } },
+  },
+  "packages": {
+    "@babel/core": ["@babel/core@7.29.7", "", { "dependencies": { "semver": "^6.3.1" } }, "sha512-a"],
+    "@babel/core/semver": ["semver@6.3.1", "", {}, "sha512-b"],
+    "semver": ["semver@7.8.5", "", {}, "sha512-c"],
+    "clsx": ["clsx@2.1.1", "", { "dependencies": { "semver": "^7.0.0", "picocolors": "^1.0.0" }, "peerDependencies": { "@types/node": "*" }, "optionalPeers": ["@types/node"] }, "sha512-d"],
+    "vite": ["vite@5.0.0", "", { "dependencies": { "picocolors": "^1.0.0", "lodash": "^3.0.0" }, "optionalDependencies": { "fsevents": "~2.3.3" } }, "sha512-e"],
+    "picocolors": ["picocolors@1.1.0", "", {}, "sha512-f"],
+    "fsevents": ["fsevents@2.3.3", "", {}, "sha512-g"],
+    "@types/node": ["@types/node@22.0.0", "", {}, "sha512-h"],
+    "react": ["react@18.2.0", "", {}, "sha512-i"],
+    "lodash": ["lodash@3.10.1", "", {}, "sha512-j"],
+    "ui": ["ui@workspace:packages/ui"],
+    "ui/lodash": ["lodash@4.17.21", "", {}, "sha512-k"],
+    "orphan": ["orphan@1.0.0", "", {}, "sha512-l"],
+  }
+}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	uvLock := `version = 1
+
+[[package]]
+name = "app"
+version = "0.1.0"
+source = { editable = "." }
+dependencies = [
+    { name = "httpx" },
+]
+
+[package.optional-dependencies]
+cli = [
+    { name = "rich" },
+]
+
+[package.dev-dependencies]
+dev = [
+    { name = "pytest" },
+    { name = "rich" },
+]
+lint = [{ name = "Ruff" }]
+
+[package.metadata.requires-dev]
+dev = [{ name = "notlocked" }]
+
+[[package]]
+name = "httpx"
+version = "0.27.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [{ name = "idna" }]
+
+[package.optional-dependencies]
+http2 = [
+    { name = "h2" },
+]
+
+[[package]]
+name = "pytest"
+version = "8.0.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "idna" },
+    { name = "iniconfig" },
+]
+`
+	for _, n := range []string{"idna", "h2", "iniconfig", "ruff", "rich"} {
+		uvLock += fmt.Sprintf("\n[[package]]\nname = %q\nversion = \"1.0\"\nsource = { registry = \"https://pypi.org/simple\" }\n", n)
+	}
+	uv, err := parseUVLock([]byte(uvLock))
+	if err != nil {
+		t.Fatal(err)
+	}
 	for name, c := range map[string]struct {
 		got  map[string]bool
 		want map[string]bool
@@ -815,6 +896,15 @@ func TestDevFlag(t *testing.T) {
 		"composer.lock":     {devOf(composer), map[string]bool{"a/run@1.0.0": false, "phpunit/phpunit@10.5.2": true}},
 		"Pipfile.lock":      {devOf(pipfile), map[string]bool{"requests@2.25.0": false, "pytest@8.0.0": true}},
 		"poetry.lock":       {devOf(poetry), map[string]bool{"black@24.1.0": true, "httpx@0.27.0": false, "pytest@7.0.0": true, "wrapped@1.0.0": false}},
+		// Nested key: @babel/core's semver 6 is dev, the top-level 7 is clsx's. Shared: picocolors.
+		// An optional peer is not followed; a workspace resolves from its own copies (ui/lodash).
+		// A package no root reaches (orphan) stays product.
+		"bun.lock": {devOf(bun), map[string]bool{"@babel/core@7.29.7": true, "semver@6.3.1": true, "semver@7.8.5": false,
+			"clsx@2.1.1": false, "vite@5.0.0": true, "picocolors@1.1.0": false, "fsevents@2.3.3": true, "@types/node@22.0.0": true,
+			"react@18.2.0": false, "lodash@3.10.1": true, "lodash@4.17.21": false, "orphan@1.0.0": false}},
+		// rich is a dev group's and an extra's: extras are runtime. idna is shared; h2, an extra of httpx, is runtime.
+		"uv.lock": {devOf(uv), map[string]bool{"httpx@0.27.0": false, "pytest@8.0.0": true, "idna@1.0": false, "h2@1.0": false,
+			"iniconfig@1.0": true, "ruff@1.0": true, "rich@1.0": false}},
 	} {
 		if fmt.Sprint(c.got) != fmt.Sprint(c.want) {
 			t.Errorf("%s: dev %v, want %v", name, c.got, c.want)

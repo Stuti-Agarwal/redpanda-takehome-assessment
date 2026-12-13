@@ -7,7 +7,6 @@ package match
 
 import (
 	"slices"
-	"strings"
 
 	"cvetriage/internal/cve"
 )
@@ -89,8 +88,9 @@ func FixFromRanges(current string, ranges []cve.Range) string {
 	for _, raw := range ranges {
 		r := Expand(raw)
 		// A ">= X" with no upper bound marks where a branch starts, not where
-		// the flaw ends (Atlassian lists one per affected release).
-		if strings.ContainsAny(raw.From, "<>=") && open(r.ToExcl) && open(r.ToIncl) {
+		// the flaw ends (Atlassian lists one per affected release). An expression
+		// Expand cannot read (a strict ">") stays and blocks the target.
+		if r != raw && open(r.ToExcl) && open(r.ToIncl) {
 			continue
 		}
 		// An upper bound below the lower one is a build-number scheme

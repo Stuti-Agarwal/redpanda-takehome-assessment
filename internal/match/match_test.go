@@ -230,6 +230,7 @@ func TestFixFromRanges(t *testing.T) {
 		"Atlassian CVE-2023-22527: open \">=\" branch starts are dropped":    {"8.3.0", []cve.Range{{From: ">= 8.0.0"}, {From: ">= 8.3.0"}, x("8.0.0", "8.5.4")}, "8.5.4"},
 		"bound still inside another range: none":                             {"1.5", []cve.Range{x("0", "2.0"), x("1.9", "2.1")}, ""},
 		"every later version affected: none":                                 {"1.0", []cve.Range{x("0", "1.2"), {From: "1.2", ToExcl: "*"}}, ""},
+		"an expression that cannot be read blocks the target":                {"1.30.1", []cve.Range{x("1.13.10", "1.31.2"), {From: "> 1.31.1"}}, ""},
 		"Fortinet: inclusive upper bounds only":                              {"7.4.1", []cve.Range{{From: "7.4.0", ToIncl: "7.4.2"}, {From: "7.2.0", ToIncl: "7.2.6"}}, ""},
 		"Citrix CVE-2023-4966: build numbers":                                {"14.1", []cve.Range{x("14.1", "8.50"), x("13.1", "49.15")}, ""},
 		"Exchange CVE-2021-26855: one range runs backwards":                  {"15.2.300", []cve.Range{x("15.02.0", "15.02.0221.018"), x("15.02.0", "15.01.1979.006"), x("15.02.0", "15.02.0397.011")}, ""},

@@ -24,7 +24,8 @@ const (
 // SinglePromptVersion is the prompt version of single-call mode. Bump it
 // whenever singleSystem, prompts/single.json or Bounds changes.
 // single-v5.1: the single-v5 prompt text; a P1 now needs KEV or a call path.
-const SinglePromptVersion = "single-v5.1"
+// single-v5.2: the prompt states that P1 rule; DEPLOYMENT shows a call path.
+const SinglePromptVersion = "single-v5.2"
 
 // maxSourceChars caps each source text in the one prompt. Advisory pages
 // are already cut by the fetcher; this also bounds the feed's description.
@@ -60,7 +61,7 @@ asset_class, one of:
 Extraction rules:
 ` + extractRules + `
 Priority, decided last and only from the facts you extracted, the DEPLOYMENT block and the publisher version ranges block:
-- P1 patch now: actively exploited, or trivially exploitable on an exposed system we run. P2 patch in the current cycle. P3 schedule. P4 no action needed (including anything we do not run).
+- P1 patch now: only when known_exploited is true or code_scan_found_a_call_path is true in the DEPLOYMENT block; otherwise P2 at most. P2 patch in the current cycle. P3 schedule. P4 no action needed (including anything we do not run).
 - rationale: one or two sentences a busy engineer can act on, naming the affected asset.
 - confidence: your certainty from 0 to 1 that the whole answer is complete and correct.
 ` + publisherRangesRule
@@ -184,11 +185,12 @@ func (p *Pipeline) deployment(rec cve.Record, f Facts) string {
 		}
 	}
 	b, _ := json.MarshalIndent(struct {
-		Assets []asset `json:"assets_we_run_matching_the_publisher_product"`
-		KEV    bool    `json:"known_exploited"`
-		EPSS   float64 `json:"epss"`
-		CVSS   float64 `json:"cvss_score"`
-	}{assets, f.KEV, f.EPSS, f.CVSS}, "", " ")
+		Assets   []asset `json:"assets_we_run_matching_the_publisher_product"`
+		KEV      bool    `json:"known_exploited"`
+		EPSS     float64 `json:"epss"`
+		CVSS     float64 `json:"cvss_score"`
+		CallPath bool    `json:"code_scan_found_a_call_path,omitempty"`
+	}{assets, f.KEV, f.EPSS, f.CVSS, f.Reachable == cve.Yes}, "", " ")
 	return string(b)
 }
 
@@ -260,7 +262,10 @@ func (p *Pipeline) runSingle(ctx context.Context, rec cve.Record, sources []Sour
 	sources, cut := capSources(sources, maxSourceChars)
 	guard(&res, GuardInput, map[bool]string{false: "pass", true: "truncated"}[cut], "")
 
-	got, ok, err := p.ask(ctx, rec, sources, facts, &res)
+	// The model is shown the code scan's call path, the other P1 signal (Bounds).
+	ask := facts
+	ask.Reachable = withScan(cve.Match{}, sc.hits).Reachable
+	got, ok, err := p.ask(ctx, rec, sources, ask, &res)
 	if err != nil {
 		return cve.Result{}, false, err
 	}

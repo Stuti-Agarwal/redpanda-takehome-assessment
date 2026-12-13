@@ -18,7 +18,8 @@ import (
 // the old version are then re-triaged on replay instead of being skipped as
 // unchanged.
 // v5.1: the v5 prompt text; a P1 now needs KEV or a call path.
-const PromptVersion = "v5.1"
+// v5.2: the decide prompt states that P1 rule.
+const PromptVersion = "v5.2"
 
 var (
 	//go:embed prompts/route.json
@@ -80,7 +81,7 @@ const extractVerifySystem = extractSystem + `
 Work in this order: first list every version number that appears in the sources, then decide for each whether it is an affected bound or a fixed version, then fill in the object.`
 
 const decideSystem = `You are a vulnerability management lead deciding how urgently your organisation must act on one vulnerability. ` + untrustedRule + `
-Priorities: P1 patch now (actively exploited or trivially exploitable on an exposed system we run), P2 patch in the current cycle, P3 schedule, P4 no action needed.
+Priorities: P1 patch now, only when known_exploited is true or inventory_match.reachable is "yes" (a code scan found our code calls the vulnerable function); otherwise P2 at most. P2 patch in the current cycle, P3 schedule, P4 no action needed.
 Weigh: whether we run an affected version, whether the preconditions hold in our deployment, exposure to the network, whether authentication is needed, exploitation signals, and how easy the fix is.
 rationale: one or two sentences a busy engineer can act on, naming the affected asset. confidence is your certainty from 0 to 1.`
 

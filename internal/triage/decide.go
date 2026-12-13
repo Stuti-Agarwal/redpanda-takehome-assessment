@@ -1,11 +1,12 @@
 // Bounds: the hard rules as the most and least urgent priority allowed (KEV + in inventory is P1; not in inventory is P4; precondition not met is at most P3; without KEV, P1 needs a call path from our code). A scan's "not reachable" never lowers them; see notReached.
-// decide: the model proposes a priority and rationale, which is clamped to the bounds.
+// decide: the model proposes a priority and rationale; a proposal outside the bounds is clamped and decided by rules.
 // FallbackPriority decides from rules alone when the model call fails; the result records decided_by.
 
 package triage
 
 import (
 	"context"
+	"fmt"
 	"strings"
 
 	"cvetriage/internal/cve"
@@ -107,11 +108,22 @@ func (p *Pipeline) decide(ctx context.Context, rec cve.Record, ext cve.Extractio
 		p.observe(Call{Step: "decide", Outcome: OutcomeInvalidFields})
 		return fallback
 	}
+	if bounded := proposed.Clamp(Bounds(f)); bounded != proposed {
+		// The model's rationale argues for a priority that is not the one
+		// published, so it is not shown (as in single mode).
+		return cve.Decision{Priority: bounded, DecidedBy: "rules", Rationale: rulesRationale(proposed, bounded)}
+	}
 	return cve.Decision{
-		Priority:  proposed.Clamp(Bounds(f)),
+		Priority:  proposed,
 		Rationale: truncate(strings.TrimSpace(ans.Rationale), maxRationale),
 		DecidedBy: "model",
 	}
+}
+
+// rulesRationale is the rationale of a decision the rules took over from
+// the model, in both modes.
+func rulesRationale(proposed, final cve.Priority) string {
+	return fmt.Sprintf("Decided by rules: the model proposed %s and the rules give %s.", proposed, final)
 }
 
 // factsRationale writes the rationale from checked facts when no model

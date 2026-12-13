@@ -227,10 +227,11 @@ func TestP1NeedsARuleSignal(t *testing.T) {
 		kev   bool
 		reach *reach.Index
 		want  cve.Priority
+		by    string // a cut P1 is decided by rules, its rationale not shown
 	}{
-		"no KEV, nothing reachable": {false, nil, cve.P2},
-		"KEV":                       {true, nil, cve.P1},
-		"a call path":               {false, finding(acme.ID, "billing", cve.Yes), cve.P1},
+		"no KEV, nothing reachable": {false, nil, cve.P2, "rules"},
+		"KEV":                       {true, nil, cve.P1, "model"},
+		"a call path":               {false, finding(acme.ID, "billing", cve.Yes), cve.P1, "model"},
 	} {
 		for _, mode := range []string{ModeMulti, ModeSingle} {
 			llm := goodLLM(0.9, "P1")
@@ -238,6 +239,9 @@ func TestP1NeedsARuleSignal(t *testing.T) {
 			res := run(t, setup{llm: llm, mode: mode, docs: advisory, kev: fakeKEV{listed: c.kev}, reach: c.reach, assets: []match.Asset{scanned}}, acme)
 			if res.Decision.Priority != c.want {
 				t.Errorf("%s, %s mode: priority %s, want %s", name, mode, res.Decision.Priority, c.want)
+			}
+			if d := res.Decision; d.DecidedBy != c.by || (c.by == "rules") != strings.HasPrefix(d.Rationale, "Decided by rules: the model proposed P1") {
+				t.Errorf("%s, %s mode: decided by %s, rationale %q", name, mode, d.DecidedBy, d.Rationale)
 			}
 		}
 	}

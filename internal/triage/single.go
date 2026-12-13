@@ -298,7 +298,7 @@ func (p *Pipeline) runSingle(ctx context.Context, rec cve.Record, sources []Sour
 			final = bounded
 		}
 		res.Decision = cve.Decision{Priority: final, DecidedBy: "rules",
-			Rationale: fmt.Sprintf("Decided by rules: the model proposed %s and the rules give %s.", got.priority, final)}
+			Rationale: rulesRationale(got.priority, final)}
 	}
 	guard(&res, GuardCompare, outcome, fmt.Sprintf("model %s, rules %s", got.priority, FallbackPriority(facts)))
 	res.Match.BlastRadius = blastRadius(holders, res.Match.Assets)

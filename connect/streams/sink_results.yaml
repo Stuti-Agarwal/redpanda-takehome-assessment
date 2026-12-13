@@ -1,5 +1,5 @@
 # Consume `triage.results` and upsert into the `triage` table with parameterised SQL.
-# Version guard `WHERE triage.version <= EXCLUDED.version` so stale or replayed results never overwrite newer ones.
+# Version guard `WHERE triage.version <= EXCLUDED.version` so stale or replayed results never overwrite newer ones; a write the guard skips is logged (WARN) and counted (`triage_results_skipped`).
 # Malformed records go to `triage.dlq`; a Postgres outage is retried, so results back up in the topic and are never lost.
 
 input:
@@ -27,6 +27,60 @@ pipeline:
           !content().string().re_match("(?:^|[^\\\\])(?:\\\\\\\\)*\\\\u0000")
         root = if !$ok.catch(false) { throw("result does not match the triage schema") }
 
+    # Write the valid results. The statement that applies the guard also
+    # says whether it wrote, so a skipped write is reported by the decision
+    # itself, not by a second read that a concurrent write could race.
+    - switch:
+        - check: '!errored()'
+          processors:
+            # Retried until Postgres answers: an outage backs results up in
+            # the topic and never dead-letters them.
+            - retry:
+                backoff:
+                  max_elapsed_time: 0s
+                processors:
+                  - branch:
+                      processors:
+                        - sql_raw:
+                            driver: postgres
+                            dsn: ${CONNECT_DSN}
+                            # triaged_at arrives as an ISO 8601 string, which TIMESTAMPTZ
+                            # accepts; an epoch number would be rejected. The outer SELECT
+                            # sees the table as it was before the INSERT, so `stored` is the
+                            # version that blocked the write when nothing was written.
+                            query: |
+                              WITH written AS (
+                                INSERT INTO triage (cve_id, priority, status, kev, input_hash, prompt_version, version, payload, updated_at)
+                                VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9::timestamptz)
+                                ON CONFLICT (cve_id) DO UPDATE SET
+                                  priority = EXCLUDED.priority, status = EXCLUDED.status,
+                                  kev = EXCLUDED.kev, input_hash = EXCLUDED.input_hash, prompt_version = EXCLUDED.prompt_version,
+                                  version = EXCLUDED.version, payload = EXCLUDED.payload, updated_at = EXCLUDED.updated_at
+                                WHERE triage.version <= EXCLUDED.version
+                                RETURNING 1
+                              )
+                              SELECT EXISTS (SELECT 1 FROM written) AS written, (SELECT version FROM triage WHERE cve_id = $1) AS stored
+                            args_mapping: |
+                              root = [
+                                this.cve_id, this.decision.priority, this.status,
+                                this.signals.kev, this.input_hash, this.prompt_version, this.version,
+                                content().string(), this.triaged_at
+                              ]
+                      result_map: |
+                        meta written = this.index(0).written
+                        meta stored = this.index(0).stored
+            # Versions are milliseconds since the epoch (enrich_route); a row
+            # stored before that holds a cve.raw offset and reads as 1970.
+            - switch:
+                - check: '@written == false'
+                  processors:
+                    - log:
+                        level: WARN
+                        message: 'skipped stale result for ${! this.cve_id }: stored version ${! @stored } (${! (@stored / 1000).floor().ts_format("2006-01-02T15:04:05Z", "UTC") }) is newer than this result''s version ${! this.version } (${! (this.version / 1000).floor().ts_format("2006-01-02T15:04:05Z", "UTC") })'
+                    - metric:
+                        type: counter
+                        name: triage_results_skipped
+
 output:
   switch:
     cases:
@@ -43,23 +97,6 @@ output:
           processors:
             - mapping: |
                 meta "dlq-error" = error()
+      # Valid results were written (or skipped) above.
       - output:
-          sql_raw:
-            driver: postgres
-            dsn: ${CONNECT_DSN}
-            # triaged_at arrives as an ISO 8601 string, which TIMESTAMPTZ
-            # accepts; an epoch number would be rejected.
-            query: |
-              INSERT INTO triage (cve_id, priority, status, kev, input_hash, prompt_version, version, payload, updated_at)
-              VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9::timestamptz)
-              ON CONFLICT (cve_id) DO UPDATE SET
-                priority = EXCLUDED.priority, status = EXCLUDED.status,
-                kev = EXCLUDED.kev, input_hash = EXCLUDED.input_hash, prompt_version = EXCLUDED.prompt_version,
-                version = EXCLUDED.version, payload = EXCLUDED.payload, updated_at = EXCLUDED.updated_at
-              WHERE triage.version <= EXCLUDED.version
-            args_mapping: |
-              root = [
-                this.cve_id, this.decision.priority, this.status,
-                this.signals.kev, this.input_hash, this.prompt_version, this.version,
-                content().string(), this.triaged_at
-              ]
+          drop: {}

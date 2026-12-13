@@ -6,7 +6,7 @@
 
 tests:
   - name: a valid result passes the schema check
-    target_processors: '../streams/sink_results.yaml#/pipeline/processors'
+    target_processors: '../streams/sink_results.yaml#/pipeline/processors/0'
     input_batch:
       - content: '{"cve_id":"CVE-2026-10001","version":3,"decision":{"priority":"P2"},"status":"published","signals":{"kev":false},"input_hash":"h","prompt_version":"v5","triaged_at":"2026-12-12T10:00:00Z","reason":"a flaw"}'
       - content: '{"cve_id":"CVE-2026-10001","version":3,"decision":{"priority":"P2"},"status":"published","signals":{"kev":false},"input_hash":"h","prompt_version":"v5","triaged_at":"2026-12-12T10:00:00Z","reason":"a null byte (\\u0000) in a path"}'
@@ -15,7 +15,7 @@ tests:
         - bloblang: '!errored() && this.reason.contains("u0000")'
 
   - name: a NUL escape is dead-lettered, not retried
-    target_processors: '../streams/sink_results.yaml#/pipeline/processors'
+    target_processors: '../streams/sink_results.yaml#/pipeline/processors/0'
     input_batch:
       - content: '{"cve_id":"CVE-2026-10001","version":3,"decision":{"priority":"P2"},"status":"published","signals":{"kev":false},"input_hash":"h","prompt_version":"v5","triaged_at":"2026-12-12T10:00:00Z","reason":"a\u0000flaw"}'
       - content: '{"cve_id":"CVE-2026-10001","version":3,"decision":{"priority":"P2"},"status":"published","signals":{"kev":false},"input_hash":"h","prompt_version":"v5","triaged_at":"2026-12-12T10:00:00Z","reason":"\\\u0000"}'

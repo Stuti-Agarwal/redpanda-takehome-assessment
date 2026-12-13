@@ -1,4 +1,4 @@
-# Consume `cve.raw`; project each record to the fields the worker needs and stamp its offset as the version.
+# Consume `cve.raw`; project each record to the fields the worker needs and stamp its cve.raw timestamp as the version.
 # Add signals: KEV hint, one CVSS score chosen by rule, whether the vendor or product is in our inventory (one keyed query, see step 2), and the EPSS score when the lane depends on it.
 # `switch` output by fixed rules to `cve.priority`, `cve.standard` or `cve.ignored`; thresholds come from env. No model is involved.
 
@@ -35,9 +35,12 @@ pipeline:
           })
         })
         root.reason = this.reason.or("")
-        # The offset in cve.raw only ever grows for one CVE (same key, same
-        # partition), which makes it a safe version for the sink's guard.
-        root.version = @kafka_offset
+        # The version the sink guards on: the time Redpanda appended the record
+        # to cve.raw, in milliseconds (the topic uses LogAppendTime, so one
+        # clock orders every producer). Unlike the offset it keeps growing
+        # when the topic is deleted and created again; a re-triage writes a
+        # new record, so it is newer even when the NVD record is unchanged.
+        root.version = @kafka_timestamp_ms
         # NVD copies CISA's KEV date onto the record. It is a routing hint;
         # the worker checks the kev table before applying the P1 rule.
         root.signals.kev = this.exists("cisaExploitAdd")

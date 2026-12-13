@@ -6,3 +6,5 @@
 !internal
 !seed
 !db
+# Fetched by `make redpanda-repos`; the services read it through the ./seed mount.
+seed/redpanda-repos

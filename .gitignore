@@ -54,3 +54,6 @@ seed/images/
 seed/keys.json
 # Written by `make repo-graph`.
 seed/graph/
+# Fetched and written by `make demo-redpanda`.
+seed/redpanda-repos/
+seed/graph-redpanda/

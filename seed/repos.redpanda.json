@@ -1,0 +1,7 @@
+{
+  "sources": [
+    {"name": "connect", "path": "redpanda-repos/connect", "owner": "redpanda-data", "service": "redpanda-connect", "reach": false},
+    {"name": "console", "path": "redpanda-repos/console", "owner": "redpanda-data", "service": "redpanda-console"},
+    {"name": "redpanda", "path": "redpanda-repos/redpanda", "owner": "redpanda-data", "service": "rpk"}
+  ]
+}

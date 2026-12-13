@@ -14,6 +14,9 @@ Data shipped with the repository.
 | `graph/` | Generated, git-ignored, written by `make repo-graph`: `scan.json` (one snapshot per source) and the `inventory.json`, `reach.json`, `vulns.json` derived from it. |
 | `nvd_demo.json` | Eleven real NVD records, one per routing path, replayed by default when `NVD_OFFLINE=1` so the demo finishes in minutes on a CPU model. Two are from `nvd_sample.json`; nine were fetched from NVD on 10 December 2026 because the sample has no known-exploited, rejected, old or vendor-only record, and none in a Go module, a Python lockfile or an image. See the table below. In offline mode a record's age (`MAX_AGE_DAYS`) is measured from the page's top-level `timestamp` (9 December 2026, set as `AGE_AS_OF` by the `connect` service), not from today, so the set routes the same on any day. |
 | `nvd_sample.json` | A recorded NVD API 2.0 response (60 CVEs published 7 to 9 December 2026): the records that touch the inventory plus a slice of unrelated ones. Replayed by `connect/offline/ingest_nvd.yaml` when `NVD_OFFLINE=1` and `NVD_SAMPLE_PATH=/seed/nvd_sample.json`. |
+| `repos.redpanda.json`, `redpanda-repos/` | The sources file `make demo-redpanda` scans and the checkouts it reads: Redpanda Connect, Redpanda Console and rpk (`src/go/rpk` of the redpanda repository), each one commit with no history, pinned in the `redpanda-repos` target of the Makefile. `redpanda-repos/` is git-ignored and fetched by `make redpanda-repos`. Connect has `"reach": false`: govulncheck on its main module was killed for memory in a 10 GiB Docker VM, and on the host it took 23 minutes and 6.9 GB. |
+| `graph-redpanda/` | Generated, git-ignored: the `graph/` files for those three repositories. |
+| `nvd_redpanda.json` | Three real NVD records for `make demo-redpanda`, fetched from NVD on 12 December 2026 (page timestamp 13 December, UTC). See the rule below. |
 
 ## The demo set
 
@@ -30,3 +33,16 @@ Data shipped with the repository.
 | `CVE-2026-130017` | Apache Polaris: a vendor we buy from, a product we do not list, CVSS 6.1, EPSS under 0.1 | ignored, `ignored_reason: vendor_only_no_signal` |
 | `CVE-2026-119327` | uv: nothing links it to the inventory | ignored |
 | `CVE-2026-102629` | Rejected by its publisher | ignored |
+
+## The Redpanda set
+
+`nvd_redpanda.json` holds one CVE per path, taken from the scan of the pinned repositories (`seed/graph-redpanda/`). Files under `testdata/` are left out: Go never builds them. Only CVE ids count, since NVD has no record for a GO- or GHSA- id. Among the candidates for a path, the CVE held by the most repositories wins, then the newest id.
+
+| CVE | Path | Where |
+|---|---|---|
+| `CVE-2026-59822` | On the CISA known-exploited list (catalogue of 11 December 2026). The only other one is CVE-2026-48710 (starlette), in the same file. | litellm 1.65.1 in Connect's `internal/agent/template/uv.lock` |
+| `CVE-2026-97044` | govulncheck: called (`idna.ToASCII`) | `golang.org/x/net` in Console (0.62.0) and rpk (0.55.0); Connect also holds it |
+| `CVE-2026-97047` | govulncheck: not called | `golang.org/x/net`, the same three repositories |
+
+Each record was fetched without an API key, seven seconds apart (NVD allows five requests in 30 seconds), with
+`curl -s "https://services.nvd.nist.gov/rest/json/cves/2.0?cveId=<id>"`, and the three were joined into one page with `jq -s` (the latest `timestamp` kept).

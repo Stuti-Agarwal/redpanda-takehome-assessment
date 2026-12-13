@@ -1,0 +1,860 @@
+{
+ "resultsPerPage": 3,
+ "startIndex": 0,
+ "totalResults": 3,
+ "format": "NVD_CVE",
+ "version": "2.0",
+ "timestamp": "2026-12-13T03:01:30.942",
+ "vulnerabilities": [
+  {
+   "cve": {
+    "id": "CVE-2026-59822",
+    "sourceIdentifier": "security-advisories@github.com",
+    "published": "2026-07-08T20:16:57.683",
+    "lastModified": "2026-10-25T17:10:00.197",
+    "vulnStatus": "Analyzed",
+    "cveTags": [],
+    "descriptions": [
+     {
+      "lang": "en",
+      "value": "LiteLLM is a proxy server (AI Gateway) to call LLM APIs in OpenAI (or native) format. Prior to 1.84.0, LiteLLM's MCP Streamable HTTP endpoint allowed an unauthenticated attacker to use a fabricated Authorization header to trigger an OAuth2 passthrough fallback path that replaced failed LiteLLM key validation with an empty UserAPIKeyAuth() object, allowing requests to reach MCP tooling without a valid LiteLLM key. This issue is fixed in version 1.84.0."
+     },
+     {
+      "lang": "es",
+      "value": "LiteLLM es un servidor proxy (AI Gateway) para llamar a las API de LLM en formato OpenAI (o nativo). Antes de la versión 1.84.0, el endpoint HTTP MCP Streamable de LiteLLM permitía a un atacante no autenticado utilizar un encabezado de autorización falsificado para activar una ruta de respaldo de paso de OAuth2 que reemplazaba la validación fallida de la clave de LiteLLM con un objeto UserAPIKeyAuth() vacío, permitiendo que las solicitudes llegaran a las herramientas de MCP sin una clave de LiteLLM válida. Este problema está solucionado en la versión 1.84.0."
+     }
+    ],
+    "affected": [
+     {
+      "source": "security-advisories@github.com",
+      "affectedData": [
+       {
+        "vendor": "BerriAI",
+        "product": "litellm",
+        "versions": [
+         {
+          "version": "< 1.84.0",
+          "status": "affected"
+         }
+        ]
+       }
+      ]
+     }
+    ],
+    "metrics": {
+     "cvssMetricV40": [
+      {
+       "source": "security-advisories@github.com",
+       "type": "Secondary",
+       "cvssData": {
+        "version": "4.0",
+        "vectorString": "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:L/VA:N/SC:N/SI:N/SA:N/E:X/CR:X/IR:X/AR:X/MAV:X/MAC:X/MAT:X/MPR:X/MUI:X/MVC:X/MVI:X/MVA:X/MSC:X/MSI:X/MSA:X/S:X/AU:X/R:X/V:X/RE:X/U:X",
+        "baseScore": 8.8,
+        "baseSeverity": "HIGH",
+        "attackVector": "NETWORK",
+        "attackComplexity": "LOW",
+        "attackRequirements": "NONE",
+        "privilegesRequired": "NONE",
+        "userInteraction": "NONE",
+        "vulnConfidentialityImpact": "HIGH",
+        "vulnIntegrityImpact": "LOW",
+        "vulnAvailabilityImpact": "NONE",
+        "subConfidentialityImpact": "NONE",
+        "subIntegrityImpact": "NONE",
+        "subAvailabilityImpact": "NONE",
+        "exploitMaturity": "NOT_DEFINED",
+        "confidentialityRequirement": "NOT_DEFINED",
+        "integrityRequirement": "NOT_DEFINED",
+        "availabilityRequirement": "NOT_DEFINED",
+        "modifiedAttackVector": "NOT_DEFINED",
+        "modifiedAttackComplexity": "NOT_DEFINED",
+        "modifiedAttackRequirements": "NOT_DEFINED",
+        "modifiedPrivilegesRequired": "NOT_DEFINED",
+        "modifiedUserInteraction": "NOT_DEFINED",
+        "modifiedVulnConfidentialityImpact": "NOT_DEFINED",
+        "modifiedVulnIntegrityImpact": "NOT_DEFINED",
+        "modifiedVulnAvailabilityImpact": "NOT_DEFINED",
+        "modifiedSubConfidentialityImpact": "NOT_DEFINED",
+        "modifiedSubIntegrityImpact": "NOT_DEFINED",
+        "modifiedSubAvailabilityImpact": "NOT_DEFINED",
+        "Safety": "NOT_DEFINED",
+        "Automatable": "NOT_DEFINED",
+        "Recovery": "NOT_DEFINED",
+        "valueDensity": "NOT_DEFINED",
+        "vulnerabilityResponseEffort": "NOT_DEFINED",
+        "providerUrgency": "NOT_DEFINED"
+       }
+      }
+     ],
+     "cvssMetricV31": [
+      {
+       "source": "nvd@nist.gov",
+       "type": "Primary",
+       "cvssData": {
+        "version": "3.1",
+        "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:L/A:N",
+        "baseScore": 8.2,
+        "baseSeverity": "HIGH",
+        "attackVector": "NETWORK",
+        "attackComplexity": "LOW",
+        "privilegesRequired": "NONE",
+        "userInteraction": "NONE",
+        "scope": "UNCHANGED",
+        "confidentialityImpact": "HIGH",
+        "integrityImpact": "LOW",
+        "availabilityImpact": "NONE"
+       },
+       "exploitabilityScore": 3.9,
+       "impactScore": 4.2
+      }
+     ],
+     "ssvcV203": [
+      {
+       "source": "134c704f-9b21-4f2e-91b3-4a467353bcc0",
+       "ssvcData": {
+        "timestamp": "2026-09-02T00:00:00+00:00",
+        "id": "CVE-2026-59822",
+        "options": [
+         {
+          "exploitation": "active"
+         },
+         {
+          "automatable": "yes"
+         },
+         {
+          "technicalImpact": "partial"
+         }
+        ],
+        "role": "CISA Coordinator",
+        "version": "2.0.3"
+       }
+      }
+     ]
+    },
+    "cisaExploitAdd": "2026-09-02",
+    "cisaActionDue": "2026-09-16",
+    "cisaRequiredAction": "Apply mitigations in accordance with vendor instructions, ensuring compliance with CISA’s BOD 26-04 Prioritizing Security Updates Based on Risk (see URL in Notes) guidance and CISA’s “Forensics Triage Requirements” (see URL in Notes). Follow applicable BOD 26-04 guidance for cloud services or discontinue use of the product if mitigations are unavailable. Stakeholders are responsible for evaluating each asset's internet exposure and ensuring adherence to BOD 26-04 patching guidelines.",
+    "cisaVulnerabilityName": "BerriAI LiteLLM Improper Authentication Vulnerability",
+    "weaknesses": [
+     {
+      "source": "security-advisories@github.com",
+      "type": "Secondary",
+      "description": [
+       {
+        "lang": "en",
+        "value": "CWE-287"
+       },
+       {
+        "lang": "en",
+        "value": "CWE-306"
+       }
+      ]
+     }
+    ],
+    "configurations": [
+     {
+      "nodes": [
+       {
+        "operator": "OR",
+        "negate": false,
+        "cpeMatch": [
+         {
+          "vulnerable": true,
+          "criteria": "cpe:2.3:a:litellm:litellm:*:*:*:*:*:*:*:*",
+          "versionEndExcluding": "1.84.0",
+          "matchCriteriaId": "0432AF82-95FD-4358-9414-7B41889CEFD2"
+         }
+        ]
+       }
+      ]
+     }
+    ],
+    "references": [
+     {
+      "url": "https://github.com/BerriAI/litellm/commit/73869f0faf7d11ee21adcb5f91b8c33a340b6c2c",
+      "source": "security-advisories@github.com",
+      "tags": [
+       "Patch"
+      ]
+     },
+     {
+      "url": "https://github.com/BerriAI/litellm/pull/26463",
+      "source": "security-advisories@github.com",
+      "tags": [
+       "Issue Tracking",
+       "Patch"
+      ]
+     },
+     {
+      "url": "https://github.com/BerriAI/litellm/releases/tag/v1.84.0",
+      "source": "security-advisories@github.com",
+      "tags": [
+       "Product",
+       "Release Notes"
+      ]
+     },
+     {
+      "url": "https://github.com/BerriAI/litellm/security/advisories/GHSA-7488-6r32-c95q",
+      "source": "security-advisories@github.com",
+      "tags": [
+       "Mitigation",
+       "Patch",
+       "Vendor Advisory"
+      ]
+     },
+     {
+      "url": "https://www.cisa.gov/known-exploited-vulnerabilities-catalog?field_cve=CVE-2026-59822",
+      "source": "134c704f-9b21-4f2e-91b3-4a467353bcc0",
+      "tags": [
+       "US Government Resource"
+      ]
+     },
+     {
+      "url": "https://www.wiz.io/blog/ai-infrastructure-honeypot",
+      "source": "134c704f-9b21-4f2e-91b3-4a467353bcc0",
+      "tags": [
+       "Third Party Advisory"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "cve": {
+    "id": "CVE-2026-97044",
+    "sourceIdentifier": "security@golang.org",
+    "published": "2026-12-10T22:21:08.410",
+    "lastModified": "2026-12-10T22:21:08.410",
+    "vulnStatus": "Received",
+    "cveTags": [],
+    "descriptions": [
+     {
+      "lang": "en",
+      "value": "Conversion of Unicode hostnames to ASCII did not limit the maximum size of DNS labels, resulting in potential excessive CPU consumption while processing a long, invalid hostname. IDNA processing now checks the length of labels for validity before conversion."
+     }
+    ],
+    "affected": [
+     {
+      "source": "security@golang.org",
+      "affectedData": [
+       {
+        "vendor": "Go standard library",
+        "product": "net/http",
+        "defaultStatus": "unaffected",
+        "collectionURL": "https://pkg.go.dev",
+        "packageName": "net/http",
+        "programRoutines": [
+         {
+          "name": "Request.write"
+         },
+         {
+          "name": "http2authorityAddr"
+         },
+         {
+          "name": "idnaASCII"
+         }
+        ],
+        "versions": [
+         {
+          "version": "0",
+          "lessThan": "1.26.12",
+          "versionType": "semver",
+          "status": "affected"
+         }
+        ]
+       },
+       {
+        "vendor": "Go standard library",
+        "product": "net/http/internal/httpcommon",
+        "defaultStatus": "unaffected",
+        "collectionURL": "https://pkg.go.dev",
+        "packageName": "net/http/internal/httpcommon",
+        "programRoutines": [
+         {
+          "name": "EncodeHeaders"
+         }
+        ],
+        "versions": [
+         {
+          "version": "0",
+          "lessThan": "1.26.12",
+          "versionType": "semver",
+          "status": "affected"
+         }
+        ]
+       },
+       {
+        "vendor": "Go standard library",
+        "product": "net/http",
+        "defaultStatus": "unaffected",
+        "collectionURL": "https://pkg.go.dev",
+        "packageName": "net/http",
+        "programRoutines": [
+         {
+          "name": "Request.write"
+         },
+         {
+          "name": "idnaASCII"
+         },
+         {
+          "name": "shouldCopyHeaderOnRedirect"
+         },
+         {
+          "name": "Client.CloseIdleConnections"
+         },
+         {
+          "name": "Client.Do"
+         },
+         {
+          "name": "Client.Get"
+         },
+         {
+          "name": "Client.Head"
+         },
+         {
+          "name": "Client.Post"
+         },
+         {
+          "name": "Client.PostForm"
+         },
+         {
+          "name": "ClientConn.Close"
+         },
+         {
+          "name": "ClientConn.RoundTrip"
+         },
+         {
+          "name": "Get"
+         },
+         {
+          "name": "Head"
+         },
+         {
+          "name": "Post"
+         },
+         {
+          "name": "PostForm"
+         },
+         {
+          "name": "Request.Write"
+         },
+         {
+          "name": "Request.WriteProxy"
+         },
+         {
+          "name": "Transport.CloseIdleConnections"
+         },
+         {
+          "name": "Transport.NewClientConn"
+         },
+         {
+          "name": "Transport.RoundTrip"
+         },
+         {
+          "name": "http1ClientConn.Close"
+         },
+         {
+          "name": "http1ClientConn.RoundTrip"
+         },
+         {
+          "name": "http2ClientConn.RoundTrip"
+         },
+         {
+          "name": "http2RoundTripper.RoundTrip"
+         }
+        ],
+        "versions": [
+         {
+          "version": "1.27.0-0",
+          "lessThan": "1.27.5",
+          "versionType": "semver",
+          "status": "affected"
+         }
+        ]
+       },
+       {
+        "vendor": "Go standard library",
+        "product": "net/http/internal/http2",
+        "defaultStatus": "unaffected",
+        "collectionURL": "https://pkg.go.dev",
+        "packageName": "net/http/internal/http2",
+        "programRoutines": [
+         {
+          "name": "authorityAddr"
+         },
+         {
+          "name": "ClientConn.RoundTrip"
+         },
+         {
+          "name": "NetHTTPClientConn.RoundTrip"
+         },
+         {
+          "name": "Transport.AddConn"
+         },
+         {
+          "name": "Transport.RoundTrip"
+         },
+         {
+          "name": "Transport.RoundTripOpt"
+         }
+        ],
+        "versions": [
+         {
+          "version": "1.27.0-0",
+          "lessThan": "1.27.5",
+          "versionType": "semver",
+          "status": "affected"
+         }
+        ]
+       },
+       {
+        "vendor": "Go standard library",
+        "product": "net/http/internal/httpcommon",
+        "defaultStatus": "unaffected",
+        "collectionURL": "https://pkg.go.dev",
+        "packageName": "net/http/internal/httpcommon",
+        "programRoutines": [
+         {
+          "name": "EncodeHeaders"
+         }
+        ],
+        "versions": [
+         {
+          "version": "1.27.0-0",
+          "lessThan": "1.27.5",
+          "versionType": "semver",
+          "status": "affected"
+         }
+        ]
+       },
+       {
+        "vendor": "golang.org/x/net",
+        "product": "golang.org/x/net/idna",
+        "defaultStatus": "unaffected",
+        "collectionURL": "https://pkg.go.dev",
+        "packageName": "golang.org/x/net/idna",
+        "programRoutines": [
+         {
+          "name": "encode"
+         },
+         {
+          "name": "Profile.ToASCII"
+         },
+         {
+          "name": "Profile.ToUnicode"
+         },
+         {
+          "name": "ToASCII"
+         },
+         {
+          "name": "ToUnicode"
+         }
+        ],
+        "versions": [
+         {
+          "version": "0",
+          "lessThan": "0.64.0",
+          "versionType": "semver",
+          "status": "affected"
+         }
+        ]
+       }
+      ]
+     }
+    ],
+    "metrics": {},
+    "references": [
+     {
+      "url": "https://go.dev/cl/851666",
+      "source": "security@golang.org"
+     },
+     {
+      "url": "https://go.dev/cl/851765",
+      "source": "security@golang.org"
+     },
+     {
+      "url": "https://go.dev/cl/868821",
+      "source": "security@golang.org"
+     },
+     {
+      "url": "https://go.dev/cl/868822",
+      "source": "security@golang.org"
+     },
+     {
+      "url": "https://go.dev/issue/82374",
+      "source": "security@golang.org"
+     },
+     {
+      "url": "https://groups.google.com/g/golang-announce/c/m-SiZ8ZdQyI",
+      "source": "security@golang.org"
+     },
+     {
+      "url": "https://pkg.go.dev/vuln/GO-2026-7051",
+      "source": "security@golang.org"
+     }
+    ]
+   }
+  },
+  {
+   "cve": {
+    "id": "CVE-2026-97047",
+    "sourceIdentifier": "security@golang.org",
+    "published": "2026-12-10T22:21:08.540",
+    "lastModified": "2026-12-10T22:21:08.540",
+    "vulnStatus": "Received",
+    "cveTags": [],
+    "descriptions": [
+     {
+      "lang": "en",
+      "value": "A malicious backend returning a very large number of trailers could cause excessive consumption in ReverseProxy, due to inefficient trailer deduplication in the net/http server. The server now handles deduplication of large numbers of trailers more efficiently."
+     }
+    ],
+    "affected": [
+     {
+      "source": "security@golang.org",
+      "affectedData": [
+       {
+        "vendor": "Go standard library",
+        "product": "net/http",
+        "defaultStatus": "unaffected",
+        "collectionURL": "https://pkg.go.dev",
+        "packageName": "net/http",
+        "programRoutines": [
+         {
+          "name": "http2responseWriterState.declareTrailer"
+         },
+         {
+          "name": "http2responseWriterState.promoteUndeclaredTrailers"
+         },
+         {
+          "name": "http2responseWriterState.writeChunk"
+         }
+        ],
+        "versions": [
+         {
+          "version": "0",
+          "lessThan": "1.26.12",
+          "versionType": "semver",
+          "status": "affected"
+         }
+        ]
+       },
+       {
+        "vendor": "Go standard library",
+        "product": "net/http/httputil",
+        "defaultStatus": "unaffected",
+        "collectionURL": "https://pkg.go.dev",
+        "packageName": "net/http/httputil",
+        "programRoutines": [
+         {
+          "name": "ReverseProxy.ServeHTTP"
+         }
+        ],
+        "versions": [
+         {
+          "version": "0",
+          "lessThan": "1.26.12",
+          "versionType": "semver",
+          "status": "affected"
+         }
+        ]
+       },
+       {
+        "vendor": "Go standard library",
+        "product": "net/http/httputil",
+        "defaultStatus": "unaffected",
+        "collectionURL": "https://pkg.go.dev",
+        "packageName": "net/http/httputil",
+        "programRoutines": [
+         {
+          "name": "ReverseProxy.ServeHTTP"
+         },
+         {
+          "name": "ClientConn.Do"
+         },
+         {
+          "name": "ClientConn.Read"
+         },
+         {
+          "name": "ClientConn.Write"
+         },
+         {
+          "name": "DumpRequest"
+         },
+         {
+          "name": "DumpRequestOut"
+         },
+         {
+          "name": "DumpResponse"
+         },
+         {
+          "name": "ProxyRequest.SetXForwarded"
+         },
+         {
+          "name": "ServerConn.Read"
+         },
+         {
+          "name": "ServerConn.Write"
+         },
+         {
+          "name": "maxLatencyWriter.Write"
+         }
+        ],
+        "versions": [
+         {
+          "version": "1.27.0-0",
+          "lessThan": "1.27.5",
+          "versionType": "semver",
+          "status": "affected"
+         }
+        ]
+       },
+       {
+        "vendor": "Go standard library",
+        "product": "net/http/internal/http2",
+        "defaultStatus": "unaffected",
+        "collectionURL": "https://pkg.go.dev",
+        "packageName": "net/http/internal/http2",
+        "programRoutines": [
+         {
+          "name": "responseWriterState.declareTrailer"
+         },
+         {
+          "name": "responseWriterState.promoteUndeclaredTrailers"
+         },
+         {
+          "name": "responseWriterState.writeChunk"
+         },
+         {
+          "name": "ClientConn.Close"
+         },
+         {
+          "name": "ClientConn.Ping"
+         },
+         {
+          "name": "ClientConn.RoundTrip"
+         },
+         {
+          "name": "ClientConn.Shutdown"
+         },
+         {
+          "name": "Framer.ReadFrame"
+         },
+         {
+          "name": "Framer.ReadFrameForHeader"
+         },
+         {
+          "name": "Framer.ReadFrameHeader"
+         },
+         {
+          "name": "Framer.WriteContinuation"
+         },
+         {
+          "name": "Framer.WriteData"
+         },
+         {
+          "name": "Framer.WriteDataPadded"
+         },
+         {
+          "name": "Framer.WriteGoAway"
+         },
+         {
+          "name": "Framer.WriteHeaders"
+         },
+         {
+          "name": "Framer.WritePing"
+         },
+         {
+          "name": "Framer.WritePriority"
+         },
+         {
+          "name": "Framer.WritePriorityUpdate"
+         },
+         {
+          "name": "Framer.WritePushPromise"
+         },
+         {
+          "name": "Framer.WriteRSTStream"
+         },
+         {
+          "name": "Framer.WriteRawFrame"
+         },
+         {
+          "name": "Framer.WriteSettings"
+         },
+         {
+          "name": "Framer.WriteSettingsAck"
+         },
+         {
+          "name": "Framer.WriteWindowUpdate"
+         },
+         {
+          "name": "NetHTTPClientConn.Close"
+         },
+         {
+          "name": "NetHTTPClientConn.Ping"
+         },
+         {
+          "name": "NetHTTPClientConn.RoundTrip"
+         },
+         {
+          "name": "ReadFrameHeader"
+         },
+         {
+          "name": "Server.GracefulShutdown"
+         },
+         {
+          "name": "Server.ServeConn"
+         },
+         {
+          "name": "SettingsFrame.ForeachSetting"
+         },
+         {
+          "name": "Transport.AddConn"
+         },
+         {
+          "name": "Transport.CloseIdleConnections"
+         },
+         {
+          "name": "Transport.NewClientConn"
+         },
+         {
+          "name": "Transport.RoundTrip"
+         },
+         {
+          "name": "Transport.RoundTripOpt"
+         },
+         {
+          "name": "bufferedWriter.Flush"
+         },
+         {
+          "name": "bufferedWriter.Write"
+         },
+         {
+          "name": "bufferedWriterTimeoutWriter.Write"
+         },
+         {
+          "name": "chunkWriter.Write"
+         },
+         {
+          "name": "clientConnPool.GetClientConn"
+         },
+         {
+          "name": "gzipReader.Close"
+         },
+         {
+          "name": "gzipReader.Read"
+         },
+         {
+          "name": "noDialClientConnPool.GetClientConn"
+         },
+         {
+          "name": "requestBody.Close"
+         },
+         {
+          "name": "responseWriter.Flush"
+         },
+         {
+          "name": "responseWriter.FlushError"
+         },
+         {
+          "name": "responseWriter.Push"
+         },
+         {
+          "name": "responseWriter.Write"
+         },
+         {
+          "name": "responseWriter.WriteHeader"
+         },
+         {
+          "name": "responseWriter.WriteString"
+         },
+         {
+          "name": "serve400Handler.ServeHTTP"
+         },
+         {
+          "name": "serverConn.Flush"
+         },
+         {
+          "name": "stickyErrWriter.Write"
+         },
+         {
+          "name": "transportResponseBody.Close"
+         },
+         {
+          "name": "transportResponseBody.Read"
+         }
+        ],
+        "versions": [
+         {
+          "version": "1.27.0-0",
+          "lessThan": "1.27.5",
+          "versionType": "semver",
+          "status": "affected"
+         }
+        ]
+       },
+       {
+        "vendor": "golang.org/x/net",
+        "product": "golang.org/x/net/http2",
+        "defaultStatus": "unaffected",
+        "collectionURL": "https://pkg.go.dev",
+        "packageName": "golang.org/x/net/http2",
+        "programRoutines": [
+         {
+          "name": "responseWriterState.declareTrailer"
+         },
+         {
+          "name": "responseWriterState.promoteUndeclaredTrailers"
+         },
+         {
+          "name": "responseWriterState.writeChunk"
+         }
+        ],
+        "versions": [
+         {
+          "version": "0",
+          "lessThan": "0.64.0",
+          "versionType": "semver",
+          "status": "affected"
+         }
+        ]
+       }
+      ]
+     }
+    ],
+    "metrics": {},
+    "references": [
+     {
+      "url": "https://go.dev/cl/862201",
+      "source": "security@golang.org"
+     },
+     {
+      "url": "https://go.dev/cl/868107",
+      "source": "security@golang.org"
+     },
+     {
+      "url": "https://go.dev/cl/868481",
+      "source": "security@golang.org"
+     },
+     {
+      "url": "https://go.dev/cl/868821",
+      "source": "security@golang.org"
+     },
+     {
+      "url": "https://go.dev/issue/82948",
+      "source": "security@golang.org"
+     },
+     {
+      "url": "https://groups.google.com/g/golang-announce/c/m-SiZ8ZdQyI",
+      "source": "security@golang.org"
+     },
+     {
+      "url": "https://pkg.go.dev/vuln/GO-2026-7052",
+      "source": "security@golang.org"
+     }
+    ]
+   }
+  }
+ ]
+}

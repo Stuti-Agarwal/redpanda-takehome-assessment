@@ -1,11 +1,13 @@
 // Remediate: plain-code fix suggestion from the current version and the fixed versions.
 // Cases: bump to the lowest fix in the same major, else to the lowest fix of all, vendor upgrade, upgrade to an uncomparable fix, mitigate, or nil.
 // smallestFixAbove picks the lowest fixed version above the current one.
+// FixFromRanges finds the first fixed version on the asset's branch in the publisher's ranges, for when the text names none.
 
 package match
 
 import (
 	"slices"
+	"strings"
 
 	"cvetriage/internal/cve"
 )
@@ -73,4 +75,48 @@ func smallestFixAbove(current string, fixed []string, sameMajor bool) (string, b
 		}
 	}
 	return best, best != ""
+}
+
+// FixFromRanges returns the first fixed version on current's branch from the
+// publisher's affected ranges: the exclusive upper bound of the range that
+// holds current, provided it lies outside every affected range. "" when no
+// range holding current has an exclusive bound, or any needed comparison
+// fails. The nearest bound above current is not enough: nginx 1.26.2 sits in
+// {1.13.10, <1.31.2}, and the nearer bound 1.30.3 of {1.30.0, <1.30.3} is
+// still affected.
+func FixFromRanges(current string, ranges []cve.Range) string {
+	kept := make([]cve.Range, 0, len(ranges))
+	for _, raw := range ranges {
+		r := Expand(raw)
+		// A ">= X" with no upper bound marks where a branch starts, not where
+		// the flaw ends (Atlassian lists one per affected release).
+		if strings.ContainsAny(raw.From, "<>=") && open(r.ToExcl) && open(r.ToIncl) {
+			continue
+		}
+		// An upper bound below the lower one is a build-number scheme
+		// (Citrix, Exchange): none of these ranges can be trusted for a target.
+		for _, up := range []string{r.ToExcl, r.ToIncl} {
+			if c, ok := Compare(up, r.From); !open(up) && !open(r.From) && ok && c < 0 {
+				return ""
+			}
+		}
+		kept = append(kept, r)
+	}
+	to := ""
+	for _, r := range kept {
+		if in, known := InRange(current, r); in && known && !open(r.ToExcl) {
+			if c, ok := Compare(r.ToExcl, to); to == "" || ok && c > 0 {
+				to = r.ToExcl
+			}
+		}
+	}
+	if to == "" {
+		return ""
+	}
+	for _, r := range kept {
+		if in, known := InRange(to, r); in || !known {
+			return ""
+		}
+	}
+	return to
 }

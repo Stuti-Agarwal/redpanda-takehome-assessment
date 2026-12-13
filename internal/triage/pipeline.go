@@ -350,6 +350,16 @@ func (p *Pipeline) matchInventory(ctx context.Context, rec cve.Record, ext cve.E
 	} else {
 		res.Remediation = match.Remediate(res.Match, cve.Extraction{Mitigation: ext.Mitigation}, class)
 	}
+	// No usable fix in the text: the publisher's range for the asset Remediate
+	// chose may still name one. Upgrade, never bump: the fixer opens pull
+	// requests only for a bump, and a publisher bound need not be a release.
+	if r := res.Remediation; r != nil && r.Action == cve.ActionMitigate {
+		if i := slices.IndexFunc(res.Match.Assets, func(a cve.AssetHit) bool { return a.Affected != cve.No }); i >= 0 {
+			if to := match.FixFromRanges(r.From, p.publisherRanges(rec, res.Match.Assets[i:i+1])); to != "" {
+				r.Action, r.To = cve.ActionUpgrade, to
+			}
+		}
+	}
 	res.Match = withScan(res.Match, sc.hits)
 	labelLinks(&res.Match)
 	if fix := scanRemediation(sc.hits, sc.fix, sc.ordered); fix != nil && (res.Remediation == nil || res.Remediation.Action != cve.ActionBump) {

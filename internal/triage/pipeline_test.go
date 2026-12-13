@@ -876,3 +876,21 @@ func TestPublisherRangesReachThePrompt(t *testing.T) {
 		t.Errorf("multi: %d decide calls, want 1 and no publisher ranges block in any prompt", llm.calls["decide"])
 	}
 }
+
+// The text names no fix, so Remediate says mitigate; the publisher's range
+// holding 5.3.10 ends at 5.3.50, which becomes an upgrade, never a bump, and
+// is not added to the extraction's fixed versions.
+func TestFixFromPublisherRange(t *testing.T) {
+	rec := acme
+	rec.Description = "A flaw in Acme Server allows remote code execution."
+	rec.Affected = []cve.Affected{{Vendor: "Acme", Product: "Acme Server", Ranges: []cve.Range{{From: "5.0.0", ToExcl: "5.3.50"}}}}
+	b, _ := json.Marshal(cve.Extraction{Product: "Acme Server", AttackVector: "network", Mitigation: "disable the plugin"})
+	llm := &fakeLLM{answers: map[string][]string{"route": {routeVendor}, "extract": {string(b)}, "decide": {decideJSON("P3")}}}
+	res := run(t, setup{llm: llm}, rec)
+	if r := res.Remediation; r == nil || r.Action != cve.ActionUpgrade || r.From != "5.3.10" || r.To != "5.3.50" {
+		t.Errorf("remediation: %+v", r)
+	}
+	if len(res.Extraction.FixedVersions) != 0 {
+		t.Errorf("fixed versions %q, want none", res.Extraction.FixedVersions)
+	}
+}

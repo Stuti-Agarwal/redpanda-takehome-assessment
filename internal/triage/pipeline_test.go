@@ -197,7 +197,7 @@ func TestRunPublishes(t *testing.T) {
 		t.Errorf("remediation: %+v", res.Remediation)
 	}
 	if res.CVEID != acme.ID || res.Version != 42 || res.Model != "test-model" || res.PromptVersion != Prompts ||
-		res.InputHash != acme.InputHash(false) || res.PreviousPriority != cve.P3 || res.TriagedAt.IsZero() {
+		res.InputHash != acme.InputHash(false) || res.PreviousPriority != cve.P3 || res.TriagedAt.IsZero() || res.Input.ID != acme.ID || res.Input.Description != acme.Description {
 		t.Errorf("bookkeeping fields: %+v", res)
 	}
 	if s.llm.total() != 3 || res.ModelCalls != 3 {

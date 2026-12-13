@@ -191,6 +191,7 @@ func (p *Pipeline) Run(ctx context.Context, rec cve.Record) (res cve.Result, ski
 		InputHash:        hash,
 		TriagedAt:        p.o.Now().UTC(),
 		Version:          rec.Version,
+		Input:            rec,
 	}
 	res.Signals.KEV = kev
 	// Until extraction says otherwise, "do we run it?" is answered from the

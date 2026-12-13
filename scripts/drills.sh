@@ -133,13 +133,13 @@ p1-alert)
 
 kev)
   id=${2:-$(pg "select cve_id from triage where kev = false and cve_id !~ '^CVE-2026-99' order by (payload->'match'->>'in_inventory' = 'true') desc, cve_id limit 1")}
-  echo "expect: $id, stored with kev=false, is fetched from NVD again when it appears on the KEV list, and re-triaged with kev=true and reason kev_added"
+  echo "expect: $id, stored with kev=false, is flagged kev=true at once when it appears on the KEV list, and re-triaged from its stored record (no NVD call) with reason kev_added"
   echo "before: $(row "$id")"
   # The same two writes ingest_kev makes, table first. The row stays: on this
   # stack the CVE is treated as exploited until the volumes are deleted.
   pg "insert into kev (cve_id, entry) values ('$id', '{\"cve_id\":\"$id\",\"date_added\":\"$(date -u +%F)\"}') on conflict do nothing" >/dev/null
   produce kev.events "$id" "{\"cve_id\":\"$id\",\"date_added\":\"$(date -u +%F)\",\"due_date\":\"\",\"ransomware\":\"Unknown\"}"
-  wait_for "${WAIT:-1800}" "$id to be stored with kev=true" sh -c ". scripts/lib.sh; [ \"\$(pg \"select kev from triage where cve_id = '$id'\")\" = t ]"
+  wait_for "${WAIT:-1800}" "$id to be re-triaged with reason kev_added" sh -c ". scripts/lib.sh; [ \"\$(pg \"select kev and payload->>'reason' = 'kev_added' from triage where cve_id = '$id'\")\" = t ]"
   echo "after:  $(row "$id") reason=$(pg "select payload->>'reason' from triage where cve_id = '$id'") alerts=$(alerts "$id")"
   ;;
 

@@ -158,10 +158,13 @@ func TestFindReadsOnlyInsideTheDirectory(t *testing.T) {
 
 // github is a stand-in for the GitHub REST API. It records every request
 // and serves the manifest it was given.
+type pull struct{ url, state string }
+
 type github struct {
 	t        *testing.T
 	manifest string
-	exists   bool // the fix branch is already there
+	exists   bool   // the fix branch is already there
+	prs      []pull // pull requests on the fix branch, newest first
 	failPut  bool
 	calls    []string
 	bodies   map[string]map[string]string
@@ -182,6 +185,20 @@ func (g *github) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	reply := func(status int, v any) {
 		w.WriteHeader(status)
 		json.NewEncoder(w).Encode(v)
+	}
+	if r.Method == http.MethodGet && r.URL.Path == "/repos/acme/web-app/pulls" {
+		q := r.URL.Query()
+		if q.Get("head") != "acme:cve-fix/CVE-2026-10001" {
+			g.t.Errorf("%s: head = %q", call, q.Get("head"))
+		}
+		found := []map[string]string{}
+		for _, p := range g.prs {
+			if q.Get("state") == "all" || q.Get("state") == p.state {
+				found = append(found, map[string]string{"html_url": p.url})
+			}
+		}
+		reply(200, found)
+		return
 	}
 	switch call {
 	case "GET /repos/acme/web-app/git/ref/heads/cve-fix/CVE-2026-10001":
@@ -282,6 +299,31 @@ func TestFixerOpensAPullRequestOnlyForANonBreakingFix(t *testing.T) {
 	}
 }
 
+// A replay of a record whose pull request was already opened must carry that
+// pull request's URL, not "", and must write nothing.
+func TestOpenPRReturnsTheExistingPullRequest(t *testing.T) {
+	for name, tc := range map[string]struct {
+		g       github
+		want    string
+		wantErr bool
+	}{
+		"new branch":               {g: github{}, want: "https://github.example/acme/web-app/pull/7"},
+		"branch with an open PR":   {g: github{exists: true, prs: []pull{{"https://github.example/acme/web-app/pull/3", "open"}}}, want: "https://github.example/acme/web-app/pull/3"},
+		"branch with a merged PR":  {g: github{exists: true, prs: []pull{{"https://github.example/acme/web-app/pull/2", "closed"}}}, want: "https://github.example/acme/web-app/pull/2"},
+		"branch with no PR at all": {g: github{exists: true}, wantErr: true},
+	} {
+		g := &tc.g
+		gh, p := newGitHub(t, g)
+		url, err := gh.OpenPR(context.Background(), "CVE-2026-10001", p)
+		if url != tc.want || (err != nil) != tc.wantErr {
+			t.Errorf("%s: url %q, err %v", name, url, err)
+		}
+		if g.exists && len(g.calls) != 2 { // the branch, then its pull requests: no writes
+			t.Errorf("%s: requests %v", name, g.calls)
+		}
+	}
+}
+
 func TestOpenPRDoesNothingUnlessBothSettingsAreGiven(t *testing.T) {
 	for name, change := range map[string]func(*GitHub){
 		"no token":       func(g *GitHub) { g.Token = "" },
@@ -307,16 +349,9 @@ func TestOpenPRStopsBeforeWriting(t *testing.T) {
 		return n
 	}
 
-	// The branch exists: an earlier triage already proposed this fix.
-	g := &github{exists: true}
-	gh, p := newGitHub(t, g)
-	if url, err := gh.OpenPR(context.Background(), "CVE-2026-10001", p); url != "" || err != nil || len(g.calls) != 1 {
-		t.Errorf("existing branch: url %q, err %v, requests %v", url, err, g.calls)
-	}
-
 	// The repository has moved on from the local checkout.
-	g = &github{manifest: strings.Replace(npm, `"css-what": "6.1.0"`, `"css-what": "6.2.2"`, 1)}
-	gh, p = newGitHub(t, g)
+	g := &github{manifest: strings.Replace(npm, `"css-what": "6.1.0"`, `"css-what": "6.2.2"`, 1)}
+	gh, p := newGitHub(t, g)
 	if _, err := gh.OpenPR(context.Background(), "CVE-2026-10001", p); err == nil || writes(g) != 0 {
 		t.Errorf("stale checkout: err %v, requests %v", err, g.calls)
 	}

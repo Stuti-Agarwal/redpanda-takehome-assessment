@@ -1,5 +1,5 @@
 // Scan: walk a repository and turn every dependency manifest into inventory assets.
-// Bounded depth and file size; symlinks are never followed; .git, node_modules and vendor are skipped.
+// Bounded depth and file size; symlinks are never followed; .git, node_modules, vendor and testdata are skipped, and so is a go.mod the go command would not build.
 // naming.go decides the vendor and product each package is listed under, which is what CVE records are matched on.
 
 package scan
@@ -37,7 +37,18 @@ const (
 	maxBytes = 32 << 20 // per manifest; a lockfile of a large app is a few MiB
 )
 
-var skipDirs = map[string]bool{".git": true, "node_modules": true, "vendor": true}
+// skipDirs holds no manifest a build installs from, whatever the ecosystem.
+// testdata is Go's name for test fixtures, and no other package manager
+// installs from a directory of that name either.
+var skipDirs = map[string]bool{".git": true, "node_modules": true, "vendor": true, "testdata": true}
+
+// GoIgnoresDir is the go command's rule ("go help packages"): a directory
+// named testdata, or whose name starts with "." or "_", is in no build. It is
+// applied to go.mod only: npm, pip and the rest have no such rule, and
+// .github/actions/<name>/package-lock.json, for one, is code CI runs.
+func GoIgnoresDir(name string) bool {
+	return name == "testdata" || strings.HasPrefix(name, ".") || strings.HasPrefix(name, "_")
+}
 
 // parsers maps a manifest file name to the function that reads it.
 var parsers = map[string]func([]byte) ([]Asset, error){
@@ -99,7 +110,7 @@ func ScanWithDeps(root, name string) ([]Asset, []Dep, error) {
 		}
 		rel, _ := filepath.Rel(root, path)
 		if d.IsDir() {
-			if skipDirs[d.Name()] || rel != "." && strings.Count(rel, string(filepath.Separator)) >= maxDepth {
+			if rel != "." && (skipDirs[d.Name()] || strings.Count(rel, string(filepath.Separator)) >= maxDepth) {
 				return filepath.SkipDir
 			}
 			return nil
@@ -111,6 +122,9 @@ func ScanWithDeps(root, name string) ([]Asset, []Dep, error) {
 			return nil
 		}
 		rel = filepath.ToSlash(rel)
+		if dirs := strings.Split(rel, "/"); d.Name() == "go.mod" && slices.ContainsFunc(dirs[:len(dirs)-1], GoIgnoresDir) {
+			return nil
+		}
 		b, err := readBounded(path)
 		if err != nil {
 			errs = append(errs, fmt.Errorf("%s: %w", rel, err))

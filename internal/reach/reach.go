@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"cvetriage/internal/cve"
+	"cvetriage/internal/match"
 )
 
 // Finding is what one scan of one repository says about one vulnerability
@@ -36,6 +37,14 @@ type Finding struct {
 	// Source is the scanned module's go.mod, relative to the repository
 	// root: the same path the inventory records for the asset.
 	Source string `json:"source,omitempty"`
+}
+
+// Pins reports whether a, an asset match.Inventory.ByPackage returned for
+// the finding's repository and module, is the go.mod and version the scan
+// saw. A module that go.mod replaces or the scanning host's stdlib fails.
+func (f Finding) Pins(a match.Asset) bool {
+	found := strings.TrimPrefix(f.FoundVersion, "v")
+	return (f.Source == "" || f.Source == a.Source) && (found == "" || found == a.Version)
 }
 
 // The parts of govulncheck's messages that are read here. The format is

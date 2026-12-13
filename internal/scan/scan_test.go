@@ -651,6 +651,11 @@ func TestCycloneDXUbuntu(t *testing.T) {
 		"ubuntu": {"24.04", "", ""}, // the operating-system entry: no package URL, not checked
 		"zlib1g": {"1.3", "Ubuntu:26.10", "zlib"},
 	}
+	// A release that is not YY.MM names no OSV ecosystem: the package is kept, not looked up.
+	odd, err := fromComponent(component{Name: "zlib1g", Version: "1.3", PURL: "pkg:deb/ubuntu/zlib1g@1.3?distro=ubuntu-24.lts&upstream=zlib"})
+	if err != nil || odd.OSVEcosystem != "" || odd.OSVName != "" {
+		t.Errorf("release 24.lts: %+v, %v", odd, err)
+	}
 	got = append(got, interim)
 	if len(got) != len(wanted) {
 		t.Fatalf("%d assets: %+v", len(got), got)

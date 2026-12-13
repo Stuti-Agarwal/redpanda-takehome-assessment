@@ -100,9 +100,14 @@ func ValidateExtraction(e cve.Extraction, sources []Source) (clean cve.Extractio
 			stated := func(v string) bool {
 				return slices.ContainsFunc(texts, func(t string) bool { return upperBoundAsLower(t, v) })
 			}
+			exclusive := func(v string) bool {
+				return slices.ContainsFunc(texts, upToExclusive(regexp.QuoteMeta(normalizeText(v))).MatchString)
+			}
 			switch {
 			case r.ToExcl == "" && r.ToIncl == "" && stated(r.From):
 				r = cve.Range{ToIncl: r.From}
+			case r.ToExcl == "" && r.ToIncl == "" && exclusive(r.From):
+				r = cve.Range{ToExcl: r.From}
 			case r.ToExcl != "" && r.ToIncl == "" && stated(r.ToExcl):
 				// "X and below" written as "before X" leaves X itself out.
 				r.ToExcl, r.ToIncl = "", r.ToExcl
@@ -314,6 +319,12 @@ func truncate(s string, n int) string {
 	return string(r[:n]) + "…"
 }
 
+// upToExclusive matches "up to v (exclusive)", which leaves v itself out;
+// v is normalised and quoted.
+func upToExclusive(v string) *regexp.Regexp {
+	return regexp.MustCompile(`\bup to v?` + v + ` ?\(?exclusive\b`)
+}
+
 // upperBoundAsLower reports whether the normalised text states v as an
 // inclusive upper bound ("v and below", "v and earlier", "through v", "up
 // to (and including) v", "<= v"). Small models write such a v as the lower
@@ -324,6 +335,7 @@ func upperBoundAsLower(text, v string) bool {
 	if v == "" {
 		return false
 	}
+	text = upToExclusive(v).ReplaceAllString(text, "")
 	re, err := regexp.Compile(`(^|[^0-9.])v?` + v + `,? (and|or) (below|earlier|prior|older|lower)\b` +
 		`|(\b(through|up to|up to and including)|<=) ?v?` + v + `(\.?[^0-9.]|\.?$)`)
 	return err == nil && re.MatchString(text)

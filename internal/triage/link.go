@@ -1,5 +1,5 @@
 // linkNames: for the scanned packages whose name is only close to the advisory's product (match.Candidates), or equal with no vendor to compare, rules drop what the facts already settle, then one model call per CVE asks of each remaining name: is this the same software?
-// "yes" needs a quote found in the sources that names the package, and only links it; whether its version is affected is still decided by comparison in code. Anything else never links; unclear names are asked once more in one recheck, and a second unclear sends the result to review.
+// "yes" needs a quote found in the sources that names the package as a package (not as a common word), and only links it; whether its version is affected is still decided by comparison in code. Anything else never links; unclear names are asked once more in one recheck, and a second unclear sends the result to review.
 // An OSV report outranks the model both ways; settled answers are cached per (product, ecosystem, package).
 
 package triage
@@ -73,6 +73,18 @@ func linkPrompt(checks []cve.NameCheck, idx []int, sources []Source) (system, us
 // namedRe matches pkg as a whole word in normalised text.
 func namedRe(pkg string) *regexp.Regexp {
 	return regexp.MustCompile(`(^|[^a-z0-9])` + regexp.QuoteMeta(strings.ToLower(pkg)) + `([^a-z0-9]|$)`)
+}
+
+// packageWords: a package name is also often a word ("untrusted YAML files" named the pypi package yaml), so a yes needs the wording advisories put around packages.
+var packageWords = regexp.MustCompile(`\b(packages?|modules?|crates?|repository|registry|import|install|npm|pypi|pip|rubygems|maven|nuget|packagist|composer|cargo|go get)\b|require ?\(|pkg:|crates\.io|github\.com/`)
+
+// inPackageContext reports whether quote names pkg as a package: package
+// wording, or pkg spelled as the lockfile does next to a version ("yaml 5.4",
+// "yaml==5.4", "yaml@5.4").
+func inPackageContext(quote, pkg string) bool {
+	// shortcut: the wording may sit anywhere in the quote, not next to the name ("YAML files ... the PyYAML package" passes); tie it to the name if a wrong yes gets through this way.
+	versioned := regexp.MustCompile(`(^|[^A-Za-z0-9])` + regexp.QuoteMeta(pkg) + `(@|==|\s+)v?[0-9]+\.[0-9]`)
+	return packageWords.MatchString(strings.ToLower(quote)) || versioned.MatchString(quote)
 }
 
 // SamePackages asks, in one call, whether each scanned package in checks
@@ -193,6 +205,9 @@ func judgeLink(ans linkAnswer, pkg string, sources []Source) (verdict, quote, no
 		// the same from a sentence that names only the first.
 		if !namedRe(pkg).MatchString(n) {
 			return "unclear", "", "the model said yes but its quote does not name the package " + pkg
+		}
+		if !inPackageContext(ans.Quote, pkg) {
+			return "unclear", "", "the model said yes but its quote names " + pkg + " only as a word, not as a package"
 		}
 	case "no":
 	case "unclear":

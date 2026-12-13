@@ -6,6 +6,8 @@ name: uc1
 
 x-go-service: &go-service
   image: uc1-cvetriage:local
+  # Built locally by the api service (the one with `build`), never pulled.
+  pull_policy: never
   restart: unless-stopped
   read_only: true
   cap_drop: [ALL]
@@ -219,13 +221,19 @@ services:
       retries: 20
 
   # Downloads the model once (about 3.3 GB) into the ollama-models volume, then exits.
+  # Skipped when LLM_BASE_URL points anywhere else: that model is never read from here.
   model-pull:
     image: ollama/ollama:0.40.21
     depends_on:
       ollama: { condition: service_healthy }
     environment:
       OLLAMA_HOST: http://ollama:11434
-    entrypoint: ["ollama", "pull", "${LLM_MODEL:-qwen3.5:4b}"]
+      LLM_BASE_URL: ${LLM_BASE_URL:-http://ollama:11434/v1}
+      LLM_MODEL: ${LLM_MODEL:-qwen3.5:4b}
+    entrypoint:
+      - /bin/sh
+      - -c
+      - case "$$LLM_BASE_URL" in http://ollama:*) exec ollama pull "$$LLM_MODEL";; *) echo "LLM_BASE_URL is not the bundled ollama, nothing to pull";; esac
 
   # Stand-in for a chat or pager webhook: prints each alert it receives.
   # Used when ALERT_WEBHOOK_URL is not set; see `docker-compose logs webhook`.
@@ -258,9 +266,11 @@ services:
         # CVEs we never triaged: it would fetch a dozen or more from NVD.
         # It measures CVE age from the page's top-level "timestamp" (NVD
         # writes it before the records, so it is the first in the file).
+        # KEV_RECENT_DAYS is -1, not 0: retriage keeps date_added >= today -
+        # days, so 0 still matches an entry CISA added today.
         if [ "$$NVD_OFFLINE" = "1" ]; then
           cp /connect/offline/ingest_nvd.yaml /tmp/streams/ingest_nvd.yaml
-          export KEV_RECENT_DAYS=0
+          export KEV_RECENT_DAYS=-1
           export AGE_AS_OF="$$(grep -o '"timestamp": *"[^"]*"' "$$NVD_SAMPLE_PATH" | head -n 1 | cut -d '"' -f 4)"
           [ -n "$$AGE_AS_OF" ] || { echo "no timestamp in $$NVD_SAMPLE_PATH" >&2; exit 1; }
         fi

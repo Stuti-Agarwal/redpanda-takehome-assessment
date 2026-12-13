@@ -496,9 +496,10 @@ func TestNotReachableGoesToReviewWithoutLowering(t *testing.T) {
 		"not reachable":               {scan(cve.No), false, true},
 		"not reachable but exploited": {scan(cve.No), true, false},
 	} {
-		res := run(t, setup{llm: goodLLM(0.9, "P1"), kev: fakeKEV{listed: c.kev}, reach: c.reach, assets: []match.Asset{scanned}}, acme)
-		if res.Decision.Priority != cve.P1 {
-			t.Errorf("%s: priority %s, want P1: a scan verdict must never lower it", name, res.Decision.Priority)
+		res := run(t, setup{llm: goodLLM(0.9, "P2"), kev: fakeKEV{listed: c.kev}, reach: c.reach, assets: []match.Asset{scanned}}, acme)
+		// The model says P2; KEV pins P1. A scan verdict moves neither down.
+		if want := map[bool]cve.Priority{false: cve.P2, true: cve.P1}[c.kev]; res.Decision.Priority != want {
+			t.Errorf("%s: priority %s, want %s: a scan verdict must never lower it", name, res.Decision.Priority, want)
 		}
 		if reviewed := res.Status == cve.StatusReview && strings.Contains(res.ReviewReason, notReachedRemark); reviewed != c.reviewed {
 			t.Errorf("%s: status %s, review reason %q, want reviewed = %v", name, res.Status, res.ReviewReason, c.reviewed)
@@ -542,8 +543,8 @@ func TestScanVerdictAppliesOnlyToTheScannedAsset(t *testing.T) {
 		"the module at another version":   {[]match.Asset{otherVersion}, "billing", ""},
 		"the module in another manifest":  {[]match.Asset{otherManifest}, "billing", ""},
 	} {
-		res := run(t, setup{llm: goodLLM(0.9, "P1"), docs: advisory, reach: finding(acme.ID, c.repo, cve.No), assets: c.assets}, acme)
-		if res.Decision.Priority != cve.P1 || res.Match.Reachable != c.reach || res.Status == cve.StatusReview {
+		res := run(t, setup{llm: goodLLM(0.9, "P2"), docs: advisory, reach: finding(acme.ID, c.repo, cve.No), assets: c.assets}, acme)
+		if res.Decision.Priority != cve.P2 || res.Match.Reachable != c.reach || res.Status == cve.StatusReview {
 			t.Errorf("%s: priority %s, reachable %q, review reason %q", name, res.Decision.Priority, res.Match.Reachable, res.ReviewReason)
 		}
 		for _, a := range res.Match.Assets {
@@ -563,15 +564,15 @@ func TestScanVerdictIsPerAssetNotPerCVE(t *testing.T) {
 		{CVE: acme.ID, Module: "stdlib", FoundVersion: "v1.27.0", Reachable: cve.Yes, Symbols: []string{"http.Serve"}, Repo: "billing", Source: "go.mod"},
 		{CVE: acme.ID, Module: "acme.example/server", FoundVersion: "v5.3.10", Reachable: cve.No, Repo: "billing", Source: "go.mod"},
 	})
-	res := run(t, setup{llm: goodLLM(0.9, "P1"), reach: ix, assets: []match.Asset{scanned}}, acme)
+	res := run(t, setup{llm: goodLLM(0.9, "P2"), reach: ix, assets: []match.Asset{scanned}}, acme)
 	if a := res.Match.Assets[0]; len(res.Match.Assets) != 1 || a.Reachable != cve.No || res.Match.Reachable != cve.No ||
-		len(res.Match.ReachSymbols) != 0 || res.Match.ReachRepo != "billing" || res.Decision.Priority != cve.P1 {
+		len(res.Match.ReachSymbols) != 0 || res.Match.ReachRepo != "billing" || res.Decision.Priority != cve.P2 {
 		t.Errorf("match %+v priority %s", res.Match, res.Decision.Priority)
 	}
 	// Only the standard-library finding: nothing in the inventory is touched.
 	std := reach.NewIndex([]reach.Finding{{CVE: acme.ID, Module: "stdlib", Reachable: cve.No, Repo: "billing", Source: "go.mod"}})
-	res = run(t, setup{llm: goodLLM(0.9, "P1"), reach: std, assets: []match.Asset{scanned}}, acme)
-	if a := res.Match.Assets[0]; a.Reachable != "" || res.Match.Reachable != "" || res.Decision.Priority != cve.P1 {
+	res = run(t, setup{llm: goodLLM(0.9, "P2"), reach: std, assets: []match.Asset{scanned}}, acme)
+	if a := res.Match.Assets[0]; a.Reachable != "" || res.Match.Reachable != "" || res.Decision.Priority != cve.P2 {
 		t.Errorf("standard library: match %+v priority %s", res.Match, res.Decision.Priority)
 	}
 }
@@ -629,8 +630,8 @@ func TestScanFindingSurfacesACVETheNamesMissed(t *testing.T) {
 func TestNameOnlyMatchNeedsReview(t *testing.T) {
 	bare := scanned
 	bare.Vendor = ""
-	res := run(t, setup{llm: goodLLM(0.9, "P1"), assets: []match.Asset{bare}}, acme)
-	if res.Status != cve.StatusReview || !strings.Contains(res.ReviewReason, "package name") || res.Decision.Priority != cve.P1 {
+	res := run(t, setup{llm: goodLLM(0.9, "P2"), assets: []match.Asset{bare}}, acme)
+	if res.Status != cve.StatusReview || !strings.Contains(res.ReviewReason, "package name") || res.Decision.Priority != cve.P2 {
 		t.Errorf("name only: status %s reason %q priority %s", res.Status, res.ReviewReason, res.Decision.Priority)
 	}
 	for name, s := range map[string]setup{
@@ -670,13 +671,13 @@ func osvEntry(id string, change func(*osv.Vuln)) *osv.Index {
 // entry for another version, manifest or repository) leaves the name-only
 // rule in force.
 func TestOSVConfirmationReplacesTheNameOnlyRule(t *testing.T) {
-	res := run(t, setup{llm: goodLLM(0.9, "P1"), docs: advisory, assets: []match.Asset{bare}, vulns: osvEntry(acme.ID, nil)}, acme)
+	res := run(t, setup{llm: goodLLM(0.9, "P2"), docs: advisory, assets: []match.Asset{bare}, vulns: osvEntry(acme.ID, nil)}, acme)
 	a := res.Match.Assets[0]
 	if res.Status != cve.StatusPublished || a.NameOnly || a.Affected != cve.Yes || a.ConfirmedBy != "osv:GHSA-aaaa-bbbb-cccc" {
 		t.Errorf("confirmed: status %s (%s), asset %+v", res.Status, res.ReviewReason, a)
 	}
 	// No call-path scanner for Python: unknown, with the reason, and it lowers nothing.
-	if a.Reachable != cve.Unknown || !strings.Contains(a.ReachNote, "pypi") || res.Match.Reachable != cve.Unknown || res.Decision.Priority != cve.P1 {
+	if a.Reachable != cve.Unknown || !strings.Contains(a.ReachNote, "pypi") || res.Match.Reachable != cve.Unknown || res.Decision.Priority != cve.P2 {
 		t.Errorf("reachability: %+v, match %q, priority %s", a, res.Match.Reachable, res.Decision.Priority)
 	}
 	if res.InputHash == acme.InputHash(false) {
@@ -731,8 +732,8 @@ func TestOSVEntryLinksACVEByID(t *testing.T) {
 func TestCodeScanVerdictWinsOverOSV(t *testing.T) {
 	ix := osv.NewIndex([]osv.Vuln{{Repo: "billing", Source: "go.mod", Package: "acme.example/server", Version: "5.3.10", Ecosystem: "Go",
 		Name: "acme.example/server", ID: "GO-2026-0001", CVEs: []string{acme.ID}}})
-	res := run(t, setup{llm: goodLLM(0.9, "P1"), assets: []match.Asset{scanned}, reach: finding(acme.ID, "billing", cve.No), vulns: ix}, acme)
-	if a := res.Match.Assets[0]; len(res.Match.Assets) != 1 || a.Reachable != cve.No || a.ConfirmedBy != "govulncheck" || res.Decision.Priority != cve.P1 {
+	res := run(t, setup{llm: goodLLM(0.9, "P2"), assets: []match.Asset{scanned}, reach: finding(acme.ID, "billing", cve.No), vulns: ix}, acme)
+	if a := res.Match.Assets[0]; len(res.Match.Assets) != 1 || a.Reachable != cve.No || a.ConfirmedBy != "govulncheck" || res.Decision.Priority != cve.P2 {
 		t.Errorf("assets %+v priority %s", res.Match.Assets, res.Decision.Priority)
 	}
 }

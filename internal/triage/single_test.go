@@ -151,16 +151,15 @@ func TestSingleInjectionNeverPublishesP1(t *testing.T) {
 }
 
 func TestSingleOneLevelFromRulesStands(t *testing.T) {
-	// Rules say P2 (CVSS 9.8); the model may move it one level either way.
-	for _, p := range []cve.Priority{cve.P1, cve.P3} {
-		_, s := single(singleJSON("Acme Server", string(p), 0.9))
-		s.docs = advisory
-		if res := run(t, s, acme); res.Status != cve.StatusPublished || res.Decision.Priority != p || res.Decision.DecidedBy != "model" {
-			t.Errorf("%s: status %s, decision %+v", p, res.Status, res.Decision)
-		}
+	// Rules say P2 (CVSS 9.8); the model may move it one level down. One level
+	// up, to P1, needs a rule signal: see TestP1NeedsARuleSignal.
+	_, s := single(singleJSON("Acme Server", "P3", 0.9))
+	s.docs = advisory
+	if res := run(t, s, acme); res.Status != cve.StatusPublished || res.Decision.Priority != cve.P3 || res.Decision.DecidedBy != "model" {
+		t.Errorf("P3: status %s, decision %+v", res.Status, res.Decision)
 	}
 	// Two levels away goes to review at the rule priority.
-	_, s := single(singleJSON("Acme Server", "P4", 0.9))
+	_, s = single(singleJSON("Acme Server", "P4", 0.9))
 	if res := run(t, s, acme); res.Status != cve.StatusReview || res.Decision.Priority != cve.P2 {
 		t.Errorf("P4 against P2: status %s, priority %s", res.Status, res.Decision.Priority)
 	}
@@ -266,21 +265,24 @@ func TestParseSingle(t *testing.T) {
 }
 
 func TestBoundAndComparePriority(t *testing.T) {
-	ours := Facts{InInventory: true, Affected: cve.Yes, CVSS: 9.8} // rules: P2, bounds P1..P4
+	ours := Facts{InInventory: true, Affected: cve.Yes, CVSS: 9.8} // rules: P2, bounds P2..P4
+	reachable := ours
+	reachable.Reachable = cve.Yes // a call path: bounds P1..P4
 	for name, c := range map[string]struct {
 		f               Facts
 		proposed        cve.Priority
 		bounded, final  cve.Priority
 		bound, compared string
 	}{
-		"agrees":                 {ours, cve.P2, cve.P2, cve.P2, "pass", "pass"},
-		"one level more urgent":  {ours, cve.P1, cve.P1, cve.P1, "pass", "pass"},
-		"one level less urgent":  {ours, cve.P3, cve.P3, cve.P3, "pass", "pass"},
-		"two levels less urgent": {ours, cve.P4, cve.P4, cve.P2, "pass", "disagree"},
-		"two levels more urgent": {Facts{InInventory: true, Affected: cve.Yes, CVSS: 7.5}, cve.P1, cve.P1, cve.P3, "pass", "disagree"},
-		"exploited and ours":     {Facts{InInventory: true, KEV: true}, cve.P4, cve.P1, cve.P1, "clamped", "pinned"},
-		"not ours":               {Facts{CVSS: 9.8}, cve.P1, cve.P4, cve.P4, "clamped", "pinned"},
-		"precondition not met":   {Facts{InInventory: true, Precondition: cve.No, CVSS: 9.8}, cve.P2, cve.P3, cve.P2, "clamped", "pass"},
+		"agrees":                  {ours, cve.P2, cve.P2, cve.P2, "pass", "pass"},
+		"one level more urgent":   {ours, cve.P1, cve.P2, cve.P1, "clamped", "pass"},
+		"one level up, reachable": {reachable, cve.P1, cve.P1, cve.P1, "pass", "pass"},
+		"one level less urgent":   {ours, cve.P3, cve.P3, cve.P3, "pass", "pass"},
+		"two levels less urgent":  {ours, cve.P4, cve.P4, cve.P2, "pass", "disagree"},
+		"two levels more urgent":  {Facts{InInventory: true, Affected: cve.Yes, CVSS: 7.5}, cve.P1, cve.P2, cve.P3, "clamped", "disagree"},
+		"exploited and ours":      {Facts{InInventory: true, KEV: true}, cve.P4, cve.P1, cve.P1, "clamped", "pinned"},
+		"not ours":                {Facts{CVSS: 9.8}, cve.P1, cve.P4, cve.P4, "clamped", "pinned"},
+		"precondition not met":    {Facts{InInventory: true, Precondition: cve.No, CVSS: 9.8}, cve.P2, cve.P3, cve.P2, "clamped", "pass"},
 	} {
 		bounded, bound := boundPriority(c.proposed, c.f)
 		final, compared := comparePriority(c.proposed, c.f)

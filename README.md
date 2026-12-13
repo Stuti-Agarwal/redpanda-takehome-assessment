@@ -57,7 +57,7 @@ Useful commands:
 | `make logs` | Follow all logs |
 | `docker-compose logs webhook` | The P1 alerts that were sent (the default webhook is a stand-in that prints them) |
 | `curl -s http://127.0.0.1:8080/api/cves` | Results as JSON |
-| `make test` / `make lint` | Go and Connect unit tests; gofmt, vet and Connect lint |
+| `make test` / `make lint` | Go and Connect unit tests; gofmt, vet and Connect lint. Need Go on the host: both build `seed/inventory.json` first, which Connect reads |
 | `make drill-status` | Record counts per topic, backlog per lane, rows by status, and any CVE a lane handed over that has no row |
 | `make replay-dlq` | Copy every record in `triage.dlq` back to the topic it came from, once the cause is fixed |
 | `make migrate` / `make migrate-status` | Apply pending schema migrations (every start already does); list each migration as applied or pending |
@@ -79,7 +79,7 @@ TRIAGE_MODE=single LLM_BASE_URL=https://<endpoint>/v1 LLM_API_KEY=<key> LLM_MODE
   2. `schema`: one JSON object, a known class, a known priority, a rationale.
   3. `evidence`: every version and quote must be in the source it names (the same check multi mode uses). A version the source states as an upper bound ("X and below", "X and earlier", "up to and including X") is kept as <= X, whichever bound the model put it in; "up to X (exclusive)" is kept as < X.
   4. `inventory_match`: the publisher's products and the model's product against what we run. The model can add a match, never remove the publisher's. A vendor or product name in the inventory file's `aliases` table counts as the same vendor or product ("Grafana OSS" for Grafana); any other vendor mismatch (Spring Framework filed under "Spring", Debian's redis) matches by product name only and goes to review. The publisher's version ranges for each matched asset are shown to the model next to the version we run, as untrusted data. Multi mode's decide prompt leaves them out: there they raised priorities (`docs/tradeoffs.md`).
-  5. `hard_bounds`: exploited and ours is P1; not ours is P4; whatever the model said.
+  5. `hard_bounds`: exploited and ours is P1; not ours is P4; otherwise a P1 needs a call path from our code (`yes` under Reachability), so advisory text alone tops out at P2; whatever the model said. Multi mode clamps its decide step to the same bounds.
   6. `recompute_compare`: the priority is worked out again by rules from the checked facts. A model priority more than one level away goes to review at the rule priority.
   7. `confidence`: named checks on the answer (quotes found, publisher's product, router class, advisory page read; see `internal/triage/confidence.go`). All pass: publish. Any fails: review, with the failed checks on the result as `failed_checks`. There is no second-opinion call in this mode.
 - **On a failed check:** the answer is sent back once with the reasons. If the second answer still has rejected fields but its product is backed by the sources, it is kept with those fields cleared (the `evidence` guard records `cleaned`), and the lost fields fail a check, so the result goes to review. If the second answer is not valid JSON or its product is rejected, nothing the model wrote is stored: the status is `extraction_failed` and the rules set the priority.
@@ -88,16 +88,18 @@ TRIAGE_MODE=single LLM_BASE_URL=https://<endpoint>/v1 LLM_API_KEY=<key> LLM_MODE
 Score it against the labels and get a cost from the tokens the endpoint reports (prices are yours to supply, per million tokens):
 
 ```sh
-go run ./cmd/eval score -mode single -model <model> -base-url https://<endpoint>/v1 -price-in <in> -price-out <out>
+make inventory && go run ./cmd/eval score -mode single -model <model> -base-url https://<endpoint>/v1 -price-in <in> -price-out <out>
 ```
 
 Measured with the local 4B model on the draft labels (43 dev rows, prompts v4; not re-run after the v5 wording change): single mode took 9.0 s and 1.4 calls per CVE against 12.0 s and 4.1 calls for multi, with the same extraction accuracy and a weaker priority (46% exact against 58%). The tables are in `docs/tradeoffs.md`. These figures were measured against an older generated inventory and older labels, not comparable with a run on the current ones.
+
+Multi mode on the current labels and inventory (12 December 2026, `qwen3.5:4b`, reasoning off, prompts v5.1 + `link-v3` + `breaking-v2`, the 44 dev rows of the redrawn split): 4.9 calls and 20.7 s per CVE; 29 published and 15 sent to review; acceptable priority on 90% of all rows and 93% of the published ones (27 of 29), exact priority 54%, affected assets right 84%. These are draft labels and dev rows that differ from every earlier run's, so this is a first reading, not a before and after.
 
 Cost per CVE = (tokens in x price in + tokens out x price out) / 1,000,000. The same command with `-mode multi` gives the figure for the several-step loop. Not run against a hosted endpoint here: no key was available.
 
 ## Label decisions
 
-Seventeen rows in `eval/labels.json` were checked against vendor sources on 12 December 2026 (the lines below); twelve labels changed and five stayed (26855, 22527, 145693, 41840, 43954). Rule: the primary label is the vendor-checked truth. Where the description (all the pipeline reads) has no version that clears a known-exploited CVE, the hard-rule answer (unknown, P1) stays in `acceptable`, so `priority` measures truth and `priority (acceptable)` measures the safe answer. `status` stays draft. The test list under `split` was drawn on 10 December 2026 by its `rule` from that day's priorities and is kept fixed, so a relabelled row does not move between dev and test, and the rule no longer reproduces the list. Later the same day the owner adopted the primaries of `eval/labels.fable.json` (27 scored rows changed) and kept these acceptable lists.
+Seventeen rows in `eval/labels.json` were checked against vendor sources on 12 December 2026 (the lines below); twelve labels changed and five stayed (26855, 22527, 145693, 41840, 43954). Rule: the primary label is the vendor-checked truth. Where the description (all the pipeline reads) has no version that clears a known-exploited CVE, the hard-rule answer (unknown, P1) stays in `acceptable`, so `priority` measures truth and `priority (acceptable)` measures the safe answer. `status` stays draft. The test list under `split` was first drawn on 10 December 2026 by its `rule`; after the relabelling below it was redrawn by the same rule on 12 December 2026 (CVE ids sorted as text, which reproduces the 10 December list from that day's labels): 9 rows left test (21887, 23897, 25249, 118527, 145693, 43954, 48142, 84362, 999001) and 8 joined it (21762, 55591, 24813, 61624, 21589, 44486, 66373, 70432), so test has 21 rows and dev 44. Dev and test scores from before the redraw are on different rows and are not comparable with later ones. Later the same day the owner adopted the primaries of `eval/labels.fable.json` (27 scored rows changed) and kept these acceptable lists.
 
 **The labels as they are now.** The adoption was then undone on the 12 of those 27 rows that are among the rows below (4966, 34048, 0543, 21887, 21410, 145693, 59310, 15815, 71366, 43954, 15307, 42530): their primaries are the vendor-checked answers in the lines below again, yes stays accepted on 21887 and 21410, and on CVE-2022-0543 affected no and P4 are accepted again. The other 15 keep the model-made primaries. Every asset in both label files (`labels.json` and `labels.fable.json`, dev and test) is a name the scan really produces (`make inventory` writes them to `seed/inventory.json`): the 20 rows in each file that named a service the scan never produces (`billing-svc`, `web-app`, `data-api`, `cms-site`, `gogs-internal`) name the scanned package instead, for example `billing-svc/bom.cdx.json:org.apache.tomcat.embed:tomcat-embed-core@10.1.24` on 24813, 101296 and 101356, and `sample-repo/web/package-lock.json:axios@1.6.2` on 44486.
 
@@ -237,7 +239,7 @@ What each answer does:
 
 OSV outranks the model both ways: a package OSV confirms for the CVE is linked without a question (`linked_by: osv`), and when OSV ties the CVE to another scanned package of the same ecosystem the look-alike is not linked. Every matched asset carries `linked_by`: `exact`, `name_only`, `model`, `osv` or `govulncheck`.
 
-`go run ./cmd/eval pairs -model <name>` scores the decider on `eval/name_pairs.json` (9 draft pairs, written before any run, not reviewed). The bundled model got 8 of 9 with one wrong `yes` ("Requests" and `python-requests`); that is why a `yes` must quote text naming the package. With that guard: 9 of 9, no wrong `yes`. Nine pairs show the step is sane, not how good it is. On qwen3.5:4b (reasoning off), `link-v2` got 8 of 9 with no wrong `yes`; `link-v3` also 8 of 9 but with one wrong `yes` (PyYAML against `yaml`, quoting "untrusted YAML files"), at 10 calls for both, 3357 tokens in against 2976, and 19.7 model seconds against 13.1. The eval asks one name per call, so it cannot show the saving on a CVE with many close names (`docs/tradeoffs.md`, close names).
+`go run ./cmd/eval pairs -model <name>` scores the decider on `eval/name_pairs.json` (9 draft pairs, written before any run, not reviewed). The bundled model got 8 of 9 with one wrong `yes` ("Requests" and `python-requests`); that is why a `yes` must quote text naming the package. With that guard: 9 of 9, no wrong `yes`. Nine pairs show the step is sane, not how good it is. On qwen3.5:4b (reasoning off), `link-v2` got 8 of 9 with no wrong `yes`; `link-v3` also 8 of 9 but with one wrong `yes` (PyYAML against `yaml`, quoting "untrusted YAML files"), at 10 calls for both, 3357 tokens in against 2976, and 19.7 model seconds against 13.1. Since a `yes` quote must name the package as a package (package wording, or the name with a version), `link-v3` gets 8 of 9 with no wrong `yes`: PyYAML's first `yes` is rejected and the recheck says `no` where `unclear` was expected, at 11 calls, 3760 tokens in and 18.5 model seconds. The eval asks one name per call, so it cannot show the saving on a CVE with many close names (`docs/tradeoffs.md`, close names).
 
 ### Is the fix a breaking change?
 
@@ -260,7 +262,7 @@ Every remediation with a version to move to carries a verdict, one per affected 
    - it can raise a rules `no` to `likely`, never straight to `yes`;
    - it can lower a rules `yes` (a major bump) to `likely` when the notes say nothing breaks, never to `no`: a major bump never gets a pull request on the model's word;
    - nothing fetched: the verdict stays as the rules left it and the reason says so. A tag with no GitHub release counts as nothing fetched: its page holds only the tag's commit message;
-   Answers are kept in memory per (ecosystem, package, from, to).
+   Answers are kept in memory per (ecosystem, package, from, to). Unlike the name checks (at most 10 per CVE), these steps have no cap: one per affected asset, each up to two page fetches and one model call, minus the steps already answered (owner's decision).
 
 3. **What the verdict does:**
 
@@ -302,7 +304,7 @@ How the worker uses a finding (`REACH_PATH`):
 
 - **It belongs to one asset.** A finding names a repository, a `go.mod` and a module at a version; it applies only to the inventory asset scanned from that same manifest. A declared asset, or the same module in a repository that was not scanned, is untouched.
 - **It can add a match.** govulncheck matches on module path and version, so a CVE it reports is in our code even when the CVE record uses a name the inventory does not (`golang.org/x/text` is "n/a" in its NVD record). The router sends such a CVE to a worker, the asset is listed as affected, and the fix version comes from the scanner.
-- **"Not reachable" goes to review; it never lowers the priority.** When every asset that may be affected was scanned and none calls the vulnerable code, the result keeps its priority and goes to review. The review reason names the scanned repositories, says "from a stale scan" when a holder's last scan failed, and says why the priority stands: the scan may be incomplete or out of date, and a remediation deadline may still apply, so a person confirms reachability and sets the timeline. No second extraction is run for it. A known-exploited CVE stays P1 and is published as before. `yes` and `unknown` change nothing.
+- **"Not reachable" goes to review; it never lowers the priority.** When every asset that may be affected was scanned and none calls the vulnerable code, the result keeps its priority and goes to review. The review reason names the scanned repositories, says "from a stale scan" when a holder's last scan failed, and says why the priority stands: the scan may be incomplete or out of date, and a remediation deadline may still apply, so a person confirms reachability and sets the timeline. No second extraction is run for it. A known-exploited CVE stays P1 and is published as before. `yes` is what lets a CVE that is not known exploited reach P1 (`hard_bounds`); `unknown` changes nothing.
 - The verdict is part of the input hash, so a changed scan result is triaged again the next time the CVE arrives.
 
 Limits:
@@ -497,4 +499,4 @@ _(placeholder)_
 | `eval/` | The labelled evaluation set (`labels.json`, a draft until its status says reviewed) and a second, model-made set (`labels.fable.json`); `labels.json` takes its primaries on 15 rows and keeps the vendor-checked ones on the rows settled from vendor advisories (see Label decisions). Scored with `go run ./cmd/eval score`. |
 | `internal/graph` | The dependency graph: `graph.go` builds nodes and edges from scan results, `store.go` loads them into Postgres and answers the three questions, `keys.go` builds Connect's lookup keys. |
 | `seed/` | Data shipped with the repo: the software inventory, a recorded NVD sample for offline runs, the demo fixtures and `sample-repo/`, manifests for `scan inventory`. |
-| `.github/workflows/` | CI: vet, tests, vulnerability scan, Connect lint and the evaluation gate. |
+| `.github/workflows/` | CI on every push (`ci.yml`): `make lint` (gofmt, `go vet`, Connect lint), `make test` (`go test -race` with the store and graph tests against a Postgres 16 service container, and the Connect unit tests) and `govulncheck ./...`. It does not run the model or the evaluation. |

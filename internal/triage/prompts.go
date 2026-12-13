@@ -14,9 +14,11 @@ import (
 )
 
 // PromptVersion is stored on every result. Bump it whenever a prompt or
-// schema changes: results from the old prompts are then re-triaged on
-// replay instead of being skipped as unchanged.
-const PromptVersion = "v5"
+// schema changes, or the rules that bound its answer (Bounds): results from
+// the old version are then re-triaged on replay instead of being skipped as
+// unchanged.
+// v5.1: the v5 prompt text; a P1 now needs KEV or a call path.
+const PromptVersion = "v5.1"
 
 var (
 	//go:embed prompts/route.json

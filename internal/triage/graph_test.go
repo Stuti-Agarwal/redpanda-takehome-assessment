@@ -57,10 +57,10 @@ func TestWorstCaseAcrossRepositories(t *testing.T) {
 		"none, one scan stale":  {cve.No, cve.No, stale, "a scan of billing, payments found no call path to the vulnerable code from a stale scan; "},
 		"one could not be told": {cve.No, cve.Unknown, holders, ""},
 	} {
-		res := run(t, setup{llm: goodLLM(0.9, "P1"), docs: advisory, reach: twoRepos(c.billing, c.payments), assets: []match.Asset{scanned, inPayments},
+		res := run(t, setup{llm: goodLLM(0.9, "P2"), docs: advisory, reach: twoRepos(c.billing, c.payments), assets: []match.Asset{scanned, inPayments},
 			graph: fakeGraph{holders: c.holders}}, acme)
-		if res.Decision.Priority != cve.P1 {
-			t.Errorf("%s: priority %s, want P1", name, res.Decision.Priority)
+		if res.Decision.Priority != cve.P2 {
+			t.Errorf("%s: priority %s, want P2", name, res.Decision.Priority)
 		}
 		if got := res.Status == cve.StatusReview && strings.Contains(res.ReviewReason, c.remark); got != (c.remark != "") {
 			t.Errorf("%s: status %s, review reason %q", name, res.Status, res.ReviewReason)

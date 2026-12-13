@@ -1,0 +1,24 @@
+# Connect unit tests for the schema check in sink_results.
+# Cases: a valid result passes untouched, also when its text holds the literal characters \u0000 (an escaped
+# backslash, which jsonb accepts); a result holding a NUL escape is errored, so it goes to triage.dlq instead of
+# failing the jsonb insert (Postgres rejects \u0000) and being retried forever.
+# Run with `connect test` (see `make test-connect`); no database is used.
+
+tests:
+  - name: a valid result passes the schema check
+    target_processors: '../streams/sink_results.yaml#/pipeline/processors'
+    input_batch:
+      - content: '{"cve_id":"CVE-2026-10001","version":3,"decision":{"priority":"P2"},"status":"published","signals":{"kev":false},"input_hash":"h","prompt_version":"v5","triaged_at":"2026-12-12T10:00:00Z","reason":"a flaw"}'
+      - content: '{"cve_id":"CVE-2026-10001","version":3,"decision":{"priority":"P2"},"status":"published","signals":{"kev":false},"input_hash":"h","prompt_version":"v5","triaged_at":"2026-12-12T10:00:00Z","reason":"a null byte (\\u0000) in a path"}'
+    output_batches:
+      - - bloblang: '!errored() && this.cve_id == "CVE-2026-10001"'
+        - bloblang: '!errored() && this.reason.contains("u0000")'
+
+  - name: a NUL escape is dead-lettered, not retried
+    target_processors: '../streams/sink_results.yaml#/pipeline/processors'
+    input_batch:
+      - content: '{"cve_id":"CVE-2026-10001","version":3,"decision":{"priority":"P2"},"status":"published","signals":{"kev":false},"input_hash":"h","prompt_version":"v5","triaged_at":"2026-12-12T10:00:00Z","reason":"a\u0000flaw"}'
+      - content: '{"cve_id":"CVE-2026-10001","version":3,"decision":{"priority":"P2"},"status":"published","signals":{"kev":false},"input_hash":"h","prompt_version":"v5","triaged_at":"2026-12-12T10:00:00Z","reason":"\\\u0000"}'
+    output_batches:
+      - - bloblang: 'errored()'
+        - bloblang: 'errored()'

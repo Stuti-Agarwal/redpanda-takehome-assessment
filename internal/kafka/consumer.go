@@ -165,7 +165,7 @@ func (c *Consumer) processPartition(ctx context.Context, recs []*kgo.Record) err
 		// One at a time, in the handler's order, each acknowledged before
 		// the next: a failure part-way leaves the later outputs unsent and
 		// the record uncommitted, so the replay sends them (see outputs in
-		// internal/worker for why the alert goes first).
+		// internal/worker for why the result goes last).
 		for _, r := range out {
 			if perr := c.Client.ProduceSync(ctx, r).FirstErr(); perr != nil {
 				if ctx.Err() != nil {
@@ -180,6 +180,12 @@ func (c *Consumer) processPartition(ctx context.Context, recs []*kgo.Record) err
 		// Commit even during shutdown: this record is finished and its
 		// outputs are acknowledged, so not committing would only cause
 		// needless reprocessing.
+		// If the partition moved to another worker while this record ran,
+		// this late commit can set the group offset back to offset+1 after
+		// the new owner committed further, until its next commit. That only
+		// replays records, which the unchanged skip and the sink's version
+		// guard absorb. BlockRebalanceOnPoll would prevent it, but would
+		// stall every rebalance for the minutes one record takes.
 		// shortcut: one commit request per record, fine while a record costs seconds of model time; batch per poll if records ever get cheap.
 		commitCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 		err := c.Client.CommitRecords(commitCtx, rec)

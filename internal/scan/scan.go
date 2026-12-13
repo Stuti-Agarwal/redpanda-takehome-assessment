@@ -48,6 +48,7 @@ var parsers = map[string]func([]byte) ([]Asset, error){
 	"poetry.lock":       parseTOMLLock,
 	"uv.lock":           parseTOMLLock,
 	"Pipfile.lock":      parsePipfileLock,
+	"bun.lock":          parseBunLock,
 }
 
 // Scan returns one asset per pinned dependency found under root, sorted. A

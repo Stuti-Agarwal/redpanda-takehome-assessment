@@ -163,7 +163,7 @@ go run ./cmd/scan inventory -repo <checkout> -sbom <bom.cdx.json> -merge seed/in
 INVENTORY_PATH=/seed/inventory.json make up    # the file must sit under seed/, which the containers mount
 ```
 
-- **Lockfiles read:** `go.mod`, `package-lock.json` (lockfile version 2 or 3), `composer.lock`, and for Python `requirements.txt`, `poetry.lock`, `uv.lock` and `Pipfile.lock`, anywhere up to 8 directories deep. Beside a `poetry.lock` or `uv.lock`, `pyproject.toml` is read only to mark which packages the project asked for itself (`direct`). `.git`, `node_modules` and `vendor` are skipped.
+- **Lockfiles read:** `go.mod`, `package-lock.json` (lockfile version 2 or 3), `bun.lock` (Bun's text lockfile; `workspace:`, `link:`, `file:`, git and tarball entries are skipped as not from a registry), `composer.lock`, and for Python `requirements.txt`, `poetry.lock`, `uv.lock` and `Pipfile.lock`, anywhere up to 8 directories deep. Beside a `poetry.lock` or `uv.lock`, `pyproject.toml` is read only to mark which packages the project asked for itself (`direct`). `.git`, `node_modules` and `vendor` are skipped.
 - **SBOM read:** `-sbom` takes CycloneDX JSON, the format `syft`, `trivy` and `cdxgen` write. Each component's package URL gives ecosystem, package and version; nested components are read; `file` entries are not. This is the route for ecosystems with no reader here (the sample's Maven service is listed this way).
 - **Never:** runs anything from the repository, follows a symbolic link inside it, or reads a manifest over 32 MiB. A manifest it cannot read fails the command and nothing is written.
 - **Writes:** the declared assets first, then one asset per package and version with `ecosystem`, `package`, `source`, `repo` and, where the manifest says, `direct`. Sorted, so two runs give the same bytes.
@@ -171,7 +171,7 @@ INVENTORY_PATH=/seed/inventory.json make up    # the file must sit under seed/, 
 - **Rule "name-only match needs review":** a result whose match rests only on scanned packages with no vendor is never published on its own. It goes to review with the reason; it still alerts if the rules make it P1. A model `yes` with a quote that names the package lifts it, as does a scan that confirms the exact package version (govulncheck or OSV). OSV having no entry lifts nothing and clears nothing. Pending the owner's decision (alternatives in `docs/tradeoffs.md`).
 - **Known misses:**
   - A package whose registry name differs from the name in the CVE record is missed (the record says `next.js`, the lockfile says `next`; Maven artifacts are named `log4j-core`, the record says "Apache Log4j"). For Go modules the reachability scan closes this gap, because it matches on module path and version.
-  - Not read: `replace` directives in `go.mod`, npm lockfile version 1, `-r` includes and URL or VCS requirements in `requirements.txt`. Container images and other ecosystems need an SBOM.
+  - Not read: `replace` directives in `go.mod`, npm lockfile version 1, the binary `bun.lockb` (Bun 1.1 and older; `bun install --save-text-lockfile` writes a `bun.lock`), `-r` includes and URL or VCS requirements in `requirements.txt`. Container images and other ecosystems need an SBOM.
 - **Sample:** `seed/sample-repo/` holds manifests chosen against the recorded CVEs, plus one small Go service with real code; its README lists what each should produce.
 
 ### Container images

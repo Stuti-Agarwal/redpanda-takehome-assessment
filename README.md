@@ -73,6 +73,8 @@ make inventory && go run ./cmd/eval score -mode single -model <model> -base-url 
 
 Measured with the local 4B model on the draft labels (43 dev rows, prompts v4; not re-run after the v5 wording change): single mode took 9.0 s and 1.4 calls per CVE against 12.0 s and 4.1 calls for multi, with the same extraction accuracy and a weaker priority (46% exact against 58%). The tables are in `docs/tradeoffs.md`. These figures were measured against an older generated inventory and older labels, not comparable with a run on the current ones.
 
+Multi mode on the current labels and inventory (12 December 2026, `qwen3.5:4b`, reasoning off, prompts v5.1 + `link-v3` + `breaking-v2`, the 44 dev rows of the redrawn split): 4.9 calls and 20.7 s per CVE; 29 published and 15 sent to review; acceptable priority on 90% of all rows and 93% of the published ones (27 of 29), exact priority 54%, affected assets right 84%. These are draft labels and dev rows that differ from every earlier run's, so this is a first reading, not a before and after.
+
 Cost per CVE = (tokens in x price in + tokens out x price out) / 1,000,000. The same command with `-mode multi` gives the figure for the several-step loop. Not run against a hosted endpoint here: no key was available.
 
 ## Label decisions

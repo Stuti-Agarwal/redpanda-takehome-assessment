@@ -27,8 +27,10 @@ type Record struct {
 	Signals      Signals     `json:"signals"`
 	// Reason is set when the record was re-queued, for example "kev_added".
 	Reason string `json:"reason,omitempty"`
-	// Version is the record's offset in cve.raw. It only ever increases for a
-	// given CVE, so the sink uses it to reject stale results.
+	// Version is the time cve.raw received the record, in milliseconds since
+	// the epoch (stamped by enrich_route). It grows with every new record for
+	// a CVE and survives the topic being recreated, so the sink uses it to
+	// reject stale results.
 	Version int64 `json:"version"`
 }
 

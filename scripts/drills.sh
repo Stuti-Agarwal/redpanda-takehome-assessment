@@ -108,7 +108,7 @@ poison)
 
 p1-alert)
   id=CVE-2026-990101
-  echo "expect: an exploited flaw in a product we run becomes P1 and alerts once; the same record again costs no model call; a changed record is re-triaged without a second alert; an older version never overwrites"
+  echo "expect: an exploited flaw in a product we run becomes P1 and alerts once; the same record again costs no model call; a changed record is re-triaged without a second alert; an older version never overwrites and is logged"
   produce cve.raw $id "$(cat scripts/fixtures/p1_raw.json)"
   wait_for "${WAIT:-1800}" "$id to become a row" sh -c ". scripts/lib.sh; [ -n \"\$(pg \"select 1 from triage where cve_id = '$id'\")\" ]"
   sleep 5; echo "1 first triage:   $(row $id) alerts=$(alerts $id)"
@@ -128,6 +128,7 @@ p1-alert)
   produce cve.priority $id "$old"
   wait_for "${WAIT:-1800}" "a version 0 result for $id in triage.results" sh -c ". scripts/lib.sh; rp topic consume triage.results -o :end -f '%v\n' 2>/dev/null | grep '\"cve_id\":\"$id\"' | grep -q '\"version\":0}'"
   sleep 5; echo "4 older version:  stored version $v1 -> $(version $id) (a version 0 result was written to triage.results and ignored by the sink) alerts=$(alerts $id)"
+  $COMPOSE logs connect 2>/dev/null | grep "skipped stale result for $id" | tail -1
   pg "select version || ':' || priority from triage_history where cve_id = '$id' order by changed_at" | tr '\n' ' '; echo
   ;;
 
@@ -135,11 +136,17 @@ kev)
   id=${2:-$(pg "select cve_id from triage where kev = false and cve_id !~ '^CVE-2026-99' order by (payload->'match'->>'in_inventory' = 'true') desc, cve_id limit 1")}
   echo "expect: $id, stored with kev=false, is fetched from NVD again when it appears on the KEV list, and re-triaged with kev=true and reason kev_added"
   echo "before: $(row "$id")"
+  o0=$(raw_offset "$id")
   # The same two writes ingest_kev makes, table first. The row stays: on this
   # stack the CVE is treated as exploited until the volumes are deleted.
   pg "insert into kev (cve_id, entry) values ('$id', '{\"cve_id\":\"$id\",\"date_added\":\"$(date -u +%F)\"}') on conflict do nothing" >/dev/null
   produce kev.events "$id" "{\"cve_id\":\"$id\",\"date_added\":\"$(date -u +%F)\",\"due_date\":\"\",\"ransomware\":\"Unknown\"}"
-  wait_for "${WAIT:-1800}" "$id to be stored with kev=true" sh -c ". scripts/lib.sh; [ \"\$(pg \"select kev from triage where cve_id = '$id'\")\" = t ]"
+  # retriage commits the event only after its NVD fetch is written (or dropped), so lag 0 means it is done.
+  wait_for "${WAIT:-1800}" "retriage to handle the event" sh -c ". scripts/lib.sh; [ \"\$(lag retriage)\" = 0 ]" || exit 1
+  o1=$(raw_offset "$id")
+  [ "$o1" = "$o0" ] && { echo "FAIL: retriage wrote no new record for $id to cve.raw; look for \"re-triage of $id failed\" in the connect log."; exit 1; }
+  # A result the sink's version guard drops is logged, so a timeout here names its cause.
+  wait_for "${WAIT:-1800}" "$id to be stored with kev=true" sh -c ". scripts/lib.sh; [ \"\$(pg \"select kev from triage where cve_id = '$id'\")\" = t ]" || { $COMPOSE logs connect 2>/dev/null | grep "skipped stale result for $id" | tail -1; exit 1; }
   echo "after:  $(row "$id") reason=$(pg "select payload->>'reason' from triage where cve_id = '$id'") alerts=$(alerts "$id")"
   ;;
 

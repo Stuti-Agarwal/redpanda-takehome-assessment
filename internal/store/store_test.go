@@ -1,5 +1,5 @@
 // Integration tests against real Postgres (skipped without TEST_DSN, which must be a role that can create schemas and roles; the tests work in their own schema).
-// Sink upsert SQL, read from connect/streams/sink_results.yaml: an older version does not overwrite, an equal or newer one does, and the history trigger fires on a priority or status change.
+// Sink upsert SQL, read from connect/streams/sink_results.yaml: an older version does not overwrite and is reported with the stored version, an equal or newer one does, and the history trigger fires on a priority or status change.
 // List filters and limit cap; Get, History, Listed and Prior lookups.
 
 package store
@@ -99,15 +99,17 @@ END $$;`
 }
 
 // sink writes one result the way sink_results does: the same statement and
-// the same nine arguments in the same order.
-func sink(t *testing.T, s *Store, query, id, priority, status string, version int64, at time.Time) {
+// the same nine arguments in the same order. It returns what the statement
+// reports: whether it wrote, and the version stored before it ran.
+func sink(t *testing.T, s *Store, query, id, priority, status string, version int64, at time.Time) (written bool, stored *int64) {
 	t.Helper()
 	payload := fmt.Sprintf(`{"cve_id":%q,"reason":"kev_added","review_reason":"a check failed","extraction":{"product":"Acme Server"},"decision":{"priority":%q,"rationale":"v%d"}}`, id, priority, version)
-	_, err := s.pool.Exec(context.Background(), query,
-		id, priority, status, true, fmt.Sprintf("hash-%d", version), "v2", version, payload, at.Format(time.RFC3339))
+	err := s.pool.QueryRow(context.Background(), query,
+		id, priority, status, true, fmt.Sprintf("hash-%d", version), "v2", version, payload, at.Format(time.RFC3339)).Scan(&written, &stored)
 	if err != nil {
 		t.Fatalf("sink %s v%d: %v", id, version, err)
 	}
+	return written, stored
 }
 
 func TestSinkUpsertVersionGuard(t *testing.T) {
@@ -125,15 +127,22 @@ func TestSinkUpsertVersionGuard(t *testing.T) {
 		return d.Priority + " " + d.Status + " " + d.Rationale
 	}
 
-	sink(t, s, q, id, "P2", "review", 10, at)
+	if written, stored := sink(t, s, q, id, "P2", "review", 10, at); !written || stored != nil {
+		t.Errorf("first insert reported written=%v stored=%v", written, stored)
+	}
 	if got := rationale(); got != "P2 review v10" {
 		t.Fatalf("insert: %s", got)
 	}
-	sink(t, s, q, id, "P4", "published", 9, at.Add(time.Minute)) // a stale replay
+	// A stale replay: not written, and reported with the version that blocked it.
+	if written, stored := sink(t, s, q, id, "P4", "published", 9, at.Add(time.Minute)); written || stored == nil || *stored != 10 {
+		t.Errorf("stale write reported written=%v stored=%v, want false and 10", written, stored)
+	}
 	if got := rationale(); got != "P2 review v10" {
 		t.Errorf("an older version overwrote the row: %s", got)
 	}
-	sink(t, s, q, id, "P2", "published", 10, at.Add(2*time.Minute)) // the same input, triaged again
+	if written, _ := sink(t, s, q, id, "P2", "published", 10, at.Add(2*time.Minute)); !written { // the same input, triaged again
+		t.Error("an equal version was reported as skipped")
+	}
 	if got := rationale(); got != "P2 published v10" {
 		t.Errorf("an equal version did not overwrite: %s", got)
 	}

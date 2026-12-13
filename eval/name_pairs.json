@@ -1,6 +1,6 @@
 {
   "status": "draft",
-  "note": "Name pairs for the same-package question. Written by the build agent on 10 December 2026 before any model was run on them, not reviewed by a person. The texts are short made-up advisory sentences, not real advisories. Too few rows to be a benchmark: they show whether the decider is roughly sane.",
+  "note": "Name pairs for the same-package question. Written by the build agent on 10 December 2026 before any model was run on them, not reviewed by a person. The texts are short made-up advisory sentences, not real advisories, except rows with a \"source\", which quote one (added 12 December 2026, after model runs). Too few rows to be a benchmark: they show whether the decider is roughly sane.",
   "pairs": [
     {"product": "protobuf.js", "ecosystem": "npm", "package": "protobufjs", "expect": "yes",
      "text": "protobuf.js (npm package protobufjs) before 7.2.5 allows prototype pollution through crafted messages."},
@@ -16,6 +16,9 @@
      "text": "A flaw in protobuf-java, the Java implementation of Protocol Buffers maintained by Google, allows denial of service when parsing nested groups. Maven users should upgrade com.google.protobuf:protobuf-java to 3.25.5."},
     {"product": "PyYAML", "ecosystem": "pypi", "package": "yaml", "expect": "unclear",
      "text": "A vulnerability in the full_load method allows arbitrary code execution when processing untrusted YAML files."},
+    {"product": "PyYAML", "ecosystem": "pypi", "package": "PyYAML", "expect": "yes",
+     "source": "CVE-2020-14343: the NVD description, then the affected package and fixed version from OSV GHSA-8q59-q68h-6hv4 (fetched 12 December 2026). Built for a word-only first yes and a clean recheck.",
+     "text": "A vulnerability was discovered in the PyYAML library in versions before 5.4, where it is susceptible to arbitrary code execution when it processes untrusted YAML files through the full_load method or with the FullLoader loader. Applications that use the library to process untrusted input may be vulnerable to this flaw. This flaw allows an attacker to execute arbitrary code on the system by abusing the python/object/new constructor. This flaw is due to an incomplete fix for CVE-2020-1747. Affected package: pkg:pypi/pyyaml, fixed in 5.4."},
     {"product": "Jinja", "ecosystem": "pypi", "package": "jinja2", "expect": "yes",
      "text": "Jinja is an extensible templating engine. The xmlattr filter in the jinja2 package on PyPI before 3.1.3 accepts keys containing spaces, which allows attribute injection."},
     {"product": "go-redis", "ecosystem": "npm", "package": "redis", "expect": "no",

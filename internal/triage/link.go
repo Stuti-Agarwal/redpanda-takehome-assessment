@@ -1,5 +1,5 @@
 // linkNames: for the scanned packages whose name is only close to the advisory's product (match.Candidates), or equal with no vendor to compare, rules drop what the facts already settle, then one model call per CVE asks of each remaining name: is this the same software?
-// "yes" needs a quote found in the sources that names the package as a package (not as a common word), and only links it; whether its version is affected is still decided by comparison in code. Anything else never links; unclear names are asked once more in one recheck, and a second unclear sends the result to review, as does a first yes the package-context check rejected, whatever the recheck says.
+// "yes" needs a quote found in the sources that names the package as a package (not as a common word), and only links it; whether its version is affected is still decided by comparison in code. Anything else never links; unclear names are asked once more in one recheck, and a second unclear sends the result to review, as does a first yes the package-context check rejected unless the recheck gives a yes that passes (linked_by model_recheck).
 // An OSV report outranks the model both ways; settled answers are cached per (product, ecosystem, package).
 
 package triage
@@ -104,8 +104,9 @@ func inPackageContext(quote, pkg string) bool {
 // together, with the first answer and the reasons attached as in the
 // extraction repair; only a second unclear stays unclear, and Note then
 // gives both reasons. A first yes rejected only because its quote names the
-// package as a word stays unclear whatever the recheck says, with a note
-// naming the package, the check and the recheck (RejectedFirstYes).
+// package as a word links only on a recheck yes that passes the guards,
+// marked By LinkedOnRecheck; otherwise it stays unclear, with a note naming
+// the package, the check and the recheck (RejectedFirstYes).
 func (p *Pipeline) SamePackages(ctx context.Context, checks []cve.NameCheck, sources []Source) {
 	var ask []int
 	for i := range checks {
@@ -117,8 +118,8 @@ func (p *Pipeline) SamePackages(ctx context.Context, checks []cve.NameCheck, sou
 		if v, ok := p.links.Load(linkKey(*c)); ok {
 			named := namedRe(c.Ecosystem, c.Package)
 			here := slices.ContainsFunc(sources, func(s Source) bool { return named.MatchString(normalizeText(s.Text)) })
-			if a := v.(linkAnswer); (a.SamePackage == "yes") == here {
-				c.Verdict, c.Quote, c.Note = a.SamePackage, a.Quote, "answered earlier for the same pair"
+			if a := v.(cve.NameCheck); (a.Verdict == "yes") == here {
+				c.Verdict, c.Quote, c.By, c.Note = a.Verdict, a.Quote, a.By, "answered earlier for the same pair"
 				continue
 			}
 		}
@@ -149,9 +150,14 @@ func (p *Pipeline) SamePackages(ctx context.Context, checks []cve.NameCheck, sou
 		p.askLinks(ctx, system, user, schema, sources, checks, again)
 		for _, i := range again {
 			c := &checks[i]
-			if first[i] == wordOnly(c.Package) {
-				// The model and the context check disagree: a person settles it,
-				// so neither the recheck's yes links it nor its no drops it.
+			switch {
+			case first[i] == wordOnly(c.Package) && c.Verdict == "yes":
+				// The recheck named the package as a package: it links, marked so
+				// the links this rule made can be pulled if wrong ones show up.
+				c.By = LinkedOnRecheck
+			case first[i] == wordOnly(c.Package):
+				// The model and the context check still disagree: a person settles
+				// it, so the recheck's no does not drop it.
 				recheck := c.Verdict
 				if c.Note != "" {
 					recheck += " (" + c.Note + ")"
@@ -170,7 +176,7 @@ func (p *Pipeline) SamePackages(ctx context.Context, checks []cve.NameCheck, sou
 	for _, i := range ask {
 		if c := checks[i]; c.Verdict != "unclear" {
 			// shortcut: the cache lives in this process and is never emptied; move it to Postgres when the workers restart often or the pairs run past tens of thousands.
-			p.links.Store(linkKey(c), linkAnswer{SamePackage: c.Verdict, Quote: c.Quote})
+			p.links.Store(linkKey(c), c)
 		}
 	}
 }
@@ -222,9 +228,15 @@ func wordOnly(pkg string) string {
 // check rejected; see RejectedFirstYes.
 const rejectedYes = "model linked "
 
+// LinkedOnRecheck is the By of a name check, and the linked_by of its assets,
+// when the package-context check rejected the model's first yes and the
+// recheck's yes passed every guard.
+const LinkedOnRecheck = "model_recheck"
+
 // RejectedFirstYes reports whether the package-context check rejected the
-// model's first yes on c. Such a check stays unclear whatever the recheck
-// said, so the result goes to review, never linked or dropped.
+// model's first yes on c and the recheck did not give a yes that passes the
+// guards. Such a check stays unclear, so the result goes to review, never
+// linked or dropped.
 func RejectedFirstYes(c cve.NameCheck) bool {
 	return c.Verdict == "unclear" && strings.HasPrefix(c.Note, rejectedYes)
 }
@@ -361,7 +373,7 @@ func (p *Pipeline) linkNames(ctx context.Context, rec cve.Record, ext cve.Extrac
 			}
 			for i := range m.Assets {
 				if mine(m.Assets[i]) {
-					m.Assets[i].NameOnly, m.Assets[i].LinkedBy = false, "model"
+					m.Assets[i].NameOnly, m.Assets[i].LinkedBy = false, check.By
 				}
 			}
 		case "no":

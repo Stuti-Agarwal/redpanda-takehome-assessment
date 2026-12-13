@@ -135,10 +135,16 @@ kev)
   id=${2:-$(pg "select cve_id from triage where kev = false and cve_id !~ '^CVE-2026-99' order by (payload->'match'->>'in_inventory' = 'true') desc, cve_id limit 1")}
   echo "expect: $id, stored with kev=false, is fetched from NVD again when it appears on the KEV list, and re-triaged with kev=true and reason kev_added"
   echo "before: $(row "$id")"
+  v0=$(version "$id"); o0=$(raw_offset "$id")
   # The same two writes ingest_kev makes, table first. The row stays: on this
   # stack the CVE is treated as exploited until the volumes are deleted.
   pg "insert into kev (cve_id, entry) values ('$id', '{\"cve_id\":\"$id\",\"date_added\":\"$(date -u +%F)\"}') on conflict do nothing" >/dev/null
   produce kev.events "$id" "{\"cve_id\":\"$id\",\"date_added\":\"$(date -u +%F)\",\"due_date\":\"\",\"ransomware\":\"Unknown\"}"
+  # retriage's NVD fetch at its worst: 5 attempts x 30 s timeout, 1+2+4+8 s backoff, one 30 s rate-limit window = 195 s.
+  wait_for 200 "$id to be fetched from NVD again into cve.raw" sh -c ". scripts/lib.sh; [ \"\$(raw_offset $id)\" != '$o0' ]" || exit 1
+  o1=$(raw_offset "$id")
+  # The offset is the version the results sink compares; a lower one is dropped without a log line.
+  [ -n "$v0" ] && [ "$o1" -lt "$v0" ] && { echo "FAIL: the new record is offset $o1 in cve.raw but the row holds version $v0; the sink's version guard drops the result. The database is older than the topics: run make clean and start again."; exit 1; }
   wait_for "${WAIT:-1800}" "$id to be stored with kev=true" sh -c ". scripts/lib.sh; [ \"\$(pg \"select kev from triage where cve_id = '$id'\")\" = t ]"
   echo "after:  $(row "$id") reason=$(pg "select payload->>'reason' from triage where cve_id = '$id'") alerts=$(alerts "$id")"
   ;;

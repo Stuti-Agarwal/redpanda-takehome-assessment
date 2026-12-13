@@ -80,6 +80,10 @@ func (h *Handler) Handle(ctx context.Context, in *kgo.Record) ([]*kgo.Record, er
 // rules say an exploited flaw is in something we run, the case that must
 // never be silent. A re-triage that leaves a CVE at P1 raises no second
 // alert; the updated result is still in the results topic.
+//
+// The result is always the last record: a stored result makes the replay
+// skip the CVE, so every write before it is re-sent on a replay (a possible
+// duplicate alert or fix proposal) and never lost.
 func outputs(res cve.Result, t Topics) ([]*kgo.Record, error) {
 	value, err := json.Marshal(res)
 	if err != nil {
@@ -88,10 +92,8 @@ func outputs(res cve.Result, t Topics) ([]*kgo.Record, error) {
 	key := []byte(res.CVEID)
 	var out []*kgo.Record
 	if res.Decision.Priority == cve.P1 && res.PreviousPriority != cve.P1 {
-		// Alert before result: a stored result makes the replay skip the CVE, so the worst case is a duplicate alert, never a lost one.
 		out = append(out, &kgo.Record{Topic: t.Alerts, Key: key, Value: value})
 	}
-	out = append(out, &kgo.Record{Topic: t.Results, Key: key, Value: value})
 	if res.Fix != nil && t.Fixes != "" {
 		// The proposal alone, for whatever applies fixes; the result keeps
 		// its own copy for the page.
@@ -104,5 +106,5 @@ func outputs(res cve.Result, t Topics) ([]*kgo.Record, error) {
 		}
 		out = append(out, &kgo.Record{Topic: t.Fixes, Key: key, Value: fixValue})
 	}
-	return out, nil
+	return append(out, &kgo.Record{Topic: t.Results, Key: key, Value: value}), nil
 }

@@ -56,6 +56,25 @@ func TestOutputs(t *testing.T) {
 	}
 }
 
+// A P1 with a fix proposal: alert, then proposal, then result. The result
+// is last because once it is stored a replay skips the CVE, so a write
+// after it would be lost if the worker stopped in between.
+func TestOutputsWriteResultLast(t *testing.T) {
+	all := Topics{Results: "triage.results", Alerts: "triage.alerts", Fixes: "fix.proposals"}
+	res := cve.Result{CVEID: "CVE-2026-10001", Decision: cve.Decision{Priority: cve.P1}, Fix: &cve.Fix{Package: "css-what", To: "6.2.2"}}
+	out, err := outputs(res, all)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, r := range out {
+		got = append(got, r.Topic)
+	}
+	if strings.Join(got, ", ") != "triage.alerts, fix.proposals, triage.results" {
+		t.Errorf("write order: %v", got)
+	}
+}
+
 type fakeRunner struct {
 	res  cve.Result
 	skip bool
@@ -140,7 +159,7 @@ func TestFixProposalIsAttachedAndPublished(t *testing.T) {
 		return nil
 	}}
 	out, err := h.Handle(context.Background(), in)
-	if err != nil || len(out) != 2 || out[1].Topic != "fix.proposals" || string(out[1].Key) != "CVE-2026-10001" {
+	if err != nil || len(out) != 2 || out[0].Topic != "fix.proposals" || string(out[0].Key) != "CVE-2026-10001" {
 		t.Fatalf("bump: %d records, err %v", len(out), err)
 	}
 	var stored cve.Result
@@ -148,11 +167,11 @@ func TestFixProposalIsAttachedAndPublished(t *testing.T) {
 		CVEID string `json:"cve_id"`
 		cve.Fix
 	}
-	if json.Unmarshal(out[0].Value, &stored) != nil || stored.Fix == nil || *stored.Fix != *proposal {
-		t.Errorf("the result does not carry the proposal: %s", out[0].Value)
+	if json.Unmarshal(out[1].Value, &stored) != nil || stored.Fix == nil || *stored.Fix != *proposal {
+		t.Errorf("the result does not carry the proposal: %s", out[1].Value)
 	}
-	if json.Unmarshal(out[1].Value, &published) != nil || published.CVEID != "CVE-2026-10001" || published.Fix != *proposal {
-		t.Errorf("fix record: %s", out[1].Value)
+	if json.Unmarshal(out[0].Value, &published) != nil || published.CVEID != "CVE-2026-10001" || published.Fix != *proposal {
+		t.Errorf("fix record: %s", out[0].Value)
 	}
 
 	// A mitigation has nothing to propose: one record, no "fix" field.

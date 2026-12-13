@@ -1,4 +1,4 @@
-// Bounds: the hard rules as the most and least urgent priority allowed (KEV + in inventory is P1; not in inventory is P4; precondition not met is at most P3; without KEV, P1 needs a call path from our code). A scan's "not reachable" never lowers them; see notReached.
+// Bounds: the hard rules as the most and least urgent priority allowed (KEV + in inventory is P1; not in inventory is P4; precondition not met is at most P3; without KEV, P1 needs a call path from our code; pinned only in template code, P2 is the most urgent). A scan's "not reachable" never lowers them; see notReached.
 // decide: the model proposes a priority and rationale; a proposal outside the bounds is clamped and decided by rules.
 // FallbackPriority decides from rules alone when the model call fails; the result records decided_by.
 
@@ -7,6 +7,7 @@ package triage
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 
 	"cvetriage/internal/cve"
@@ -24,8 +25,11 @@ type Facts struct {
 	// a P1 signal (Bounds); "no" never lowers the bounds, it sends the
 	// result to review (notReached).
 	Reachable cve.Tri
-	EPSS      float64
-	CVSS      float64
+	// TemplateOnly: every asset that may be affected is pinned in template
+	// code (templatePath), which the product does not run. See Bounds.
+	TemplateOnly bool
+	EPSS         float64
+	CVSS         float64
 }
 
 // maxRationale bounds model-written text that is stored and shown on the page.
@@ -35,25 +39,85 @@ const maxRationale = 500
 // The model chooses inside this range and can never move outside it,
 // whatever it reads in an advisory.
 func Bounds(f Facts) (highest, lowest cve.Priority) {
+	// Both P1 signals, KEV and a call path, are about code we run. Template
+	// code is run by users who copy it, so it gets the highest priority left
+	// without one: below product code (P1), above test fixtures (not in the
+	// inventory, P4).
+	ceiling := cve.P1
+	if f.TemplateOnly {
+		ceiling = cve.P2
+	}
 	switch {
 	case !f.InInventory, f.Affected == cve.No:
 		// Not ours, or we already run a fixed version: nothing to do.
 		return cve.P4, cve.P4
 	case f.KEV:
-		// Exploited in the wild and we run it: always the top priority.
-		return cve.P1, cve.P1
+		// Exploited in the wild and we hold it: the top priority its path allows.
+		return ceiling, ceiling
 	}
 	// A P1 needs a rule signal: KEV (above) or a call path to the flaw.
 	// Advisory text alone, read by the model, cannot make one.
 	highest = cve.P2
 	if f.Reachable == cve.Yes {
-		highest = cve.P1
+		highest = ceiling
 	}
 	if f.Precondition == cve.No {
 		// We run it, but not in the configuration the attack needs.
 		highest = cve.P3
 	}
 	return highest, cve.P4
+}
+
+// templateDirs name directories of code a project hands to its users to copy,
+// not code it runs: Connect keeps its agent starter project in
+// internal/agent/template. A manifest marks a project root, so one in such a
+// directory is that copyable project, not a package of the product.
+// Exact names only: internal/templating is product code.
+var templateDirs = map[string]bool{
+	"template": true, "templates": true, "example": true, "examples": true,
+	"scaffold": true, "scaffolds": true, "sample": true, "samples": true,
+}
+
+// templatePath reports whether a manifest path (relative to its repository)
+// has a template directory in it. Test fixtures never get here: the scan
+// leaves testdata out of the inventory.
+func templatePath(source string) bool {
+	dirs := strings.Split(source, "/")
+	return slices.ContainsFunc(dirs[:len(dirs)-1], func(d string) bool { return templateDirs[strings.ToLower(d)] })
+}
+
+// templateOnly reports whether every asset the CVE may affect is pinned in
+// template code, and there is at least one. An asset with no source was
+// declared, not scanned, and counts as product code.
+func templateOnly(assets []cve.AssetHit) bool {
+	found := false
+	for _, a := range assets {
+		if a.Affected == cve.No {
+			continue
+		}
+		if !templatePath(a.Source) {
+			return false
+		}
+		found = true
+	}
+	return found
+}
+
+// templateNote says why the priority was capped, for the rationale, or ""
+// when the cap does not apply.
+func templateNote(f Facts, m cve.Match) string {
+	if !f.TemplateOnly || !f.InInventory || f.Affected == cve.No {
+		return ""
+	}
+	var sources []string
+	for _, a := range m.Assets {
+		if a.Affected != cve.No {
+			sources = append(sources, a.Repo+"/"+a.Source)
+		}
+	}
+	slices.Sort(sources)
+	return " Pinned only in template code (" + strings.Join(slices.Compact(sources), ", ") +
+		"): the product does not run it, users who copy it do, so the rules allow at most P2."
 }
 
 // FallbackPriority decides without a model, from severity and exploitation
@@ -154,6 +218,7 @@ func (p *Pipeline) Redecide(ctx context.Context, rec cve.Record, res cve.Result)
 		Affected: cve.Unknown, Precondition: cve.Unknown}
 	if f.InInventory {
 		f.Affected, f.Precondition, f.Reachable = res.Match.Affected, res.Match.PreconditionMet, res.Match.Reachable
+		f.TemplateOnly = templateOnly(res.Match.Assets)
 	}
 	return p.decide(ctx, rec, res.Extraction, res.Match, res.Remediation, f)
 }

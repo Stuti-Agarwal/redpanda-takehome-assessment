@@ -241,6 +241,8 @@ semver@^6.3.1:
 `)
 	// Another directory is another install: its copy stays.
 	write(t, filepath.Join(root, "docs", "yarn.lock"), "# yarn lockfile v1\n\nclsx@^2.1.1:\n  version \"2.1.1\"\n")
+	// The same name and version in another ecosystem is another package.
+	write(t, filepath.Join(root, "docs", "requirements.txt"), "clsx==2.1.1\n")
 	// The file whose dependency pairs are read wins over bun.lock, though
 	// bun.lock sorts first by name.
 	write(t, filepath.Join(root, "app", "bun.lock"), `{"lockfileVersion": 1, "packages": {"ms": ["ms@2.1.3", "", {}, "sha512-6Flz"]}}`)
@@ -256,6 +258,7 @@ semver@^6.3.1:
 	}
 	want := []string{
 		"app/package-lock.json:ms@2.1.3",
+		"docs/requirements.txt:clsx@2.1.1",
 		"docs/yarn.lock:clsx@2.1.1",
 		"frontend/bun.lock:clsx@2.1.1",
 		"frontend/bun.lock:semver@7.8.5",
@@ -264,7 +267,7 @@ semver@^6.3.1:
 	if fmt.Sprint(names) != fmt.Sprint(want) {
 		t.Fatalf("got %v\nwant %v", names, want)
 	}
-	if d := got[2].Direct; d == nil || !*d {
+	if d := got[3].Direct; d == nil || !*d {
 		t.Error("clsx is direct in bun.lock, so the merged asset is direct")
 	}
 }

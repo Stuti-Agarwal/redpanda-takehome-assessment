@@ -275,6 +275,29 @@ func TestScanSkipsDependencyDirectoriesAndDeepTrees(t *testing.T) {
 	}
 }
 
+// The go command builds nothing under testdata or a directory starting with
+// "." or "_"; only testdata means the same to the other package managers.
+func TestScanSkipsWhatGoDoesNotBuild(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "testdata") // the root itself is never skipped
+	write(t, filepath.Join(root, "go.mod"), "module m\nrequire a.example/kept v1.0.0\n")
+	for _, dir := range []string{"x/testdata/fixture", "_tools", ".config/y"} {
+		write(t, filepath.Join(root, dir, "go.mod"), "module f\nrequire a.example/hidden v1.0.0\n")
+	}
+	write(t, filepath.Join(root, "testdata", "requirements.txt"), "hidden==1.0.0\n")
+	write(t, filepath.Join(root, ".github", "action", "requirements.txt"), "ci==1.0.0\n")
+	got, err := Scan(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, a := range got {
+		names = append(names, a.Package)
+	}
+	if strings.Join(names, ",") != "ci,a.example/kept" { // sorted by source path
+		t.Errorf("got %v, want a.example/kept and ci only", names)
+	}
+}
+
 const sampleRepo = "../../seed/sample-repo"
 
 // The golden file is the inventory of the sample repository. Regenerate it

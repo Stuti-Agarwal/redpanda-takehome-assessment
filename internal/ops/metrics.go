@@ -1,5 +1,5 @@
 // Metrics struct and NewMetrics: Prometheus counters and histograms on an injected registry.
-// Covers records by outcome, LLM latency and errors, repair attempts, results by status, fetch failures, breaker state.
+// Covers records by outcome, LLM latency and errors, repair attempts, results by status, fetch failures, breaker state, canaries after a model 5xx.
 // Passed into adapters and glue; pure logic packages take none.
 
 package ops
@@ -19,6 +19,7 @@ type Metrics struct {
 	Results        *prometheus.CounterVec   // by status and priority
 	FetchFailures  prometheus.Counter       // advisory fetches that failed
 	BreakerOpen    prometheus.Gauge         // 1 while the model is considered down
+	Canaries       *prometheus.CounterVec   // canaries sent after a model 5xx, by answered: true (the record is suspect), false (held)
 }
 
 // NewMetrics creates the metrics and registers them on reg.
@@ -47,8 +48,10 @@ func NewMetrics(reg prometheus.Registerer) *Metrics {
 			Name: "triage_fetch_failures_total", Help: "Advisory fetches that failed."}),
 		BreakerOpen: prometheus.NewGauge(prometheus.GaugeOpts{
 			Name: "triage_breaker_open", Help: "1 while the model is considered down."}),
+		Canaries: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "triage_model_canaries_total", Help: "Canary calls sent after a model server error, by whether the server answered."}, []string{"answered"}),
 	}
 	reg.MustRegister(m.Records, m.HandlerSeconds, m.LLMSeconds, m.LLMWait, m.LLMErrors, m.LLMTokens, m.Repairs,
-		m.Results, m.FetchFailures, m.BreakerOpen)
+		m.Results, m.FetchFailures, m.BreakerOpen, m.Canaries)
 	return m
 }

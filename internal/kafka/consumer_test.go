@@ -1,6 +1,6 @@
 // Uses a fake client to assert ordering: produce ack happens before commit, and a failed produce never commits.
 // A handler error after retries yields one DLQ record with the right headers and the offset still commits.
-// Shutdown mid-record and a closed gate leave records uncommitted; an outage holds a record instead of dead-lettering it, a model 500 included (a 400 is not held); a fetch error does not spin; BeforeBatch runs once per poll.
+// Shutdown mid-record and a closed gate leave records uncommitted; an outage holds a record instead of dead-lettering it; after a model 500 the client's canary decides between holding and dead-lettering (a 400 is not held); a fetch error does not spin; BeforeBatch runs once per poll.
 
 package kafka
 
@@ -263,7 +263,7 @@ func TestClosedGateHoldsRecords(t *testing.T) {
 
 func TestOutageHoldsTheRecordInsteadOfDeadLettering(t *testing.T) {
 	down := errors.New("model unavailable: circuit breaker open")
-	isDown := func(err error) bool { return errors.Is(err, down) }
+	isDown := func(_ context.Context, err error, _ int) (bool, error) { return errors.Is(err, down), err }
 
 	// The dependency comes back on the third round: the record is processed.
 	calls, gates := 0, 0
@@ -299,22 +299,39 @@ func TestOutageHoldsTheRecordInsteadOfDeadLettering(t *testing.T) {
 	}
 }
 
-// A crashed Ollama runner answers 500. Each attempt's first model call
-// succeeds and resets the breaker, so it never opens; the record must still
-// be held and finish once the runner is back. A 400 is dead-lettered at once.
-// Down is the worker's, model part only.
-func TestModelServer500HoldsTheRecord(t *testing.T) {
+// A crashed Ollama runner and a record that crashes it both answer 500. The
+// real llm Hold (the worker's Down, model part) sends a canary to tell them
+// apart; the gate is the worker's, database part left out.
+func TestModelServer500(t *testing.T) {
 	for name, c := range map[string]struct {
-		status int
-		events string
+		status   int
+		fails    func(call int, canary bool) bool // which model calls (from 1, canaries included) get status
+		attempts int                              // RETRY_ATTEMPTS
+		events   string
+		tries    int
+		reason   string // in the dead-letter header
 	}{
-		"runner crashed": {500, "produce triage.results, commit 0/5"},
-		"bad request":    {400, "produce triage.dlq, commit 0/5"},
+		"server down, canary fails too: held": {500, func(n int, _ bool) bool { return n <= 3 }, 2,
+			"produce triage.results, commit 0/5", 3, ""},
+		"record crashes it, canary answers: dead-lettered": {500, func(_ int, canary bool) bool { return !canary }, 2,
+			"produce triage.dlq, commit 0/5", 2, "canary answered after 2 tries"},
+		"one try per round: still two tries": {500, func(_ int, canary bool) bool { return !canary }, 1,
+			"produce triage.dlq, commit 0/5", 2, "canary answered after 2 tries"},
+		"one 500, then an answer": {500, func(n int, _ bool) bool { return n == 1 }, 2,
+			"produce triage.results, commit 0/5", 2, ""},
+		"rate limited: held without a canary": {429, func(n int, _ bool) bool { return n <= 2 }, 2,
+			"produce triage.results, commit 0/5", 3, ""},
+		"bad request: no canary, dead-lettered at once": {400, func(_ int, canary bool) bool { return !canary }, 2,
+			"produce triage.dlq, commit 0/5", 1, "status 400"},
 	} {
-		var fails atomic.Int32
+		var calls atomic.Int32
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/models" {
+				io.WriteString(w, `{"data":[{"id":"m"}]}`)
+				return
+			}
 			raw, _ := io.ReadAll(r.Body)
-			if strings.Contains(string(raw), `"decide"`) && fails.Add(1) <= 3 { // more than one round of two attempts
+			if c.fails(int(calls.Add(1)), strings.Contains(string(raw), "Say ok.")) {
 				w.WriteHeader(c.status)
 				io.WriteString(w, `{"error":"llama-server process no longer running: -1 "}`)
 				return
@@ -322,20 +339,30 @@ func TestModelServer500HoldsTheRecord(t *testing.T) {
 			io.WriteString(w, `{"choices":[{"message":{"role":"assistant","content":"{}"}}]}`)
 		}))
 		t.Cleanup(srv.Close)
+		// Two failures open it, so the record's own 500s do: the canary must skip it.
 		breaker := &llm.Breaker{Failures: 2, Cooldown: time.Millisecond}
 		model := llm.New(config.LLM{BaseURL: srv.URL, Model: "m", Timeout: 5 * time.Second}, breaker)
+		tries := 0
 		con, run := start(t, func(ctx context.Context, in *kgo.Record) ([]*kgo.Record, error) {
-			for _, step := range []string{"extract", "decide"} {
-				if _, err := model.Complete(ctx, "s", step, nil); err != nil {
-					return nil, err
-				}
+			tries++
+			if _, err := model.Complete(ctx, "s", "u", nil); err != nil {
+				return nil, err
 			}
 			return result(ctx, in)
 		}, fetch(rec(0, 5)))
-		con.Down = func(err error) bool { return breaker.Open() || llm.Unavailable(err) }
+		con.Retry.Attempts = c.attempts
+		con.Gate = func(ctx context.Context) error { return breaker.Wait(ctx, model.Ping) }
+		con.Down = model.Hold
 		fake, err := run()
-		if got := strings.Join(fake.events, ", "); err != nil || got != c.events {
-			t.Errorf("%s: err %v, events %s, want %s", name, err, got, c.events)
+		if got := strings.Join(fake.events, ", "); err != nil || got != c.events || tries != c.tries {
+			t.Errorf("%s: err %v, events %s, tries %d; want %s, %d tries", name, err, got, tries, c.events, c.tries)
+		}
+		for _, r := range fake.produced {
+			for _, h := range r.Headers {
+				if h.Key == "dlq-error" && !strings.Contains(string(h.Value), c.reason) {
+					t.Errorf("%s: dead-letter reason %q, want it to say %q", name, h.Value, c.reason)
+				}
+			}
 		}
 	}
 }

@@ -98,6 +98,7 @@ Seventeen rows in `eval/labels.json` were checked against vendor sources on 12 D
 - **CVE-2026-15307: unknown, P3** (no and P4 dropped, bump accepted). Django says 4.2.x "may also be affected". [Django](https://docs.djangoproject.com/en/dev/releases/security/)
 - **CVE-2026-126253: P2**, P1 accepted, P3 dropped. Whether OSPF runs is unknown; the fix is 7.4.13. [Fortinet](https://fortiguard.fortinet.com/psirt/FG-IR-26-267)
 - **CVE-2026-42530: no, P4 on nginx-edge** (unknown, P3 accepted). F5 lists only 1.31.0 to 1.31.2; Red Hat marks the RHEL 9 nginx 1.26 stream unaffected. [Red Hat](https://access.redhat.com/security/cve/CVE-2026-42530)
+- **CVE-2026-42055, CVE-2026-48142, CVE-2026-146813: remediation upgrade** (mitigate still accepted). The vendors name a fixed release as the fix: nginx "Not vulnerable: 1.31.2+, 1.30.3+" on both nginx rows; MISP's fix commit ships in 2.5.54 ("We strongly recommend that all users update"). [nginx](https://nginx.org/en/security_advisories.html), [MISP 2.5.54](https://github.com/MISP/MISP/releases/tag/v2.5.54)
 
 ## Failure drills
 

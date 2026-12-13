@@ -134,19 +134,16 @@ p1-alert)
 
 kev)
   id=${2:-$(pg "select cve_id from triage where kev = false and cve_id !~ '^CVE-2026-99' order by (payload->'match'->>'in_inventory' = 'true') desc, cve_id limit 1")}
-  echo "expect: $id, stored with kev=false, is fetched from NVD again when it appears on the KEV list, and re-triaged with kev=true and reason kev_added"
+  echo "expect: $id, stored with kev=false, is flagged kev=true at once when it appears on the KEV list, and re-triaged from its stored record (no NVD call) with reason kev_added"
   echo "before: $(row "$id")"
-  o0=$(raw_offset "$id")
   # The same two writes ingest_kev makes, table first. The row stays: on this
   # stack the CVE is treated as exploited until the volumes are deleted.
   pg "insert into kev (cve_id, entry) values ('$id', '{\"cve_id\":\"$id\",\"date_added\":\"$(date -u +%F)\"}') on conflict do nothing" >/dev/null
   produce kev.events "$id" "{\"cve_id\":\"$id\",\"date_added\":\"$(date -u +%F)\",\"due_date\":\"\",\"ransomware\":\"Unknown\"}"
-  # retriage commits the event only after its NVD fetch is written (or dropped), so lag 0 means it is done.
+  # retriage commits the event only after its record is sent and the flag set (or the event dropped), so lag 0 means it is done.
   wait_for "${WAIT:-1800}" "retriage to handle the event" sh -c ". scripts/lib.sh; [ \"\$(lag retriage)\" = 0 ]" || exit 1
-  o1=$(raw_offset "$id")
-  [ "$o1" = "$o0" ] && { echo "FAIL: retriage wrote no new record for $id to cve.raw; look for \"re-triage of $id failed\" in the connect log."; exit 1; }
-  # A result the sink's version guard drops is logged, so a timeout here names its cause.
-  wait_for "${WAIT:-1800}" "$id to be stored with kev=true" sh -c ". scripts/lib.sh; [ \"\$(pg \"select kev from triage where cve_id = '$id'\")\" = t ]" || { $COMPOSE logs connect 2>/dev/null | grep "skipped stale result for $id" | tail -1; exit 1; }
+  # kev=true is set by retriage at once; the reason shows the worker's result was stored. A result the sink's version guard drops is logged, so a timeout here names its cause.
+  wait_for "${WAIT:-1800}" "$id to be re-triaged with reason kev_added" sh -c ". scripts/lib.sh; [ \"\$(pg \"select kev and payload->>'reason' = 'kev_added' from triage where cve_id = '$id'\")\" = t ]" || { $COMPOSE logs connect 2>/dev/null | grep "skipped stale result for $id" | tail -1; exit 1; }
   echo "after:  $(row "$id") reason=$(pg "select payload->>'reason' from triage where cve_id = '$id'") alerts=$(alerts "$id")"
   ;;
 

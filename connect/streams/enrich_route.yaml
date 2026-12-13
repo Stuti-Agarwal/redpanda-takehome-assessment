@@ -38,8 +38,10 @@ pipeline:
         # The version the sink guards on: the time Redpanda appended the record
         # to cve.raw, in milliseconds (the topic uses LogAppendTime, so one
         # clock orders every producer). Unlike the offset it keeps growing
-        # when the topic is deleted and created again; a re-triage writes a
-        # new record, so it is newer even when the NVD record is unchanged.
+        # when the topic is deleted and created again; a record written to
+        # cve.raw again is newer even when the NVD record is unchanged. The
+        # KEV re-triage of a stored row skips cve.raw and keeps its stored
+        # version, which the sink's <= guard still writes.
         root.version = @kafka_timestamp_ms
         # NVD copies CISA's KEV date onto the record. It is a routing hint;
         # the worker checks the kev table before applying the P1 rule.

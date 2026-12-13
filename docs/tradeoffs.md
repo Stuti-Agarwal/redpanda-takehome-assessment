@@ -384,8 +384,9 @@ Built as the most cautious version of each. Rule 1 is settled; the others are no
 |---|---|---|---|---|---|
 | `link-v2`, one call per name | 8 of 9 | 0 | 10 | 2976 / 321 | 13.1 |
 | `link-v3`, one call per CVE | 8 of 9 | 1 | 10 | 3357 / 512 | 19.7 |
+| `link-v3` with the package-context check | 8 of 9 | 0 | 11 | 3760 / 528 | 18.5 |
 
-The wrong `yes` is PyYAML against the package `yaml` (expected unclear; `link-v2` said no): the model quoted "processing untrusted YAML files", which names `yaml` as a word, so the quote guard let it through. A second `link-v3` run gave the same answers and tokens in 18.1 model seconds (temperature 0). Nine draft rows, so this is a sign, not a rate.
+The wrong `yes` is PyYAML against the package `yaml` (expected unclear; `link-v2` said no): the model quoted "processing untrusted YAML files", which names `yaml` as a word, so the quote guard let it through. A second `link-v3` run gave the same answers and tokens in 18.1 model seconds (temperature 0). With the package-context check (a `yes` quote must name the package with package wording or with a version; measured 12 December 2026 on the merged branch) that first `yes` is rejected and the recheck says `no`: PyYAML is still the one miss, now not a wrong link, but a model `no` goes to review only on KEV, so the name is dropped where review was expected. Nine draft rows, so this is a sign, not a rate.
 
 | Alternative | Wins when | Cost |
 |---|---|---|

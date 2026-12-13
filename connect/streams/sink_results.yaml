@@ -14,7 +14,8 @@ pipeline:
     # table's own constraints (db/migrations): a record that breaks one could
     # never be inserted, so it is dead-lettered instead of retried forever.
     # jsonb also rejects the NUL escape \u0000, so a payload holding one is
-    # dead-lettered the same way.
+    # dead-lettered the same way. The regex skips an escaped backslash
+    # followed by u0000, which is plain text that jsonb accepts.
     - mapping: |
         root = this
         let ok = this.cve_id.string().re_match("^CVE-[0-9]{4}-[0-9]{4,}$") && this.version.type() == "number" &&
@@ -23,7 +24,7 @@ pipeline:
           this.signals.kev.type() == "bool" &&
           this.input_hash.type() == "string" && this.prompt_version.type() == "string" &&
           this.triaged_at.ts_parse("2006-01-02T15:04:05Z07:00").type() == "timestamp" &&
-          !content().string().contains("\\u0000")
+          !content().string().re_match("(?:^|[^\\\\])(?:\\\\\\\\)*\\\\u0000")
         root = if !$ok.catch(false) { throw("result does not match the triage schema") }
 
 output:

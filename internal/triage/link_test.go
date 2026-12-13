@@ -145,6 +145,25 @@ func TestUnsettledNameGoesToReview(t *testing.T) {
 	}
 }
 
+// A yes must name the package as a package: "YAML files" uses the name of
+// the pypi package yaml as a word (the wrong yes in the link-v3 pairs eval).
+func TestYesNeedsThePackageNamedAsAPackage(t *testing.T) {
+	sources := []Source{{Name: "advisory", Text: "A vulnerability in the full_load method allows arbitrary code execution when processing untrusted YAML files. " +
+		"Upgrade with pip install yaml. Fixed in yaml 5.4.1, see pkg:pypi/yaml@5.4.1. The yaml 5 branch is affected."}}
+	for quote, want := range map[string]string{
+		"processing untrusted YAML files": "unclear",
+		"The yaml 5 branch is affected":   "unclear", // a bare number is not a version
+		"Upgrade with pip install yaml":   "yes",
+		"Fixed in yaml 5.4.1":             "yes",
+		"see pkg:pypi/yaml@5.4.1":         "yes",
+	} {
+		got, _, note := judgeLink(linkAnswer{ID: 1, SamePackage: "yes", Quote: quote}, "yaml", sources)
+		if got != want {
+			t.Errorf("%q: %s (%s), want %s", quote, got, note, want)
+		}
+	}
+}
+
 // The same name with no vendor to compare, on either side, is asked too.
 func TestExactNameWithoutVendorIsAsked(t *testing.T) {
 	noVendor := advisoryFor("Next")

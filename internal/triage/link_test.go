@@ -266,7 +266,7 @@ func TestRecheckSettlesAnUnclearAnswer(t *testing.T) {
 	if llm.calls["link"] != 2 || c.Verdict != "yes" || c.Note != "first answer: the model said unclear; recheck: yes" || res.Status != cve.StatusPublished {
 		t.Errorf("%d questions, check %+v, status %s (%s)", llm.calls["link"], c, res.Status, res.ReviewReason)
 	}
-	if q := llm.users[len(llm.users)-2]; !strings.Contains(q, "Your previous answer was:\n"+unclear) {
+	if q := llm.users[len(llm.users)-2]; !strings.Contains(q, "<<<SOURCE your previous answer>>>\n"+unclear) {
 		t.Errorf("recheck prompt: %q", q[max(0, len(q)-300):])
 	}
 }
@@ -407,7 +407,7 @@ func TestNamesAreAskedInOneCall(t *testing.T) {
 	// The recheck lists only the two unclear names, under their first ids.
 	var recheck string
 	for _, u := range llm.users {
-		if strings.Contains(u, "Your previous answer was:") {
+		if strings.Contains(u, "<<<SOURCE your previous answer>>>") {
 			recheck = u
 		}
 	}

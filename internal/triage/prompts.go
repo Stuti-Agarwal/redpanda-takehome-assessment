@@ -18,7 +18,8 @@ import (
 // the old version are then re-triaged on replay instead of being skipped as
 // unchanged.
 // v5.1: the v5 prompt text; a P1 now needs KEV or a call path.
-const PromptVersion = "v5.1"
+// v5.2: the same text; a CVE pinned only in template code is at most P2.
+const PromptVersion = "v5.2"
 
 var (
 	//go:embed prompts/route.json

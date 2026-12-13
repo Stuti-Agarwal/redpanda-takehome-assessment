@@ -240,7 +240,7 @@ Every remediation with a version to move to carries a verdict, one per affected 
    - it can raise a rules `no` to `likely`, never straight to `yes`;
    - it can lower a rules `yes` (a major bump) to `likely` when the notes say nothing breaks, never to `no`: a major bump never gets a pull request on the model's word;
    - nothing fetched: the verdict stays as the rules left it and the reason says so. A tag with no GitHub release counts as nothing fetched: its page holds only the tag's commit message;
-   Answers are kept in memory per (ecosystem, package, from, to).
+   Answers are kept in memory per (ecosystem, package, from, to). Unlike the name checks (at most 10 per CVE), these steps have no cap: one per affected asset, each up to two page fetches and one model call, minus the steps already answered (owner's decision).
 
 3. **What the verdict does:**
 

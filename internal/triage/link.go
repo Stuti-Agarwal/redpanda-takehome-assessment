@@ -1,5 +1,5 @@
 // linkNames: for the scanned packages whose name is only close to the advisory's product (match.Candidates), or equal with no vendor to compare, rules drop what the facts already settle, then one model call per CVE asks of each remaining name: is this the same software?
-// "yes" needs a quote found in the sources that names the package as a package (not as a common word), and only links it; whether its version is affected is still decided by comparison in code. Anything else never links; unclear names are asked once more in one recheck, and a second unclear sends the result to review.
+// "yes" needs a quote found in the sources that names the package as a package (not as a common word), and only links it; whether its version is affected is still decided by comparison in code. Anything else never links; unclear names are asked once more in one recheck, and a second unclear sends the result to review, as does a first yes the package-context check rejected, whatever the recheck says.
 // An OSV report outranks the model both ways; settled answers are cached per (product, ecosystem, package).
 
 package triage
@@ -70,9 +70,17 @@ func linkPrompt(checks []cve.NameCheck, idx []int, sources []Source) (system, us
 	return linkSystem, "FACTS " + string(facts) + "\n\n" + sourcesBlock(sources), linkSchema
 }
 
-// namedRe matches pkg as a whole word in normalised text.
-func namedRe(pkg string) *regexp.Regexp {
-	return regexp.MustCompile(`(^|[^a-z0-9])` + regexp.QuoteMeta(strings.ToLower(pkg)) + `([^a-z0-9]|$)`)
+// pypiImports: advisories often name the module a PyPI package installs ("import yaml"), not the package (PyYAML); the rejected-yes reviews show which names to add next.
+var pypiImports = map[string]string{"pyyaml": "yaml", "pillow": "pil", "opencv-python": "cv2", "scikit-learn": "sklearn", "beautifulsoup4": "bs4"}
+
+// namedRe matches pkg as a whole word in normalised text, or, for a PyPI
+// package in pypiImports, the module it installs.
+func namedRe(eco, pkg string) *regexp.Regexp {
+	name := regexp.QuoteMeta(strings.ToLower(pkg))
+	if mod, ok := pypiImports[strings.ToLower(pkg)]; ok && strings.EqualFold(eco, "pypi") {
+		name = "(" + name + "|" + mod + ")"
+	}
+	return regexp.MustCompile(`(^|[^a-z0-9])` + name + `([^a-z0-9]|$)`)
 }
 
 // packageWords: a package name is also often a word ("untrusted YAML files" named the pypi package yaml), so a yes needs the wording advisories put around packages.
@@ -95,7 +103,9 @@ func inPackageContext(quote, pkg string) bool {
 // unclear, with the reason in Note. The unclear names are asked once more,
 // together, with the first answer and the reasons attached as in the
 // extraction repair; only a second unclear stays unclear, and Note then
-// gives both reasons.
+// gives both reasons. A first yes rejected only because its quote names the
+// package as a word stays unclear whatever the recheck says, with a note
+// naming the package, the check and the recheck (RejectedFirstYes).
 func (p *Pipeline) SamePackages(ctx context.Context, checks []cve.NameCheck, sources []Source) {
 	var ask []int
 	for i := range checks {
@@ -105,7 +115,7 @@ func (p *Pipeline) SamePackages(ctx context.Context, checks []cve.NameCheck, sou
 		// earlier answer is reused only while it fits this text: a yes when
 		// these sources name the package, a no when they do not.
 		if v, ok := p.links.Load(linkKey(*c)); ok {
-			named := namedRe(c.Package)
+			named := namedRe(c.Ecosystem, c.Package)
 			here := slices.ContainsFunc(sources, func(s Source) bool { return named.MatchString(normalizeText(s.Text)) })
 			if a := v.(linkAnswer); (a.SamePackage == "yes") == here {
 				c.Verdict, c.Quote, c.Note = a.SamePackage, a.Quote, "answered earlier for the same pair"
@@ -138,11 +148,23 @@ func (p *Pipeline) SamePackages(ctx context.Context, checks []cve.NameCheck, sou
 		}
 		p.askLinks(ctx, system, user, schema, sources, checks, again)
 		for _, i := range again {
-			note := checks[i].Note
-			if note == "" {
-				note = checks[i].Verdict
+			c := &checks[i]
+			if first[i] == wordOnly(c.Package) {
+				// The model and the context check disagree: a person settles it,
+				// so neither the recheck's yes links it nor its no drops it.
+				recheck := c.Verdict
+				if c.Note != "" {
+					recheck += " (" + c.Note + ")"
+				}
+				c.Verdict, c.Quote = "unclear", ""
+				c.Note = fmt.Sprintf("%s%s (%s) to %s; check found '%s' only as a word; recheck said %s", rejectedYes, c.Package, c.Ecosystem, c.Product, c.Package, recheck)
+				continue
 			}
-			checks[i].Note = "first answer: " + first[i] + "; recheck: " + note
+			note := c.Note
+			if note == "" {
+				note = c.Verdict
+			}
+			c.Note = "first answer: " + first[i] + "; recheck: " + note
 		}
 	}
 	for _, i := range ask {
@@ -186,13 +208,29 @@ func (p *Pipeline) askLinks(ctx context.Context, system, user string, schema []b
 			c.Verdict, c.Quote, c.Note = "unclear", "", "the model gave no answer for this package"
 			continue
 		}
-		c.Verdict, c.Quote, c.Note = judgeLink(ans.Answers[j], c.Package, sources)
+		c.Verdict, c.Quote, c.Note = judgeLink(ans.Answers[j], c.Ecosystem, c.Package, sources)
 	}
 	return raw
 }
 
+// wordOnly is judgeLink's note for a yes whose quote names pkg only as a word.
+func wordOnly(pkg string) string {
+	return "the model said yes but its quote names " + pkg + " only as a word, not as a package"
+}
+
+// rejectedYes starts the note of a check whose first yes the package-context
+// check rejected; see RejectedFirstYes.
+const rejectedYes = "model linked "
+
+// RejectedFirstYes reports whether the package-context check rejected the
+// model's first yes on c. Such a check stays unclear whatever the recheck
+// said, so the result goes to review, never linked or dropped.
+func RejectedFirstYes(c cve.NameCheck) bool {
+	return c.Verdict == "unclear" && strings.HasPrefix(c.Note, rejectedYes)
+}
+
 // judgeLink applies the quote guards to one answer.
-func judgeLink(ans linkAnswer, pkg string, sources []Source) (verdict, quote, note string) {
+func judgeLink(ans linkAnswer, eco, pkg string, sources []Source) (verdict, quote, note string) {
 	switch ans.SamePackage {
 	case "yes":
 		// A wrong yes can raise a priority, so it must point at the text.
@@ -203,11 +241,11 @@ func judgeLink(ans linkAnswer, pkg string, sources []Source) (verdict, quote, no
 		// The quote must name our package as the lockfile spells it. Added
 		// after the bundled model called "Requests" and "python-requests"
 		// the same from a sentence that names only the first.
-		if !namedRe(pkg).MatchString(n) {
+		if !namedRe(eco, pkg).MatchString(n) {
 			return "unclear", "", "the model said yes but its quote does not name the package " + pkg
 		}
 		if !inPackageContext(ans.Quote, pkg) {
-			return "unclear", "", "the model said yes but its quote names " + pkg + " only as a word, not as a package"
+			return "unclear", "", wordOnly(pkg)
 		}
 	case "no":
 	case "unclear":
@@ -382,7 +420,7 @@ func keptNames(m cve.Match) string {
 func unclearNames(m cve.Match) string {
 	var out []string
 	for _, c := range m.NameChecks {
-		if c.Verdict == "unclear" {
+		if c.Verdict == "unclear" && !RejectedFirstYes(c) {
 			out = append(out, c.Package+" ("+c.Ecosystem+") for "+c.Product)
 		}
 	}

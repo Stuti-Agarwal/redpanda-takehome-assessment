@@ -214,9 +214,10 @@ What each answer does:
 
 | Answer | Effect |
 |---|---|
-| `yes`, with a quote that is in the sources and names the package as a package (package wording such as "package", "pip install" or "pkg:", or the name next to a version), not as a common word | the package is linked (`linked_by: model`). Whether its version is affected is still decided by comparison in code, and the priority bounds still apply |
+| `yes`, with a quote that is in the sources and names the package as a package (package wording such as "package", "pip install" or "pkg:", or the name next to a version), not as a common word. For five PyPI packages whose module has another name (PyYAML `yaml`, Pillow `PIL`, opencv-python `cv2`, scikit-learn `sklearn`, beautifulsoup4 `bs4`) the module name also names the package, so "import yaml" can support PyYAML | the package is linked (`linked_by: model`). Whether its version is affected is still decided by comparison in code, and the priority bounds still apply |
 | `no` (model or rule) | not linked, or taken out if a name match had put it in; recorded under `name_checks`, and the CVE stays quiet (no review). One exception: an exact name with no vendor stays linked when the CVE is on KEV, because a wrong `no` would hide a P1; the result goes to review and the first reason names the model's `no` |
 | `unclear`, a failed call, an unreadable answer, no answer for the name, or a `yes` without such a quote, twice | listed as a **possible match**; the result goes to review and is never published as a match |
+| a first `yes` whose quote names the package only as a word, whatever the recheck says | not linked and not dropped: the result goes to review with the reason "the package-context check rejected the model's yes; confirm it: model linked yaml (pypi) to PyYAML; check found 'yaml' only as a word; recheck said no". `eval pairs` and `eval score` count these reviews |
 
 OSV outranks the model both ways: a package OSV confirms for the CVE is linked without a question (`linked_by: osv`), and when OSV ties the CVE to another scanned package of the same ecosystem the look-alike is not linked. Every matched asset carries `linked_by`: `exact`, `name_only`, `model`, `osv` or `govulncheck`.
 

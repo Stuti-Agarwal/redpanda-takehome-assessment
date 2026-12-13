@@ -37,7 +37,7 @@ Useful commands:
 | `make logs` | Follow all logs |
 | `docker-compose logs webhook` | The P1 alerts that were sent (the default webhook is a stand-in that prints them) |
 | `curl -s http://127.0.0.1:8080/api/cves` | Results as JSON |
-| `make test` / `make lint` | Go and Connect unit tests; gofmt, vet and Connect lint |
+| `make test` / `make lint` | Go and Connect unit tests; gofmt, vet and Connect lint. Need Go on the host: both build `seed/inventory.json` first, which Connect reads |
 | `make drill-status` | Record counts per topic, backlog per lane, rows by status, and any CVE a lane handed over that has no row |
 | `make replay-dlq` | Copy every record in `triage.dlq` back to the topic it came from, once the cause is fixed |
 | `make migrate` / `make migrate-status` | Apply pending schema migrations (every start already does); list each migration as applied or pending |
@@ -68,7 +68,7 @@ TRIAGE_MODE=single LLM_BASE_URL=https://<endpoint>/v1 LLM_API_KEY=<key> LLM_MODE
 Score it against the labels and get a cost from the tokens the endpoint reports (prices are yours to supply, per million tokens):
 
 ```sh
-go run ./cmd/eval score -mode single -model <model> -base-url https://<endpoint>/v1 -price-in <in> -price-out <out>
+make inventory && go run ./cmd/eval score -mode single -model <model> -base-url https://<endpoint>/v1 -price-in <in> -price-out <out>
 ```
 
 Measured with the local 4B model on the draft labels (43 dev rows, prompts v4; not re-run after the v5 wording change): single mode took 9.0 s and 1.4 calls per CVE against 12.0 s and 4.1 calls for multi, with the same extraction accuracy and a weaker priority (46% exact against 58%). The tables are in `docs/tradeoffs.md`. These figures were measured against an older generated inventory and older labels, not comparable with a run on the current ones.

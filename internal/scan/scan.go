@@ -205,8 +205,10 @@ func ScanWithDeps(root, name string) ([]Asset, []Dep, error) {
 	// bun.lock) list the same installs. One asset per directory, ecosystem,
 	// package and version is kept, from the file keepFirst picks, and it is
 	// direct if any copy was and dev only if every copy was (a runtime need
-	// anywhere in the directory makes it product code). A version only one
-	// file has is kept as is.
+	// anywhere in the directory makes it product code), except that bun.lock
+	// decides over the yarn.lock beside it: that one bun wrote, without the
+	// peer dependencies the dev walk needs. A version only one file has is
+	// kept as is.
 	sort.Slice(assets, func(i, j int) bool {
 		if ki, kj := installKey(assets[i]), installKey(assets[j]); ki != kj {
 			return ki < kj
@@ -219,7 +221,9 @@ func ScanWithDeps(root, name string) ([]Asset, []Dep, error) {
 			if a.Direct != nil && *a.Direct {
 				out[n-1].Direct = a.Direct
 			}
-			out[n-1].Dev = out[n-1].Dev && a.Dev
+			if path.Base(out[n-1].Source) != "bun.lock" || path.Base(a.Source) != "yarn.lock" {
+				out[n-1].Dev = out[n-1].Dev && a.Dev
+			}
 			continue
 		}
 		out = append(out, a)

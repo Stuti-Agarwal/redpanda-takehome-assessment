@@ -5,6 +5,7 @@
 package scan
 
 import (
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -202,5 +203,40 @@ typescript@^5.0.0:
 	}
 	if len(got) != 20 {
 		t.Errorf("got %d assets, want 20", len(got))
+	}
+}
+
+// TestBunDecidesOverYarn: bun writes a yarn.lock without peer dependencies
+// beside its bun.lock, so there bun.lock's dev verdict wins. A yarn.lock in
+// another directory keeps "any runtime copy wins" for its own installs.
+func TestBunDecidesOverYarn(t *testing.T) {
+	root := t.TempDir()
+	pkg := `{"devDependencies": {"eslint": "^9.0.0"}}`
+	// bun.lock: eslint (dev) needs esbuild. yarn.lock lost that pair, so
+	// alone it reaches esbuild from no root and calls it runtime.
+	bun := `{"lockfileVersion": 1, "workspaces": {"": {"devDependencies": {"eslint": "^9.0.0"}}}, "packages": {
+		"eslint": ["eslint@9.0.0", "", {"peerDependencies": {"esbuild": "*"}}, "sha512-a"],
+		"esbuild": ["esbuild@0.21.0", "", {}, "sha512-b"]}}`
+	yarn := "# yarn lockfile v1\n\neslint@^9.0.0:\n  version \"9.0.0\"\n  resolved \"https://registry.npmjs.org/eslint/-/eslint-9.0.0.tgz\"\n\nesbuild@*:\n  version \"0.21.0\"\n  resolved \"https://registry.npmjs.org/esbuild/-/esbuild-0.21.0.tgz\"\n"
+	for name, body := range map[string]string{"package.json": pkg, "bun.lock": bun, "yarn.lock": yarn,
+		"other/package.json": pkg, "other/yarn.lock": yarn} {
+		if err := os.MkdirAll(filepath.Dir(filepath.Join(root, name)), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(root, name), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := Scan(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dev := map[string]bool{}
+	for _, a := range got {
+		dev[a.Source+":"+a.Package] = a.Dev
+	}
+	want := map[string]bool{"bun.lock:eslint": true, "bun.lock:esbuild": true, "other/yarn.lock:eslint": true, "other/yarn.lock:esbuild": false}
+	if !maps.Equal(dev, want) {
+		t.Errorf("dev = %v, want %v", dev, want)
 	}
 }

@@ -209,7 +209,7 @@ What each answer does:
 
 | Answer | Effect |
 |---|---|
-| `yes`, with a quote that is in the sources and names the package | the package is linked (`linked_by: model`). Whether its version is affected is still decided by comparison in code, and the priority bounds still apply |
+| `yes`, with a quote that is in the sources and names the package as a package (package wording such as "package", "pip install" or "pkg:", or the name next to a version), not as a common word | the package is linked (`linked_by: model`). Whether its version is affected is still decided by comparison in code, and the priority bounds still apply |
 | `no` (model or rule) | not linked, or taken out if a name match had put it in; recorded under `name_checks`, and the CVE stays quiet (no review). One exception: an exact name with no vendor stays linked when the CVE is on KEV, because a wrong `no` would hide a P1; the result goes to review and the first reason names the model's `no` |
 | `unclear`, a failed call, an unreadable answer, no answer for the name, or a `yes` without such a quote, twice | listed as a **possible match**; the result goes to review and is never published as a match |
 

@@ -113,7 +113,8 @@ func run(ctx context.Context, getenv func(string) string) error {
 			cfg.Verify.BaseURL = cfg.LLM.BaseURL
 		}
 		// A separate endpoint gets no breaker: its failures must not pause
-		// the main lane, and a failed verify sends the record to review.
+		// the main lane. A failed verify sends the record to review; a failed
+		// link or breaking call holds it (Hold, up to maxOutageRounds).
 		verifier = llm.New(cfg.Verify, nil)
 	}
 

@@ -4,7 +4,6 @@ package triage
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -109,8 +108,6 @@ func TestModelRejectsALookAlike(t *testing.T) {
 // Anything short of a supported yes or a no is a possible match: listed,
 // sent to review, never linked.
 func TestUnsettledNameGoesToReview(t *testing.T) {
-	failing := linkLLM("Next.js", "")
-	failing.errs = map[string]error{"link": errors.New("connection refused")}
 	for name, llm := range map[string]*fakeLLM{
 		"unclear":                   linkLLM("Next.js", unclear),
 		"quote not in the sources":  linkLLM("Next.js", yes("the next package on npm is the affected one")),
@@ -119,7 +116,6 @@ func TestUnsettledNameGoesToReview(t *testing.T) {
 		"not JSON":                  linkLLM("Next.js", "yes, same thing"),
 		"a value outside the list":  linkLLM("Next.js", answers(answer(1, "probably", quoteNext))),
 		"no answer for the name":    linkLLM("Next.js", answers(answer(2, "yes", quoteNext))),
-		"the call failed":           failing,
 	} {
 		res := run(t, setup{llm: llm, assets: []match.Asset{pkg("npm", "next", "5.3.10")}}, advisoryFor("Next.js"))
 		if res.Status != cve.StatusReview || !strings.Contains(res.ReviewReason, "possible match not confirmed: next (npm) for Next.js") {

@@ -364,7 +364,6 @@ func TestHardRulesBoundTheModel(t *testing.T) {
 
 func TestDecideFallsBackToRules(t *testing.T) {
 	for name, llm := range map[string]*fakeLLM{
-		"model call fails":     {errs: map[string]error{"decide": errors.New("timeout")}},
 		"answer is not JSON":   {answers: map[string][]string{"decide": {"Patch it soon."}}},
 		"priority is not ours": {answers: map[string][]string{"decide": {`{"priority":"critical","rationale":"x","confidence":1}`}}},
 	} {
@@ -433,16 +432,44 @@ func TestExtractedNameDoesNotOverridePublisherMatch(t *testing.T) {
 	}
 }
 
+// A failed call anywhere in the record is an error, so the worker holds it:
+// a result stored without that answer would be skipped on every replay. An
+// unusable answer is not: the record is stored with the rules' fallback.
 func TestDependencyFailureIsAnError(t *testing.T) {
 	down := errors.New("connection refused")
-	for name, s := range map[string]setup{
-		"kev lookup":   {llm: goodLLM(0.9, "P2"), kev: fakeKEV{err: down}},
-		"route call":   {llm: &fakeLLM{errs: map[string]error{"route": down}}},
-		"extract call": {llm: &fakeLLM{answers: map[string][]string{"route": {routeVendor}}, errs: map[string]error{"extract": down}}},
+	failing := func(l *fakeLLM, step string) *fakeLLM {
+		l.errs = map[string]error{step: down}
+		return l
+	}
+	jinja, ix := lib("pypi", "0.3.5", "0.4.0")
+	notExtracted := goodLLM(0.9, "P2")
+	notExtracted.answers["extract"] = []string{"Sorry, I could not find a product."}
+	unreadable := goodLLM(0.9, "P2")
+	unreadable.answers["decide"] = []string{"Patch it soon."}
+	for _, c := range []struct {
+		name string
+		s    setup
+		rec  cve.Record
+		want error
+	}{
+		{"kev lookup", setup{llm: goodLLM(0.9, "P2"), kev: fakeKEV{err: down}}, acme, down},
+		{"route call", setup{llm: &fakeLLM{errs: map[string]error{"route": down}}}, acme, down},
+		{"extract call", setup{llm: &fakeLLM{answers: map[string][]string{"route": {routeVendor}}, errs: map[string]error{"extract": down}}}, acme, down},
+		{"link call", setup{llm: failing(linkLLM("Next.js", ""), "link"), assets: []match.Asset{pkg("npm", "next", "5.3.10")}}, advisoryFor("Next.js"), down},
+		{"release-notes call", setup{llm: failing(goodLLM(0.9, "P2"), "breaking"), assets: []match.Asset{jinja}, vulns: ix, notes: recorded(t, "jinja2_3.1.3")}, other, down},
+		{"release-notes call after a failed extraction", setup{llm: failing(notExtracted, "breaking"), assets: []match.Asset{jinja}, vulns: ix, notes: recorded(t, "jinja2_3.1.3")}, other, down},
+		{"decide call", setup{llm: failing(goodLLM(0.9, "P2"), "decide")}, acme, down},
+		{"unreadable decide answer", setup{llm: unreadable}, acme, nil},
 	} {
-		if _, _, err := s.pipeline(t).Run(context.Background(), acme); !errors.Is(err, down) {
-			t.Errorf("%s: err = %v, want the dependency's error so the record is retried", name, err)
-		}
+		t.Run(c.name, func(t *testing.T) {
+			res, _, err := c.s.pipeline(t).Run(context.Background(), c.rec)
+			if !errors.Is(err, c.want) {
+				t.Fatalf("err = %v, want %v", err, c.want)
+			}
+			if c.want == nil && res.Decision.DecidedBy != "rules" {
+				t.Errorf("decision %+v, want the rules' fallback", res.Decision)
+			}
+		})
 	}
 }
 

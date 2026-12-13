@@ -124,8 +124,11 @@ func (p *Pipeline) promptVersion() string {
 // triaged with the current prompts, in which case there is no result.
 //
 // An error means a dependency failed (the store or the model endpoint) and
-// the record should be retried. Bad model output is never an error: it
-// produces a result with status extraction_failed or review.
+// the record should be retried. That includes a model call in the middle of
+// the record (link, breaking, decide): a result stored without its answer
+// would be skipped as already triaged on every replay. Bad model output is
+// never an error: it produces a result with status extraction_failed or
+// review.
 func (p *Pipeline) Run(ctx context.Context, rec cve.Record) (res cve.Result, skip bool, err error) {
 	// One record is handled by one goroutine, so the tally needs no lock.
 	cost := &tally{}
@@ -230,7 +233,9 @@ func (p *Pipeline) Run(ctx context.Context, rec cve.Record) (res cve.Result, ski
 		return cve.Result{}, false, err
 	}
 	if !got.ok {
-		p.extractionFailed(ctx, &res, sc, holders, facts, "The affected product could not be extracted reliably; needs a human look.")
+		if err := p.extractionFailed(ctx, &res, sc, holders, facts, "The affected product could not be extracted reliably; needs a human look."); err != nil {
+			return cve.Result{}, false, err
+		}
 		return res, false, nil
 	}
 	res.Extraction = got.ext
@@ -242,7 +247,9 @@ func (p *Pipeline) Run(ctx context.Context, rec cve.Record) (res cve.Result, ski
 	}
 
 	// Step 5: decide inside the rule bounds.
-	res.Decision = p.decide(ctx, rec, got.ext, res.Match, res.Remediation, facts)
+	if res.Decision, err = p.decide(ctx, rec, got.ext, res.Match, res.Remediation, facts); err != nil {
+		return cve.Result{}, false, err
+	}
 	res.Match.BlastRadius = blastRadius(holders, res.Match.Assets)
 	res.Decision.Rationale += holdersNote(res.Match.BlastRadius) + classNote(facts, res.Match)
 
@@ -288,7 +295,8 @@ type scanResult struct {
 
 // extractionFailed fills in a result whose extraction failed in either
 // mode. What the scan found does not depend on the model; the rules decide.
-func (p *Pipeline) extractionFailed(ctx context.Context, res *cve.Result, sc scanResult, holders []graph.Affected, facts Facts, rationale string) {
+// The error is a failed breaking-change call.
+func (p *Pipeline) extractionFailed(ctx context.Context, res *cve.Result, sc scanResult, holders []graph.Affected, facts Facts, rationale string) error {
 	res.Status = cve.StatusExtractionFailed
 	if len(sc.hits) > 0 {
 		res.Match = withScan(cve.Match{}, sc.hits)
@@ -296,18 +304,21 @@ func (p *Pipeline) extractionFailed(ctx context.Context, res *cve.Result, sc sca
 		facts.Affected, facts.Reachable = cve.Yes, res.Match.Reachable
 		facts.Class = classOf(res.Match.Assets)
 		labelLinks(&res.Match)
-		p.fixVerdicts(ctx, res)
+		if err := p.fixVerdicts(ctx, res); err != nil {
+			return err
+		}
 	}
 	res.Decision = cve.Decision{Priority: FallbackPriority(facts), DecidedBy: "rules", Rationale: rationale}
 	res.Match.BlastRadius = blastRadius(holders, res.Match.Assets)
 	res.Decision.Rationale += holdersNote(res.Match.BlastRadius) + classNote(facts, res.Match)
+	return nil
 }
 
 // matchInventory fills in res.Match and res.Remediation from a validated
 // extraction, the publisher's product data and the scans, and returns the
 // facts with what the match established. Both modes use it. The only model
 // calls are the narrow same-package and breaking-change questions.
-// The error is only ever the context's.
+// The error is a failed model call or the context's.
 func (p *Pipeline) matchInventory(ctx context.Context, rec cve.Record, ext cve.Extraction, class cve.AssetClass, sources []Source, sc scanResult, res *cve.Result, facts Facts) (Facts, error) {
 	res.Match = match.Match(p.d.Inventory, ext)
 	// The publisher's structured ranges can confirm that a version we run
@@ -340,9 +351,9 @@ func (p *Pipeline) matchInventory(ctx context.Context, rec cve.Record, ext cve.E
 	}
 	// Packages whose name is only close to the advisory's: the model says
 	// whether they are the same software, code decides the rest.
-	res.Match = p.linkNames(ctx, rec, ext, sources, res.Match, sc.hits, facts.KEV)
-	if ctx.Err() != nil {
-		return facts, ctx.Err()
+	var err error
+	if res.Match, err = p.linkNames(ctx, rec, ext, sources, res.Match, sc.hits, facts.KEV); err != nil {
+		return facts, err
 	}
 	byModel = res.Match.InInventory && res.Match.Affected != cve.No && (byModel ||
 		slices.ContainsFunc(res.Match.Assets, func(a cve.AssetHit) bool { return a.LinkedBy == "model" || a.LinkedBy == LinkedOnRecheck }))
@@ -367,7 +378,10 @@ func (p *Pipeline) matchInventory(ctx context.Context, rec cve.Record, ext cve.E
 	if fix := scanRemediation(sc.hits, sc.fix, sc.ordered); fix != nil && (res.Remediation == nil || res.Remediation.Action != cve.ActionBump) {
 		res.Remediation = fix
 	}
-	p.fixVerdicts(ctx, res)
+	if err := p.fixVerdicts(ctx, res); err != nil {
+		return facts, err
+	}
+	// A fetch cut short by shutdown is not an error, but its result is partial.
 	if ctx.Err() != nil {
 		return facts, ctx.Err()
 	}

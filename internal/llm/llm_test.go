@@ -104,21 +104,24 @@ func TestCompleteErrors(t *testing.T) {
 		status    int
 		body      string
 		permanent bool
+		down      bool // Unavailable: the worker holds the record
 	}{
-		"rate limited":                 {429, "slow down", false},
-		"server error":                 {500, "oops", false},
-		"gateway error":                {503, "", false},
-		"model still downloading":      {404, `{"error":"model 'qwen3.5:4b' not found"}`, false},
-		"bad request":                  {400, "schema too deep", true},
-		"bad key":                      {401, "unauthorized", false},
-		"refused by a proxy":           {403, "", false},
-		"200 that is not a completion": {200, "<html>proxy error</html>", false},
-		"200 with no choices":          {200, `{"choices":[]}`, false},
+		"rate limited":                 {429, "slow down", false, true},
+		"server error":                 {500, "oops", false, true},
+		"runner crashed":               {500, `{"error":"llama-server process no longer running: -1 "}`, false, true},
+		"gateway error":                {503, "", false, true},
+		"model still downloading":      {404, `{"error":"model 'qwen3.5:4b' not found"}`, false, true},
+		"bad request":                  {400, "schema too deep", true, false},
+		"bad key":                      {401, "unauthorized", false, true},
+		"refused by a proxy":           {403, "", false, true},
+		"200 that is not a completion": {200, "<html>proxy error</html>", false, false},
+		"200 with no choices":          {200, `{"choices":[]}`, false, false},
 	} {
 		s := newServer(t, c.status, c.body)
 		_, err := New(s.cfg(), nil).Complete(context.Background(), "s", "u", nil)
-		if err == nil || retry.IsPermanent(err) != c.permanent {
-			t.Errorf("%s: err = %v, permanent = %v, want permanent = %v", name, err, retry.IsPermanent(err), c.permanent)
+		if err == nil || retry.IsPermanent(err) != c.permanent || Unavailable(err) != c.down {
+			t.Errorf("%s: err = %v, permanent = %v, unavailable = %v; want %v, %v",
+				name, err, retry.IsPermanent(err), Unavailable(err), c.permanent, c.down)
 		}
 	}
 	// The error keeps only a short prefix of the body, which can echo the prompt.
@@ -129,6 +132,18 @@ func TestCompleteErrors(t *testing.T) {
 	cfg := config.LLM{BaseURL: "http://127.0.0.1:1", Model: "m", Timeout: time.Second}
 	if _, err := New(cfg, nil).Complete(context.Background(), "s", "u", nil); err == nil || retry.IsPermanent(err) {
 		t.Errorf("connection refused: err = %v, want a transient error", err)
+	} else if !Unavailable(err) {
+		t.Errorf("connection refused: err = %v, want Unavailable", err)
+	}
+	// A timeout is not marked: the call may be slow because of the record.
+	slow := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { time.Sleep(200 * time.Millisecond) }))
+	t.Cleanup(slow.Close)
+	cfg.BaseURL, cfg.Timeout = slow.URL, 20*time.Millisecond
+	if _, err := New(cfg, nil).Complete(context.Background(), "s", "u", nil); err == nil || Unavailable(err) {
+		t.Errorf("timeout: err = %v, want a transient error that is not Unavailable", err)
+	}
+	if !Unavailable(ErrOpen) {
+		t.Error("ErrOpen must be Unavailable")
 	}
 }
 

@@ -1,6 +1,7 @@
 // Client for any OpenAI-compatible endpoint (Ollama by default): Complete posts to /chat/completions with temperature 0 and a JSON schema.
 // Ping for readiness and the breaker's probe; request timeout and max tokens from config.
 // classify maps 429, 5xx, 401, 403, 404 and network failures to transient errors and other 4xx to permanent ones.
+// Hold tells the worker whether a failed record waits for the server; after a 5xx it sends a canary to tell a down server from a record that crashes it.
 
 package llm
 
@@ -11,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"strings"
 	"time"
@@ -37,6 +39,8 @@ type Client struct {
 	// OnUsage, when set, is told the tokens the server billed for each
 	// answered call. A server that reports no usage reports zeros.
 	OnUsage func(prompt, completion int)
+	// OnCanary, when set, is told whether each canary Hold sent was answered.
+	OnCanary func(ok bool)
 }
 
 // New returns a Client. breaker may be shared between clients that talk to
@@ -158,12 +162,12 @@ func (c *Client) post(ctx context.Context, body []byte) (string, error) {
 	}
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return "", fmt.Errorf("model call: %w", err)
+		return "", serverDown(fmt.Errorf("model call: %w", err))
 	}
 	defer resp.Body.Close()
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes))
 	if err != nil {
-		return "", fmt.Errorf("read model response: %w", err)
+		return "", serverDown(fmt.Errorf("read model response: %w", err))
 	}
 	if err := classify(resp.StatusCode, raw); err != nil {
 		return "", err
@@ -226,6 +230,11 @@ func (c *Client) Ping(ctx context.Context) error {
 // record within seconds of a bad key or a proxy that refuses us, so they
 // open the breaker and hold the records instead. Any other 4xx means the
 // request itself is wrong and will fail the same way again.
+//
+// Every transient status is also marked Unavailable. Ollama answers 500 both
+// when its runner crashed ("llama-server process no longer running") and for
+// some faults a request causes; the body cannot tell them apart reliably, so
+// Hold sends a canary to decide.
 func classify(status int, body []byte) error {
 	if status == http.StatusOK {
 		return nil
@@ -235,10 +244,74 @@ func classify(status int, body []byte) error {
 	err := fmt.Errorf("model call: status %d: %s", status, msg)
 	switch status {
 	case http.StatusTooManyRequests, http.StatusNotFound, http.StatusUnauthorized, http.StatusForbidden:
-		return err
+		return unavailable{err, status}
 	}
 	if status >= 500 {
-		return err
+		return unavailable{err, status}
 	}
 	return retry.Permanent(err)
+}
+
+// unavailable marks an error that is about the model server, not the request.
+type unavailable struct {
+	error
+	status int // the HTTP status; 0 for a transport failure
+}
+
+func (u unavailable) Unwrap() error { return u.error }
+
+// serverDown marks a transport failure (refused, reset, cut off) as
+// unavailable. A timeout is left unmarked: a slow call can be the record's own
+// size, and a server that hangs on every call still opens the breaker.
+func serverDown(err error) error {
+	if ne, ok := errors.AsType[net.Error](err); ok && ne.Timeout() {
+		return err
+	}
+	return unavailable{err, 0}
+}
+
+// Unavailable reports whether err says the model server cannot answer right
+// now (breaker open, connection failed, a 5xx or another endpoint status), as
+// opposed to a bad request or a bad answer. The worker holds such a record
+// instead of dead-lettering it.
+func Unavailable(err error) bool {
+	_, ok := errors.AsType[unavailable](err)
+	return ok || errors.Is(err, ErrOpen)
+}
+
+// blameAfter is how many tries a record gets before a 5xx is blamed on it.
+// The first 500 can be a runner crash unrelated to the record; a second, with
+// the server answering a canary right after, implicates the record.
+const blameAfter = 2
+
+// Hold reports whether a record whose handling failed with err should wait
+// for the model server (true) or go to the dead-letter topic, and returns err
+// with the reason. attempts is how many times the record has been tried.
+//
+// After a 5xx it sends a canary, the smallest call the client makes. If the
+// server does not answer that either, it is down and the record waits. If it
+// does, the record is the cause and is dead-lettered once it has had
+// blameAfter tries. Every other status keeps its classification: 429, 401,
+// 403 and 404 are about the endpoint, and a canary would get them too.
+//
+// The breaker is checked as well as the error: another partition's probe can
+// close it between this record's refusal and the check.
+func (c *Client) Hold(ctx context.Context, err error, attempts int) (bool, error) {
+	if u, ok := errors.AsType[unavailable](err); !ok || u.status < 500 {
+		return Unavailable(err) || c.breaker != nil && c.breaker.Open(), err
+	}
+	// The canary skips the breaker: this record's own 5xx may have opened it.
+	bare := *c
+	bare.breaker = nil
+	_, cerr := bare.Complete(ctx, "Answer with one word.", "Say ok.", nil)
+	if c.OnCanary != nil {
+		c.OnCanary(cerr == nil)
+	}
+	switch {
+	case cerr != nil:
+		return true, fmt.Errorf("%w (canary failed too, so the server is down: %v)", err, cerr)
+	case attempts < blameAfter:
+		return true, fmt.Errorf("%w (canary answered, trying the record once more)", err)
+	}
+	return false, fmt.Errorf("%w (canary answered after %d tries, so this record makes the model server fail)", err, attempts)
 }

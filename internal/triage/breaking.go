@@ -45,6 +45,7 @@ func (p *Pipeline) fixVerdicts(ctx context.Context, res *cve.Result) {
 	if r == nil || r.To == "" {
 		return
 	}
+	// shortcut: no cap on steps per CVE (the owner's decision; name checks keep theirs): a CVE on many assets costs up to two page fetches and one model call per distinct step, add a cap when a CVE's breaking calls outweigh the rest of its triage.
 	for _, a := range res.Match.Assets {
 		if a.Affected == cve.No || a.Version == "" {
 			continue

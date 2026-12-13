@@ -50,8 +50,10 @@ type Consumer struct {
 	// Down, when set, reports whether a handler error was caused by an
 	// unavailable dependency. Such a record is held and tried again after
 	// the gate reopens instead of being dead-lettered: the failure says
-	// nothing about the record.
-	Down func(err error) bool
+	// nothing about the record. attempts counts every try of the record so
+	// far. The returned error, err with Down's reason, is what is logged and
+	// put on a dead-letter record.
+	Down func(ctx context.Context, err error, attempts int) (bool, error)
 	// BeforeBatch, when set, is called once per poll, before any of its
 	// records is handled and after every record of the poll before has
 	// finished, so whatever it changes holds for one whole batch.
@@ -141,10 +143,16 @@ func (c *Consumer) processPartition(ctx context.Context, recs []*kgo.Record) err
 			// Failed during an outage: wait at the gate and try the same
 			// record again. The round limit stops one record that itself
 			// breaks the dependency from blocking its partition forever.
-			if herr == nil || retry.IsPermanent(herr) || ctx.Err() != nil ||
-				c.Down == nil || !c.Down(herr) || round == maxOutageRounds {
+			if herr == nil || retry.IsPermanent(herr) || ctx.Err() != nil || c.Down == nil {
 				break
 			}
+			var down bool
+			if down, herr = c.Down(ctx, herr, attempts); !down || round == maxOutageRounds {
+				break
+			}
+			c.Log.Warn("dependency down, holding record",
+				"topic", rec.Topic, "partition", rec.Partition, "offset", rec.Offset,
+				"key", string(rec.Key), "attempts", attempts, "round", round, "err", herr)
 		}
 		if ctx.Err() != nil {
 			// Shutting down mid-record: leave it uncommitted so it is
@@ -165,7 +173,7 @@ func (c *Consumer) processPartition(ctx context.Context, recs []*kgo.Record) err
 		// One at a time, in the handler's order, each acknowledged before
 		// the next: a failure part-way leaves the later outputs unsent and
 		// the record uncommitted, so the replay sends them (see outputs in
-		// internal/worker for why the alert goes first).
+		// internal/worker for why the result goes last).
 		for _, r := range out {
 			if perr := c.Client.ProduceSync(ctx, r).FirstErr(); perr != nil {
 				if ctx.Err() != nil {
@@ -180,6 +188,12 @@ func (c *Consumer) processPartition(ctx context.Context, recs []*kgo.Record) err
 		// Commit even during shutdown: this record is finished and its
 		// outputs are acknowledged, so not committing would only cause
 		// needless reprocessing.
+		// If the partition moved to another worker while this record ran,
+		// this late commit can set the group offset back to offset+1 after
+		// the new owner committed further, until its next commit. That only
+		// replays records, which the unchanged skip and the sink's version
+		// guard absorb. BlockRebalanceOnPoll would prevent it, but would
+		// stall every rebalance for the minutes one record takes.
 		// shortcut: one commit request per record, fine while a record costs seconds of model time; batch per poll if records ever get cheap.
 		commitCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 		err := c.Client.CommitRecords(commitCtx, rec)

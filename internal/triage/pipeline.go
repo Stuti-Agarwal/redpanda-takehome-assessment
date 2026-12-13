@@ -191,6 +191,7 @@ func (p *Pipeline) Run(ctx context.Context, rec cve.Record) (res cve.Result, ski
 		InputHash:        hash,
 		TriagedAt:        p.o.Now().UTC(),
 		Version:          rec.Version,
+		Input:            rec,
 	}
 	res.Signals.KEV = kev
 	// Until extraction says otherwise, "do we run it?" is answered from the
@@ -243,7 +244,7 @@ func (p *Pipeline) Run(ctx context.Context, rec cve.Record) (res cve.Result, ski
 	// Step 5: decide inside the rule bounds.
 	res.Decision = p.decide(ctx, rec, got.ext, res.Match, res.Remediation, facts)
 	res.Match.BlastRadius = blastRadius(holders, res.Match.Assets)
-	res.Decision.Rationale += holdersNote(res.Match.BlastRadius)
+	res.Decision.Rationale += holdersNote(res.Match.BlastRadius) + templateNote(facts, res.Match)
 
 	// Step 6: check and branch.
 	action, failed := check(rec, class, got.ext, got.claimed, got.backed, docs)
@@ -293,12 +294,13 @@ func (p *Pipeline) extractionFailed(ctx context.Context, res *cve.Result, sc sca
 		res.Match = withScan(cve.Match{}, sc.hits)
 		res.Remediation = scanRemediation(sc.hits, sc.fix, sc.ordered)
 		facts.Affected, facts.Reachable = cve.Yes, res.Match.Reachable
+		facts.TemplateOnly = templateOnly(res.Match.Assets)
 		labelLinks(&res.Match)
 		p.fixVerdicts(ctx, res)
 	}
 	res.Decision = cve.Decision{Priority: FallbackPriority(facts), DecidedBy: "rules", Rationale: rationale}
 	res.Match.BlastRadius = blastRadius(holders, res.Match.Assets)
-	res.Decision.Rationale += holdersNote(res.Match.BlastRadius)
+	res.Decision.Rationale += holdersNote(res.Match.BlastRadius) + templateNote(facts, res.Match)
 }
 
 // matchInventory fills in res.Match and res.Remediation from a validated
@@ -350,6 +352,16 @@ func (p *Pipeline) matchInventory(ctx context.Context, rec cve.Record, ext cve.E
 	} else {
 		res.Remediation = match.Remediate(res.Match, cve.Extraction{Mitigation: ext.Mitigation}, class)
 	}
+	// No usable fix in the text: the publisher's range for the asset Remediate
+	// chose may still name one. Upgrade, never bump: the fixer opens pull
+	// requests only for a bump, and a publisher bound need not be a release.
+	if r := res.Remediation; r != nil && r.Action == cve.ActionMitigate {
+		if i := slices.IndexFunc(res.Match.Assets, func(a cve.AssetHit) bool { return a.Affected != cve.No }); i >= 0 {
+			if to := match.FixFromRanges(r.From, p.publisherRanges(rec, res.Match.Assets[i:i+1])); to != "" {
+				r.Action, r.To = cve.ActionUpgrade, to
+			}
+		}
+	}
 	res.Match = withScan(res.Match, sc.hits)
 	labelLinks(&res.Match)
 	if fix := scanRemediation(sc.hits, sc.fix, sc.ordered); fix != nil && (res.Remediation == nil || res.Remediation.Action != cve.ActionBump) {
@@ -364,6 +376,7 @@ func (p *Pipeline) matchInventory(ctx context.Context, rec cve.Record, ext cve.E
 		facts.Affected = res.Match.Affected
 		facts.Precondition = res.Match.PreconditionMet
 		facts.Reachable = res.Match.Reachable
+		facts.TemplateOnly = templateOnly(res.Match.Assets)
 		if len(sc.hits) > 0 {
 			// The repository whose code calls the vulnerable function, if any does.
 			worst := sc.hits[max(0, slices.IndexFunc(sc.hits, func(h cve.AssetHit) bool { return h.Reachable == cve.Yes }))]

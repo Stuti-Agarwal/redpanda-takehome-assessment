@@ -6,6 +6,8 @@ name: uc1
 
 x-go-service: &go-service
   image: uc1-cvetriage:local
+  # Built locally by migrate (the one service with `build`), never pulled.
+  pull_policy: never
   restart: unless-stopped
   read_only: true
   cap_drop: [ALL]
@@ -143,6 +145,11 @@ services:
   # for it, so none of them ever sees a half-built or older schema.
   migrate:
     <<: *go-service
+    # The one service that builds the image all Go services share: every other
+    # one depends on migrate, so starting any of them alone builds it first.
+    # With `build` on each, compose builds the same tag several times at once
+    # and can fail with "image already exists".
+    build: .
     restart: "no"
     entrypoint: ["/usr/local/bin/migrate"]
     command: ["up"]
@@ -164,6 +171,9 @@ services:
     network_mode: none
     entrypoint: ["/usr/local/bin/scan"]
     command: ["inventory", "-repo", "/seed/sample-repo", "-sbom", "/seed/sample-repo/billing/bom.cdx.json", "-merge", "/seed/infrastructure.json", "-out", "/gen/inventory.json"]
+    # Only so that `up inventory` alone builds the image: inventory never reads the database.
+    depends_on:
+      migrate: { condition: service_completed_successfully }
     volumes:
       - ./seed:/seed:ro
       - generated:/gen
@@ -207,13 +217,19 @@ services:
       retries: 20
 
   # Downloads the model once (about 3.3 GB) into the ollama-models volume, then exits.
+  # Skipped when LLM_BASE_URL points anywhere else: that model is never read from here.
   model-pull:
     image: ollama/ollama:0.40.21
     depends_on:
       ollama: { condition: service_healthy }
     environment:
       OLLAMA_HOST: http://ollama:11434
-    entrypoint: ["ollama", "pull", "${LLM_MODEL:-qwen3.5:4b}"]
+      LLM_BASE_URL: ${LLM_BASE_URL:-http://ollama:11434/v1}
+      LLM_MODEL: ${LLM_MODEL:-qwen3.5:4b}
+    entrypoint:
+      - /bin/sh
+      - -c
+      - case "$$LLM_BASE_URL" in http://ollama:*) exec ollama pull "$$LLM_MODEL";; *) echo "LLM_BASE_URL is not the bundled ollama, nothing to pull";; esac
 
   # Stand-in for a chat or pager webhook: prints each alert it receives.
   # Used when ALERT_WEBHOOK_URL is not set; see `docker-compose logs webhook`.
@@ -244,7 +260,9 @@ services:
         cp /connect/streams/*.yaml /tmp/streams/
         # Offline also turns off the catch-up for recent known-exploited
         # CVEs we never triaged: it would fetch a dozen or more from NVD.
-        if [ "$$NVD_OFFLINE" = "1" ]; then cp /connect/offline/ingest_nvd.yaml /tmp/streams/ingest_nvd.yaml; export KEV_RECENT_DAYS=0; fi
+        # -1, not 0: retriage keeps date_added >= today - days, so 0 still
+        # matches an entry CISA added today.
+        if [ "$$NVD_OFFLINE" = "1" ]; then cp /connect/offline/ingest_nvd.yaml /tmp/streams/ingest_nvd.yaml; export KEV_RECENT_DAYS=-1; fi
         exec /redpanda-connect streams -r /connect/resources.yaml /tmp/streams
     environment:
       REDPANDA_BROKERS: redpanda:9092
@@ -252,6 +270,7 @@ services:
       ALERT_WEBHOOK_URL: ${ALERT_WEBHOOK_URL:-http://webhook:8080/}
       NVD_OFFLINE: ${NVD_OFFLINE:-0}
       NVD_PAGE_SIZE: ${NVD_PAGE_SIZE:-2000}
+      NVD_POLL_OVERLAP_SECONDS: ${NVD_POLL_OVERLAP_SECONDS:-300}
       MAX_AGE_DAYS: ${MAX_AGE_DAYS:-30}
       KEV_RECENT_DAYS: ${KEV_RECENT_DAYS:-14}
       CVSS_STANDARD: ${CVSS_STANDARD:-7.0}
@@ -286,10 +305,6 @@ services:
 
   api:
     <<: *go-service
-    # The one service that builds the image all three share. With `build` on
-    # each, compose builds the same tag three times at once and can fail
-    # with "image already exists".
-    build: .
     entrypoint: ["/usr/local/bin/api"]
     depends_on:
       migrate: { condition: service_completed_successfully }

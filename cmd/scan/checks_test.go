@@ -124,8 +124,9 @@ func TestReachFailsWhenNothingCouldBeScanned(t *testing.T) {
 	real := scanModule
 	defer func() { scanModule = real }()
 	repo := t.TempDir()
-	for _, dir := range []string{"a", "b"} {
-		os.Mkdir(filepath.Join(repo, dir), 0o700)
+	// b/testdata/c is a fixture the go command never builds: not scanned.
+	for _, dir := range []string{"a", "b", "b/testdata/c"} {
+		os.MkdirAll(filepath.Join(repo, dir), 0o700)
 		os.WriteFile(filepath.Join(repo, dir, "go.mod"), []byte("module example.com/"+dir+"\n"), 0o600)
 	}
 	out := filepath.Join(t.TempDir(), "reach.json")

@@ -1,3 +1,43 @@
-# On every push: go vet, go test -race ./..., govulncheck.
-# Lints the Connect configs and runs their unit tests using the connect image.
-# Runs the eval gate (cmd/eval) against a stubbed model so a prompt change that regresses quality fails the build.
+# On every push: gofmt, go vet and Connect lint (make lint), the Go tests with the race detector against a real Postgres plus the Connect unit tests (make test), and govulncheck.
+# The Connect steps run the same pinned image as compose, through docker on the runner.
+# Actions are pinned to commit SHAs; the job only reads the repository and uses no secrets.
+
+name: ci
+
+on: push
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        # Same major version as docker-compose.yml.
+        image: postgres:16
+        env:
+          POSTGRES_DB: triage
+          # A throwaway container that lives for this job only.
+          POSTGRES_PASSWORD: ci-postgres
+        ports:
+          - 5432:5432
+        # The same check, interval and retries as the compose healthcheck.
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U postgres -d triage"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      # A superuser, as the store and graph tests need: they create their own schema and the service roles, then apply db/migrations themselves.
+      TEST_DSN: postgres://postgres:ci-postgres@localhost:5432/triage?sslmode=disable
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - run: make lint
+      - run: make test
+      - run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...

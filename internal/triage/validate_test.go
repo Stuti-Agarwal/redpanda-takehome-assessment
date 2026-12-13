@@ -231,12 +231,14 @@ func TestNothingStatedIsNotAFailedCheck(t *testing.T) {
 func TestUpperBoundWrittenAsLowerBoundIsMoved(t *testing.T) {
 	sources := []Source{{Name: "nvd", Text: "Versions 3.13.2 and below allow a zip bomb. Jenkins 2.441 and earlier, LTS 2.426.2 and earlier is affected. " +
 		"Widget through 4.1.7 is affected. Gadget 6.1.0 through 6.1.27 and 9.0.0 and later are affected. " +
-		"Gizmo up to and including 1.4.2 is affected. Doohickey 7.0 or earlier is affected. Thing <= 2.11.0 is affected."}}
+		"Gizmo up to and including 1.4.2 is affected. Doohickey 7.0 or earlier is affected. Thing <= 2.11.0 is affected. " +
+		"Whatsit up to 3.2.1 (exclusive) is affected."}}
 	for v, want := range map[string]bool{
 		"3.13.2": true, "2.441": true, "2.426.2": true, "4.1.7": true, "6.1.27": true,
 		"6.1.0": false, "9.0.0": false, // real lower bounds stay
 		"4.1":   false, // "through 4.1.7" is not "through 4.1"
 		"1.4.2": true, "7.0": true, "2.11.0": true,
+		"3.2.1": false, // "up to 3.2.1 (exclusive)" leaves 3.2.1 out
 	} {
 		if got := upperBoundAsLower(normalizeText(sources[0].Text), v); got != want {
 			t.Errorf("upperBoundAsLower(%q) = %v, want %v", v, got, want)
@@ -254,13 +256,16 @@ func TestUpperBoundWrittenAsLowerBoundIsMoved(t *testing.T) {
 // The same wording written as an exclusive bound would leave X itself out,
 // so the bound is made inclusive. A real "before X" is left alone.
 func TestUpperBoundWrittenAsExclusiveIsMoved(t *testing.T) {
-	sources := []Source{{Name: "nvd", Text: "Versions 3.13.2 and below allow a zip bomb. Gadget before 6.1.28 is affected."}}
+	sources := []Source{{Name: "nvd", Text: "Versions 3.13.2 and below allow a zip bomb. Gadget before 6.1.28 is affected. Whatsit up to 3.2.1 (exclusive) is affected."}}
 	for _, c := range []struct {
 		in, want cve.Range
 		quote    string
 	}{
 		{cve.Range{ToExcl: "3.13.2"}, cve.Range{ToIncl: "3.13.2"}, "Versions 3.13.2 and below allow a zip bomb"},
 		{cve.Range{ToExcl: "6.1.28"}, cve.Range{ToExcl: "6.1.28"}, "Gadget before 6.1.28 is affected"},
+		// "up to X (exclusive)" leaves X out, whichever bound the model put it in.
+		{cve.Range{ToExcl: "3.2.1"}, cve.Range{ToExcl: "3.2.1"}, "Whatsit up to 3.2.1 (exclusive) is affected"},
+		{cve.Range{From: "3.2.1"}, cve.Range{ToExcl: "3.2.1"}, "Whatsit up to 3.2.1 (exclusive) is affected"},
 	} {
 		e := cve.Extraction{Product: "Gadget", AttackVector: "network", AffectedRanges: []cve.Range{c.in},
 			Evidence: []cve.Evidence{{Field: "affected_ranges", Quote: c.quote, Source: "nvd"}}}

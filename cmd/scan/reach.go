@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"cvetriage/internal/reach"
+	"cvetriage/internal/scan"
 )
 
 // govulncheck is pinned so a report can be reproduced. It is the supported
@@ -83,7 +84,8 @@ func reachRepo(ctx context.Context, root, name string, env []string) (reach.Repo
 		if err != nil {
 			return err
 		}
-		if d.IsDir() && (d.Name() == ".git" || d.Name() == "vendor" || d.Name() == "node_modules") {
+		// The same modules the inventory lists (scan.Scan): none the go command leaves out of a build.
+		if d.IsDir() && path != root && (scan.GoIgnoresDir(d.Name()) || d.Name() == "vendor" || d.Name() == "node_modules") {
 			return filepath.SkipDir
 		}
 		if d.Name() != "go.mod" || !d.Type().IsRegular() {

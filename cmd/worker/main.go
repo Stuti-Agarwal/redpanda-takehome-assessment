@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strconv"
 	"syscall"
 	"time"
 
@@ -105,6 +106,7 @@ func run(ctx context.Context, getenv func(string) string) error {
 		metrics.LLMTokens.WithLabelValues("prompt").Add(float64(prompt))
 		metrics.LLMTokens.WithLabelValues("completion").Add(float64(completion))
 	}
+	model.OnCanary = func(ok bool) { metrics.Canaries.WithLabelValues(strconv.FormatBool(ok)).Inc() }
 	verifier := model
 	if cfg.Verify.Model != "" {
 		if cfg.Verify.BaseURL == "" {
@@ -218,11 +220,12 @@ func run(ctx context.Context, getenv func(string) string) error {
 			}
 			return nil
 		},
-		// ErrOpen is checked as well as the current state: another
-		// partition's probe can close the breaker between this record's
-		// refusal and the check.
-		Down: func(err error) bool {
-			return breaker.Open() || errors.Is(err, llm.ErrOpen) || !dbUp(context.Background())
+		// The model's error is checked as well as the breaker: a step that
+		// succeeds between two failed ones resets the count, so a crashing
+		// model server may never open it.
+		Down: func(ctx context.Context, err error, attempts int) (bool, error) {
+			hold, err := model.Hold(ctx, err, attempts)
+			return hold || !dbUp(ctx), err
 		},
 		// A new graph load takes effect at the next poll batch.
 		BeforeBatch: pipeline.Reload,

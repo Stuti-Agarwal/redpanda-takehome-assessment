@@ -197,7 +197,7 @@ func TestRunPublishes(t *testing.T) {
 		t.Errorf("remediation: %+v", res.Remediation)
 	}
 	if res.CVEID != acme.ID || res.Version != 42 || res.Model != "test-model" || res.PromptVersion != Prompts ||
-		res.InputHash != acme.InputHash(false) || res.PreviousPriority != cve.P3 || res.TriagedAt.IsZero() {
+		res.InputHash != acme.InputHash(false) || res.PreviousPriority != cve.P3 || res.TriagedAt.IsZero() || res.Input.ID != acme.ID || res.Input.Description != acme.Description {
 		t.Errorf("bookkeeping fields: %+v", res)
 	}
 	if s.llm.total() != 3 || res.ModelCalls != 3 {
@@ -874,5 +874,41 @@ func TestPublisherRangesReachThePrompt(t *testing.T) {
 	run(t, setup{llm: llm, docs: advisory}, withRanges)
 	if llm.calls["decide"] != 1 || strings.Contains(strings.Join(llm.users, ""), block) {
 		t.Errorf("multi: %d decide calls, want 1 and no publisher ranges block in any prompt", llm.calls["decide"])
+	}
+}
+
+// The text names no fix, so Remediate says mitigate; the publisher's range
+// holding 5.3.10 ends at 5.3.50, which becomes an upgrade, never a bump, and
+// is not added to the extraction's fixed versions.
+func TestFixFromPublisherRange(t *testing.T) {
+	rec := acme
+	rec.Description = "A flaw in Acme Server allows remote code execution."
+	rec.Affected = []cve.Affected{{Vendor: "Acme", Product: "Acme Server", Ranges: []cve.Range{{From: "5.0.0", ToExcl: "5.3.50"}}}}
+	b, _ := json.Marshal(cve.Extraction{Product: "Acme Server", AttackVector: "network", Mitigation: "disable the plugin"})
+	llm := &fakeLLM{answers: map[string][]string{"route": {routeVendor}, "extract": {string(b)}, "decide": {decideJSON("P3")}}}
+	res := run(t, setup{llm: llm}, rec)
+	if r := res.Remediation; r == nil || r.Action != cve.ActionUpgrade || r.From != "5.3.10" || r.To != "5.3.50" {
+		t.Errorf("remediation: %+v", r)
+	}
+	if len(res.Extraction.FixedVersions) != 0 {
+		t.Errorf("fixed versions %q, want none", res.Extraction.FixedVersions)
+	}
+}
+
+// A known-exploited package pinned only in template code is capped at P2 in
+// both modes, and the result says why.
+func TestTemplateCodeIsCappedBelowProductCode(t *testing.T) {
+	inTemplate := scanned
+	inTemplate.Name, inTemplate.Source, inTemplate.Ecosystem = "connect/internal/agent/template/uv.lock:acme-server@5.3.10", "internal/agent/template/uv.lock", "pypi"
+	for _, mode := range []string{ModeMulti, ModeSingle} {
+		s := setup{llm: goodLLM(0.9, "P1"), kev: fakeKEV{listed: true}, assets: []match.Asset{inTemplate}, mode: mode}
+		if mode == ModeSingle {
+			_, s = single(singleJSON("Acme Server", "P1", 0.9))
+			s.kev, s.assets = fakeKEV{listed: true}, []match.Asset{inTemplate}
+		}
+		res := run(t, s, acme)
+		if res.Decision.Priority != cve.P2 || res.Decision.DecidedBy != "rules" || !strings.Contains(res.Decision.Rationale, "internal/agent/template/uv.lock") {
+			t.Errorf("%s: %+v, want P2 decided by rules naming the template path", mode, res.Decision)
+		}
 	}
 }

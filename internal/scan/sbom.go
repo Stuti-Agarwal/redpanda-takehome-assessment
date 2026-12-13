@@ -8,11 +8,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/url"
+	"regexp"
 	"slices"
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 )
 
 type component struct {
@@ -88,6 +91,11 @@ func CycloneDX(b []byte, label, source string) ([]Asset, error) {
 	return out, errors.Join(errs...)
 }
 
+var (
+	ubuntuRelease = regexp.MustCompile(`^[0-9]{2}\.[0-9]{2}$`)
+	skippedUbuntu sync.Map // releases already logged: one line per release, not per package
+)
+
 // fromComponent names a component. With a package URL the ecosystem's own
 // rules apply; without one the document's group and name are all there is.
 func fromComponent(c component) (Asset, error) {
@@ -149,7 +157,12 @@ func fromComponent(c component) (Asset, error) {
 		a.OSVEcosystem = "Alpine:v" + parts[0] + "." + parts[1]
 	case kind == "deb" && distro == "debian" && parts[0] != "":
 		a.OSVEcosystem = "Debian:" + parts[0]
-	case kind == "deb" && distro == "ubuntu" && len(parts) == 2:
+	case kind == "deb" && distro == "ubuntu" && !ubuntuRelease.MatchString(release):
+		// OSV names Ubuntu releases YY.MM; any other value names no ecosystem, so OSV is not asked.
+		if _, seen := skippedUbuntu.LoadOrStore(release, true); !seen {
+			slog.Warn("scan: Ubuntu release is not YY.MM; its packages are not checked against OSV", "release", release)
+		}
+	case kind == "deb" && distro == "ubuntu":
 		// OSV requires ":LTS" on LTS releases, which Canonical cuts every second
 		// April: YY.04 with YY even (14.04 to 26.04 in OSV; 26.10 has none).
 		// shortcut: Ubuntu Pro (ESM) fixes sit under "Ubuntu:Pro:<release>:LTS" and are not asked for; add it when images run Pro.

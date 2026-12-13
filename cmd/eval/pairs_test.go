@@ -17,24 +17,27 @@ func (a *answers) Complete(context.Context, string, string, []byte) (string, err
 }
 
 func TestScorePairs(t *testing.T) {
-	text := "The npm package next is affected by this flaw. Some say requests is affected by it too."
+	text := "The npm package next is affected by this flaw. Some say the requests package is affected by it too. It hits untrusted YAML files."
 	pairs := []namePair{
 		{Product: "Next.js", Ecosystem: "npm", Package: "next", Expect: "yes", Text: text},
 		{Product: "request", Ecosystem: "pypi", Package: "requests", Expect: "no", Text: text},
 		{Product: "color", Ecosystem: "npm", Package: "colors", Expect: "no", Text: text},
 		{Product: "Jinja", Ecosystem: "pypi", Package: "jinja2", Expect: "yes", Text: text},
+		{Product: "PyYAML", Ecosystem: "pypi", Package: "yaml", Expect: "unclear", Text: text},
 	}
 	llm := answers{
-		`{"answers":[{"id":1,"same_package":"yes","quote":"The npm package next is affected"}]}`,        // right
-		`{"answers":[{"id":1,"same_package":"yes","quote":"Some say requests is affected by it too"}]}`, // a wrong yes
-		`{"answers":[{"id":1,"same_package":"no","quote":""}]}`,                                         // right
-		`{"answers":[{"id":1,"same_package":"yes","quote":"not in the text at all"}]}`,                  // counts as unclear: wrong, but not a wrong yes
-		`{"answers":[{"id":1,"same_package":"unclear","quote":""}]}`,                                    // the recheck stays unclear
+		`{"answers":[{"id":1,"same_package":"yes","quote":"The npm package next is affected"}]}`,                    // right
+		`{"answers":[{"id":1,"same_package":"yes","quote":"Some say the requests package is affected by it too"}]}`, // a wrong yes
+		`{"answers":[{"id":1,"same_package":"no","quote":""}]}`,                                                     // right
+		`{"answers":[{"id":1,"same_package":"yes","quote":"not in the text at all"}]}`,                              // counts as unclear: wrong, but not a wrong yes
+		`{"answers":[{"id":1,"same_package":"unclear","quote":""}]}`,                                                // the recheck stays unclear
+		`{"answers":[{"id":1,"same_package":"yes","quote":"It hits untrusted YAML files"}]}`,                        // yaml only as a word: rejected
+		`{"answers":[{"id":1,"same_package":"no","quote":""}]}`,                                                     // the recheck says no: still review, and right
 	}
 	var out strings.Builder
-	right, wrongYes := scorePairs(context.Background(), triage.New(triage.Deps{LLM: &llm}, triage.Options{}), pairs, &out)
-	if right != 2 || wrongYes != 1 {
-		t.Errorf("right %d, wrong yes %d\n%s", right, wrongYes, out.String())
+	right, wrongYes, rejected := scorePairs(context.Background(), triage.New(triage.Deps{LLM: &llm}, triage.Options{}), pairs, &out)
+	if right != 3 || wrongYes != 1 || rejected != 1 {
+		t.Errorf("right %d, wrong yes %d, rejected first yes %d\n%s", right, wrongYes, rejected, out.String())
 	}
 }
 

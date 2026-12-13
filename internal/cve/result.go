@@ -322,8 +322,10 @@ type Fix struct {
 type Decision struct {
 	Priority  Priority `json:"priority"`
 	Rationale string   `json:"rationale"`
-	// DecidedBy is "model" when the model's proposal was used (within the
-	// rule bounds) and "rules" when the fallback decided alone.
+	// DecidedBy is "model" when the model's proposal was used as it was,
+	// "classifier" when the Decide option stood in for the model (clamped to the
+	// bounds), and "rules" when the rules decided: the model failed or its
+	// proposal fell outside the bounds.
 	DecidedBy string `json:"decided_by"`
 }
 
@@ -362,6 +364,9 @@ type Result struct {
 	InputHash     string    `json:"input_hash"`
 	TriagedAt     time.Time `json:"triaged_at"`
 	Version       int64     `json:"version"`
+	// Input is the record this result was triaged from. retriage sends it
+	// back to the worker when the CVE is added to KEV, so that needs no NVD call.
+	Input Record `json:"input"`
 }
 
 // Guard is one check and what it found.

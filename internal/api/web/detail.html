@@ -53,7 +53,7 @@
 
   {{with .Result.Remediation}}
   <h2>Fix</h2>
-  <p>{{.Action}}{{if .To}} from {{.From}} to {{.To}}{{end}}{{if .Workaround}} · {{.Workaround}}{{end}}</p>
+  <p>{{.Action}}{{if .To}} from {{.From}} to {{.To}}{{if eq .Action "upgrade"}} or later{{end}}{{end}}{{if .Workaround}} · {{.Workaround}}{{end}}</p>
   {{if .Breaking}}<p>Breaking change: <strong>{{.Breaking}}</strong> <span class="meta">(decided by {{.BreakingDecidedBy}}; informs the action, never the priority)</span></p>{{end}}
   {{if .Assets}}<ul>{{range .Assets}}<li>{{.Asset}}: {{.From}} to {{.To}}, breaking <strong>{{.Breaking}}</strong> (by {{.BreakingDecidedBy}}){{range .BreakingReasons}}<br><span class="meta">{{.}}</span>{{end}}{{if .Diff}}<pre>{{.Diff}}</pre>{{end}}</li>{{end}}</ul>{{end}}
   {{end}}

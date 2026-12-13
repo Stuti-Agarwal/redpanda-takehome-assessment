@@ -1,8 +1,15 @@
-# Connect unit tests for the mappings in enrich_route and the NVD page list in ingest_nvd.
+# Connect unit tests for the mappings in enrich_route and the NVD window and page list in ingest_nvd.
 # Cases: CVSS choice order (4.0 > 3.1 > 3.0, Primary first), projection and version stamp, EPSS string to number, every lane rule.
 # Run with `connect test` (see `make test-connect`); the EPSS call is mocked, so no network is used.
 
 tests:
+  - name: the window starts five minutes before the cursor and is capped at 24 h
+    target_processors: '../streams/ingest_nvd.yaml#/pipeline/processors/0/try/1'
+    input_batch:
+      - json_content: {start: "2026-12-01T00:00:00Z"}
+    output_batches:
+      - - json_equals: {start: "2026-11-30T23:55:00Z", end: "2026-12-01T23:55:00Z"}
+
   - name: page list covers a final partial page
     target_processors: '../streams/ingest_nvd.yaml#/pipeline/processors/0/try/4'
     environment:

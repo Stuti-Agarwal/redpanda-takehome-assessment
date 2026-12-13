@@ -76,6 +76,7 @@ const (
 	reasonKeptOnKEV       = "the CVE is known exploited, so a match the model said is not the same software was kept; confirm it: "
 	reasonNameOnlyPackage = "matched only on a package name with no publisher; confirm it is the same software"
 	reasonUnclearName     = "possible match not confirmed: "
+	reasonRejectedYes     = "the package-context check rejected the model's yes; confirm it: "
 )
 
 // withMatchChecks adds the checks of what the match established to those
@@ -88,6 +89,9 @@ const (
 //     the CVE by name, with no publisher to confirm it.
 //   - unclear close name: a package whose name is close to the advisory's
 //     was neither confirmed nor rejected (see linkNames).
+//   - rejected yes: the context check overruled the model's yes on a name
+//     (see RejectedFirstYes); the note names the package, what the check
+//     found and what the recheck said.
 func withMatchChecks(action Action, failed []string, f Facts, m cve.Match) (Action, []string) {
 	var review []string
 	if kept := keptNames(m); kept != "" {
@@ -101,6 +105,11 @@ func withMatchChecks(action Action, failed []string, f Facts, m cve.Match) (Acti
 	}
 	if open := unclearNames(m); open != "" {
 		review = append(review, reasonUnclearName+truncate(open, 200))
+	}
+	for _, c := range m.NameChecks {
+		if RejectedFirstYes(c) {
+			review = append(review, reasonRejectedYes+truncate(c.Note, 200))
+		}
 	}
 	if len(review) == 0 {
 		return action, failed

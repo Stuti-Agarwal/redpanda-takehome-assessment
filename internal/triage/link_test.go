@@ -147,19 +147,57 @@ func TestUnsettledNameGoesToReview(t *testing.T) {
 
 // A yes must name the package as a package: "YAML files" uses the name of
 // the pypi package yaml as a word (the wrong yes in the link-v3 pairs eval).
+// A PyPI package in pypiImports is also named by the module it installs.
 func TestYesNeedsThePackageNamedAsAPackage(t *testing.T) {
 	sources := []Source{{Name: "advisory", Text: "A vulnerability in the full_load method allows arbitrary code execution when processing untrusted YAML files. " +
-		"Upgrade with pip install yaml. Fixed in yaml 5.4.1, see pkg:pypi/yaml@5.4.1. The yaml 5 branch is affected."}}
-	for quote, want := range map[string]string{
-		"processing untrusted YAML files": "unclear",
-		"The yaml 5 branch is affected":   "unclear", // a bare number is not a version
-		"Upgrade with pip install yaml":   "yes",
-		"Fixed in yaml 5.4.1":             "yes",
-		"see pkg:pypi/yaml@5.4.1":         "yes",
+		"Upgrade with pip install yaml. Fixed in yaml 5.4.1, see pkg:pypi/yaml@5.4.1. The yaml 5 branch is affected. " +
+		"Code that runs import yaml and calls full_load is exposed. Upgrade with pip install PyYAML. Code that runs import PIL is exposed."}}
+	for _, c := range []struct{ eco, pkg, quote, want string }{
+		{"pypi", "yaml", "processing untrusted YAML files", "unclear"},
+		{"pypi", "yaml", "The yaml 5 branch is affected", "unclear"}, // a bare number is not a version
+		{"pypi", "yaml", "Upgrade with pip install yaml", "yes"},
+		{"pypi", "yaml", "Fixed in yaml 5.4.1", "yes"},
+		{"pypi", "yaml", "see pkg:pypi/yaml@5.4.1", "yes"},
+		{"pypi", "PyYAML", "Code that runs import yaml and calls full_load", "yes"}, // the module, through pypiImports
+		{"pypi", "PyYAML", "processing untrusted YAML files", "unclear"},            // the module, but only as a word
+		{"pypi", "PyYAML", "Upgrade with pip install PyYAML", "yes"},
+		{"pypi", "Pillow", "Code that runs import PIL is exposed", "yes"},
+		{"npm", "pillow", "Code that runs import PIL is exposed", "unclear"}, // the table is for PyPI only
 	} {
-		got, _, note := judgeLink(linkAnswer{ID: 1, SamePackage: "yes", Quote: quote}, "yaml", sources)
-		if got != want {
-			t.Errorf("%q: %s (%s), want %s", quote, got, note, want)
+		got, _, note := judgeLink(linkAnswer{ID: 1, SamePackage: "yes", Quote: c.quote}, c.eco, c.pkg, sources)
+		if got != c.want {
+			t.Errorf("%s %q: %s (%s), want %s", c.pkg, c.quote, got, note, c.want)
+		}
+	}
+}
+
+// A first yes the package-context check rejects goes to review with the
+// package, what the check found and the recheck's answer, whatever the
+// recheck says: never linked by the model, never dropped. "A flaw in
+// Next.js" names next only as a word.
+func TestRejectedFirstYesGoesToReview(t *testing.T) {
+	for name, c := range map[string]struct {
+		product, recheck, said string
+		kev, kept              bool // kept: an exact name stays in the match, name-only
+	}{
+		"recheck no":                {"Next.js", no, "no", false, false},
+		"recheck yes":               {"Next.js", yes(quoteNext), "yes", false, false},
+		"recheck unclear":           {"Next.js", unclear, "unclear (the model said unclear)", false, false},
+		"exact name, recheck no":    {"Next", no, "no", false, true},
+		"exact name, exploited, no": {"Next", no, "no", true, true},
+	} {
+		llm := linkLLM(c.product, "")
+		llm.answers["link"] = []string{yes("A flaw in " + c.product + " allows remote code execution"), c.recheck}
+		res := run(t, setup{llm: llm, docs: advisory, kev: fakeKEV{listed: c.kev}, assets: []match.Asset{pkg("npm", "next", "5.3.10")}}, advisoryFor(c.product))
+		want := reasonRejectedYes + "model linked next (npm) to " + c.product + "; check found 'next' only as a word; recheck said " + c.said
+		if res.Status != cve.StatusReview || !strings.Contains(res.ReviewReason, want) {
+			t.Errorf("%s: status %s reason %q, want %q", name, res.Status, res.ReviewReason, want)
+		}
+		if ch := res.Match.NameChecks[0]; llm.calls["link"] != 2 || !RejectedFirstYes(ch) || strings.Contains(res.ReviewReason, reasonUnclearName) {
+			t.Errorf("%s: %d questions, check %+v", name, llm.calls["link"], ch)
+		}
+		if (len(res.Match.Assets) == 1) != c.kept || c.kept && res.Match.Assets[0].LinkedBy != "name_only" {
+			t.Errorf("%s: assets %+v", name, res.Match.Assets)
 		}
 	}
 }

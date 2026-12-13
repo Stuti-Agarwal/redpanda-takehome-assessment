@@ -182,7 +182,7 @@ The rule from change 2 now says what is *not* a fixed version: only the X of "be
 
 ### Follow-up: known vendor names, "X and below" as an exclusive bound, publisher ranges in the prompt (12 December 2026, measured as prompts v7 / single-v5)
 
-Three changes were measured together as v7. Multi mode, `qwen3.5:4b`, thinking off, host Ollama, one run, dev only, draft labels. On the dev/test split drawn on 10 December 2026, so not comparable with runs on the current split. One is kept, one is reverted, one is kept in single mode only, so multi mode ships the v5 prompts again (`PromptVersion` "v5.1" since the P1 rule, "v5.2" since the template cap, "v5.3" since the dev and test-folder caps; the route, extract and decide prompts are the v5 text) and single mode ships `single-v5.3` (the `single-v5` text; v5.1 for the P1 rule, v5.2 for the template cap, v5.3 for the dev and test-folder caps).
+Three changes were measured together as v7. Multi mode, `qwen3.5:4b`, thinking off, host Ollama, one run, dev only, draft labels. On the dev/test split drawn on 10 December 2026, so not comparable with runs on the current split. One is kept, one is reverted, one is kept in single mode only, so multi mode ships the v5 prompts again (`PromptVersion` "v5.1" since the P1 rule, "v5.2" since the template cap; the route, extract and decide prompts are the v5 text) and single mode ships `single-v5.4` (v5.1 for the P1 rule, v5.2 for the template cap, v5.3 taken by `fix/path-classes`, v5.4 for the P1 rule stated in the prompt; below).
 
 - **Tried and reverted: known other vendor names match fully.** The v7 run had `"spring": "vmware"` in the inventory file's `aliases` and a `repackagers` list (Debian, Canonical, Ubuntu, Red Hat, SUSE, Fedora Project) whose names agreed with any asset's vendor, so CVE-2022-0543 (Debian's redis) and CVE-2026-41840 (Spring) matched fully instead of name-only. Reverted because a repackager's name agreeing with any vendor is too wide: a Debian-only CVE such as CVE-2022-0543 would fully match a redis we run from upstream or another distribution, with no review. Both rows are name-only matches again and go to review, as before v7.
 - **Kept: a `to_excl` X stated as "X and below", "up to and including X" or "<= X" becomes `to_incl` X**, as a lone lower bound already did. Unit-tested; no dev row exercises it.
@@ -200,6 +200,22 @@ Three changes were measured together as v7. Multi mode, `qwen3.5:4b`, thinking o
 - s/CVE rose from 15.7 to 26.1 with only about 9% more tokens; the cause was not checked (other work on the machine is possible), so the time is not a finding.
 - **Multi mode as shipped is the v5 prompts**, so its last full run is the v5 dev row; the re-decide on the saved v7 extraction without the block gives 60% exact and 95% acceptable, the same as that row.
 - **Not run:** single mode with the block, a full multi run after the reverts, and the test split.
+
+### The P1 rule stated in the prompt: single mode only (13 December 2026)
+
+Since v5.1 the rules hold any P1 without KEV or a call path down to P2, but the prompts did not say so: the model proposed P1 and the rules cut it. The change tells the model the rule. The decide prompt (multi) and the one prompt (single) both said P1 only when known_exploited is true or a code scan found a call path, otherwise P2 at most, and single mode's DEPLOYMENT block gained `code_scan_found_a_call_path`, shown only when a scan found one, since that prompt had no reachability fact. Both modes, `qwen3.5:4b`, thinking off, host Ollama, the 44 dev rows of the current split (one row is 2.3 points), one run per arm. The test split was not run.
+
+| Run | Priority exact | Priority acceptable | Published / review | Model P1s cut to P2 by the rule | s/CVE | Tokens in / out | First answer valid | Repairs |
+|---|---|---|---|---|---|---|---|---|
+| multi, rule not in the prompt (v5.1) | 56% (25) | 90% (40) | 31 / 13 | 3 | 22.4 | 4360 / 730 | 56% | 37 |
+| multi, rule in the prompt | 47% (21) | 68% (30) | 29 / 15 | 0 | 23.7 | 4466 / 732 | 55% | 40 |
+| single, rule not in the prompt (single-v5.1) | 45% (20) | 86% (38) | 0 / 44 | 1 | 10.0 | 2862 / 503 | 43% | 25 |
+| single, rule in the prompt | 50% (22) | 88% (39) | 0 / 44 | 0 | 10.5 | 2993 / 526 | 38% | 27 |
+
+- **Multi mode keeps the old decide prompt.** With the rule in it, 11 of the 13 rows labelled P3 came back P2 (1 without it), and no P3 was exact (5 without it). The rationales read "does not meet P1 criteria", so the 4B model seems to treat "otherwise P2 at most" as "otherwise P2". That is 10 rows of acceptable priority lost, too many for one run's noise.
+- **Single mode keeps the rule.** The difference is 2 rows exact and 1 row acceptable, within one run's noise, and the model now sees the call path that the rules use. No model P1 had to be cut. Every single-mode row goes to review in both arms (no advisory page is read in the eval, and single mode runs no second opinion), so this does not change what is published.
+- **No arm had a rationale that argues for a priority other than the one stored.**
+- **Not measured:** the call-path half of the rule, because the eval loads no reach findings, so only KEV can allow a P1 here; a unit test checks that the fact reaches the prompt. A second run per arm was also not done.
 
 ## The decide step as a classifier, measured
 

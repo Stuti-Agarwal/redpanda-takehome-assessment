@@ -301,7 +301,7 @@ Limits:
 
 The schema is versioned with [goose](https://github.com/pressly/goose) (used as a Go library, so the version is pinned in `go.mod` and no extra image is pulled). The files are in `db/migrations`, are compiled into the image, and are applied by the one-shot `migrate` service on every start. Starting with nothing pending is a no-op.
 
-- **To change the schema:** add the next numbered file, for example `db/migrations/0002_add_index.sql`, with a `-- +goose Up` and a `-- +goose Down` part. Never edit a file that has been applied. Then `make up` (or `docker-compose build api && make migrate` on a running stack). `make migrate-status` shows what is applied.
+- **To change the schema:** add the next numbered file, for example `db/migrations/0002_add_index.sql`, with a `-- +goose Up` and a `-- +goose Down` part. Never edit a file that has been applied. Then `make up` (or `docker-compose build migrate && make migrate` on a running stack). `make migrate-status` shows what is applied.
 - **Roll back one step:** `docker-compose run --rm migrate down`. Rolling back the first migration drops every table and its data; that is what "down" means for the file that creates them.
 - **Who may change the schema:** only the `migrator` role, which owns it and is neither a superuser nor able to create roles. `connect_rw` can read and write rows; `worker_ro` and `api_ro` can only read. None of the three can create, alter or drop anything.
 - **Where roles and grants live:** roles and passwords are cluster-wide and secret, so `db/roles.sh` creates them from the environment on every start, as the superuser. Grants name tables, so they are in the migrations and change with the tables.

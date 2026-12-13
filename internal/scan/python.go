@@ -14,8 +14,8 @@ import (
 
 // parseTOMLLock reads poetry.lock and uv.lock. Both write, for every locked
 // package, a [[package]] table whose first keys are name and version. Poetry
-// also says whether only dev groups need it; uv.lock does not (parseUVLock
-// walks to it).
+// also says whether only dev groups need it; uv.lock does not (that needs a
+// walk from the project's dev-dependencies), so its packages are never dev.
 func parseTOMLLock(b []byte) ([]Asset, error) {
 	var (
 		out     []Asset

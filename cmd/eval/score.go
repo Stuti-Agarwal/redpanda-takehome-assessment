@@ -390,7 +390,7 @@ func runScore(ctx context.Context, args []string, out io.Writer) error {
 
 	// Where the checks sent each row, and accuracy on the published rows
 	// alone: the answers no person would look at before they are used.
-	counts, verified, rejected := map[cve.Status]int{}, 0, 0
+	counts, verified, rejected, onRecheck := map[cve.Status]int{}, 0, 0, 0
 	var published []label
 	for _, l := range rows {
 		res := got[l.CVEID].res
@@ -401,12 +401,15 @@ func runScore(ctx context.Context, args []string, out io.Writer) error {
 		if res.Status == cve.StatusReview && slices.ContainsFunc(res.Match.NameChecks, triage.RejectedFirstYes) {
 			rejected++
 		}
+		if slices.ContainsFunc(res.Match.Assets, func(a cve.AssetHit) bool { return a.LinkedBy == triage.LinkedOnRecheck }) {
+			onRecheck++
+		}
 		if res.Status == cve.StatusPublished {
 			published = append(published, l)
 		}
 	}
-	fmt.Fprintf(out, "\noutcomes: %d published, %d review (%d from a rejected first \"yes\"), %d other; %d went through the second extraction\n",
-		counts[cve.StatusPublished], counts[cve.StatusReview], rejected, len(rows)-counts[cve.StatusPublished]-counts[cve.StatusReview], verified)
+	fmt.Fprintf(out, "\noutcomes: %d published, %d review (%d from a rejected first \"yes\"), %d other; %d CVEs with a package linked on recheck; %d went through the second extraction\n",
+		counts[cve.StatusPublished], counts[cve.StatusReview], rejected, len(rows)-counts[cve.StatusPublished]-counts[cve.StatusReview], onRecheck, verified)
 	if pr := score(published, got); r.right != nil && pr.scored > 0 {
 		fmt.Fprintf(out, "published rows only (%d):\n", pr.scored)
 		for _, f := range fields {

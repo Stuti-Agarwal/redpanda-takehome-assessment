@@ -118,7 +118,7 @@
       "product": "contao",
       "in_inventory": true,
       "assets": [
-        "cms-site"
+        "sample-repo/cms/composer.lock:contao/contao@5.3.10"
       ],
       "affected": "yes",
       "fixed_versions": [
@@ -151,7 +151,7 @@
       "product": "gogs",
       "in_inventory": true,
       "assets": [
-        "gogs-internal"
+        "sample-repo/go.mod:gogs.io/gogs@0.13.2"
       ],
       "affected": "yes",
       "fixed_versions": [
@@ -294,7 +294,7 @@
       "product": "css-what",
       "in_inventory": true,
       "assets": [
-        "web-app"
+        "sample-repo/web/package-lock.json:css-what@6.1.0"
       ],
       "affected": "yes",
       "fixed_versions": [
@@ -323,7 +323,7 @@
       "product": "contao",
       "in_inventory": true,
       "assets": [
-        "cms-site"
+        "sample-repo/cms/composer.lock:contao/contao@5.3.10"
       ],
       "affected": "yes",
       "fixed_versions": [
@@ -356,7 +356,7 @@
       "product": "protobuf.js",
       "in_inventory": true,
       "assets": [
-        "web-app"
+        "sample-repo/web/package-lock.json:protobufjs@7.2.4"
       ],
       "affected": "yes",
       "fixed_versions": [
@@ -389,7 +389,7 @@
       "product": "gogs",
       "in_inventory": true,
       "assets": [
-        "gogs-internal"
+        "sample-repo/go.mod:gogs.io/gogs@0.13.2"
       ],
       "affected": "yes",
       "fixed_versions": [
@@ -447,7 +447,7 @@
       "product": "protobuf.js",
       "in_inventory": true,
       "assets": [
-        "web-app"
+        "sample-repo/web/package-lock.json:protobufjs@7.2.4"
       ],
       "affected": "no",
       "fixed_versions": [
@@ -839,7 +839,7 @@
       "product": "Apache Tomcat",
       "in_inventory": true,
       "assets": [
-        "billing-svc"
+        "billing-svc/bom.cdx.json:org.apache.tomcat.embed:tomcat-embed-core@10.1.24"
       ],
       "affected": "yes",
       "fixed_versions": [
@@ -1023,7 +1023,7 @@
       "product": "Apache Log4j",
       "in_inventory": true,
       "assets": [
-        "billing-svc"
+        "billing-svc/bom.cdx.json:org.apache.logging.log4j:log4j-core@2.17.1"
       ],
       "affected": "no",
       "fixed_versions": [
@@ -1202,7 +1202,7 @@
       "product": "aiohttp",
       "in_inventory": true,
       "assets": [
-        "data-api",
+        "sample-repo/jobs/requirements.txt:aiohttp@3.9.3",
         "aap-controller"
       ],
       "affected": "yes",
@@ -1216,7 +1216,7 @@
           ""
         ],
         "assets": [
-          "data-api"
+          "sample-repo/jobs/requirements.txt:aiohttp@3.9.3"
         ],
         "priority": [
           "P2",
@@ -1235,7 +1235,7 @@
       "product": "aiohttp",
       "in_inventory": true,
       "assets": [
-        "data-api"
+        "sample-repo/jobs/requirements.txt:aiohttp@3.9.3"
       ],
       "affected": "yes",
       "fixed_versions": [
@@ -1264,7 +1264,7 @@
       "product": "aiohttp",
       "in_inventory": true,
       "assets": [
-        "data-api"
+        "sample-repo/jobs/requirements.txt:aiohttp@3.9.3"
       ],
       "affected": "yes",
       "fixed_versions": [
@@ -1392,7 +1392,7 @@
       "product": "Apache Tomcat",
       "in_inventory": true,
       "assets": [
-        "billing-svc"
+        "billing-svc/bom.cdx.json:org.apache.tomcat.embed:tomcat-embed-core@10.1.24"
       ],
       "affected": "yes",
       "fixed_versions": [
@@ -1432,7 +1432,7 @@
       "product": "Apache Tomcat",
       "in_inventory": true,
       "assets": [
-        "billing-svc"
+        "billing-svc/bom.cdx.json:org.apache.tomcat.embed:tomcat-embed-core@10.1.24"
       ],
       "affected": "no",
       "fixed_versions": [
@@ -1465,7 +1465,7 @@
       "product": "next.js",
       "in_inventory": true,
       "assets": [
-        "web-app"
+        "sample-repo/web/package-lock.json:next@14.1.0"
       ],
       "affected": "no",
       "fixed_versions": [
@@ -1490,7 +1490,7 @@
       "product": "next.js",
       "in_inventory": true,
       "assets": [
-        "web-app"
+        "sample-repo/web/package-lock.json:next@14.1.0"
       ],
       "affected": "yes",
       "fixed_versions": [
@@ -1520,7 +1520,7 @@
       "product": "contao",
       "in_inventory": true,
       "assets": [
-        "cms-site"
+        "sample-repo/cms/composer.lock:contao/contao@5.3.10"
       ],
       "affected": "yes",
       "fixed_versions": [
@@ -1691,7 +1691,7 @@
       "product": "Django",
       "in_inventory": true,
       "assets": [
-        "data-api"
+        "sample-repo/jobs/requirements.txt:Django@4.2.11"
       ],
       "affected": "unknown",
       "fixed_versions": [
@@ -1729,7 +1729,7 @@
       "product": "Spring Framework",
       "in_inventory": true,
       "assets": [
-        "billing-svc"
+        "billing-svc/bom.cdx.json:org.springframework:spring-core@6.1.6"
       ],
       "affected": "yes",
       "fixed_versions": [],
@@ -1855,7 +1855,7 @@
       "product": "axios",
       "in_inventory": true,
       "assets": [
-        "web-app",
+        "sample-repo/web/package-lock.json:axios@1.6.2",
         "aap-controller",
         "rhel9-fleet",
         "ocp-prod"
@@ -1872,8 +1872,8 @@
           ""
         ],
         "assets": [
-          "web-app",
-          "aap-controller,web-app"
+          "sample-repo/web/package-lock.json:axios@1.6.2",
+          "aap-controller,sample-repo/web/package-lock.json:axios@1.6.2"
         ],
         "priority": [
           "P3",

@@ -147,7 +147,7 @@ tests:
         mapping: |
           let keys = file("/seed/keys.json").parse_json()
           root.vendor_hit = $keys.any(k -> k.index(0) == "vendor" && this.vendors.contains(k.index(1)))
-          root.product_hit = $keys.any(k -> (k.index(0) == "product" && this.products.contains(k.index(1))) || (k.index(0) == "stem" && this.stems.contains(k.index(1))) || (k.index(0) == "cve" && k.index(1) == this.cve)) || env("TEST_CVE_KEYS").or("").split(",").contains(this.cve)
+          root.product_hit = $keys.any(k -> (k.index(0) == "product" && this.products.contains(k.index(1))) || (k.index(0) == "stem" && this.stems.contains(k.index(1))) || (k.index(0) == "cve" && k.index(1) == this.cve) || (k.index(0) == "word" && this.words.contains(k.index(1))) || (k.index(0) == "prefix" && this.prefixes.contains(k.index(1)))) || env("TEST_CVE_KEYS").or("").split(",").contains(this.cve)
       /pipeline/processors/3/branch/processors/0:
         mapping: |
           root = if meta("test_epss") == "down" { throw("epss is down") } else { {"data": [{"epss": meta("test_epss").or("0")}]} }
@@ -213,6 +213,33 @@ tests:
         - metadata_equals: {lane: priority}
         - metadata_equals: {lane: priority}
           json_contains: {signals: {epss: 0.1}}
+
+  # The worker's candidates reach these too (match.Inventory.Candidates and
+  # Lookup): spring-core and tomcat-embed-core by their first word, the
+  # hand-written vCenter Server by its leading word under the same vendor.
+  # CVSS is low and EPSS is 0, so only product_hit can route them.
+  - name: lane priority - a product named by a package's first word or a product's leading words
+    target_processors: '../streams/enrich_route.yaml#/pipeline/processors'
+    mocks: *epss
+    input_batch:
+      - metadata: {kafka_timestamp_ms: 1, kafka_key: a}
+        json_content: {id: CVE-2026-10060, published: "2099-01-01T00:00:00.000", descriptions: [{lang: en, value: "A flaw."}], affected: [{affectedData: [{vendor: Spring, product: Spring Framework}]}], metrics: {cvssMetricV31: [{type: Primary, cvssData: {version: "3.1", baseScore: 5.9}}]}}
+      - metadata: {kafka_timestamp_ms: 2, kafka_key: b}
+        json_content: {id: CVE-2026-10061, published: "2099-01-01T00:00:00.000", descriptions: [{lang: en, value: "A flaw."}], affected: [{affectedData: [{vendor: Apache Software Foundation, product: Apache Tomcat}]}], metrics: {cvssMetricV31: [{type: Primary, cvssData: {version: "3.1", baseScore: 5.3}}]}}
+      - metadata: {kafka_timestamp_ms: 3, kafka_key: c}
+        json_content: {id: CVE-2026-10062, published: "2099-01-01T00:00:00.000", descriptions: [{lang: en, value: "A flaw."}], affected: [{affectedData: [{vendor: VMware, product: vCenter}]}], metrics: {cvssMetricV31: [{type: Primary, cvssData: {version: "3.1", baseScore: 4.3}}]}}
+      # The leading-word key needs the same vendor.
+      - metadata: {kafka_timestamp_ms: 4, kafka_key: d}
+        json_content: {id: CVE-2026-10063, published: "2099-01-01T00:00:00.000", descriptions: [{lang: en, value: "A flaw."}], affected: [{affectedData: [{vendor: Initech, product: vCenter}]}], metrics: {cvssMetricV31: [{type: Primary, cvssData: {version: "3.1", baseScore: 4.3}}]}}
+    output_batches:
+      - - metadata_equals: {lane: priority}
+          json_contains: {signals: {epss: 0, vendor_hit: false, product_hit: true}}
+        - metadata_equals: {lane: priority}
+          json_contains: {signals: {epss: 0, vendor_hit: false, product_hit: true}}
+        - metadata_equals: {lane: priority}
+          json_contains: {signals: {epss: 0, vendor_hit: true, product_hit: true}}
+        - metadata_equals: {lane: ignored}
+          json_contains: {signals: {product_hit: false}}
 
   - name: lane standard - our vendor with a severe score, severe with no product data, re-queued, or an old CVE in a product we run
     target_processors: '../streams/enrich_route.yaml#/pipeline/processors'

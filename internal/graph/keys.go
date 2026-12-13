@@ -14,18 +14,36 @@ var notKey = regexp.MustCompile(`[^a-z0-9]`)
 
 // Keys returns the (kind, key) rows for the inventory: every vendor and
 // product name as enrich_route normalises them (lower case, letters and
-// digits only), the stem of every scanned package, and the CVE ids a scan
-// tied to a package we hold. The ("meta", "loaded") row tells an empty
+// digits only), the stem and the first word of every scanned package
+// (match.Stem, match.FirstWord), each run of leading words of a
+// hand-written product under its vendor ("vmware/vcenter" for VMware
+// vCenter Server, see match.Inventory.Lookup), and the CVE ids a scan tied
+// to a package we hold. The ("meta", "loaded") row tells an empty
 // inventory from one that was never loaded.
+//
+// shortcut: the prefix key uses the vendor as written, not the inventory's
+// vendor aliases (as the vendor key does); a publisher spelling the vendor
+// another way reaches the worker only by another key. Pass the aliases in
+// if such a CVE is ever missed.
 func Keys(assets []match.Asset, cves []string) [][2]string {
 	set := map[[2]string]bool{{"meta", "loaded"}: true}
 	for _, a := range assets {
-		if v := notKey.ReplaceAllString(strings.ToLower(a.Vendor), ""); v != "" {
+		v := notKey.ReplaceAllString(strings.ToLower(a.Vendor), "")
+		if v != "" {
 			set[[2]string{"vendor", v}] = true
 		}
 		set[[2]string{"product", notKey.ReplaceAllString(strings.ToLower(a.Product), "")}] = true
-		if s := match.Stem(a.Package); a.Package != "" && s != "" {
-			set[[2]string{"stem", s}] = true
+		if a.Package != "" {
+			if s := match.Stem(a.Package); s != "" {
+				set[[2]string{"stem", s}] = true
+			}
+			if w := match.FirstWord(a.Package); w != "" {
+				set[[2]string{"word", w}] = true
+			}
+		} else if v != "" && v != "na" {
+			for _, p := range match.LeadingWords(a.Product) {
+				set[[2]string{"prefix", v + "/" + p}] = true
+			}
 		}
 	}
 	for _, id := range cves {

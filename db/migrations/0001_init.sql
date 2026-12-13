@@ -12,8 +12,9 @@ CREATE TABLE IF NOT EXISTS triage (
     kev            boolean NOT NULL DEFAULT false,
     input_hash     text NOT NULL,
     prompt_version text NOT NULL,
-    -- Offset of the source record in cve.raw. It only increases per CVE, so
-    -- the sink rejects any result older than the stored one.
+    -- Version of the source record (see enrich_route: its cve.raw timestamp
+    -- in ms; an offset before December 2026). The sink rejects any result
+    -- older than the stored one.
     version        bigint NOT NULL,
     payload        jsonb NOT NULL,
     updated_at     timestamptz NOT NULL DEFAULT now()

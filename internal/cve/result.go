@@ -369,6 +369,9 @@ type Result struct {
 	InputHash     string    `json:"input_hash"`
 	TriagedAt     time.Time `json:"triaged_at"`
 	Version       int64     `json:"version"`
+	// Input is the record this result was triaged from. retriage sends it
+	// back to the worker when the CVE is added to KEV, so that needs no NVD call.
+	Input Record `json:"input"`
 }
 
 // Guard is one check and what it found.

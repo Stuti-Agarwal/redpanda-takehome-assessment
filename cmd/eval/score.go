@@ -67,6 +67,30 @@ func (lf labelFile) pick(split string) (rows []label, scored, laneOnly, dev, tes
 	return rows, scored, laneOnly, dev, test, nil
 }
 
+// testSplit draws the test list by split.rule in eval/labels.json: scored
+// rows grouped by (known exploited, labelled priority), each group sorted by
+// CVE id as text, and the second of every three in a group is test.
+// kev holds the cisaExploitAdd flag of each recorded NVD record. The ids come
+// back sorted as text, the order the file lists them in.
+func testSplit(labels []label, kev map[string]bool) []string {
+	groups := map[string][]string{}
+	for _, l := range labels {
+		if l.Lane != "ignored" {
+			k := fmt.Sprint(kev[l.CVEID], l.Priority)
+			groups[k] = append(groups[k], l.CVEID)
+		}
+	}
+	var test []string
+	for _, ids := range groups {
+		slices.Sort(ids)
+		for i := 1; i < len(ids); i += 3 {
+			test = append(test, ids[i])
+		}
+	}
+	slices.Sort(test)
+	return test
+}
+
 // label is what a careful reader says the right answer is for one CVE.
 // A lane of "ignored" means the worker never sees the record, so the
 // triage fields are empty and the label is not scored.
@@ -366,7 +390,7 @@ func runScore(ctx context.Context, args []string, out io.Writer) error {
 
 	// Where the checks sent each row, and accuracy on the published rows
 	// alone: the answers no person would look at before they are used.
-	counts, verified := map[cve.Status]int{}, 0
+	counts, verified, rejected := map[cve.Status]int{}, 0, 0
 	var published []label
 	for _, l := range rows {
 		res := got[l.CVEID].res
@@ -374,12 +398,15 @@ func runScore(ctx context.Context, args []string, out io.Writer) error {
 		if res.Status == cve.StatusPublished && len(res.FailedChecks) > 0 || strings.HasPrefix(res.ReviewReason, "the second extraction") {
 			verified++
 		}
+		if res.Status == cve.StatusReview && slices.ContainsFunc(res.Match.NameChecks, triage.RejectedFirstYes) {
+			rejected++
+		}
 		if res.Status == cve.StatusPublished {
 			published = append(published, l)
 		}
 	}
-	fmt.Fprintf(out, "\noutcomes: %d published, %d review, %d other; %d went through the second extraction\n",
-		counts[cve.StatusPublished], counts[cve.StatusReview], len(rows)-counts[cve.StatusPublished]-counts[cve.StatusReview], verified)
+	fmt.Fprintf(out, "\noutcomes: %d published, %d review (%d from a rejected first \"yes\"), %d other; %d went through the second extraction\n",
+		counts[cve.StatusPublished], counts[cve.StatusReview], rejected, len(rows)-counts[cve.StatusPublished]-counts[cve.StatusReview], verified)
 	if pr := score(published, got); r.right != nil && pr.scored > 0 {
 		fmt.Fprintf(out, "published rows only (%d):\n", pr.scored)
 		for _, f := range fields {

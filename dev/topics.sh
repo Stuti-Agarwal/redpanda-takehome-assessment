@@ -12,7 +12,11 @@ create() {
 }
 
 # Compacted: the latest record per CVE is the state.
-create cve.raw kev.events triage.results -p 12 -c cleanup.policy=compact
+# cve.raw is stamped by the broker (LogAppendTime): enrich_route uses that
+# time as the version the results sink guards on, so it comes from one clock
+# whichever producer wrote the record.
+create cve.raw -p 12 -c cleanup.policy=compact -c message.timestamp.type=LogAppendTime
+create kev.events triage.results -p 12 -c cleanup.policy=compact
 # Work queues and audit trails: kept for a fixed time.
 # The lanes feed the model, which is the bottleneck: three partitions are
 # three workers' worth of parallelism, and LLM_MAX_CONCURRENCY bounds the

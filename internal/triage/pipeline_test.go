@@ -197,7 +197,7 @@ func TestRunPublishes(t *testing.T) {
 		t.Errorf("remediation: %+v", res.Remediation)
 	}
 	if res.CVEID != acme.ID || res.Version != 42 || res.Model != "test-model" || res.PromptVersion != Prompts ||
-		res.InputHash != acme.InputHash(false) || res.PreviousPriority != cve.P3 || res.TriagedAt.IsZero() {
+		res.InputHash != acme.InputHash(false) || res.PreviousPriority != cve.P3 || res.TriagedAt.IsZero() || res.Input.ID != acme.ID || res.Input.Description != acme.Description {
 		t.Errorf("bookkeeping fields: %+v", res)
 	}
 	if s.llm.total() != 3 || res.ModelCalls != 3 {
@@ -966,6 +966,24 @@ func TestOpenEndedRange(t *testing.T) {
 		}
 		if asked := llm.calls["notes"]; asked != map[bool]int{true: 0, false: 1}[c.answer == ""] {
 			t.Errorf("%s: %d release-notes calls", name, asked)
+		}
+	}
+}
+
+// A known-exploited package pinned only in template code is capped at P2 in
+// both modes, and the result says why.
+func TestTemplateCodeIsCappedBelowProductCode(t *testing.T) {
+	inTemplate := scanned
+	inTemplate.Name, inTemplate.Source, inTemplate.Ecosystem = "connect/internal/agent/template/uv.lock:acme-server@5.3.10", "internal/agent/template/uv.lock", "pypi"
+	for _, mode := range []string{ModeMulti, ModeSingle} {
+		s := setup{llm: goodLLM(0.9, "P1"), kev: fakeKEV{listed: true}, assets: []match.Asset{inTemplate}, mode: mode}
+		if mode == ModeSingle {
+			_, s = single(singleJSON("Acme Server", "P1", 0.9))
+			s.kev, s.assets = fakeKEV{listed: true}, []match.Asset{inTemplate}
+		}
+		res := run(t, s, acme)
+		if res.Decision.Priority != cve.P2 || res.Decision.DecidedBy != "rules" || !strings.Contains(res.Decision.Rationale, "internal/agent/template/uv.lock") {
+			t.Errorf("%s: %+v, want P2 decided by rules naming the template path", mode, res.Decision)
 		}
 	}
 }

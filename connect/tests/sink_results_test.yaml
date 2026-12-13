@@ -2,11 +2,11 @@
 # Cases: a valid result passes untouched, also when its text holds the literal characters \u0000 (an escaped
 # backslash, which jsonb accepts); a result holding a NUL escape is errored, so it goes to triage.dlq instead of
 # failing the jsonb insert (Postgres rejects \u0000) and being retried forever.
-# Run with `connect test` (see `make test-connect`); no database is used.
+# A skipped result is logged (the last test). Run with `connect test` (see `make test-connect`); no database is used.
 
 tests:
   - name: a valid result passes the schema check
-    target_processors: '../streams/sink_results.yaml#/pipeline/processors'
+    target_processors: '../streams/sink_results.yaml#/pipeline/processors/0'
     input_batch:
       - content: '{"cve_id":"CVE-2026-10001","version":3,"decision":{"priority":"P2"},"status":"published","signals":{"kev":false},"input_hash":"h","prompt_version":"v5","triaged_at":"2026-12-12T10:00:00Z","reason":"a flaw"}'
       - content: '{"cve_id":"CVE-2026-10001","version":3,"decision":{"priority":"P2"},"status":"published","signals":{"kev":false},"input_hash":"h","prompt_version":"v5","triaged_at":"2026-12-12T10:00:00Z","reason":"a null byte (\\u0000) in a path"}'
@@ -15,10 +15,29 @@ tests:
         - bloblang: '!errored() && this.reason.contains("u0000")'
 
   - name: a NUL escape is dead-lettered, not retried
-    target_processors: '../streams/sink_results.yaml#/pipeline/processors'
+    target_processors: '../streams/sink_results.yaml#/pipeline/processors/0'
     input_batch:
       - content: '{"cve_id":"CVE-2026-10001","version":3,"decision":{"priority":"P2"},"status":"published","signals":{"kev":false},"input_hash":"h","prompt_version":"v5","triaged_at":"2026-12-12T10:00:00Z","reason":"a\u0000flaw"}'
       - content: '{"cve_id":"CVE-2026-10001","version":3,"decision":{"priority":"P2"},"status":"published","signals":{"kev":false},"input_hash":"h","prompt_version":"v5","triaged_at":"2026-12-12T10:00:00Z","reason":"\\\u0000"}'
     output_batches:
       - - bloblang: 'errored()'
         - bloblang: 'errored()'
+
+  # The write itself needs Postgres (see internal/store TestSinkUpsertVersionGuard). Here sql_raw is
+  # answered as Postgres would answer it, and the WARN log is swapped for a marker, so the test shows
+  # which results take the skip branch.
+  - name: a result the version guard skips is logged, a written one is not
+    target_processors: '../streams/sink_results.yaml#/pipeline/processors/1'
+    mocks:
+      /pipeline/processors/1/switch/0/processors/0/retry/processors/0/branch/processors/0:
+        mapping: 'root = [{"written": this.version >= 1765533600123, "stored": 1765533600123}]'
+      /pipeline/processors/1/switch/0/processors/1/switch/0/processors/0:
+        mapping: |
+          root = this
+          meta skipped = true
+    input_batch:
+      - content: '{"cve_id":"CVE-2026-10001","version":1765533600000}'
+      - content: '{"cve_id":"CVE-2026-10001","version":1765533600123}'
+    output_batches:
+      - - bloblang: '@skipped == true && @stored == 1765533600123'
+        - bloblang: '@skipped == null && @written == true'

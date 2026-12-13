@@ -6,7 +6,7 @@ name: uc1
 
 x-go-service: &go-service
   image: uc1-cvetriage:local
-  # Built locally by the api service (the one with `build`), never pulled.
+  # Built locally by migrate (the one service with `build`), never pulled.
   pull_policy: never
   restart: unless-stopped
   read_only: true
@@ -145,6 +145,11 @@ services:
   # for it, so none of them ever sees a half-built or older schema.
   migrate:
     <<: *go-service
+    # The one service that builds the image all Go services share: every other
+    # one depends on migrate, so starting any of them alone builds it first.
+    # With `build` on each, compose builds the same tag several times at once
+    # and can fail with "image already exists".
+    build: .
     restart: "no"
     entrypoint: ["/usr/local/bin/migrate"]
     command: ["up"]
@@ -166,6 +171,9 @@ services:
     network_mode: none
     entrypoint: ["/usr/local/bin/scan"]
     command: ["inventory", "-repo", "/seed/sample-repo", "-sbom", "/seed/sample-repo/billing/bom.cdx.json", "-merge", "/seed/infrastructure.json", "-out", "/gen/inventory.json"]
+    # Only so that `up inventory` alone builds the image: inventory never reads the database.
+    depends_on:
+      migrate: { condition: service_completed_successfully }
     volumes:
       - ./seed:/seed:ro
       - generated:/gen
@@ -297,10 +305,6 @@ services:
 
   api:
     <<: *go-service
-    # The one service that builds the image all three share. With `build` on
-    # each, compose builds the same tag three times at once and can fail
-    # with "image already exists".
-    build: .
     entrypoint: ["/usr/local/bin/api"]
     depends_on:
       migrate: { condition: service_completed_successfully }

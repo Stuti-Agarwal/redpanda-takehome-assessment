@@ -1,0 +1,48 @@
+# Connect unit tests for the routing in retriage: a stored row is sent back from its stored record with no NVD call;
+# a CVE with no stored record is fetched from NVD only when its backoff claim is due; anything else is dropped.
+# The database and NVD are mocked; the backoff schedule itself is tested against Postgres in internal/store/retriage_test.go.
+
+tests:
+  - name: a stored row is re-triaged from its stored record, without NVD
+    target_processors: '../streams/retriage.yaml#/pipeline/processors'
+    mocks:
+      /pipeline/processors/0/try/0/branch/processors/0:
+        mapping: |
+          root = [{"input": "{\"id\":\"CVE-2026-10001\",\"description\":\"A flaw.\",\"references\":[],\"affected\":[],\"signals\":{\"kev\":false,\"epss\":0.2},\"version\":7}", "refetch": false}]
+      # Either would throw, and the catch would drop the message.
+      /pipeline/processors/0/try/2/switch/1/processors/0/branch/processors/0:
+        mapping: root = throw("backoff claimed")
+      /pipeline/processors/0/try/2/switch/1/processors/2:
+        mapping: root = throw("NVD called")
+    input_batch:
+      - json_content: {cve_id: CVE-2026-10001, date_added: "2026-12-01", due_date: "", ransomware: Unknown}
+    output_batches:
+      - - json_equals:
+            id: CVE-2026-10001
+            description: A flaw.
+            references: []
+            affected: []
+            signals: {kev: true, epss: 0.2}
+            version: 7
+            reason: kev_added
+          metadata_equals: {route: rerun}
+
+  - name: no stored record is fetched from NVD only when the claim is due
+    target_processors: '../streams/retriage.yaml#/pipeline/processors'
+    mocks:
+      /pipeline/processors/0/try/0/branch/processors/0:
+        mapping: |
+          root = [{"input": null, "refetch": this.cve_id != "CVE-2026-10003"}]
+      /pipeline/processors/0/try/2/switch/1/processors/0/branch/processors/0:
+        mapping: |
+          root = if this.cve_id == "CVE-2026-10001" { [{"attempts": 3}] } else { [] }
+      /pipeline/processors/0/try/2/switch/1/processors/2:
+        mapping: |
+          root = {"vulnerabilities": [{"cve": {"id": this.cve_id, "vulnStatus": "Analyzed"}}]}
+    input_batch:
+      - json_content: {cve_id: CVE-2026-10001, date_added: "2026-12-10"} # due
+      - json_content: {cve_id: CVE-2026-10002, date_added: "2026-12-10"} # waiting
+      - json_content: {cve_id: CVE-2026-10003, date_added: "2026-11-01"} # out of the window, or already triaged with kev
+    output_batches:
+      - - json_equals: {id: CVE-2026-10001, vulnStatus: Analyzed, reason: kev_added}
+          metadata_equals: {route: refetch}

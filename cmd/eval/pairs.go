@@ -63,9 +63,9 @@ func runPairs(ctx context.Context, args []string, out io.Writer) error {
 			took += c.Duration
 		}
 	}
-	right, wrongYes := scorePairs(ctx, triage.New(triage.Deps{LLM: client}, triage.Options{Observe: count}), file.Pairs, out)
-	fmt.Fprintf(out, "%s on %d pairs (%s): %d right; %d wrong \"yes\" (the answer that can link a package that is not ours)\n",
-		*model, len(file.Pairs), file.Status, right, wrongYes)
+	right, wrongYes, rejected := scorePairs(ctx, triage.New(triage.Deps{LLM: client}, triage.Options{Observe: count}), file.Pairs, out)
+	fmt.Fprintf(out, "%s on %d pairs (%s): %d right; %d wrong \"yes\" (the answer that can link a package that is not ours); %d review from a rejected first \"yes\"\n",
+		*model, len(file.Pairs), file.Status, right, wrongYes, rejected)
 	if n := len(file.Pairs); n > 0 {
 		fmt.Fprintf(out, "%d calls (%.2f a row), %d tokens in, %d out, %.1f s of model time\n", calls, float64(calls)/float64(n), in, outTok, took.Seconds())
 	}
@@ -73,8 +73,9 @@ func runPairs(ctx context.Context, args []string, out io.Writer) error {
 }
 
 // scorePairs asks about every pair and prints one line each. wrongYes
-// counts a "yes" where "no" or "unclear" was expected.
-func scorePairs(ctx context.Context, p *triage.Pipeline, pairs []namePair, out io.Writer) (right, wrongYes int) {
+// counts a "yes" where "no" or "unclear" was expected; rejected counts the
+// first "yes" answers the package-context check sent to review.
+func scorePairs(ctx context.Context, p *triage.Pipeline, pairs []namePair, out io.Writer) (right, wrongYes, rejected int) {
 	tw := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
 	fmt.Fprintln(tw, "product\tpackage\texpected\tgot\tnote")
 	for _, row := range pairs {
@@ -86,8 +87,11 @@ func scorePairs(ctx context.Context, p *triage.Pipeline, pairs []namePair, out i
 		} else if got == "yes" {
 			wrongYes++
 		}
+		if triage.RejectedFirstYes(c[0]) {
+			rejected++
+		}
 		fmt.Fprintf(tw, "%s\t%s (%s)\t%s\t%s\t%s\n", row.Product, row.Package, row.Ecosystem, row.Expect, got, note)
 	}
 	tw.Flush()
-	return right, wrongYes
+	return right, wrongYes, rejected
 }

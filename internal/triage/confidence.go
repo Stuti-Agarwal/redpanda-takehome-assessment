@@ -77,6 +77,7 @@ const (
 	reasonNameOnlyPackage = "matched only on a package name with no publisher; confirm it is the same software"
 	reasonUnclearName     = "possible match not confirmed: "
 	reasonOpenEnded       = "affected only through a range with no upper bound that release notes did not close; confirm whether a fix exists: "
+	reasonRejectedYes     = "the package-context check rejected the model's yes; confirm it: "
 )
 
 // withMatchChecks adds the checks of what the match established to those
@@ -91,6 +92,9 @@ const (
 //     was neither confirmed nor rejected (see linkNames).
 //   - open-ended: an affected asset is held only by a range with no upper
 //     bound, and release notes did not close it (see judgeHit, FixFromNotes).
+//   - rejected yes: the context check overruled the model's yes on a name
+//     (see RejectedFirstYes); the note names the package, what the check
+//     found and what the recheck said.
 func withMatchChecks(action Action, failed []string, f Facts, m cve.Match) (Action, []string) {
 	var review []string
 	if kept := keptNames(m); kept != "" {
@@ -107,6 +111,11 @@ func withMatchChecks(action Action, failed []string, f Facts, m cve.Match) (Acti
 	}
 	if open := openEndedAssets(m); open != "" {
 		review = append(review, reasonOpenEnded+truncate(open, 200))
+	}
+	for _, c := range m.NameChecks {
+		if RejectedFirstYes(c) {
+			review = append(review, reasonRejectedYes+truncate(c.Note, 200))
+		}
 	}
 	if len(review) == 0 {
 		return action, failed

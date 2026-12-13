@@ -11,6 +11,7 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"slices"
 	"time"
 
 	"cvetriage/internal/graph"
@@ -30,12 +31,17 @@ func readJSON(path string, v any) error {
 	return nil
 }
 
-// fileKeys builds the lookup keys from the files the worker loads.
+// fileKeys builds the lookup keys from the files the worker loads. A
+// call-path finding counts only when the worker would tie it to an asset.
 func fileKeys(inventory, reachPath, vulnsPath string) ([][2]string, error) {
 	var inv struct {
 		Assets []match.Asset `json:"assets"`
 	}
 	if err := readJSON(inventory, &inv); err != nil {
+		return nil, err
+	}
+	idx, err := match.New(inv.Assets, nil)
+	if err != nil {
 		return nil, err
 	}
 	var cves []string
@@ -45,7 +51,9 @@ func fileKeys(inventory, reachPath, vulnsPath string) ([][2]string, error) {
 			return nil, err
 		}
 		for _, f := range r.Findings {
-			cves = append(cves, f.CVE)
+			if slices.ContainsFunc(idx.ByPackage(f.Repo, f.Module), f.Pins) {
+				cves = append(cves, f.CVE)
+			}
 		}
 	}
 	if vulnsPath != "" {

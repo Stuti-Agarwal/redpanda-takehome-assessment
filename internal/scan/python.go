@@ -13,7 +13,9 @@ import (
 )
 
 // parseTOMLLock reads poetry.lock and uv.lock. Both write, for every locked
-// package, a [[package]] table whose first keys are name and version.
+// package, a [[package]] table whose first keys are name and version. Poetry
+// also says whether only dev groups need it; uv.lock does not (that needs a
+// walk from the project's dev-dependencies), so its packages are never dev.
 func parseTOMLLock(b []byte) ([]Asset, error) {
 	var (
 		out     []Asset
@@ -21,13 +23,14 @@ func parseTOMLLock(b []byte) ([]Asset, error) {
 		name    string
 		version string
 		local   bool
+		dev     bool
 		seen    bool
 	)
 	flush := func() error {
 		if !in && name == "" {
 			return nil
 		}
-		defer func() { name, version, local = "", "", false }()
+		defer func() { name, version, local, dev = "", "", false, false }()
 		switch {
 		case name == "":
 			return errors.New("a [[package]] table has no name")
@@ -36,7 +39,9 @@ func parseTOMLLock(b []byte) ([]Asset, error) {
 		case version == "":
 			return fmt.Errorf("package %q has no version", name)
 		}
-		out = append(out, asset("pypi", "", name, name, version))
+		a := asset("pypi", "", name, name, version)
+		a.Dev = dev
+		out = append(out, a)
 		return nil
 	}
 	for _, line := range strings.Split(string(b), "\n") {
@@ -70,6 +75,10 @@ func parseTOMLLock(b []byte) ([]Asset, error) {
 			name = strings.Trim(value, `"'`)
 		case "version":
 			version = strings.Trim(value, `"'`)
+		case "category": // Poetry before 1.5: "main" or "dev"
+			dev = strings.Trim(value, `"'`) == "dev"
+		case "groups": // Poetry 2: the dependency groups that need the package; main is the runtime
+			dev = strings.HasSuffix(value, "]") && !strings.Contains(value, `"main"`) // an array not closed on its line stays runtime
 		case "source":
 			// uv: { registry = "..." } is a package index; virtual, editable,
 			// path and directory are code on this machine.
@@ -85,8 +94,8 @@ func parseTOMLLock(b []byte) ([]Asset, error) {
 	return out, nil
 }
 
-// parsePipfileLock reads the "default" and "develop" sections, where each
-// package holds "version": "==1.2.3".
+// parsePipfileLock reads the "default" and "develop" (marked dev) sections,
+// where each package holds "version": "==1.2.3".
 func parsePipfileLock(b []byte) ([]Asset, error) {
 	var lock struct {
 		Meta    json.RawMessage `json:"_meta"`
@@ -104,7 +113,7 @@ func parsePipfileLock(b []byte) ([]Asset, error) {
 		return nil, errors.New("no \"_meta\" and \"default\" sections")
 	}
 	var out []Asset
-	for _, section := range []map[string]struct {
+	for i, section := range []map[string]struct {
 		Version string `json:"version"`
 	}{lock.Default, lock.Develop} {
 		names := make([]string, 0, len(section))
@@ -117,7 +126,9 @@ func parsePipfileLock(b []byte) ([]Asset, error) {
 			if !ok {
 				continue // a VCS or path entry has no version to match on
 			}
-			out = append(out, asset("pypi", "", n, n, v))
+			a := asset("pypi", "", n, n, v)
+			a.Dev = i == 1 // develop: the Pipfile's dev-packages
+			out = append(out, a)
 		}
 	}
 	return out, nil

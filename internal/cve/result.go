@@ -177,6 +177,9 @@ type AssetHit struct {
 	// vendor named with it differs from the inventory's. Such a result is
 	// sent to review; its priority is not changed.
 	MatchedBy string `json:"matched_by,omitempty"`
+	// Dev: the manifest lists the package for development only (see
+	// match.Asset.Dev).
+	Dev bool `json:"dev,omitempty"`
 }
 
 // NameCheck is one question "is this scanned package the advisory's

@@ -1,4 +1,4 @@
-// Bounds table: KEV + in inventory gives P1; not in inventory gives P4; precondition not met caps at P3.
+// Bounds table: KEV + in inventory gives P1; not in inventory gives P4; precondition not met caps at P3; P1 needs KEV or a call path.
 // FallbackPriority table: severity and exploitation probability inside the same bounds.
 // check: one case per named check, and a review reason beating a verify one.
 
@@ -12,6 +12,8 @@ import (
 	"testing"
 
 	"cvetriage/internal/cve"
+	"cvetriage/internal/match"
+	"cvetriage/internal/reach"
 )
 
 func TestBounds(t *testing.T) {
@@ -25,11 +27,12 @@ func TestBounds(t *testing.T) {
 		"exploited, affected unknown":            {Facts{InInventory: true, KEV: true, Affected: cve.Unknown}, cve.P1, cve.P1},
 		"exploited beats a missing precondition": {Facts{InInventory: true, KEV: true, Affected: cve.Yes, Precondition: cve.No}, cve.P1, cve.P1},
 		"precondition not met":                   {Facts{InInventory: true, Affected: cve.Yes, Precondition: cve.No}, cve.P3, cve.P4},
-		"precondition unknown":                   {Facts{InInventory: true, Affected: cve.Yes, Precondition: cve.Unknown}, cve.P1, cve.P4},
-		"affected, not exploited":                {Facts{InInventory: true, Affected: cve.Yes, Precondition: cve.Yes}, cve.P1, cve.P4},
-		"code reachable changes nothing":         {Facts{InInventory: true, Affected: cve.Yes, Reachable: cve.Yes}, cve.P1, cve.P4},
-		"reachability unknown changes nothing":   {Facts{InInventory: true, Affected: cve.Yes, Reachable: cve.Unknown}, cve.P1, cve.P4},
-		"not reachable changes nothing":          {Facts{InInventory: true, Affected: cve.Yes, Reachable: cve.No}, cve.P1, cve.P4},
+		"precondition unknown":                   {Facts{InInventory: true, Affected: cve.Yes, Precondition: cve.Unknown}, cve.P2, cve.P4},
+		"affected, not exploited: no P1":         {Facts{InInventory: true, Affected: cve.Yes, Precondition: cve.Yes}, cve.P2, cve.P4},
+		"code reachable allows P1":               {Facts{InInventory: true, Affected: cve.Yes, Reachable: cve.Yes}, cve.P1, cve.P4},
+		"reachable, precondition not met":        {Facts{InInventory: true, Affected: cve.Yes, Precondition: cve.No, Reachable: cve.Yes}, cve.P3, cve.P4},
+		"reachability unknown: no P1":            {Facts{InInventory: true, Affected: cve.Yes, Reachable: cve.Unknown}, cve.P2, cve.P4},
+		"not reachable: no P1":                   {Facts{InInventory: true, Affected: cve.Yes, Reachable: cve.No}, cve.P2, cve.P4},
 		"not reachable, precondition not met":    {Facts{InInventory: true, Affected: cve.Yes, Precondition: cve.No, Reachable: cve.No}, cve.P3, cve.P4},
 		"exploited, not reachable":               {Facts{InInventory: true, KEV: true, Affected: cve.Yes, Reachable: cve.No}, cve.P1, cve.P1},
 		"not reachable but not ours":             {Facts{Reachable: cve.No}, cve.P4, cve.P4},
@@ -198,16 +201,44 @@ func TestDecideHookReplacesTheModelCall(t *testing.T) {
 
 func TestRedecideMatchesTheFirstDecision(t *testing.T) {
 	// Running only the decide step on a stored result gives the same priority
-	// as the full run, for a free and for a rule-pinned decision.
-	for _, kev := range []bool{false, true} {
-		s := setup{llm: goodLLM(0.9, "P3"), kev: fakeKEV{listed: kev}}
+	// as the full run, for a free and for a rule-pinned decision, and for a P1
+	// that only a call path allows.
+	for name, s := range map[string]setup{
+		"free":        {llm: goodLLM(0.9, "P3")},
+		"KEV":         {llm: goodLLM(0.9, "P3"), kev: fakeKEV{listed: true}},
+		"a call path": {llm: goodLLM(0.9, "P1"), reach: finding(acme.ID, "billing", cve.Yes), assets: []match.Asset{scanned}},
+	} {
 		p := s.pipeline(t)
 		res, _, err := p.Run(context.Background(), acme)
 		if err != nil {
 			t.Fatal(err)
 		}
 		if d := p.Redecide(context.Background(), acme, res); d != res.Decision {
-			t.Errorf("kev %v: redecide %+v, first %+v", kev, d, res.Decision)
+			t.Errorf("%s: redecide %+v, first %+v", name, d, res.Decision)
+		}
+	}
+}
+
+// The owner's rule: a P1 needs a rule signal, KEV or a call path to the
+// flaw. Rules say P2 (CVSS 9.8) and the model says P1 in both modes;
+// without a signal the result is P2.
+func TestP1NeedsARuleSignal(t *testing.T) {
+	for name, c := range map[string]struct {
+		kev   bool
+		reach *reach.Index
+		want  cve.Priority
+	}{
+		"no KEV, nothing reachable": {false, nil, cve.P2},
+		"KEV":                       {true, nil, cve.P1},
+		"a call path":               {false, finding(acme.ID, "billing", cve.Yes), cve.P1},
+	} {
+		for _, mode := range []string{ModeMulti, ModeSingle} {
+			llm := goodLLM(0.9, "P1")
+			llm.answers["single"] = []string{singleJSON("Acme Server", "P1", 0.9)}
+			res := run(t, setup{llm: llm, mode: mode, docs: advisory, kev: fakeKEV{listed: c.kev}, reach: c.reach, assets: []match.Asset{scanned}}, acme)
+			if res.Decision.Priority != c.want {
+				t.Errorf("%s, %s mode: priority %s, want %s", name, mode, res.Decision.Priority, c.want)
+			}
 		}
 	}
 }

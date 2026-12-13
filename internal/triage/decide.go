@@ -1,4 +1,4 @@
-// Bounds: the hard rules as the most and least urgent priority allowed (KEV + in inventory is P1; not in inventory is P4; precondition not met is at most P3). A scan's "not reachable" never moves them; see notReached.
+// Bounds: the hard rules as the most and least urgent priority allowed (KEV + in inventory is P1; not in inventory is P4; precondition not met is at most P3; without KEV, P1 needs a call path from our code). A scan's "not reachable" never lowers them; see notReached.
 // decide: the model proposes a priority and rationale, which is clamped to the bounds.
 // FallbackPriority decides from rules alone when the model call fails; the result records decided_by.
 
@@ -19,8 +19,9 @@ type Facts struct {
 	Affected     cve.Tri // is a version we run in an affected range?
 	Precondition cve.Tri // do the advisory's preconditions hold for us?
 	// Reachable is a code scan's answer to "does our code call the
-	// vulnerable function?". Empty when no scan covered the CVE. It never
-	// moves the bounds: "no" sends the result to review (notReached).
+	// vulnerable function?". Empty when no scan covered the CVE. "yes" is
+	// a P1 signal (Bounds); "no" never lowers the bounds, it sends the
+	// result to review (notReached).
 	Reachable cve.Tri
 	EPSS      float64
 	CVSS      float64
@@ -41,7 +42,12 @@ func Bounds(f Facts) (highest, lowest cve.Priority) {
 		// Exploited in the wild and we run it: always the top priority.
 		return cve.P1, cve.P1
 	}
-	highest = cve.P1
+	// A P1 needs a rule signal: KEV (above) or a call path to the flaw.
+	// Advisory text alone, read by the model, cannot make one.
+	highest = cve.P2
+	if f.Reachable == cve.Yes {
+		highest = cve.P1
+	}
 	if f.Precondition == cve.No {
 		// We run it, but not in the configuration the attack needs.
 		highest = cve.P3
@@ -135,7 +141,7 @@ func (p *Pipeline) Redecide(ctx context.Context, rec cve.Record, res cve.Result)
 	f := Facts{KEV: res.Signals.KEV, InInventory: res.Match.InInventory, EPSS: rec.Signals.EPSS, CVSS: rec.Signals.CVSSScore,
 		Affected: cve.Unknown, Precondition: cve.Unknown}
 	if f.InInventory {
-		f.Affected, f.Precondition = res.Match.Affected, res.Match.PreconditionMet
+		f.Affected, f.Precondition, f.Reachable = res.Match.Affected, res.Match.PreconditionMet, res.Match.Reachable
 	}
 	return p.decide(ctx, rec, res.Extraction, res.Match, res.Remediation, f)
 }

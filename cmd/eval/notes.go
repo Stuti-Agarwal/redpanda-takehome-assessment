@@ -1,4 +1,4 @@
-// `eval notes`: run the release-notes fix question on each row of eval/notes_rows.json and count how many match the release a reader named.
+// `eval notes`: run the release-notes fix question on each row of eval/notes_rows.json and count how many match the releases a reader named.
 // The releases pages are the recorded ones in the file, so only the model is called; the cut, the guards and the cache are the worker's own (triage.Pipeline.FixFromNotes).
 
 package main
@@ -11,6 +11,8 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
+	"strings"
 	"text/tabwriter"
 	"time"
 
@@ -22,10 +24,10 @@ import (
 )
 
 type notesRow struct {
-	CVE        string `json:"cve"`
-	Repository string `json:"repository"` // a key of pages
-	Expect     string `json:"expect"`     // the release that fixes the CVE; "" when the page names none
-	Why        string `json:"why"`        // the reader's reason for Expect
+	CVE        string   `json:"cve"`
+	Repository string   `json:"repository"` // a key of pages
+	Expect     []string `json:"expect"`     // every release whose notes say it fixes the CVE, a backport to an older line included; empty when none does
+	Why        string   `json:"why"`        // the reader's reason for Expect
 }
 
 // notesPage is a releases page as the worker's fetcher returned it.
@@ -62,15 +64,18 @@ func runNotes(ctx context.Context, args []string, out io.Writer) error {
 		return fmt.Errorf("%s: %w", *path, err)
 	}
 	client := llm.New(config.LLM{BaseURL: *baseURL, Model: *model, APIKey: *apiKey, Timeout: *timeout, MaxTokens: 1024, ReasoningEffort: *effort}, nil)
-	right, wrong, review := scoreNotes(ctx, client, file.Pages, file.Rows, out)
-	fmt.Fprintf(out, "%s on %d rows (%s): %d right; %d wrong release (the answer that can clear an asset); %d sent to review where a release was expected\n",
-		*model, len(file.Rows), file.Status, right, wrong, review)
+	right, wrong, missed, review := scoreNotes(ctx, client, file.Pages, file.Rows, out)
+	fmt.Fprintf(out, "%s on %d rows (%s): %d right; %d with a release not expected (the answer that can clear an asset); %d with some expected releases missing; %d sent to review where a release was expected\n",
+		*model, len(file.Rows), file.Status, right, wrong, missed, review)
 	return ctx.Err()
 }
 
-// scoreNotes prints one line per row. wrong counts a release other than the
-// expected one; review counts no release where one was expected.
-func scoreNotes(ctx context.Context, model triage.LLM, pages map[string]notesPage, rows []notesRow, out io.Writer) (right, wrong, review int) {
+// scoreNotes prints one line per row, comparing the set of releases got with
+// the set expected. wrong counts a release not expected (the answer that can
+// clear an asset); missed counts some expected releases but not all (an asset
+// on a missed line stays affected or goes to review); review counts none
+// where one was expected.
+func scoreNotes(ctx context.Context, model triage.LLM, pages map[string]notesPage, rows []notesRow, out io.Writer) (right, wrong, missed, review int) {
 	tw := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
 	fmt.Fprintln(tw, "cve\trepository\texpected\tgot\twhy not")
 	for _, row := range rows {
@@ -79,19 +84,22 @@ func scoreNotes(ctx context.Context, model triage.LLM, pages map[string]notesPag
 			Vulns: osv.NewIndex([]osv.Vuln{{Repo: "eval", Source: "eval", Package: row.Repository, CVEs: []string{row.CVE}, Repository: row.Repository}}),
 		}, triage.Options{ReleaseNotes: true})
 		got, why := p.FixFromNotes(ctx, row.CVE, hit)
+		unexpected := slices.ContainsFunc(got, func(r string) bool { return !slices.Contains(row.Expect, r) })
 		switch {
-		case got == row.Expect:
-			right++
-		case got != "":
+		case unexpected:
 			wrong++
+		case len(got) == len(row.Expect): // got holds no duplicates
+			right++
+		case len(got) > 0:
+			missed++
 		default:
 			review++
 		}
 		if len(why) > 110 {
 			why = why[:110] + "..."
 		}
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", row.CVE, row.Repository, row.Expect, got, why)
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", row.CVE, row.Repository, strings.Join(row.Expect, ","), strings.Join(got, ","), why)
 	}
 	tw.Flush()
-	return right, wrong, review
+	return right, wrong, missed, review
 }

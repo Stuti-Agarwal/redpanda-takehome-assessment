@@ -192,3 +192,29 @@ func sameLine(a, b string) bool {
 	y, okY := line(b)
 	return okX && okY && x == y
 }
+
+// FixFor picks, from the versions release notes say fix a CVE, the one that
+// decides v: the highest fix on v's own major.minor line (a backport there
+// counts; two fixes on one line mean the first was incomplete), else the
+// lowest fix above v. "" when every fix is below v on another line or does
+// not compare: it says nothing of v's line.
+func FixFor(v string, fixes []string) string {
+	own, above := "", ""
+	for _, f := range fixes {
+		c, ok := Compare(f, v)
+		switch {
+		case sameLine(v, f):
+			if d, ok := Compare(f, own); own == "" || ok && d > 0 {
+				own = f
+			}
+		case ok && c > 0:
+			if d, ok := Compare(f, above); above == "" || ok && d < 0 {
+				above = f
+			}
+		}
+	}
+	if own != "" {
+		return own
+	}
+	return above
+}

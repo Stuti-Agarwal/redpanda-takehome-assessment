@@ -182,6 +182,10 @@ type AssetHit struct {
 	// it. Such a result is sent to review. Not stored: the review reason
 	// names the assets and the why.
 	OpenEnded string `json:"-"`
+	// NotesFix is the release whose notes fix the CVE on this asset's line,
+	// or the nearest release above it when its line has none: the fix that
+	// closed a range with no upper bound for this asset.
+	NotesFix string `json:"notes_fix,omitempty"`
 }
 
 // NameCheck is one question "is this scanned package the advisory's

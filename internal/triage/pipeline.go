@@ -465,17 +465,21 @@ func (p *Pipeline) judge(ctx context.Context, rec cve.Record, text []cve.Range, 
 // if they do not, h.OpenEnded says why and the result goes to review.
 func (p *Pipeline) judgeHit(ctx context.Context, rec cve.Record, text []cve.Range, h *cve.AssetHit) {
 	pub := p.publisherRanges(rec, []cve.AssetHit{*h})
-	h.OpenEnded = ""
+	h.OpenEnded, h.NotesFix = "", ""
 	affected, open := match.Affected(h.Version, text, pub, "")
 	h.Affected = affected
 	if !open {
 		return
 	}
-	fix, why := p.FixFromNotes(ctx, rec.ID, *h)
-	if fix != "" {
+	fixes, why := p.FixFromNotes(ctx, rec.ID, *h)
+	if len(fixes) > 0 {
+		fix := match.FixFor(h.Version, fixes)
 		h.Affected, open = match.Affected(h.Version, text, pub, fix)
-		// Still open: the fix is below h's version on another line (a backport), or does not compare.
-		why = "the release notes name the fix in " + fix + ", on another line than " + h.Version + " or not comparable with it"
+		if !open {
+			h.NotesFix = fix
+		}
+		// Still open: every fix is below h's version on another line (a backport), or does not compare.
+		why = "the release notes name the fix in " + strings.Join(fixes, ", ") + ", none on the line of " + h.Version + " or above it"
 	}
 	if open {
 		h.OpenEnded = why

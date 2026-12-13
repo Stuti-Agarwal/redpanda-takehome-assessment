@@ -5,9 +5,19 @@
       "type": "string",
       "enum": ["fixed", "not_fixed", "unclear"]
     },
-    "release": { "type": "string" },
-    "quote": { "type": "string" }
+    "fixes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "release": { "type": "string" },
+          "quote": { "type": "string" }
+        },
+        "required": ["release", "quote"],
+        "additionalProperties": false
+      }
+    }
   },
-  "required": ["verdict", "release", "quote"],
+  "required": ["verdict", "fixes"],
   "additionalProperties": false
 }

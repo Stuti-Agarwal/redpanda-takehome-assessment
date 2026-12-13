@@ -1,8 +1,13 @@
 package triage
 
 import (
+	"context"
+	"errors"
 	"strings"
 	"testing"
+
+	"cvetriage/internal/cve"
+	"cvetriage/internal/osv"
 )
 
 // The page text is in the shape fetch gives a GitHub releases page: one line,
@@ -30,20 +35,57 @@ func TestReleases(t *testing.T) {
 // The guards on a "fixed" answer, without a page fetch.
 func TestJudgeNotes(t *testing.T) {
 	named := []release{{"3.13.3", " Security fixes Fixed CVE-2025-69223 in the request parser. "}, {"3.12.16", " Backported the fix for CVE-2025-69223. "}}
+	const main, backport = "Fixed CVE-2025-69223 in the request parser", "Backported the fix for CVE-2025-69223"
+	fixed := func(fs ...notesFix) notesAnswer { return notesAnswer{Verdict: "fixed", Fixes: fs} }
 	for name, c := range map[string]struct {
-		ans      notesAnswer
-		fix, why string
+		ans   notesAnswer
+		fixes string // joined with ","
+		why   string
 	}{
-		"fixed, tag with a prefix":   {notesAnswer{"fixed", "release-3.13.3", "Fixed CVE-2025-69223 in the request parser"}, "3.13.3", ""},
-		"not a release on the page":  {notesAnswer{"fixed", "3.13.4", "Fixed CVE-2025-69223 in the request parser"}, "", "not a release on the page"},
-		"quote from another release": {notesAnswer{"fixed", "3.12.16", "Fixed CVE-2025-69223 in the request parser"}, "", "quote is not in that release"},
-		"quote without the CVE":      {notesAnswer{"fixed", "3.13.3", "Security fixes Fixed"}, "", "does not name"},
-		"not fixed":                  {notesAnswer{"not_fixed", "", ""}, "", "no release fixes it"},
-		"no answer":                  {notesAnswer{}, "", "could not tell"},
+		"fixed, tag with a prefix":          {fixed(notesFix{"release-3.13.3", main}), "3.13.3", ""},
+		"fixed on two lines":                {fixed(notesFix{"3.13.3", main}, notesFix{"v3.12.16", backport}), "3.13.3,3.12.16", ""},
+		"not a release on the page":         {fixed(notesFix{"3.13.4", main}), "", "not a release on the page"},
+		"quote from another release":        {fixed(notesFix{"3.12.16", main}), "", "quote is not in that release"},
+		"quote without the CVE":             {fixed(notesFix{"3.13.3", "Security fixes Fixed"}), "", "does not name"},
+		"one bad entry sends all to review": {fixed(notesFix{"3.13.3", main}, notesFix{"3.12.16", main}), "", "quote is not in that release"},
+		"fixed but no release listed":       {fixed(), "", "could not tell"},
+		"not fixed":                         {notesAnswer{Verdict: "not_fixed"}, "", "no release fixes it"},
+		"no answer":                         {notesAnswer{}, "", "could not tell"},
 	} {
 		r := judgeNotes(c.ans, "CVE-2025-69223", named)
-		if r.fix != c.fix || !strings.Contains(r.why, c.why) || (c.why == "") != (r.why == "") {
-			t.Errorf("%s: got %+v, want fix %q, why containing %q", name, r, c.fix, c.why)
+		if strings.Join(r.fixes, ",") != c.fixes || !strings.Contains(r.why, c.why) || (c.why == "") != (r.why == "") {
+			t.Errorf("%s: got %+v, want fixes %q, why containing %q", name, r, c.fixes, c.why)
+		}
+	}
+}
+
+// The second reading of each quoted line, with a fake model. The two keycloak
+// lines name the CVE and pass the quote check; only the line check stops them.
+func TestFixLineCheck(t *testing.T) {
+	const repo = "https://github.com/keycloak/keycloak"
+	const incomplete = "[CVE-2026-110931 ] Unauthenticated JVM termination via SAML 1.1 AuthorityBinding parser loop, incomplete fix of CVE-2026-7307"
+	const bypass = "[CVE-2026-97848 ] Protocol mapper with jsonType=JSON bypasses CVE-2026-16102 fix"
+	const fixes = "[CVE-2026-96460 ] Token from token exchange can have unlimited expiration"
+	page := releasesPage("Releases github-actions released this 02 Oct 10:12 26.8.2 Security fixes " + incomplete + " #54693 " + bypass + " #54701 " + fixes + " #54700 ")
+	answer := func(quote string) string { return notesJSON("fixed", quote, "26.8.2") }
+	for name, c := range map[string]struct {
+		cve, notes, line string
+		err              error // the line check call's
+		fixes, why       string
+	}{
+		"yes":                                  {"CVE-2026-96460", answer(fixes), `{"fixes_itself":"yes"}`, nil, "26.8.2", ""},
+		"a release listed twice, checked once": {"CVE-2026-96460", notesJSON("fixed", fixes, "26.8.2", "v26.8.2"), `{"fixes_itself":"yes"}`, nil, "26.8.2", ""},
+		"the line check call fails":            {"CVE-2026-96460", answer(fixes), "", errors.New("timeout"), "", "line check failed"},
+		"no: incomplete fix of CVE-2026-7307":  {"CVE-2026-7307", answer(incomplete), `{"fixes_itself":"no"}`, nil, "", "second reading"},
+		"no: bypasses CVE-2026-16102 fix":      {"CVE-2026-16102", answer(bypass), `{"fixes_itself":"no"}`, nil, "", "second reading"},
+		"bad JSON":                             {"CVE-2026-96460", answer(fixes), `yes`, nil, "", "second reading"},
+	} {
+		llm := &fakeLLM{answers: map[string][]string{"notes": {c.notes}, "fixline": {c.line}}, errs: map[string]error{"fixline": c.err}}
+		p := New(Deps{LLM: llm, Fetcher: page, Vulns: osv.NewIndex([]osv.Vuln{{Repo: "r", Source: "s", Package: "keycloak", CVEs: []string{c.cve}, Repository: repo}})},
+			Options{ReleaseNotes: true})
+		got, why := p.FixFromNotes(context.Background(), c.cve, cve.AssetHit{Package: "keycloak", Ecosystem: "maven", Repo: "r", Source: "s"})
+		if strings.Join(got, ",") != c.fixes || !strings.Contains(why, c.why) || (c.why == "") != (why == "") || llm.calls["fixline"] != 1 {
+			t.Errorf("%s: got %q, %q after %d line checks; want %q, %q", name, got, why, llm.calls["fixline"], c.fixes, c.why)
 		}
 	}
 }

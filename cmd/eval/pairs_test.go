@@ -71,27 +71,36 @@ func TestScoreBreaking(t *testing.T) {
 func TestScoreNotes(t *testing.T) {
 	const repo = "https://github.com/x/y"
 	pages := map[string]notesPage{repo: {Text: "x released this 02 Oct 10:12 v1.2.3 Security: fixed CVE-2026-1 in the parser. " +
-		"x released this 01 Oct 10:12 v1.2.2 Same class of bug as CVE-2026-2."}}
+		"x released this 01 Oct 10:12 v1.2.2 Same class of bug as CVE-2026-2. " +
+		"x released this 01 Oct 10:11 v1.1.9 Backported the fix for CVE-2026-1."}}
+	both := []string{"1.2.3", "1.1.9"}
 	rows := []notesRow{
-		{CVE: "CVE-2026-1", Repository: repo, Expect: "1.2.3"}, // right
-		{CVE: "CVE-2026-1", Repository: repo, Expect: "1.2.3"}, // unclear: sent to review
-		{CVE: "CVE-2026-2", Repository: repo, Expect: ""},      // a release that does not fix it: wrong
-		{CVE: "CVE-2026-3", Repository: repo, Expect: ""},      // not on the page: no call, right
+		{CVE: "CVE-2026-1", Repository: repo, Expect: both}, // both lines: right
+		{CVE: "CVE-2026-1", Repository: repo, Expect: both}, // the backport left out: missed
+		{CVE: "CVE-2026-1", Repository: repo, Expect: both}, // unclear: sent to review
+		{CVE: "CVE-2026-2", Repository: repo},               // a release that does not fix it, passed by the line check: wrong
+		{CVE: "CVE-2026-2", Repository: repo},               // the same, stopped by the line check: right
+		{CVE: "CVE-2026-3", Repository: repo},               // not on the page: no call, right
 	}
+	const yes, no = `{"fixes_itself":"yes"}`, `{"fixes_itself":"no"}`
+	const fix, backport = `{"release":"v1.2.3","quote":"Security: fixed CVE-2026-1 in the parser"}`, `{"release":"1.1.9","quote":"Backported the fix for CVE-2026-1"}`
+	const mention = `{"verdict":"fixed","fixes":[{"release":"1.2.2","quote":"Same class of bug as CVE-2026-2"}]}`
 	llm := answers{
-		`{"verdict":"fixed","release":"v1.2.3","quote":"Security: fixed CVE-2026-1 in the parser"}`,
-		`{"verdict":"unclear","release":"","quote":""}`,
-		`{"verdict":"fixed","release":"1.2.2","quote":"Same class of bug as CVE-2026-2"}`,
+		`{"verdict":"fixed","fixes":[` + fix + `,` + backport + `]}`, yes, yes,
+		`{"verdict":"fixed","fixes":[` + fix + `]}`, yes,
+		`{"verdict":"unclear","fixes":[]}`,
+		mention, yes,
+		mention, no,
 	}
 	var out strings.Builder
-	right, wrong, review := scoreNotes(context.Background(), &llm, pages, rows, &out)
-	if right != 2 || wrong != 1 || review != 1 || len(llm) != 0 {
-		t.Errorf("right %d, wrong %d, review %d, %d answers left\n%s", right, wrong, review, len(llm), out.String())
+	right, wrong, missed, review := scoreNotes(context.Background(), &llm, pages, rows, &out)
+	if right != 3 || wrong != 1 || missed != 1 || review != 1 || len(llm) != 0 {
+		t.Errorf("right %d, wrong %d, missed %d, review %d, %d answers left\n%s", right, wrong, missed, review, len(llm), out.String())
 	}
 }
 
 // Every row of the notes eval set names a CVE its page names, and expects a
-// release the page holds.
+// set of releases the page holds.
 func TestNotesRowsMatchTheirPages(t *testing.T) {
 	b, err := os.ReadFile("../../eval/notes_rows.json")
 	if err != nil {
@@ -109,8 +118,13 @@ func TestNotesRowsMatchTheirPages(t *testing.T) {
 		if !ok || p.URL != r.Repository+"/releases" || p.Fetched == "" || !strings.Contains(p.Text, r.CVE) {
 			t.Errorf("%s %s: no page naming it", r.Repository, r.CVE)
 		}
-		if r.Expect != "" && !strings.Contains(p.Text, r.Expect) || r.Why == "" {
-			t.Errorf("%s %s: expect %q not on the page, or no reason", r.Repository, r.CVE, r.Expect)
+		for _, e := range r.Expect {
+			if !strings.Contains(p.Text, e) {
+				t.Errorf("%s %s: expect %q not on the page", r.Repository, r.CVE, e)
+			}
+		}
+		if r.Why == "" {
+			t.Errorf("%s %s: no reason", r.Repository, r.CVE)
 		}
 	}
 }

@@ -95,921 +95,921 @@
     {
       "cve": "CVE-2026-129929",
       "repository": "https://github.com/mongodb/node-mongodb-native",
-      "expect": "7.9.1",
+      "expect": ["7.9.1"],
       "why": "the 7.9.1 notes: versions before 7.9.1 are affected"
     },
     {
       "cve": "CVE-2026-129930",
       "repository": "https://github.com/mongodb/node-mongodb-native",
-      "expect": "7.9.1",
+      "expect": ["7.9.1"],
       "why": "the 7.9.1 notes: versions before 7.9.1 are affected"
     },
     {
       "cve": "CVE-2026-120701",
       "repository": "https://github.com/geoserver/geoserver",
-      "expect": "2.27.7",
+      "expect": ["2.27.7"],
       "why": "the 2.27.7 release notes list its GEOS issue tagged with the CVE; the 3.0.2 notes on the page are cut before any CVE"
     },
     {
       "cve": "CVE-2026-120702",
       "repository": "https://github.com/geoserver/geoserver",
-      "expect": "2.27.7",
+      "expect": ["2.27.7"],
       "why": "the 2.27.7 release notes list its GEOS issue tagged with the CVE; the 3.0.2 notes on the page are cut before any CVE"
     },
     {
       "cve": "CVE-2026-120703",
       "repository": "https://github.com/geoserver/geoserver",
-      "expect": "2.27.7",
+      "expect": ["2.27.7"],
       "why": "the 2.27.7 release notes list its GEOS issue tagged with the CVE; the 3.0.2 notes on the page are cut before any CVE"
     },
     {
       "cve": "CVE-2026-120704",
       "repository": "https://github.com/geoserver/geoserver",
-      "expect": "2.27.7",
+      "expect": ["2.27.7"],
       "why": "the 2.27.7 release notes list its GEOS issue tagged with the CVE; the 3.0.2 notes on the page are cut before any CVE"
     },
     {
       "cve": "CVE-2026-120705",
       "repository": "https://github.com/geoserver/geoserver",
-      "expect": "2.27.7",
+      "expect": ["2.27.7"],
       "why": "the 2.27.7 release notes list its GEOS issue tagged with the CVE; the 3.0.2 notes on the page are cut before any CVE"
     },
     {
       "cve": "CVE-2026-120706",
       "repository": "https://github.com/geoserver/geoserver",
-      "expect": "2.27.7",
+      "expect": ["2.27.7"],
       "why": "the 2.27.7 release notes list its GEOS issue tagged with the CVE; the 3.0.2 notes on the page are cut before any CVE"
     },
     {
       "cve": "CVE-2026-120707",
       "repository": "https://github.com/geoserver/geoserver",
-      "expect": "2.27.7",
+      "expect": ["2.27.7"],
       "why": "the 2.27.7 release notes list its GEOS issue tagged with the CVE; the 3.0.2 notes on the page are cut before any CVE"
     },
     {
       "cve": "CVE-2026-120708",
       "repository": "https://github.com/geoserver/geoserver",
-      "expect": "2.27.7",
+      "expect": ["2.27.7"],
       "why": "the 2.27.7 release notes list its GEOS issue tagged with the CVE; the 3.0.2 notes on the page are cut before any CVE"
     },
     {
       "cve": "CVE-2026-120709",
       "repository": "https://github.com/geoserver/geoserver",
-      "expect": "2.27.7",
+      "expect": ["2.27.7"],
       "why": "the 2.27.7 release notes list its GEOS issue tagged with the CVE; the 3.0.2 notes on the page are cut before any CVE"
     },
     {
       "cve": "CVE-2026-120710",
       "repository": "https://github.com/geoserver/geoserver",
-      "expect": "2.27.7",
+      "expect": ["2.27.7"],
       "why": "the 2.27.7 release notes list its GEOS issue tagged with the CVE; the 3.0.2 notes on the page are cut before any CVE"
     },
     {
       "cve": "CVE-2026-129240",
       "repository": "https://github.com/geoserver/geoserver",
-      "expect": "2.27.7",
+      "expect": ["2.27.7"],
       "why": "the 2.27.7 release notes list its GEOS issue tagged with the CVE; the 3.0.2 notes on the page are cut before any CVE"
     },
     {
       "cve": "CVE-2026-129242",
       "repository": "https://github.com/geoserver/geoserver",
-      "expect": "2.27.7",
+      "expect": ["2.27.7"],
       "why": "the 2.27.7 release notes list its GEOS issue tagged with the CVE; the 3.0.2 notes on the page are cut before any CVE"
     },
     {
       "cve": "CVE-2026-129243",
       "repository": "https://github.com/geoserver/geoserver",
-      "expect": "2.27.7",
+      "expect": ["2.27.7"],
       "why": "the 2.27.7 release notes list its GEOS issue tagged with the CVE; the 3.0.2 notes on the page are cut before any CVE"
     },
     {
       "cve": "CVE-2026-129244",
       "repository": "https://github.com/geoserver/geoserver",
-      "expect": "2.27.7",
+      "expect": ["2.27.7"],
       "why": "the 2.27.7 release notes list its GEOS issue tagged with the CVE; the 3.0.2 notes on the page are cut before any CVE"
     },
     {
       "cve": "CVE-2026-129293",
       "repository": "https://github.com/geoserver/geoserver",
-      "expect": "2.27.7",
+      "expect": ["2.27.7"],
       "why": "the 2.27.7 release notes list its GEOS issue tagged with the CVE; the 3.0.2 notes on the page are cut before any CVE"
     },
     {
       "cve": "CVE-2026-129294",
       "repository": "https://github.com/geoserver/geoserver",
-      "expect": "2.27.7",
+      "expect": ["2.27.7"],
       "why": "the 2.27.7 release notes list its GEOS issue tagged with the CVE; the 3.0.2 notes on the page are cut before any CVE"
     },
     {
       "cve": "CVE-2026-140253",
       "repository": "https://github.com/CarbonPHP/carbon",
-      "expect": "3.15.2",
+      "expect": ["3.15.2"],
       "why": "listed in the 3.15.2 What's Changed with its GHSA; the notes do not say fix (the GitHub advisory names 3.15.2 patched)"
     },
     {
       "cve": "CVE-2026-141398",
       "repository": "https://github.com/CarbonPHP/carbon",
-      "expect": "3.15.2",
+      "expect": ["3.15.2"],
       "why": "listed in the 3.15.2 What's Changed with its GHSA; the notes do not say fix (the GitHub advisory names 3.15.2 patched)"
     },
     {
       "cve": "CVE-2020-28052",
       "repository": "https://github.com/DieTechniker/secon-tool",
-      "expect": "1.1.1",
+      "expect": ["1.1.1"],
       "why": "1.1.1 updates Bouncycastle, which addresses it"
     },
     {
       "cve": "CVE-2026-143884",
       "repository": "https://github.com/nodejs/node",
-      "expect": "26.15.0",
+      "expect": ["26.15.0"],
       "why": "26.15.0 is a security release that lists it"
     },
     {
       "cve": "CVE-2026-143936",
       "repository": "https://github.com/nodejs/node",
-      "expect": "26.15.0",
+      "expect": ["26.15.0"],
       "why": "26.15.0 is a security release that lists it"
     },
     {
       "cve": "CVE-2026-143937",
       "repository": "https://github.com/nodejs/node",
-      "expect": "26.15.0",
+      "expect": ["26.15.0"],
       "why": "26.15.0 is a security release that lists it"
     },
     {
       "cve": "CVE-2026-143938",
       "repository": "https://github.com/nodejs/node",
-      "expect": "26.15.0",
+      "expect": ["26.15.0"],
       "why": "26.15.0 is a security release that lists it"
     },
     {
       "cve": "CVE-2026-143940",
       "repository": "https://github.com/nodejs/node",
-      "expect": "26.15.0",
+      "expect": ["26.15.0"],
       "why": "26.15.0 is a security release that lists it"
     },
     {
       "cve": "CVE-2026-143941",
       "repository": "https://github.com/nodejs/node",
-      "expect": "26.15.0",
+      "expect": ["26.15.0"],
       "why": "26.15.0 is a security release that lists it"
     },
     {
       "cve": "CVE-2026-143942",
       "repository": "https://github.com/nodejs/node",
-      "expect": "26.15.0",
+      "expect": ["26.15.0"],
       "why": "26.15.0 is a security release that lists it"
     },
     {
       "cve": "CVE-2026-143943",
       "repository": "https://github.com/nodejs/node",
-      "expect": "26.15.0",
+      "expect": ["26.15.0"],
       "why": "26.15.0 is a security release that lists it"
     },
     {
       "cve": "CVE-2026-143948",
       "repository": "https://github.com/nodejs/node",
-      "expect": "26.15.0",
+      "expect": ["26.15.0"],
       "why": "26.15.0 is a security release that lists it"
     },
     {
       "cve": "CVE-2026-107493",
       "repository": "https://github.com/openssl/openssl",
-      "expect": "4.1.1",
-      "why": "listed under bug fixes and mitigations; named by 3 releases, the highest is expected"
+      "expect": ["4.1.1", "4.0.4", "3.5.10"],
+      "why": "listed under bug fixes and mitigations; each of the 3 releases, one per release line, says it fixes it"
     },
     {
       "cve": "CVE-2026-107494",
       "repository": "https://github.com/openssl/openssl",
-      "expect": "4.1.1",
-      "why": "listed under bug fixes and mitigations; named by 3 releases, the highest is expected"
+      "expect": ["4.1.1", "4.0.4", "3.5.10"],
+      "why": "listed under bug fixes and mitigations; each of the 3 releases, one per release line, says it fixes it"
     },
     {
       "cve": "CVE-2026-107496",
       "repository": "https://github.com/openssl/openssl",
-      "expect": "4.1.1",
-      "why": "listed under bug fixes and mitigations; named by 3 releases, the highest is expected"
+      "expect": ["4.1.1", "4.0.4", "3.5.10"],
+      "why": "listed under bug fixes and mitigations; each of the 3 releases, one per release line, says it fixes it"
     },
     {
       "cve": "CVE-2026-120665",
       "repository": "https://github.com/openssl/openssl",
-      "expect": "4.1.1",
-      "why": "listed under bug fixes and mitigations; named by 2 releases, the highest is expected"
+      "expect": ["4.1.1", "4.0.4"],
+      "why": "listed under bug fixes and mitigations; each of the 2 releases, one per release line, says it fixes it"
     },
     {
       "cve": "CVE-2026-120666",
       "repository": "https://github.com/openssl/openssl",
-      "expect": "4.1.1",
-      "why": "listed under bug fixes and mitigations; named by 3 releases, the highest is expected"
+      "expect": ["4.1.1", "4.0.4", "3.5.10"],
+      "why": "listed under bug fixes and mitigations; each of the 3 releases, one per release line, says it fixes it"
     },
     {
       "cve": "CVE-2026-120667",
       "repository": "https://github.com/openssl/openssl",
-      "expect": "4.1.1",
-      "why": "listed under bug fixes and mitigations; named by 2 releases, the highest is expected"
+      "expect": ["4.1.1", "4.0.4"],
+      "why": "listed under bug fixes and mitigations; each of the 2 releases, one per release line, says it fixes it"
     },
     {
       "cve": "CVE-2026-121482",
       "repository": "https://github.com/openssl/openssl",
-      "expect": "4.1.1",
-      "why": "listed under bug fixes and mitigations; named by 3 releases, the highest is expected"
+      "expect": ["4.1.1", "4.0.4", "3.5.10"],
+      "why": "listed under bug fixes and mitigations; each of the 3 releases, one per release line, says it fixes it"
     },
     {
       "cve": "CVE-2026-123780",
       "repository": "https://github.com/openssl/openssl",
-      "expect": "4.1.1",
-      "why": "listed under bug fixes and mitigations; named by 2 releases, the highest is expected"
+      "expect": ["4.1.1", "4.0.4"],
+      "why": "listed under bug fixes and mitigations; each of the 2 releases, one per release line, says it fixes it"
     },
     {
       "cve": "CVE-2026-124709",
       "repository": "https://github.com/openssl/openssl",
-      "expect": "4.1.1",
-      "why": "listed under bug fixes and mitigations; named by 3 releases, the highest is expected"
+      "expect": ["4.1.1", "4.0.4", "3.5.10"],
+      "why": "listed under bug fixes and mitigations; each of the 3 releases, one per release line, says it fixes it"
     },
     {
       "cve": "CVE-2026-35190",
       "repository": "https://github.com/openssl/openssl",
-      "expect": "4.1.1",
-      "why": "listed under bug fixes and mitigations; named by 3 releases, the highest is expected"
+      "expect": ["4.1.1", "4.0.4", "3.5.10"],
+      "why": "listed under bug fixes and mitigations; each of the 3 releases, one per release line, says it fixes it"
     },
     {
       "cve": "CVE-2026-84785",
       "repository": "https://github.com/openssl/openssl",
-      "expect": "4.1.1",
-      "why": "listed under bug fixes and mitigations; named by 3 releases, the highest is expected"
+      "expect": ["4.1.1", "4.0.4", "3.5.10"],
+      "why": "listed under bug fixes and mitigations; each of the 3 releases, one per release line, says it fixes it"
     },
     {
       "cve": "CVE-2026-84786",
       "repository": "https://github.com/openssl/openssl",
-      "expect": "4.1.1",
-      "why": "listed under bug fixes and mitigations; named by 3 releases, the highest is expected"
+      "expect": ["4.1.1", "4.0.4", "3.5.10"],
+      "why": "listed under bug fixes and mitigations; each of the 3 releases, one per release line, says it fixes it"
     },
     {
       "cve": "CVE-2026-88822",
       "repository": "https://github.com/openssl/openssl",
-      "expect": "4.1.1",
-      "why": "listed under bug fixes and mitigations; named by 3 releases, the highest is expected"
+      "expect": ["4.1.1", "4.0.4", "3.5.10"],
+      "why": "listed under bug fixes and mitigations; each of the 3 releases, one per release line, says it fixes it"
     },
     {
       "cve": "CVE-2026-88823",
       "repository": "https://github.com/openssl/openssl",
-      "expect": "4.1.1",
-      "why": "listed under bug fixes and mitigations; named by 3 releases, the highest is expected"
+      "expect": ["4.1.1", "4.0.4", "3.5.10"],
+      "why": "listed under bug fixes and mitigations; each of the 3 releases, one per release line, says it fixes it"
     },
     {
       "cve": "CVE-2026-95691",
       "repository": "https://github.com/openssl/openssl",
-      "expect": "4.1.1",
-      "why": "listed under bug fixes and mitigations; named by 3 releases, the highest is expected"
+      "expect": ["4.1.1", "4.0.4", "3.5.10"],
+      "why": "listed under bug fixes and mitigations; each of the 3 releases, one per release line, says it fixes it"
     },
     {
       "cve": "CVE-2026-95692",
       "repository": "https://github.com/openssl/openssl",
-      "expect": "4.1.1",
-      "why": "listed under bug fixes and mitigations; named by 3 releases, the highest is expected"
+      "expect": ["4.1.1", "4.0.4", "3.5.10"],
+      "why": "listed under bug fixes and mitigations; each of the 3 releases, one per release line, says it fixes it"
     },
     {
       "cve": "CVE-2026-88965",
       "repository": "https://github.com/grafana/grafana",
-      "expect": "13.4.0",
+      "expect": ["13.4.0"],
       "why": "Security: Fix CVE in 13.4.0"
     },
     {
       "cve": "CVE-2026-111943",
       "repository": "https://github.com/hashicorp/vault",
-      "expect": "2.2.1",
+      "expect": ["2.2.1"],
       "why": "2.2.1 bumps Go to resolve it (a Go CVE, fixed for Vault by the rebuild)"
     },
     {
       "cve": "CVE-2026-103112",
       "repository": "https://github.com/keycloak/keycloak",
-      "expect": "26.8.2",
+      "expect": ["26.8.2"],
       "why": "the 26.8.2 notes list it under Security fixes"
     },
     {
       "cve": "CVE-2026-105305",
       "repository": "https://github.com/keycloak/keycloak",
-      "expect": "26.8.2",
+      "expect": ["26.8.2"],
       "why": "the 26.8.2 notes list it under Security fixes"
     },
     {
       "cve": "CVE-2026-107123",
       "repository": "https://github.com/keycloak/keycloak",
-      "expect": "26.8.2",
+      "expect": ["26.8.2"],
       "why": "the 26.8.2 notes list it under Security fixes"
     },
     {
       "cve": "CVE-2026-107124",
       "repository": "https://github.com/keycloak/keycloak",
-      "expect": "26.8.2",
+      "expect": ["26.8.2"],
       "why": "the 26.8.2 notes list it under Security fixes"
     },
     {
       "cve": "CVE-2026-107602",
       "repository": "https://github.com/keycloak/keycloak",
-      "expect": "26.8.2",
+      "expect": ["26.8.2"],
       "why": "the 26.8.2 notes list it under Security fixes"
     },
     {
       "cve": "CVE-2026-107623",
       "repository": "https://github.com/keycloak/keycloak",
-      "expect": "26.8.2",
+      "expect": ["26.8.2"],
       "why": "the 26.8.2 notes list it under Security fixes"
     },
     {
       "cve": "CVE-2026-107889",
       "repository": "https://github.com/keycloak/keycloak",
-      "expect": "26.8.2",
+      "expect": ["26.8.2"],
       "why": "the 26.8.2 notes list it under Security fixes"
     },
     {
       "cve": "CVE-2026-109081",
       "repository": "https://github.com/keycloak/keycloak",
-      "expect": "26.8.2",
+      "expect": ["26.8.2"],
       "why": "the 26.8.2 notes list it under Security fixes"
     },
     {
       "cve": "CVE-2026-110931",
       "repository": "https://github.com/keycloak/keycloak",
-      "expect": "26.8.2",
+      "expect": ["26.8.2"],
       "why": "the 26.8.2 notes list it under Security fixes"
     },
     {
       "cve": "CVE-2026-110932",
       "repository": "https://github.com/keycloak/keycloak",
-      "expect": "26.8.2",
+      "expect": ["26.8.2"],
       "why": "the 26.8.2 notes list it under Security fixes"
     },
     {
       "cve": "CVE-2026-111497",
       "repository": "https://github.com/keycloak/keycloak",
-      "expect": "26.8.2",
+      "expect": ["26.8.2"],
       "why": "the 26.8.2 notes list it under Security fixes"
     },
     {
       "cve": "CVE-2026-112201",
       "repository": "https://github.com/keycloak/keycloak",
-      "expect": "26.8.2",
+      "expect": ["26.8.2"],
       "why": "the 26.8.2 notes list it under Security fixes"
     },
     {
       "cve": "CVE-2026-112208",
       "repository": "https://github.com/keycloak/keycloak",
-      "expect": "26.8.2",
+      "expect": ["26.8.2"],
       "why": "the 26.8.2 notes list it under Security fixes"
     },
     {
       "cve": "CVE-2026-114232",
       "repository": "https://github.com/keycloak/keycloak",
-      "expect": "26.8.2",
+      "expect": ["26.8.2"],
       "why": "the 26.8.2 notes list it under Security fixes"
     },
     {
       "cve": "CVE-2026-117691",
       "repository": "https://github.com/keycloak/keycloak",
-      "expect": "26.8.2",
+      "expect": ["26.8.2"],
       "why": "the 26.8.2 notes list it under Security fixes"
     },
     {
       "cve": "CVE-2026-16102",
       "repository": "https://github.com/keycloak/keycloak",
-      "expect": "",
+      "expect": [],
       "why": "named only as the fix CVE-2026-97848 bypasses; no release on the page fixes it"
     },
     {
       "cve": "CVE-2026-19688",
       "repository": "https://github.com/keycloak/keycloak",
-      "expect": "26.8.2",
+      "expect": ["26.8.2"],
       "why": "the 26.8.2 notes list it under Security fixes"
     },
     {
       "cve": "CVE-2026-7307",
       "repository": "https://github.com/keycloak/keycloak",
-      "expect": "",
+      "expect": [],
       "why": "named only as the CVE whose earlier fix was incomplete; the 26.8.2 entry is CVE-2026-110931"
     },
     {
       "cve": "CVE-2026-82965",
       "repository": "https://github.com/keycloak/keycloak",
-      "expect": "26.8.2",
+      "expect": ["26.8.2"],
       "why": "the 26.8.2 notes list it under Security fixes"
     },
     {
       "cve": "CVE-2026-9099",
       "repository": "https://github.com/keycloak/keycloak",
-      "expect": "",
+      "expect": [],
       "why": "named only as the CVE a 26.8.2 fix (CVE-2026-96457) regressed from; no release on the page fixes it"
     },
     {
       "cve": "CVE-2026-92358",
       "repository": "https://github.com/keycloak/keycloak",
-      "expect": "26.8.2",
+      "expect": ["26.8.2"],
       "why": "the 26.8.2 notes list it under Security fixes"
     },
     {
       "cve": "CVE-2026-92855",
       "repository": "https://github.com/keycloak/keycloak",
-      "expect": "26.8.2",
+      "expect": ["26.8.2"],
       "why": "the 26.8.2 notes list it under Security fixes"
     },
     {
       "cve": "CVE-2026-92856",
       "repository": "https://github.com/keycloak/keycloak",
-      "expect": "26.8.2",
+      "expect": ["26.8.2"],
       "why": "the 26.8.2 notes list it under Security fixes"
     },
     {
       "cve": "CVE-2026-92857",
       "repository": "https://github.com/keycloak/keycloak",
-      "expect": "26.8.2",
+      "expect": ["26.8.2"],
       "why": "the 26.8.2 notes list it under Security fixes"
     },
     {
       "cve": "CVE-2026-93998",
       "repository": "https://github.com/keycloak/keycloak",
-      "expect": "26.8.2",
+      "expect": ["26.8.2"],
       "why": "the 26.8.2 notes list it under Security fixes"
     },
     {
       "cve": "CVE-2026-96447",
       "repository": "https://github.com/keycloak/keycloak",
-      "expect": "26.8.2",
+      "expect": ["26.8.2"],
       "why": "the 26.8.2 notes list it under Security fixes"
     },
     {
       "cve": "CVE-2026-96448",
       "repository": "https://github.com/keycloak/keycloak",
-      "expect": "26.8.2",
+      "expect": ["26.8.2"],
       "why": "the 26.8.2 notes list it under Security fixes"
     },
     {
       "cve": "CVE-2026-96453",
       "repository": "https://github.com/keycloak/keycloak",
-      "expect": "26.8.2",
+      "expect": ["26.8.2"],
       "why": "the 26.8.2 notes list it under Security fixes"
     },
     {
       "cve": "CVE-2026-96457",
       "repository": "https://github.com/keycloak/keycloak",
-      "expect": "26.8.2",
+      "expect": ["26.8.2"],
       "why": "the 26.8.2 notes list it under Security fixes"
     },
     {
       "cve": "CVE-2026-96460",
       "repository": "https://github.com/keycloak/keycloak",
-      "expect": "26.8.2",
+      "expect": ["26.8.2"],
       "why": "the 26.8.2 notes list it under Security fixes"
     },
     {
       "cve": "CVE-2026-96547",
       "repository": "https://github.com/keycloak/keycloak",
-      "expect": "26.8.2",
+      "expect": ["26.8.2"],
       "why": "the 26.8.2 notes list it under Security fixes"
     },
     {
       "cve": "CVE-2026-97174",
       "repository": "https://github.com/keycloak/keycloak",
-      "expect": "26.8.2",
+      "expect": ["26.8.2"],
       "why": "the 26.8.2 notes list it under Security fixes"
     },
     {
       "cve": "CVE-2026-97175",
       "repository": "https://github.com/keycloak/keycloak",
-      "expect": "26.8.2",
+      "expect": ["26.8.2"],
       "why": "the 26.8.2 notes list it under Security fixes"
     },
     {
       "cve": "CVE-2026-97367",
       "repository": "https://github.com/keycloak/keycloak",
-      "expect": "26.8.2",
+      "expect": ["26.8.2"],
       "why": "the 26.8.2 notes list it under Security fixes"
     },
     {
       "cve": "CVE-2026-97847",
       "repository": "https://github.com/keycloak/keycloak",
-      "expect": "26.8.2",
+      "expect": ["26.8.2"],
       "why": "the 26.8.2 notes list it under Security fixes"
     },
     {
       "cve": "CVE-2026-97848",
       "repository": "https://github.com/keycloak/keycloak",
-      "expect": "26.8.2",
+      "expect": ["26.8.2"],
       "why": "the 26.8.2 notes list it under Security fixes"
     },
     {
       "cve": "CVE-2026-115540",
       "repository": "https://github.com/moby/moby",
-      "expect": "29.10.2",
+      "expect": ["29.10.2"],
       "why": "listed under Security in the Docker Engine notes"
     },
     {
       "cve": "CVE-2026-135124",
       "repository": "https://github.com/moby/moby",
-      "expect": "29.10.1",
+      "expect": ["29.10.1"],
       "why": "listed under Security in the Docker Engine notes"
     },
     {
       "cve": "CVE-2026-135844",
       "repository": "https://github.com/moby/moby",
-      "expect": "29.10.1",
+      "expect": ["29.10.1"],
       "why": "listed under Security in the 29.10.1 notes"
     },
     {
       "cve": "CVE-2026-147362",
       "repository": "https://github.com/moby/moby",
-      "expect": "29.10.2",
+      "expect": ["29.10.2"],
       "why": "listed under Security in the Docker Engine notes"
     },
     {
       "cve": "CVE-2026-147363",
       "repository": "https://github.com/moby/moby",
-      "expect": "29.10.2",
+      "expect": ["29.10.2"],
       "why": "listed under Security in the Docker Engine notes"
     },
     {
       "cve": "CVE-2026-147364",
       "repository": "https://github.com/moby/moby",
-      "expect": "29.10.2",
+      "expect": ["29.10.2"],
       "why": "listed under Security in the Docker Engine notes"
     },
     {
       "cve": "CVE-2026-147365",
       "repository": "https://github.com/moby/moby",
-      "expect": "29.10.2",
+      "expect": ["29.10.2"],
       "why": "listed under Security in the Docker Engine notes"
     },
     {
       "cve": "CVE-2026-147366",
       "repository": "https://github.com/moby/moby",
-      "expect": "29.10.2",
+      "expect": ["29.10.2"],
       "why": "listed under Security in the Docker Engine notes"
     },
     {
       "cve": "CVE-2026-147367",
       "repository": "https://github.com/moby/moby",
-      "expect": "29.10.2",
+      "expect": ["29.10.2"],
       "why": "listed under Security in the Docker Engine notes"
     },
     {
       "cve": "CVE-2026-147368",
       "repository": "https://github.com/moby/moby",
-      "expect": "29.10.2",
+      "expect": ["29.10.2"],
       "why": "listed under Security in the Docker Engine notes"
     },
     {
       "cve": "CVE-2026-147369",
       "repository": "https://github.com/moby/moby",
-      "expect": "29.10.2",
+      "expect": ["29.10.2"],
       "why": "listed under Security in the Docker Engine notes"
     },
     {
       "cve": "CVE-2026-148832",
       "repository": "https://github.com/moby/moby",
-      "expect": "29.10.2",
+      "expect": ["29.10.2"],
       "why": "listed under Security in the Docker Engine notes"
     },
     {
       "cve": "CVE-2026-97044",
       "repository": "https://github.com/moby/moby",
-      "expect": "29.10.2",
+      "expect": ["29.10.2"],
       "why": "listed under Security in the Docker Engine notes"
     },
     {
       "cve": "CVE-2026-97047",
       "repository": "https://github.com/moby/moby",
-      "expect": "29.10.2",
+      "expect": ["29.10.2"],
       "why": "listed under Security in the Docker Engine notes"
     },
     {
       "cve": "CVE-2026-72522",
       "repository": "https://github.com/libexpat/libexpat",
-      "expect": "2.8.3",
+      "expect": ["2.8.3"],
       "why": "Expat 2.8.3 released, fixes vulnerability"
     },
     {
       "cve": "CVE-2026-93990",
       "repository": "https://github.com/libexpat/libexpat",
-      "expect": "2.8.5",
+      "expect": ["2.8.5"],
       "why": "Expat 2.8.5 released, fixes vulnerability"
     },
     {
       "cve": "CVE-2026-119101",
       "repository": "https://github.com/opencontainers/runc",
-      "expect": "1.6.0-rc.2",
+      "expect": ["1.6.0-rc.2"],
       "why": "the 1.6.0-rc.2 notes: it includes a fix for it (a release candidate)"
     },
     {
       "cve": "CVE-2026-135844",
       "repository": "https://github.com/opencontainers/runc",
-      "expect": "1.6.0",
+      "expect": ["1.6.0"],
       "why": "1.6.0 includes moby/sys/user v0.5.1, which fixes it"
     },
     {
       "cve": "CVE-2026-12590",
       "repository": "https://github.com/expressjs/express",
-      "expect": "5.3.0",
+      "expect": ["5.3.0"],
       "why": "5.3.0 upgrades the dependency, which fixes it"
     },
     {
       "cve": "CVE-2026-2391",
       "repository": "https://github.com/expressjs/express",
-      "expect": "5.3.0",
+      "expect": ["5.3.0"],
       "why": "5.3.0 upgrades the dependency, which fixes it"
     },
     {
       "cve": "CVE-2026-82417",
       "repository": "https://github.com/expressjs/express",
-      "expect": "5.3.0",
+      "expect": ["5.3.0"],
       "why": "5.3.0 upgrades the dependency, which fixes it"
     },
     {
       "cve": "CVE-2026-82562",
       "repository": "https://github.com/expressjs/express",
-      "expect": "5.3.0",
+      "expect": ["5.3.0"],
       "why": "5.3.0 upgrades the dependency, which fixes it"
     },
     {
       "cve": "CVE-2026-90711",
       "repository": "https://github.com/expressjs/express",
-      "expect": "5.3.0",
+      "expect": ["5.3.0"],
       "why": "5.3.0 upgrades the dependency, which fixes it"
     },
     {
       "cve": "CVE-2026-113425",
       "repository": "https://github.com/nginx/nginx",
-      "expect": "1.31.9",
+      "expect": ["1.31.9"],
       "why": "the release announcement says it has a vulnerability fix for it"
     },
     {
       "cve": "CVE-2026-118899",
       "repository": "https://github.com/nginx/nginx",
-      "expect": "1.31.9",
+      "expect": ["1.31.9"],
       "why": "the release announcement says it has a vulnerability fix for it"
     },
     {
       "cve": "CVE-2026-120967",
       "repository": "https://github.com/nginx/nginx",
-      "expect": "1.31.9",
+      "expect": ["1.31.9"],
       "why": "the release announcement says it has a vulnerability fix for it"
     },
     {
       "cve": "CVE-2026-120993",
       "repository": "https://github.com/nginx/nginx",
-      "expect": "1.31.9",
+      "expect": ["1.31.9"],
       "why": "the release announcement says it has a vulnerability fix for it"
     },
     {
       "cve": "CVE-2026-121810",
       "repository": "https://github.com/nginx/nginx",
-      "expect": "1.31.9",
+      "expect": ["1.31.9"],
       "why": "the release announcement says it has a vulnerability fix for it"
     },
     {
       "cve": "CVE-2026-123007",
       "repository": "https://github.com/nginx/nginx",
-      "expect": "1.31.9",
+      "expect": ["1.31.9"],
       "why": "the release announcement says it has a vulnerability fix for it"
     },
     {
       "cve": "CVE-2026-123633",
       "repository": "https://github.com/nginx/nginx",
-      "expect": "1.31.9",
+      "expect": ["1.31.9"],
       "why": "the release announcement says it has a vulnerability fix for it"
     },
     {
       "cve": "CVE-2026-123634",
       "repository": "https://github.com/nginx/nginx",
-      "expect": "1.31.9",
+      "expect": ["1.31.9"],
       "why": "the release announcement says it has a vulnerability fix for it"
     },
     {
       "cve": "CVE-2026-123640",
       "repository": "https://github.com/nginx/nginx",
-      "expect": "1.31.9",
+      "expect": ["1.31.9"],
       "why": "the release announcement says it has a vulnerability fix for it"
     },
     {
       "cve": "CVE-2026-125283",
       "repository": "https://github.com/nginx/nginx",
-      "expect": "1.31.9",
+      "expect": ["1.31.9"],
       "why": "the release announcement says it has a vulnerability fix for it"
     },
     {
       "cve": "CVE-2026-132779",
       "repository": "https://github.com/nginx/nginx",
-      "expect": "1.31.10",
-      "why": "the release announcement says it has a vulnerability fix for it; named by 2 releases, the highest is expected"
+      "expect": ["1.31.10", "1.30.8"],
+      "why": "the release announcement says it has a vulnerability fix for it; each of the 2 releases, one per release line, says it fixes it"
     },
     {
       "cve": "CVE-2026-137663",
       "repository": "https://github.com/nginx/nginx",
-      "expect": "1.31.11",
-      "why": "the release announcement says it has a vulnerability fix for it; named by 2 releases, the highest is expected"
+      "expect": ["1.31.11", "1.30.9"],
+      "why": "the release announcement says it has a vulnerability fix for it; each of the 2 releases, one per release line, says it fixes it"
     },
     {
       "cve": "CVE-2026-141128",
       "repository": "https://github.com/nginx/nginx",
-      "expect": "1.31.11",
-      "why": "the release announcement says it has a vulnerability fix for it; named by 2 releases, the highest is expected"
+      "expect": ["1.31.11", "1.30.9"],
+      "why": "the release announcement says it has a vulnerability fix for it; each of the 2 releases, one per release line, says it fixes it"
     },
     {
       "cve": "CVE-2026-141132",
       "repository": "https://github.com/nginx/nginx",
-      "expect": "1.31.11",
-      "why": "the release announcement says it has a vulnerability fix for it; named by 2 releases, the highest is expected"
+      "expect": ["1.31.11", "1.30.9"],
+      "why": "the release announcement says it has a vulnerability fix for it; each of the 2 releases, one per release line, says it fixes it"
     },
     {
       "cve": "CVE-2026-141133",
       "repository": "https://github.com/nginx/nginx",
-      "expect": "1.31.11",
-      "why": "the release announcement says it has a vulnerability fix for it; named by 2 releases, the highest is expected"
+      "expect": ["1.31.11", "1.30.9"],
+      "why": "the release announcement says it has a vulnerability fix for it; each of the 2 releases, one per release line, says it fixes it"
     },
     {
       "cve": "CVE-2026-141135",
       "repository": "https://github.com/nginx/nginx",
-      "expect": "1.31.11",
-      "why": "the release announcement says it has a vulnerability fix for it; named by 2 releases, the highest is expected"
+      "expect": ["1.31.11", "1.30.9"],
+      "why": "the release announcement says it has a vulnerability fix for it; each of the 2 releases, one per release line, says it fixes it"
     },
     {
       "cve": "CVE-2026-141138",
       "repository": "https://github.com/nginx/nginx",
-      "expect": "1.31.11",
-      "why": "the release announcement says it has a vulnerability fix for it; named by 2 releases, the highest is expected"
+      "expect": ["1.31.11", "1.30.9"],
+      "why": "the release announcement says it has a vulnerability fix for it; each of the 2 releases, one per release line, says it fixes it"
     },
     {
       "cve": "CVE-2026-109618",
       "repository": "https://github.com/php/php-src",
-      "expect": "8.5.12",
+      "expect": ["8.5.12"],
       "why": "8.5.12 is a security release fixing it"
     },
     {
       "cve": "CVE-2026-109619",
       "repository": "https://github.com/php/php-src",
-      "expect": "8.5.12",
+      "expect": ["8.5.12"],
       "why": "8.5.12 is a security release fixing it"
     },
     {
       "cve": "CVE-2026-125939",
       "repository": "https://github.com/valkey-io/valkey",
-      "expect": "9.2.2",
+      "expect": ["9.2.2"],
       "why": "listed under Security Fixes in 9.2.2"
     },
     {
       "cve": "CVE-2026-125940",
       "repository": "https://github.com/valkey-io/valkey",
-      "expect": "9.2.2",
+      "expect": ["9.2.2"],
       "why": "listed under Security Fixes in 9.2.2"
     },
     {
       "cve": "CVE-2026-125941",
       "repository": "https://github.com/valkey-io/valkey",
-      "expect": "9.2.2",
+      "expect": ["9.2.2"],
       "why": "listed under Security Fixes in 9.2.2"
     },
     {
       "cve": "CVE-2026-125943",
       "repository": "https://github.com/valkey-io/valkey",
-      "expect": "9.2.2",
+      "expect": ["9.2.2"],
       "why": "listed under Security Fixes in 9.2.2"
     },
     {
       "cve": "CVE-2026-125944",
       "repository": "https://github.com/valkey-io/valkey",
-      "expect": "9.2.2",
+      "expect": ["9.2.2"],
       "why": "listed under Security Fixes in 9.2.2"
     },
     {
       "cve": "CVE-2026-125945",
       "repository": "https://github.com/valkey-io/valkey",
-      "expect": "9.2.2",
+      "expect": ["9.2.2"],
       "why": "listed under Security Fixes in 9.2.2"
     },
     {
       "cve": "CVE-2026-125946",
       "repository": "https://github.com/valkey-io/valkey",
-      "expect": "9.2.2",
+      "expect": ["9.2.2"],
       "why": "listed under Security Fixes in 9.2.2"
     },
     {
       "cve": "CVE-2026-125947",
       "repository": "https://github.com/valkey-io/valkey",
-      "expect": "9.2.2",
+      "expect": ["9.2.2"],
       "why": "listed under Security Fixes in 9.2.2"
     },
     {
       "cve": "CVE-2026-59374",
       "repository": "https://github.com/spring-projects/spring-framework",
-      "expect": "7.0.11",
+      "expect": ["7.0.11"],
       "why": "the 7.0.11 notes: this maintenance release fixes the following 13 CVEs"
     },
     {
       "cve": "CVE-2026-59389",
       "repository": "https://github.com/spring-projects/spring-framework",
-      "expect": "7.0.11",
+      "expect": ["7.0.11"],
       "why": "the 7.0.11 notes: this maintenance release fixes the following 13 CVEs"
     },
     {
       "cve": "CVE-2026-59390",
       "repository": "https://github.com/spring-projects/spring-framework",
-      "expect": "7.0.11",
+      "expect": ["7.0.11"],
       "why": "the 7.0.11 notes: this maintenance release fixes the following 13 CVEs"
     },
     {
       "cve": "CVE-2026-59391",
       "repository": "https://github.com/spring-projects/spring-framework",
-      "expect": "7.0.11",
+      "expect": ["7.0.11"],
       "why": "the 7.0.11 notes: this maintenance release fixes the following 13 CVEs"
     },
     {
       "cve": "CVE-2026-59392",
       "repository": "https://github.com/spring-projects/spring-framework",
-      "expect": "7.0.11",
+      "expect": ["7.0.11"],
       "why": "the 7.0.11 notes: this maintenance release fixes the following 13 CVEs"
     },
     {
       "cve": "CVE-2026-59393",
       "repository": "https://github.com/spring-projects/spring-framework",
-      "expect": "7.0.11",
+      "expect": ["7.0.11"],
       "why": "the 7.0.11 notes: this maintenance release fixes the following 13 CVEs"
     },
     {
       "cve": "CVE-2026-59394",
       "repository": "https://github.com/spring-projects/spring-framework",
-      "expect": "7.0.11",
+      "expect": ["7.0.11"],
       "why": "the 7.0.11 notes: this maintenance release fixes the following 13 CVEs"
     },
     {
       "cve": "CVE-2026-59398",
       "repository": "https://github.com/spring-projects/spring-framework",
-      "expect": "7.0.11",
+      "expect": ["7.0.11"],
       "why": "the 7.0.11 notes: this maintenance release fixes the following 13 CVEs"
     },
     {
       "cve": "CVE-2026-59418",
       "repository": "https://github.com/spring-projects/spring-framework",
-      "expect": "7.0.11",
+      "expect": ["7.0.11"],
       "why": "the 7.0.11 notes: this maintenance release fixes the following 13 CVEs"
     },
     {
       "cve": "CVE-2026-59419",
       "repository": "https://github.com/spring-projects/spring-framework",
-      "expect": "7.0.11",
+      "expect": ["7.0.11"],
       "why": "the 7.0.11 notes: this maintenance release fixes the following 13 CVEs"
     },
     {
       "cve": "CVE-2026-59429",
       "repository": "https://github.com/spring-projects/spring-framework",
-      "expect": "7.0.11",
+      "expect": ["7.0.11"],
       "why": "the 7.0.11 notes: this maintenance release fixes the following 13 CVEs"
     },
     {
       "cve": "CVE-2026-59430",
       "repository": "https://github.com/spring-projects/spring-framework",
-      "expect": "7.0.11",
+      "expect": ["7.0.11"],
       "why": "the 7.0.11 notes: this maintenance release fixes the following 13 CVEs"
     },
     {
       "cve": "CVE-2026-59431",
       "repository": "https://github.com/spring-projects/spring-framework",
-      "expect": "7.0.11",
+      "expect": ["7.0.11"],
       "why": "the 7.0.11 notes: this maintenance release fixes the following 13 CVEs"
     },
     {
       "cve": "CVE-2026-107348",
       "repository": "https://github.com/pgbouncer/pgbouncer",
-      "expect": "1.26.1",
+      "expect": ["1.26.1"],
       "why": "Security Fix CVE in that release's notes"
     },
     {
       "cve": "CVE-2026-107349",
       "repository": "https://github.com/pgbouncer/pgbouncer",
-      "expect": "1.26.1",
+      "expect": ["1.26.1"],
       "why": "Security Fix CVE in that release's notes"
     },
     {
       "cve": "CVE-2026-107350",
       "repository": "https://github.com/pgbouncer/pgbouncer",
-      "expect": "1.26.1",
+      "expect": ["1.26.1"],
       "why": "Security Fix CVE in that release's notes"
     },
     {
       "cve": "CVE-2026-19888",
       "repository": "https://github.com/pgbouncer/pgbouncer",
-      "expect": "1.26.0",
+      "expect": ["1.26.0"],
       "why": "Security Fix CVE in that release's notes"
     },
     {
       "cve": "CVE-2026-6668",
       "repository": "https://github.com/pgbouncer/pgbouncer",
-      "expect": "1.26.0",
+      "expect": ["1.26.0"],
       "why": "Fix CVE-2026-6668 in 1.26.0; 1.26.1 only compares a new bug to it"
     },
     {
       "cve": "CVE-2026-6669",
       "repository": "https://github.com/pgbouncer/pgbouncer",
-      "expect": "1.26.0",
+      "expect": ["1.26.0"],
       "why": "Security Fix CVE in that release's notes"
     }
   ],
-  "status": "153 (releases page, CVE) pairs: every CVE id named in a release on 18 GitHub releases pages, fetched 2026-12-13 through the worker fetcher (cut at FETCH_MAX_CHARS=7300). expect is the release whose notes say it fixes the CVE (the highest when several do), labelled by reading each release section; \"\" when the page names the CVE but no release fixes it (3 rows). Uneven: keycloak 36, nginx 17, geoserver 16, openssl 16, moby 14 and spring-framework 13 rows give 112 of 153."
+  "status": "153 (releases page, CVE) pairs: every CVE id named in a release on 18 GitHub releases pages, fetched 2026-12-13 through the worker fetcher (cut at FETCH_MAX_CHARS=7300). expect is every release whose notes say it fixes the CVE, labelled by reading each release section: 23 rows (openssl 16, nginx 7) name a fix on two or three release lines; [] when the page names the CVE but no release fixes it (3 rows). Uneven: keycloak 36, nginx 17, geoserver 16, openssl 16, moby 14 and spring-framework 13 rows give 112 of 153."
 }

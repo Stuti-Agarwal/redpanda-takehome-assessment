@@ -85,3 +85,23 @@ func TestAffected(t *testing.T) {
 		}
 	}
 }
+
+func TestFixFor(t *testing.T) {
+	for _, c := range []struct {
+		v     string
+		fixes []string
+		want  string
+	}{
+		{"5.3.10", []string{"5.4.1", "5.3.8"}, "5.3.8"},           // a backport on v's line decides
+		{"5.3.10", []string{"5.3.12", "5.3.14"}, "5.3.14"},        // two fixes on v's line: the later one
+		{"5.3.10", []string{"5.2.9", "5.5.0", "5.4.1"}, "5.4.1"},  // none on v's line: the lowest above v
+		{"5.3.10", []string{"5.2.9"}, ""},                         // only below v on another line
+		{"5.3.10", []string{"nightly", "5.4.1"}, "5.4.1"},         // a fix that does not compare is skipped
+		{"5.3.10", []string{"5.3.10-rc1", "5.4.1"}, "5.3.10-rc1"}, // v's own line wins even unordered; Affected then says not known
+		{"5.3.10", nil, ""},
+	} {
+		if got := FixFor(c.v, c.fixes); got != c.want {
+			t.Errorf("FixFor(%s, %v) = %q, want %q", c.v, c.fixes, got, c.want)
+		}
+	}
+}

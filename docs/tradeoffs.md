@@ -76,7 +76,7 @@ Notes for the write-up, not the write-up. Facts only. "Measured" means it was ru
 
 ## Model choice, measured
 
-Default: `qwen3.5:4b` with thinking off (`LLM_REASONING_EFFORT=none`). Both are the config defaults; either can be changed by env var.
+Default: `gemma4:e4b-it-q4_K_M` (the GGUF build Ollama serves on Linux; a bare `gemma4:e4b` is an MLX build on a Mac) with thinking off (`LLM_REASONING_EFFORT=none`). Both are the config defaults; either can be changed by env var.
 
 Same 16 CVEs from the recorded sample, Ollama on the host (Apple silicon, not in Docker), temperature 0, thinking off, one record at a time, phase 4 code.
 

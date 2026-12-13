@@ -15,7 +15,7 @@ IMAGE ?= alpine:3.14.0
 
 .PHONY: up up-offline down clean logs ps migrate migrate-status test test-go test-connect lint replay-dlq inventory repo-check repo-graph
 
-# Builds the image and starts everything. The first start downloads the model (about 3.3 GB).
+# Builds the image and starts everything. The first start downloads the model (about 6.6 GB).
 up:
 	$(COMPOSE) up -d --build
 

@@ -126,9 +126,10 @@ func LoadWorker(getenv func(string) string) (Worker, error) {
 		// LLM_TIMEOUT, LLM_MAX_CONCURRENCY and FETCH_MAX_CHARS equal docker-compose.yml's values; the derivations are there.
 		LLM: LLM{
 			BaseURL: e.str("LLM_BASE_URL", "http://ollama:11434/v1"),
-			// The defaults are the model and setting chosen from the benchmark
-			// in docs/tradeoffs.md, so a bare `docker compose up` needs neither.
-			Model:           e.str("LLM_MODEL", "qwen3.5:4b"),
+			// The defaults are the chosen model and setting, so a bare `docker compose up`
+			// needs neither. The tag is the exact GGUF build: a bare gemma4:e4b is a
+			// different file (MLX) on a Mac than in the Linux container.
+			Model:           e.str("LLM_MODEL", "gemma4:e4b-it-q4_K_M"),
 			APIKey:          e.str("LLM_API_KEY", ""),
 			Timeout:         e.duration("LLM_TIMEOUT", 330*time.Second),
 			MaxTokens:       e.integer("LLM_MAX_TOKENS", 1024),

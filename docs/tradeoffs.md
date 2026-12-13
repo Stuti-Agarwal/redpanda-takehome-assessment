@@ -28,7 +28,7 @@ Notes for the write-up, not the write-up. Facts only. "Measured" means it was ru
 - **What single gives up, and what replaces it:** the model reads untrusted text in the same call that produces its priority. In its place the priority is recomputed by rules from the validated facts and compared: more than one level apart goes to review at the rule priority. What is left: inside the hard bounds a page can still move the priority by one level (P3 to P2 on something we run; P2 to P1 only with KEV or a call path, since the bounds cap the rest at P2). There is no second opinion, so a result that would be verified goes to review. A failed check gets one repair, then the rules decide and nothing from the model is stored.
 - **Single wins when:** the model is large enough to hold the whole task (a hosted model), or calls are billed and latency per record matters. One call sends the sources once; the loop sends them for route, extract and every repair.
 - **Multi wins when:** the model is small and the route step can stop early. After the one repair, a single answer whose product survived validation is kept with the rejected fields cleared (evidence guard `cleaned`), as multi mode does; only invalid JSON or a rejected product ends as `extraction_failed`. Before that change a failure in one field cost the whole answer, and a 4B model lost a quarter of the dev rows that way (table below).
-- **Measured (10 December 2026, draft labels, `qwen3.5:4b`, host Ollama):** on 43 dev rows single took 9.0 s and 1.4 calls per CVE, multi 12.0 s and 4.1 calls; extraction fields were level (in inventory 95% both, affected 83% against 88%); exact priority was 46% for single against 58% for multi. On 22 test rows: 10.3 s against 13.3 s, priority 50% against 63%. Not run against a hosted model: there is no key. Full tables under "Prompts, measured on the labelled set".
+- **Measured (10 December 2026, draft labels, `qwen3.5:4b`, host Ollama):** on 43 dev rows single took 9.0 s and 1.4 calls per CVE, multi 12.0 s and 4.1 calls; extraction fields were level (in inventory 95% both, affected 83% against 88%); exact priority was 46% for single against 58% for multi. On 22 test rows: 10.3 s against 13.3 s, priority 50% against 63%. Not run against a hosted model: there is no key. Full tables under "Prompts, measured on the labelled set". On the dev/test split drawn on 10 December 2026, so not comparable with runs on the current split.
 - **Where:** `internal/triage/pipeline.go` (`Run`, `matchInventory`), `single.go` (`runSingle`, `ask`, `comparePriority`), `route.go`, `extract.go`, `decide.go`, `verify.go`.
 
 ## 4. Worker on a topic, or a service called directly
@@ -66,7 +66,7 @@ Notes for the write-up, not the write-up. Facts only. "Measured" means it was ru
 - **Verify (a second extraction):** some filled-in fields had no quote and were cleared; the model stated no versions, preconditions or mitigation; the publisher lists no product; the router could not classify; no advisory page was read.
 - **Dropped:** the model's self-reported confidence. Code cannot check it. It is still stored on the extraction.
 - **Known cost:** "no advisory page was read" fails on every row where fetching returns nothing, including every eval row (eval does not fetch). In multi mode those rows make a second extraction; in single mode they go to review.
-- **Measured (11 December 2026, draft labels, `qwen3.5:4b`, thinking off, host Ollama, 43 dev rows, multi mode):** before (saved v5 run, score gates): 42 published, 1 review, 16 through the second extraction, 3.9 calls and 10.8 s per CVE; published rows 95% acceptable priority (40/42), affected 88%, fixed versions 92%. After (named checks): 35 published, 8 review (6 the second extraction disagreed, 2 name-only matches), 41 through the second extraction, 4.7 calls and 15.7 s per CVE; published rows 94% acceptable priority (33/35), affected 91%, fixed versions 97%. The same two published rows have an unacceptable priority in both runs. Every row failed "no advisory page" (eval does not fetch); 16 also failed "nothing stated"; no review check fired. One run each, so a few rows either way is noise. The test split was not run. Re-run 12 December 2026 on the merged branch (v5.1: a P1 needs KEV or a call path; the redrawn split, so 44 different dev rows and not comparable): 29 published, 15 review, 36 through the second extraction, 4.9 calls and 20.7 s per CVE; published rows 93% acceptable priority (27/29), affected 82%, fixed versions 96%.
+- **Measured (11 December 2026, draft labels, `qwen3.5:4b`, thinking off, host Ollama, 43 dev rows of the 10 December 2026 split, so not comparable with runs on the current split, multi mode):** before (saved v5 run, score gates): 42 published, 1 review, 16 through the second extraction, 3.9 calls and 10.8 s per CVE; published rows 95% acceptable priority (40/42), affected 88%, fixed versions 92%. After (named checks): 35 published, 8 review (6 the second extraction disagreed, 2 name-only matches), 41 through the second extraction, 4.7 calls and 15.7 s per CVE; published rows 94% acceptable priority (33/35), affected 91%, fixed versions 97%. The same two published rows have an unacceptable priority in both runs. Every row failed "no advisory page" (eval does not fetch); 16 also failed "nothing stated"; no review check fired. One run each, so a few rows either way is noise. The test split was not run. Re-run 12 December 2026 on the merged branch (v5.1: a P1 needs KEV or a call path; the redrawn split, so 44 different dev rows and not comparable): 29 published, 15 review, 36 through the second extraction, 4.9 calls and 20.7 s per CVE; published rows 93% acceptable priority (27/29), affected 82%, fixed versions 96%.
 - **Routes not taken (no choice made):**
   - (a) Fitted weights (logistic regression on the check outcomes). Needs a few hundred reviewed rows, with dev and test kept apart; the 65 draft labels here are far too few. Costs a training step and a refit whenever prompts change.
   - (b) Keep a score, calibrate its thresholds on dev, report published precision on test. Needs the dev/test split reviewed, not draft. Costs little code; with 44 dev rows a threshold moves on one or two CVEs.
@@ -111,7 +111,7 @@ Decision models (answer a fixed question with a label, no text generated; Ollama
 
 ## Prompts, measured on the labelled set (10 December 2026)
 
-**The labels are a draft** (65 scored rows, one author, not reviewed), so every accuracy below is a first reading. `qwen3.5:4b`, thinking off, temperature 0, host Ollama (not Docker), default 4,096-token context, one record at a time, no advisory pages fetched. Dev is 43 rows, test 22: one row is 2.3 points on dev and 4.5 on test. Two baseline runs of the same code on dev differed by up to one row per field and three points of priority, so a change of one or two rows is noise.
+**The labels are a draft** (65 scored rows, one author, not reviewed), so every accuracy below is a first reading. `qwen3.5:4b`, thinking off, temperature 0, host Ollama (not Docker), default 4,096-token context, one record at a time, no advisory pages fetched. Dev is 43 rows, test 22: one row is 2.3 points on dev and 4.5 on test. Two baseline runs of the same code on dev differed by up to one row per field and three points of priority, so a change of one or two rows is noise. On the dev/test split drawn on 10 December 2026, so not comparable with runs on the current split.
 
 Before is prompt v3 as merged. After is v4 (`single-v2`) plus the single-call keep-cleaned change.
 
@@ -182,7 +182,7 @@ The rule from change 2 now says what is *not* a fixed version: only the X of "be
 
 ### Follow-up: known vendor names, "X and below" as an exclusive bound, publisher ranges in the prompt (12 December 2026, measured as prompts v7 / single-v5)
 
-Three changes were measured together as v7. Multi mode, `qwen3.5:4b`, thinking off, host Ollama, one run, dev only, draft labels. One is kept, one is reverted, one is kept in single mode only, so multi mode ships the v5 prompts again (`PromptVersion` "v5.1" since the P1 rule; the route, extract and decide prompts are the v5 text) and single mode ships `single-v5.1` (the `single-v5` text).
+Three changes were measured together as v7. Multi mode, `qwen3.5:4b`, thinking off, host Ollama, one run, dev only, draft labels. On the dev/test split drawn on 10 December 2026, so not comparable with runs on the current split. One is kept, one is reverted, one is kept in single mode only, so multi mode ships the v5 prompts again (`PromptVersion` "v5.1" since the P1 rule; the route, extract and decide prompts are the v5 text) and single mode ships `single-v5.1` (the `single-v5` text).
 
 - **Tried and reverted: known other vendor names match fully.** The v7 run had `"spring": "vmware"` in the inventory file's `aliases` and a `repackagers` list (Debian, Canonical, Ubuntu, Red Hat, SUSE, Fedora Project) whose names agreed with any asset's vendor, so CVE-2022-0543 (Debian's redis) and CVE-2026-41840 (Spring) matched fully instead of name-only. Reverted because a repackager's name agreeing with any vendor is too wide: a Debian-only CVE such as CVE-2022-0543 would fully match a redis we run from upstream or another distribution, with no review. Both rows are name-only matches again and go to review, as before v7.
 - **Kept: a `to_excl` X stated as "X and below", "up to and including X" or "<= X" becomes `to_incl` X**, as a lone lower bound already did. Unit-tested; no dev row exercises it.
@@ -203,7 +203,7 @@ Three changes were measured together as v7. Multi mode, `qwen3.5:4b`, thinking o
 
 ## The decide step as a classifier, measured
 
-Same extraction for every row of a table (the saved multi-mode run), only the decide step repeated (`eval score -load ... -redecide -decider ...`). The rules always clamp the answer afterwards.
+Same extraction for every row of a table (the saved multi-mode run), only the decide step repeated (`eval score -load ... -redecide -decider ...`). The rules always clamp the answer afterwards. On the dev/test split drawn on 10 December 2026, so not comparable with runs on the current split.
 
 | Decider | Dev exact | Dev acceptable | Test exact | Test acceptable | s per decision | Extra memory |
 |---|---|---|---|---|---|---|
@@ -224,7 +224,7 @@ Same extraction for every row of a table (the saved multi-mode run), only the de
 
 ## Model screen (10 December 2026)
 
-Ten dev rows, one run each, multi mode, v4 prompts, thinking off, host Ollama, 4,096-token context unless noted. **One row is 10 points, so this table can only rule a model out, not rank the rest.** Each GGUF from Hugging Face answered a raw JSON-schema request correctly before the run, so its chat template works. Output tokens per second is output tokens divided by wall time, prompt reading included.
+Ten dev rows, one run each, multi mode, v4 prompts, thinking off, host Ollama, 4,096-token context unless noted. **One row is 10 points, so this table can only rule a model out, not rank the rest.** Each GGUF from Hugging Face answered a raw JSON-schema request correctly before the run, so its chat template works. Output tokens per second is output tokens divided by wall time, prompt reading included. On the dev/test split drawn on 10 December 2026, so not comparable with runs on the current split.
 
 | Model | s/CVE | Calls/CVE | Output tokens/s | First answer valid | Bad JSON | Product | Affected | Fixed versions | Priority acceptable | Memory (`ollama ps`) | Download |
 |---|---|---|---|---|---|---|---|---|---|---|---|
@@ -247,7 +247,7 @@ Ten dev rows, one run each, multi mode, v4 prompts, thinking off, host Ollama, 4
 
 ## Screen survivors, full runs (10 December 2026)
 
-Multi mode, v4 prompts, thinking off, host Ollama. Three runs on dev (43 rows), one on test (22 rows). Draft labels. Each model also makes the route and decide calls here, so the priority columns are that model as decider.
+Multi mode, v4 prompts, thinking off, host Ollama. Three runs on dev (43 rows), one on test (22 rows). Draft labels. Each model also makes the route and decide calls here, so the priority columns are that model as decider. On the dev/test split drawn on 10 December 2026, so not comparable with runs on the current split.
 
 | Run | Rows | Calls/CVE | Tokens in / out per CVE | s/CVE | First answer valid | Repairs | Bad JSON | Product | In inventory | Affected | Fixed versions | Fix kind | Priority exact | Priority acceptable |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
@@ -270,6 +270,8 @@ Multi mode, v4 prompts, thinking off, host Ollama. Three runs on dev (43 rows), 
 - **Neither is clearly better than `qwen3.5:4b` on accuracy.** What differs is cost and memory, and where each is weak.
 
 ## Options per step (no choice made)
+
+The dev and test figures in this table are on the dev/test split drawn on 10 December 2026, so not comparable with runs on the current split.
 
 | Step | Option | Measured for it | Measured against it |
 |---|---|---|---|

@@ -67,6 +67,30 @@ func (lf labelFile) pick(split string) (rows []label, scored, laneOnly, dev, tes
 	return rows, scored, laneOnly, dev, test, nil
 }
 
+// testSplit draws the test list by split.rule in eval/labels.json: scored
+// rows grouped by (known exploited, labelled priority), each group sorted by
+// CVE id as text, and the second of every three in a group is test.
+// kev holds the cisaExploitAdd flag of each recorded NVD record. The ids come
+// back sorted as text, the order the file lists them in.
+func testSplit(labels []label, kev map[string]bool) []string {
+	groups := map[string][]string{}
+	for _, l := range labels {
+		if l.Lane != "ignored" {
+			k := fmt.Sprint(kev[l.CVEID], l.Priority)
+			groups[k] = append(groups[k], l.CVEID)
+		}
+	}
+	var test []string
+	for _, ids := range groups {
+		slices.Sort(ids)
+		for i := 1; i < len(ids); i += 3 {
+			test = append(test, ids[i])
+		}
+	}
+	slices.Sort(test)
+	return test
+}
+
 // label is what a careful reader says the right answer is for one CVE.
 // A lane of "ignored" means the worker never sees the record, so the
 // triage fields are empty and the label is not scored.

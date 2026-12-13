@@ -43,6 +43,7 @@ var skipDirs = map[string]bool{".git": true, "node_modules": true, "vendor": tru
 var parsers = map[string]func([]byte) ([]Asset, error){
 	"go.mod":            parseGoMod,
 	"package-lock.json": parsePackageLock,
+	"yarn.lock":         parseYarnLock,
 	"requirements.txt":  parseRequirements,
 	"composer.lock":     parseComposerLock,
 	"poetry.lock":       parseTOMLLock,

@@ -464,6 +464,14 @@ func TestMergeKeepsPublisherAssets(t *testing.T) {
 	if got := merge(cleared, cve.Match{}); len(got.Assets) != 1 || got.Affected != cve.No {
 		t.Errorf("merging nothing changed the match: %+v", got)
 	}
+	// The link step merges each copy of a package: a dev copy merged first
+	// must not hide the product copy, or the CVE would be capped as dev.
+	dev := cve.AssetHit{Name: "vite", Version: "5.0.0", Repo: "console", Source: "frontend/package-lock.json", Dev: true, Affected: cve.Yes}
+	prod := cve.AssetHit{Name: "vite", Version: "5.0.0", Repo: "console", Source: "package-lock.json", Affected: cve.Yes}
+	both := merge(merge(cve.Match{}, cve.Match{Assets: []cve.AssetHit{dev}}), cve.Match{Assets: []cve.AssetHit{prod}})
+	if len(both.Assets) != 2 || classOf(both.Assets) != Product {
+		t.Errorf("merge of two copies: %+v, class %q, want both kept and product", both.Assets, classOf(both.Assets))
+	}
 }
 
 // A code scan that found no call path never lowers the priority: the result

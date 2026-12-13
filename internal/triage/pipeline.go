@@ -422,9 +422,13 @@ func (p *Pipeline) observe(c Call) {
 
 // merge adds to m the assets of add that m does not hold yet. An asset both
 // hold keeps m's answer, but is marked name-only if add found it that way.
+// An asset is one version in one manifest: copies in other manifests stay
+// apart, so each keeps its class (classOf).
 func merge(m, add cve.Match) cve.Match {
 	for _, h := range add.Assets {
-		if i := slices.IndexFunc(m.Assets, func(have cve.AssetHit) bool { return have.Name == h.Name }); i >= 0 {
+		if i := slices.IndexFunc(m.Assets, func(have cve.AssetHit) bool {
+			return have.Name == h.Name && have.Version == h.Version && have.Repo == h.Repo && have.Source == h.Source
+		}); i >= 0 {
 			// A vendor compared under another name settles the name-only doubt.
 			if nameOnly := m.Assets[i].NameOnly && h.NameOnly; h.MatchedBy != "" || nameOnly != m.Assets[i].NameOnly {
 				m.Assets = slices.Clone(m.Assets)

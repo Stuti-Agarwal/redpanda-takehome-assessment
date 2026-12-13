@@ -895,20 +895,35 @@ func TestFixFromPublisherRange(t *testing.T) {
 	}
 }
 
-// A known-exploited package pinned only in template code is capped at P2 in
-// both modes, and the result says why.
+// A known-exploited package pinned only in template code or as a dev
+// dependency is capped at P2, and in a test folder at P3, in both modes, and
+// the result says which class applied and where.
 func TestTemplateCodeIsCappedBelowProductCode(t *testing.T) {
 	inTemplate := scanned
 	inTemplate.Name, inTemplate.Source, inTemplate.Ecosystem = "connect/internal/agent/template/uv.lock:acme-server@5.3.10", "internal/agent/template/uv.lock", "pypi"
-	for _, mode := range []string{ModeMulti, ModeSingle} {
-		s := setup{llm: goodLLM(0.9, "P1"), kev: fakeKEV{listed: true}, assets: []match.Asset{inTemplate}, mode: mode}
-		if mode == ModeSingle {
-			_, s = single(singleJSON("Acme Server", "P1", 0.9))
-			s.kev, s.assets = fakeKEV{listed: true}, []match.Asset{inTemplate}
-		}
-		res := run(t, s, acme)
-		if res.Decision.Priority != cve.P2 || res.Decision.DecidedBy != "rules" || !strings.Contains(res.Decision.Rationale, "internal/agent/template/uv.lock") {
-			t.Errorf("%s: %+v, want P2 decided by rules naming the template path", mode, res.Decision)
+	devDep := scanned
+	devDep.Name, devDep.Source, devDep.Ecosystem, devDep.Dev = "console/frontend/package-lock.json:acme-server@5.3.10", "frontend/package-lock.json", "npm", true
+	inTests := scanned
+	inTests.Name, inTests.Source = "billing/tests/e2e/go.mod:acme.example/server@5.3.10", "tests/e2e/go.mod"
+	for _, c := range []struct {
+		asset match.Asset
+		want  cve.Priority
+		note  string
+	}{
+		{inTemplate, cve.P2, "Pinned only in template code (billing/internal/agent/template/uv.lock)"},
+		{devDep, cve.P2, "Dev dependency (billing/frontend/package-lock.json): not in the runtime, runs in CI and the frontend build"},
+		{inTests, cve.P3, "Test folder (billing/tests/e2e/go.mod): runs only in the test suite, so the rules allow at most P3."},
+	} {
+		for _, mode := range []string{ModeMulti, ModeSingle} {
+			s := setup{llm: goodLLM(0.9, "P1"), kev: fakeKEV{listed: true}, assets: []match.Asset{c.asset}, mode: mode}
+			if mode == ModeSingle {
+				_, s = single(singleJSON("Acme Server", "P1", 0.9))
+				s.kev, s.assets = fakeKEV{listed: true}, []match.Asset{c.asset}
+			}
+			res := run(t, s, acme)
+			if res.Decision.Priority != c.want || res.Decision.DecidedBy != "rules" || !strings.Contains(res.Decision.Rationale, c.note) {
+				t.Errorf("%s %s: %+v, want %s decided by rules with %q", mode, c.asset.Source, res.Decision, c.want, c.note)
+			}
 		}
 	}
 }

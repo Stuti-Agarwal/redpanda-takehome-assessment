@@ -244,7 +244,7 @@ func (p *Pipeline) Run(ctx context.Context, rec cve.Record) (res cve.Result, ski
 	// Step 5: decide inside the rule bounds.
 	res.Decision = p.decide(ctx, rec, got.ext, res.Match, res.Remediation, facts)
 	res.Match.BlastRadius = blastRadius(holders, res.Match.Assets)
-	res.Decision.Rationale += holdersNote(res.Match.BlastRadius) + templateNote(facts, res.Match)
+	res.Decision.Rationale += holdersNote(res.Match.BlastRadius) + classNote(facts, res.Match)
 
 	// Step 6: check and branch.
 	action, failed := check(rec, class, got.ext, got.claimed, got.backed, docs)
@@ -294,13 +294,13 @@ func (p *Pipeline) extractionFailed(ctx context.Context, res *cve.Result, sc sca
 		res.Match = withScan(cve.Match{}, sc.hits)
 		res.Remediation = scanRemediation(sc.hits, sc.fix, sc.ordered)
 		facts.Affected, facts.Reachable = cve.Yes, res.Match.Reachable
-		facts.TemplateOnly = templateOnly(res.Match.Assets)
+		facts.Class = classOf(res.Match.Assets)
 		labelLinks(&res.Match)
 		p.fixVerdicts(ctx, res)
 	}
 	res.Decision = cve.Decision{Priority: FallbackPriority(facts), DecidedBy: "rules", Rationale: rationale}
 	res.Match.BlastRadius = blastRadius(holders, res.Match.Assets)
-	res.Decision.Rationale += holdersNote(res.Match.BlastRadius) + templateNote(facts, res.Match)
+	res.Decision.Rationale += holdersNote(res.Match.BlastRadius) + classNote(facts, res.Match)
 }
 
 // matchInventory fills in res.Match and res.Remediation from a validated
@@ -376,7 +376,7 @@ func (p *Pipeline) matchInventory(ctx context.Context, rec cve.Record, ext cve.E
 		facts.Affected = res.Match.Affected
 		facts.Precondition = res.Match.PreconditionMet
 		facts.Reachable = res.Match.Reachable
-		facts.TemplateOnly = templateOnly(res.Match.Assets)
+		facts.Class = classOf(res.Match.Assets)
 		if len(sc.hits) > 0 {
 			// The repository whose code calls the vulnerable function, if any does.
 			worst := sc.hits[max(0, slices.IndexFunc(sc.hits, func(h cve.AssetHit) bool { return h.Reachable == cve.Yes }))]
@@ -422,9 +422,13 @@ func (p *Pipeline) observe(c Call) {
 
 // merge adds to m the assets of add that m does not hold yet. An asset both
 // hold keeps m's answer, but is marked name-only if add found it that way.
+// An asset is one version in one manifest: copies in other manifests stay
+// apart, so each keeps its class (classOf).
 func merge(m, add cve.Match) cve.Match {
 	for _, h := range add.Assets {
-		if i := slices.IndexFunc(m.Assets, func(have cve.AssetHit) bool { return have.Name == h.Name }); i >= 0 {
+		if i := slices.IndexFunc(m.Assets, func(have cve.AssetHit) bool {
+			return have.Name == h.Name && have.Version == h.Version && have.Repo == h.Repo && have.Source == h.Source
+		}); i >= 0 {
 			// A vendor compared under another name settles the name-only doubt.
 			if nameOnly := m.Assets[i].NameOnly && h.NameOnly; h.MatchedBy != "" || nameOnly != m.Assets[i].NameOnly {
 				m.Assets = slices.Clone(m.Assets)

@@ -25,7 +25,8 @@ const (
 // whenever singleSystem, prompts/single.json or Bounds changes.
 // single-v5.1: the single-v5 prompt text; a P1 now needs KEV or a call path.
 // single-v5.2: the same text; a CVE pinned only in template code is at most P2.
-const SinglePromptVersion = "single-v5.2"
+// single-v5.3: the same text; dev dependencies are at most P2 and test folders at most P3.
+const SinglePromptVersion = "single-v5.3"
 
 // maxSourceChars caps each source text in the one prompt. Advisory pages
 // are already cut by the fetcher; this also bounds the feed's description.
@@ -303,7 +304,7 @@ func (p *Pipeline) runSingle(ctx context.Context, rec cve.Record, sources []Sour
 	}
 	guard(&res, GuardCompare, outcome, fmt.Sprintf("model %s, rules %s", got.priority, FallbackPriority(facts)))
 	res.Match.BlastRadius = blastRadius(holders, res.Match.Assets)
-	res.Decision.Rationale += holdersNote(res.Match.BlastRadius) + templateNote(facts, res.Match)
+	res.Decision.Rationale += holdersNote(res.Match.BlastRadius) + classNote(facts, res.Match)
 
 	action, failed := check(rec, got.class, got.ext, got.claimed, got.backed, res.Sources)
 	action, failed = withMatchChecks(action, failed, facts, res.Match)

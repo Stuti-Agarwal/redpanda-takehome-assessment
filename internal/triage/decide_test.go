@@ -1,4 +1,4 @@
-// Bounds table: KEV + in inventory gives P1; not in inventory gives P4; precondition not met caps at P3; P1 needs KEV or a call path; template code caps at P2 (TestBoundsByPath).
+// Bounds table: KEV + in inventory gives P1; not in inventory gives P4; precondition not met caps at P3; P1 needs KEV or a call path; template code and dev dependencies cap at P2, test folders at P3 (TestBoundsByPath, TestClassOf).
 // FallbackPriority table: severity and exploitation probability inside the same bounds.
 // check: one case per named check, and a review reason beating a verify one.
 
@@ -248,49 +248,67 @@ func TestP1NeedsARuleSignal(t *testing.T) {
 }
 
 // Where the pinned package sits decides how urgent it can be: code the
-// product runs, then template code users copy, then test fixtures (which the
-// scan leaves out of the inventory, see scan.TestScanSkipsWhatGoDoesNotBuild).
+// product runs, then template code users copy and dev dependencies, then
+// test folders; test fixtures are not in the inventory at all (see
+// scan.TestScanSkipsWhatGoDoesNotBuild).
 func TestBoundsByPath(t *testing.T) {
+	hit := func(source string, dev bool) cve.AssetHit {
+		return cve.AssetHit{Source: source, Dev: dev, Affected: cve.Yes}
+	}
 	for name, c := range map[string]struct {
-		source          string
+		assets          []cve.AssetHit
 		held, kev       bool
 		reach           cve.Tri
 		highest, lowest cve.Priority
 	}{
-		"product, exploited":      {"go.mod", true, true, "", cve.P1, cve.P1},
-		"product, reachable":      {"go.mod", true, false, cve.Yes, cve.P1, cve.P4},
-		"template, exploited":     {"internal/agent/template/uv.lock", true, true, "", cve.P2, cve.P2},
-		"template, reachable":     {"examples/basic/go.mod", true, false, cve.Yes, cve.P2, cve.P4},
-		"test fixture, exploited": {"internal/rpcplugin/testdata/catshout/go.mod", false, true, "", cve.P4, cve.P4},
+		"product, exploited":           {[]cve.AssetHit{hit("go.mod", false)}, true, true, "", cve.P1, cve.P1},
+		"product, reachable":           {[]cve.AssetHit{hit("go.mod", false)}, true, false, cve.Yes, cve.P1, cve.P4},
+		"template, exploited":          {[]cve.AssetHit{hit("internal/agent/template/uv.lock", false)}, true, true, "", cve.P2, cve.P2},
+		"template, reachable":          {[]cve.AssetHit{hit("examples/basic/go.mod", false)}, true, false, cve.Yes, cve.P2, cve.P4},
+		"dev, exploited":               {[]cve.AssetHit{hit("frontend/package-lock.json", true)}, true, true, "", cve.P2, cve.P2},
+		"dev, reachable":               {[]cve.AssetHit{hit("frontend/package-lock.json", true)}, true, false, cve.Yes, cve.P2, cve.P4},
+		"test folder, exploited":       {[]cve.AssetHit{hit("tests/e2e/package-lock.json", false)}, true, true, "", cve.P3, cve.P3},
+		"test folder, no signal":       {[]cve.AssetHit{hit("spec/requirements.txt", false)}, true, false, "", cve.P3, cve.P4},
+		"mixed: product wins":          {[]cve.AssetHit{hit("tests/go.mod", false), hit("go.mod", false)}, true, true, "", cve.P1, cve.P1},
+		"mixed: dev beats test folder": {[]cve.AssetHit{hit("tests/go.mod", false), hit("package-lock.json", true)}, true, true, "", cve.P2, cve.P2},
+		"test fixture, exploited":      {[]cve.AssetHit{hit("internal/rpcplugin/testdata/catshout/go.mod", false)}, false, true, "", cve.P4, cve.P4},
 	} {
-		f := Facts{InInventory: c.held, KEV: c.kev, Affected: cve.Yes, Reachable: c.reach,
-			TemplateOnly: templateOnly([]cve.AssetHit{{Source: c.source, Affected: cve.Yes}})}
+		f := Facts{InInventory: c.held, KEV: c.kev, Affected: cve.Yes, Reachable: c.reach, Class: classOf(c.assets)}
 		if hi, lo := Bounds(f); hi != c.highest || lo != c.lowest {
 			t.Errorf("%s: Bounds = %s..%s, want %s..%s", name, hi, lo, c.highest, c.lowest)
 		}
 	}
 }
 
-func TestTemplateOnly(t *testing.T) {
+func TestClassOf(t *testing.T) {
 	hit := func(source string, affected cve.Tri) cve.AssetHit {
 		return cve.AssetHit{Source: source, Affected: affected}
 	}
+	dev := func(source string) cve.AssetHit {
+		return cve.AssetHit{Source: source, Affected: cve.Yes, Dev: true}
+	}
 	for name, c := range map[string]struct {
 		assets []cve.AssetHit
-		want   bool
+		want   Class
 	}{
-		"template dir":                 {[]cve.AssetHit{hit("internal/agent/template/uv.lock", cve.Yes)}, true},
-		"any case, nested":             {[]cve.AssetHit{hit("Examples/a/b/package-lock.json", cve.Unknown)}, true},
-		"scaffold, samples, templates": {[]cve.AssetHit{hit("scaffold/go.mod", cve.Yes), hit("samples/x/requirements.txt", cve.Yes), hit("templates/go.mod", cve.Yes)}, true},
-		"repository root":              {[]cve.AssetHit{hit("go.mod", cve.Yes)}, false},
-		"a word inside a name":         {[]cve.AssetHit{hit("internal/templating/go.mod", cve.Yes)}, false},
-		"declared, not scanned":        {[]cve.AssetHit{hit("", cve.Yes)}, false},
-		"also in product code":         {[]cve.AssetHit{hit("template/uv.lock", cve.Yes), hit("go.mod", cve.Unknown)}, false},
-		"product copy is fixed":        {[]cve.AssetHit{hit("template/uv.lock", cve.Yes), hit("go.mod", cve.No)}, true},
-		"nothing affected":             {[]cve.AssetHit{hit("template/uv.lock", cve.No)}, false},
+		"template dir":                 {[]cve.AssetHit{hit("internal/agent/template/uv.lock", cve.Yes)}, Template},
+		"any case, nested":             {[]cve.AssetHit{hit("Examples/a/b/package-lock.json", cve.Unknown)}, Template},
+		"scaffold, samples, templates": {[]cve.AssetHit{hit("scaffold/go.mod", cve.Yes), hit("samples/x/requirements.txt", cve.Yes), hit("templates/go.mod", cve.Yes)}, Template},
+		"repository root":              {[]cve.AssetHit{hit("go.mod", cve.Yes)}, Product},
+		"a word inside a name":         {[]cve.AssetHit{hit("internal/templating/go.mod", cve.Yes), hit("internal/testing/go.mod", cve.Yes)}, Product},
+		"declared, not scanned":        {[]cve.AssetHit{hit("", cve.Yes)}, Product},
+		"image named like a folder":    {[]cve.AssetHit{hit("image:ghcr.io/acme/examples/web@1.0", cve.Yes)}, Product},
+		"also in product code":         {[]cve.AssetHit{hit("template/uv.lock", cve.Yes), hit("go.mod", cve.Unknown)}, Product},
+		"product copy is fixed":        {[]cve.AssetHit{hit("template/uv.lock", cve.Yes), hit("go.mod", cve.No)}, Template},
+		"nothing affected":             {[]cve.AssetHit{hit("template/uv.lock", cve.No)}, Product},
+		"dev dependency":               {[]cve.AssetHit{dev("frontend/package-lock.json")}, Dev},
+		"dev and runtime copies":       {[]cve.AssetHit{dev("frontend/package-lock.json"), hit("go.mod", cve.Yes)}, Product},
+		"test folders, any case":       {[]cve.AssetHit{hit("Tests/go.mod", cve.Yes), hit("a/test/x/package-lock.json", cve.Yes), hit("fixtures/uv.lock", cve.Yes), hit("src/__tests__/package-lock.json", cve.Yes), hit("spec/requirements.txt", cve.Yes)}, Test},
+		"test folder beats template":   {[]cve.AssetHit{hit("examples/app/tests/requirements.txt", cve.Yes)}, Test},
+		"test folder beats dev":        {[]cve.AssetHit{dev("tests/package-lock.json")}, Test},
 	} {
-		if got := templateOnly(c.assets); got != c.want {
-			t.Errorf("%s: templateOnly = %v, want %v", name, got, c.want)
+		if got := classOf(c.assets); got != c.want {
+			t.Errorf("%s: classOf = %q, want %q", name, got, c.want)
 		}
 	}
 }

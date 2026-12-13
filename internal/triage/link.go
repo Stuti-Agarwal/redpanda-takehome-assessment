@@ -113,11 +113,10 @@ func (p *Pipeline) SamePackages(ctx context.Context, checks []cve.NameCheck, sou
 		c.By = "model"
 		// Two advisories can use one product name for different software, so an
 		// earlier answer is reused only while it fits this text: a yes when
-		// these sources name the package, a no when they do not.
+		// these sources name the package, a no when they do not. A no for a
+		// first-word candidate is never reused: here it would be demoted.
 		if v, ok := p.links.Load(linkKey(*c)); ok {
-			named := namedRe(c.Ecosystem, c.Package)
-			here := slices.ContainsFunc(sources, func(s Source) bool { return named.MatchString(normalizeText(s.Text)) })
-			if a := v.(linkAnswer); (a.SamePackage == "yes") == here {
+			if a := v.(linkAnswer); (a.SamePackage == "yes") == namedIn(sources, *c) && !(c.FirstWord && a.SamePackage == "no") {
 				c.Verdict, c.Quote, c.Note = a.SamePackage, a.Quote, "answered earlier for the same pair"
 				continue
 			}
@@ -168,11 +167,26 @@ func (p *Pipeline) SamePackages(ctx context.Context, checks []cve.NameCheck, sou
 		}
 	}
 	for _, i := range ask {
+		// A package found only by its first word was asked because of a word
+		// in common; a no from sources that never name it rests on that word
+		// alone, so a person decides, and the answer is not cached.
+		if c := &checks[i]; c.FirstWord && c.Verdict == "no" && !namedIn(sources, *c) {
+			c.Verdict, c.Quote = "unclear", ""
+			c.Note = "the model said no, but the sources never name " + c.Package + ", asked only because its first word is a word of " + c.Product
+		}
+	}
+	for _, i := range ask {
 		if c := checks[i]; c.Verdict != "unclear" {
 			// shortcut: the cache lives in this process and is never emptied; move it to Postgres when the workers restart often or the pairs run past tens of thousands.
 			p.links.Store(linkKey(c), linkAnswer{SamePackage: c.Verdict, Quote: c.Quote})
 		}
 	}
+}
+
+// namedIn reports whether a source names c's package (see namedRe).
+func namedIn(sources []Source, c cve.NameCheck) bool {
+	named := namedRe(c.Ecosystem, c.Package)
+	return slices.ContainsFunc(sources, func(s Source) bool { return named.MatchString(normalizeText(s.Text)) })
 }
 
 func linkKey(c cve.NameCheck) string {
@@ -279,7 +293,8 @@ func (p *Pipeline) linkNames(ctx context.Context, rec cve.Record, ext cve.Extrac
 	var checks []cve.NameCheck
 	groups := map[pair][]match.Asset{}
 	for _, name := range names {
-		asks := p.d.Inventory.Candidates(name)
+		asks, byWord := p.d.Inventory.Candidates(name)
+		found := len(asks) // asks past this index are exact-name matches
 		// The same name with no vendor to compare on one side is asked too:
 		// a bare name alone does not show it is the same software.
 		for _, a := range p.d.Inventory.Lookup("", name) {
@@ -288,7 +303,7 @@ func (p *Pipeline) linkNames(ctx context.Context, rec cve.Record, ext cve.Extrac
 				asks = append(asks, a)
 			}
 		}
-		for _, a := range asks {
+		for j, a := range asks {
 			settled := func(h cve.AssetHit) bool { return h.Name == a.Name }
 			if slices.ContainsFunc(hits, settled) || slices.ContainsFunc(m.Assets, func(h cve.AssetHit) bool { return settled(h) && !h.NameOnly }) {
 				continue
@@ -299,7 +314,7 @@ func (p *Pipeline) linkNames(ctx context.Context, rec cve.Record, ext cve.Extrac
 			// the inventory keys packages.
 			k := pair{strings.ToLower(a.Ecosystem), strings.ToLower(a.Package)}
 			if _, seen := groups[k]; !seen {
-				checks = append(checks, cve.NameCheck{Product: name, Ecosystem: a.Ecosystem, Package: a.Package})
+				checks = append(checks, cve.NameCheck{Product: name, Ecosystem: a.Ecosystem, Package: a.Package, FirstWord: byWord && j < found})
 			}
 			groups[k] = append(groups[k], a)
 		}

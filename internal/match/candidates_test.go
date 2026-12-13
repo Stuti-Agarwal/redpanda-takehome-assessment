@@ -61,7 +61,11 @@ func TestCandidates(t *testing.T) {
 		"Django":           "", // a name match already, so django-cms is not asked
 	} {
 		got := ""
-		for i, a := range inv.Candidates(product) {
+		cands, byWord := inv.Candidates(product)
+		if wantWord := product == "Spring Framework" || product == "Apache Tomcat"; byWord != wantWord {
+			t.Errorf("Candidates(%q): byWord %v", product, byWord)
+		}
+		for i, a := range cands {
 			if i > 0 {
 				got += " "
 			}

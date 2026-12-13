@@ -205,7 +205,10 @@ func (p *Pipeline) Run(ctx context.Context, rec cve.Record) (res cve.Result, ski
 	facts := Facts{KEV: kev, InInventory: known, EPSS: rec.Signals.EPSS, CVSS: rec.Signals.CVSSScore,
 		Affected: cve.Unknown, Precondition: cve.Unknown}
 	// A package with a close name is reason enough to read the advisory.
-	candidate := slices.ContainsFunc(rec.Affected, func(a cve.Affected) bool { return len(p.d.Inventory.Candidates(a.Product)) > 0 })
+	candidate := slices.ContainsFunc(rec.Affected, func(a cve.Affected) bool {
+		c, _ := p.d.Inventory.Candidates(a.Product)
+		return len(c) > 0
+	})
 
 	if p.o.Mode == ModeSingle {
 		return p.runSingle(ctx, rec, sources, known || candidate, facts, res, sc, holders)

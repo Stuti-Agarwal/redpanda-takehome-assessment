@@ -39,7 +39,7 @@ type Inventory struct {
 	byProduct map[string][]Asset
 	byPackage map[string][]Asset
 	byStem    map[string][]Asset // scanned packages by Stem of the package name
-	byWord    map[string][]Asset // scanned packages by firstWord of the package name
+	byWord    map[string][]Asset // scanned packages by FirstWord of the package name
 	byPrefix  map[string][]Asset // hand-written assets by each run of leading words of the product, shorter than the whole name
 	aliases   map[string]string
 }
@@ -88,14 +88,12 @@ func New(assets []Asset, aliases map[string]string) (*Inventory, error) {
 			if stem := Stem(a.Package); stem != "" {
 				inv.byStem[stem] = append(inv.byStem[stem], a)
 			}
-			if w := firstWord(a.Package); w != "" {
+			if w := FirstWord(a.Package); w != "" {
 				inv.byWord[w] = append(inv.byWord[w], a)
 			}
 			continue
 		}
-		w := words(a.Product)
-		for k := 1; k < len(w); k++ {
-			p := strings.Join(w[:k], "")
+		for _, p := range LeadingWords(a.Product) {
 			inv.byPrefix[p] = append(inv.byPrefix[p], a)
 		}
 	}
@@ -162,6 +160,18 @@ func (inv *Inventory) normalize(name string) string {
 		return to
 	}
 	return c
+}
+
+// LeadingWords returns each run of product's leading words shorter than the
+// whole name, joined as normalize joins them: "vCenter Server" gives
+// [vcenter], "Red Hat OpenShift" gives [red redhat].
+func LeadingWords(product string) []string {
+	w := words(product)
+	var out []string
+	for k := 1; k < len(w); k++ {
+		out = append(out, strings.Join(w[:k], ""))
+	}
+	return out
 }
 
 // words splits name at every character that is not a letter or digit and

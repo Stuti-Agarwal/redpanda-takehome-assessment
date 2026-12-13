@@ -19,13 +19,14 @@ func (a *answers) Complete(context.Context, string, string, []byte) (string, err
 }
 
 func TestScorePairs(t *testing.T) {
-	text := "The npm package next is affected by this flaw. Some say the requests package is affected by it too. It hits untrusted YAML files."
+	text := "The npm package next is affected by this flaw. Some say the requests package is affected by it too. It hits untrusted YAML files. Fixed in pkg:pypi/pyyaml 5.4."
 	pairs := []namePair{
 		{Product: "Next.js", Ecosystem: "npm", Package: "next", Expect: "yes", Text: text},
 		{Product: "request", Ecosystem: "pypi", Package: "requests", Expect: "no", Text: text},
 		{Product: "color", Ecosystem: "npm", Package: "colors", Expect: "no", Text: text},
 		{Product: "Jinja", Ecosystem: "pypi", Package: "jinja2", Expect: "yes", Text: text},
 		{Product: "PyYAML", Ecosystem: "pypi", Package: "yaml", Expect: "unclear", Text: text},
+		{Product: "PyYAML", Ecosystem: "pypi", Package: "PyYAML", Expect: "yes", Text: text},
 	}
 	llm := answers{
 		`{"answers":[{"id":1,"same_package":"yes","quote":"The npm package next is affected"}]}`,                    // right
@@ -35,11 +36,13 @@ func TestScorePairs(t *testing.T) {
 		`{"answers":[{"id":1,"same_package":"unclear","quote":""}]}`,                                                // the recheck stays unclear
 		`{"answers":[{"id":1,"same_package":"yes","quote":"It hits untrusted YAML files"}]}`,                        // yaml only as a word: rejected
 		`{"answers":[{"id":1,"same_package":"no","quote":""}]}`,                                                     // the recheck says no: still review, and right
+		`{"answers":[{"id":1,"same_package":"yes","quote":"It hits untrusted YAML files"}]}`,                        // yaml, the PyYAML module, only as a word: rejected
+		`{"answers":[{"id":1,"same_package":"yes","quote":"Fixed in pkg:pypi/pyyaml 5.4"}]}`,                        // a clean recheck yes: linked on recheck, right
 	}
 	var out strings.Builder
-	right, wrongYes, rejected := scorePairs(context.Background(), triage.New(triage.Deps{LLM: &llm}, triage.Options{}), pairs, &out)
-	if right != 3 || wrongYes != 1 || rejected != 1 {
-		t.Errorf("right %d, wrong yes %d, rejected first yes %d\n%s", right, wrongYes, rejected, out.String())
+	right, wrongYes, rejected, onRecheck := scorePairs(context.Background(), triage.New(triage.Deps{LLM: &llm}, triage.Options{}), pairs, &out)
+	if right != 4 || wrongYes != 1 || rejected != 1 || onRecheck != 1 {
+		t.Errorf("right %d, wrong yes %d, rejected first yes %d, linked on recheck %d\n%s", right, wrongYes, rejected, onRecheck, out.String())
 	}
 }
 

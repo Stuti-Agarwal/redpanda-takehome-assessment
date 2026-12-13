@@ -464,6 +464,14 @@ func TestMergeKeepsPublisherAssets(t *testing.T) {
 	if got := merge(cleared, cve.Match{}); len(got.Assets) != 1 || got.Affected != cve.No {
 		t.Errorf("merging nothing changed the match: %+v", got)
 	}
+	// The link step merges each copy of a package: a dev copy merged first
+	// must not hide the product copy, or the CVE would be capped as dev.
+	dev := cve.AssetHit{Name: "vite", Version: "5.0.0", Repo: "console", Source: "frontend/package-lock.json", Dev: true, Affected: cve.Yes}
+	prod := cve.AssetHit{Name: "vite", Version: "5.0.0", Repo: "console", Source: "package-lock.json", Affected: cve.Yes}
+	both := merge(merge(cve.Match{}, cve.Match{Assets: []cve.AssetHit{dev}}), cve.Match{Assets: []cve.AssetHit{prod}})
+	if len(both.Assets) != 2 || classOf(both.Assets) != Product {
+		t.Errorf("merge of two copies: %+v, class %q, want both kept and product", both.Assets, classOf(both.Assets))
+	}
 }
 
 // A code scan that found no call path never lowers the priority: the result
@@ -995,15 +1003,29 @@ func TestOpenEndedRange(t *testing.T) {
 func TestTemplateCodeIsCappedBelowProductCode(t *testing.T) {
 	inTemplate := scanned
 	inTemplate.Name, inTemplate.Source, inTemplate.Ecosystem = "connect/internal/agent/template/uv.lock:acme-server@5.3.10", "internal/agent/template/uv.lock", "pypi"
-	for _, mode := range []string{ModeMulti, ModeSingle} {
-		s := setup{llm: goodLLM(0.9, "P1"), kev: fakeKEV{listed: true}, assets: []match.Asset{inTemplate}, mode: mode}
-		if mode == ModeSingle {
-			_, s = single(singleJSON("Acme Server", "P1", 0.9))
-			s.kev, s.assets = fakeKEV{listed: true}, []match.Asset{inTemplate}
-		}
-		res := run(t, s, acme)
-		if res.Decision.Priority != cve.P2 || res.Decision.DecidedBy != "rules" || !strings.Contains(res.Decision.Rationale, "internal/agent/template/uv.lock") {
-			t.Errorf("%s: %+v, want P2 decided by rules naming the template path", mode, res.Decision)
+	devDep := scanned
+	devDep.Name, devDep.Source, devDep.Ecosystem, devDep.Dev = "console/frontend/package-lock.json:acme-server@5.3.10", "frontend/package-lock.json", "npm", true
+	inTests := scanned
+	inTests.Name, inTests.Source = "billing/tests/e2e/go.mod:acme.example/server@5.3.10", "tests/e2e/go.mod"
+	for _, c := range []struct {
+		asset match.Asset
+		want  cve.Priority
+		note  string
+	}{
+		{inTemplate, cve.P2, "Pinned only in template code (billing/internal/agent/template/uv.lock)"},
+		{devDep, cve.P2, "Dev dependency (billing/frontend/package-lock.json): not in the runtime, runs in CI and the frontend build"},
+		{inTests, cve.P3, "Test folder (billing/tests/e2e/go.mod): runs only in the test suite, so the rules allow at most P3."},
+	} {
+		for _, mode := range []string{ModeMulti, ModeSingle} {
+			s := setup{llm: goodLLM(0.9, "P1"), kev: fakeKEV{listed: true}, assets: []match.Asset{c.asset}, mode: mode}
+			if mode == ModeSingle {
+				_, s = single(singleJSON("Acme Server", "P1", 0.9))
+				s.kev, s.assets = fakeKEV{listed: true}, []match.Asset{c.asset}
+			}
+			res := run(t, s, acme)
+			if res.Decision.Priority != c.want || res.Decision.DecidedBy != "rules" || !strings.Contains(res.Decision.Rationale, c.note) {
+				t.Errorf("%s %s: %+v, want %s decided by rules with %q", mode, c.asset.Source, res.Decision, c.want, c.note)
+			}
 		}
 	}
 }

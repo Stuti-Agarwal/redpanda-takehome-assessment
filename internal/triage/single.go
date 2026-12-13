@@ -309,7 +309,7 @@ func (p *Pipeline) runSingle(ctx context.Context, rec cve.Record, sources []Sour
 	}
 	guard(&res, GuardCompare, outcome, fmt.Sprintf("model %s, rules %s", got.priority, FallbackPriority(facts)))
 	res.Match.BlastRadius = blastRadius(holders, res.Match.Assets)
-	res.Decision.Rationale += holdersNote(res.Match.BlastRadius) + templateNote(facts, res.Match)
+	res.Decision.Rationale += holdersNote(res.Match.BlastRadius) + classNote(facts, res.Match)
 
 	action, failed := check(rec, got.class, got.ext, got.claimed, got.backed, res.Sources)
 	action, failed = withMatchChecks(action, failed, facts, res.Match)

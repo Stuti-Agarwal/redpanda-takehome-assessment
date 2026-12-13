@@ -787,3 +787,51 @@ func TestDeps(t *testing.T) {
 		t.Errorf("sample repo: %v", deps)
 	}
 }
+
+// A package is dev only where its manifest says only development needs it,
+// and only if every copy in its directory is dev: a runtime need anywhere
+// there makes it product code.
+func TestDevFlag(t *testing.T) {
+	devOf := func(assets []Asset) map[string]bool {
+		out := map[string]bool{}
+		for _, a := range assets {
+			out[a.Package+"@"+a.Version] = a.Dev
+		}
+		return out
+	}
+	npm, _ := parsePackageLock([]byte(`{"packages": {"node_modules/vite": {"version": "5.0.0", "dev": true},
+		"node_modules/react": {"version": "18.0.0"}, "node_modules/fsevents": {"version": "2.3.3", "devOptional": true}}}`))
+	composer, _ := parseComposerLock([]byte(`{"packages": [{"name": "a/run", "version": "1.0.0"}], "packages-dev": [{"name": "phpunit/phpunit", "version": "10.5.2"}]}`))
+	pipfile, _ := parsePipfileLock([]byte(`{"_meta": {}, "default": {"requests": {"version": "==2.25.0"}}, "develop": {"pytest": {"version": "==8.0.0"}}}`))
+	poetry, _ := parseTOMLLock([]byte("[[package]]\nname = \"black\"\nversion = \"24.1.0\"\ngroups = [\"dev\", \"lint\"]\n\n" +
+		"[[package]]\nname = \"httpx\"\nversion = \"0.27.0\"\ngroups = [\"main\", \"dev\"]\n\n" +
+		"[[package]]\nname = \"pytest\"\nversion = \"7.0.0\"\ncategory = \"dev\"\n\n" +
+		"[[package]]\nname = \"wrapped\"\nversion = \"1.0.0\"\ngroups = [\n"))
+	for name, c := range map[string]struct {
+		got  map[string]bool
+		want map[string]bool
+	}{
+		"package-lock.json": {devOf(npm), map[string]bool{"vite@5.0.0": true, "react@18.0.0": false, "fsevents@2.3.3": false}},
+		"composer.lock":     {devOf(composer), map[string]bool{"a/run@1.0.0": false, "phpunit/phpunit@10.5.2": true}},
+		"Pipfile.lock":      {devOf(pipfile), map[string]bool{"requests@2.25.0": false, "pytest@8.0.0": true}},
+		"poetry.lock":       {devOf(poetry), map[string]bool{"black@24.1.0": true, "httpx@0.27.0": false, "pytest@7.0.0": true, "wrapped@1.0.0": false}},
+	} {
+		if fmt.Sprint(c.got) != fmt.Sprint(c.want) {
+			t.Errorf("%s: dev %v, want %v", name, c.got, c.want)
+		}
+	}
+
+	root := t.TempDir()
+	// vite is dev in package-lock.json, but yarn.lock beside it cannot say:
+	// it stays product. esbuild is dev at both of its install paths.
+	write(t, filepath.Join(root, "web", "package-lock.json"), `{"packages": {"node_modules/vite": {"version": "5.0.0", "dev": true},
+		"node_modules/esbuild": {"version": "0.21.0", "dev": true}, "node_modules/vite/node_modules/esbuild": {"version": "0.21.0", "dev": true}}}`)
+	write(t, filepath.Join(root, "web", "yarn.lock"), "# yarn lockfile v1\n\nvite@^5.0.0:\n  version \"5.0.0\"\n")
+	got, err := Scan(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d := devOf(got); len(got) != 2 || d["vite@5.0.0"] || !d["esbuild@0.21.0"] {
+		t.Errorf("merged: %d assets, dev %v; want vite product, esbuild dev", len(got), d)
+	}
+}

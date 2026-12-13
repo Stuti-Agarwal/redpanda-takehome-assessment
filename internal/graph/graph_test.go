@@ -164,7 +164,10 @@ func open(t *testing.T) *Store {
 	if _, err := pool.Exec(ctx, `DROP SCHEMA IF EXISTS `+schema+` CASCADE; CREATE SCHEMA `+schema+`;
 DO $$ DECLARE r text; BEGIN
   FOREACH r IN ARRAY ARRAY['connect_rw', 'worker_ro', 'api_ro'] LOOP
-    IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = r) THEN EXECUTE format('CREATE ROLE %I', r); END IF;
+    -- The store and graph test binaries run at the same time and can both create a role between the check and the create.
+    IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = r) THEN
+      BEGIN EXECUTE format('CREATE ROLE %I', r); EXCEPTION WHEN duplicate_object OR unique_violation THEN NULL; END;
+    END IF;
   END LOOP;
 END $$;`); err != nil {
 		t.Fatal(err)

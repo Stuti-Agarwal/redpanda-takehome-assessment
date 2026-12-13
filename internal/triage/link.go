@@ -82,6 +82,7 @@ var packageWords = regexp.MustCompile(`\b(packages?|modules?|crates?|repository|
 // wording, or pkg spelled as the lockfile does next to a version ("yaml 5.4",
 // "yaml==5.4", "yaml@5.4").
 func inPackageContext(quote, pkg string) bool {
+	// shortcut: the wording may sit anywhere in the quote, not next to the name ("YAML files ... the PyYAML package" passes); tie it to the name if a wrong yes gets through this way.
 	versioned := regexp.MustCompile(`(^|[^A-Za-z0-9])` + regexp.QuoteMeta(pkg) + `(@|==|\s+)v?[0-9]+\.[0-9]`)
 	return packageWords.MatchString(strings.ToLower(quote)) || versioned.MatchString(quote)
 }

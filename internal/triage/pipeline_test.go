@@ -964,6 +964,9 @@ func TestOpenEndedRange(t *testing.T) {
 		if res.Match.Affected != c.want || review != (c.why != "") || !strings.Contains(res.ReviewReason, c.why) {
 			t.Errorf("%s: affected %s, review reason %q; want %s, %q", name, res.Match.Affected, res.ReviewReason, c.want, c.why)
 		}
+		if res.Match.Affected == cve.No && res.Match.PreconditionMet != cve.No {
+			t.Errorf("%s: precondition %s counted for an asset that is not affected", name, res.Match.PreconditionMet)
+		}
 		if asked := llm.calls["notes"]; asked != map[bool]int{true: 0, false: 1}[c.answer == ""] {
 			t.Errorf("%s: %d release-notes calls", name, asked)
 		}

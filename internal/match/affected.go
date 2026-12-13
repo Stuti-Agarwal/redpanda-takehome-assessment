@@ -28,6 +28,9 @@ import (
 //   - The publisher says no but does not list v's branch (unlisted): the
 //     text when it bounds both ends of every range, otherwise unknown.
 //   - The sides agree, or one is silent or does not compare: that answer.
+//   - They disagree and the yes comes only from a range with no upper bound:
+//     that side, open-ended until a fix closes it (the other side ends below
+//     where that range starts, so its no is about another branch).
 //   - They disagree: the publisher when every range it gives has both
 //     bounds, else the text when every range it gives has both, else unknown.
 func Affected(v string, text, publisher []cve.Range, fix string) (affected cve.Tri, openEnded bool) {
@@ -36,6 +39,9 @@ func Affected(v string, text, publisher []cve.Range, fix string) (affected cve.T
 	}
 	t, p := prepare(text), prepare(publisher)
 	t, p = setAside(t, p), setAside(p, t)
+	// Whether a yes came only from a range with no upper bound, before a fix closes it.
+	_, _, tOpenOnly := side(v, t)
+	_, _, pOpenOnly := side(v, p)
 	t, p = closeAt(t, fix), closeAt(p, fix)
 	tv, tBoth, tOpen := side(v, t)
 	pv, pBoth, pOpen := side(v, p)
@@ -50,6 +56,12 @@ func Affected(v string, text, publisher []cve.Range, fix string) (affected cve.T
 	case pv == cve.Unknown:
 		return tv, tOpen
 	case tv == cve.Unknown:
+		return pv, pOpen
+	// An open range left after setAside starts above every closed range, so the
+	// other side's no is about another branch: the open side, closed at the fix, decides.
+	case tOpenOnly && pv == cve.No:
+		return tv, tOpen
+	case pOpenOnly && tv == cve.No:
 		return pv, pOpen
 	case pBoth:
 		return pv, pOpen

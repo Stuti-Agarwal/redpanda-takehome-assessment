@@ -473,9 +473,9 @@ func (p *Pipeline) judgeHit(ctx context.Context, rec cve.Record, text []cve.Rang
 	}
 	fix, why := p.FixFromNotes(ctx, rec.ID, *h)
 	if fix != "" {
-		// Still open: the fix is below h's version on another line (a backport).
 		h.Affected, open = match.Affected(h.Version, text, pub, fix)
-		why = "the release notes name the fix in " + fix + ", on another line than " + h.Version
+		// Still open: the fix is below h's version on another line (a backport), or does not compare.
+		why = "the release notes name the fix in " + fix + ", on another line than " + h.Version + " or not comparable with it"
 	}
 	if open {
 		h.OpenEnded = why

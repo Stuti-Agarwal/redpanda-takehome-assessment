@@ -50,6 +50,14 @@ func TestAffected(t *testing.T) {
 			[]cve.Range{{From: "3.13.2"}}, []cve.Range{{From: "< 3.13.3"}}, "", cve.Yes, false}, // yes
 		"CVE-2026-21589 Confluence: \"All other versions\" does not compare, the text decides": {"8.5.9",
 			[]cve.Range{{ToExcl: "5.10.0"}, {From: "9.2.26"}}, []cve.Range{{From: "All other versions"}}, "", cve.No, false}, // yes, unknown accepted
+		"text \"2.0 and later\", the publisher lists only 1.x: its no is about another branch": {"2.4",
+			[]cve.Range{{From: "2.0"}}, []cve.Range{x("1.0", "1.5")}, "", cve.Yes, true},
+		"publisher \">= 2.0\", the text gives only 1.x": {"2.4",
+			[]cve.Range{x("1.0", "1.5")}, []cve.Range{{From: ">= 2.0"}}, "", cve.Yes, true},
+		"text \"2.0 and later\" closed by the fix 2.5 above v, the publisher lists only 1.x": {"2.4",
+			[]cve.Range{{From: "2.0"}}, []cve.Range{x("1.0", "1.5")}, "2.5", cve.Yes, false},
+		"text \"2.0 and later\" closed by the fix 2.4.1 below v on its line, the publisher lists only 1.x": {"2.4.3",
+			[]cve.Range{{From: "2.0"}}, []cve.Range{x("1.0", "1.5")}, "2.4.1", cve.No, false},
 		"Red Hat NEVRA: no ranges on either side": {"9.4", nil, nil, "", cve.Unknown, false},
 		"Red Hat NEVRA bound does not compare":    {"1.20.1-10.el9", nil, []cve.Range{x("0", "2:1.20.1-28.el9_8.4")}, "", cve.Unknown, false},
 

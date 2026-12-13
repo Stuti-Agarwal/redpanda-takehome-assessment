@@ -10,6 +10,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"sort"
@@ -188,12 +189,20 @@ func ScanWithDeps(root, name string) ([]Asset, []Dep, error) {
 		errs = append(errs, fmt.Errorf("scan: %w", walkErr))
 	}
 
-	sort.Slice(assets, func(i, j int) bool { return assets[i].Name < assets[j].Name })
-	// A lockfile lists a package once per place it is installed. One entry
-	// is kept, and it is direct if any copy was.
+	// A lockfile lists a package once per place it is installed, and two
+	// lockfiles in one directory (bun can write a yarn.lock beside its
+	// bun.lock) list the same installs. One asset per directory, ecosystem,
+	// package and version is kept, from the file keepFirst picks, and it is
+	// direct if any copy was. A version only one file has is kept as is.
+	sort.Slice(assets, func(i, j int) bool {
+		if ki, kj := installKey(assets[i]), installKey(assets[j]); ki != kj {
+			return ki < kj
+		}
+		return keepFirst(assets[i].Source, assets[j].Source)
+	})
 	out := assets[:0]
 	for _, a := range assets {
-		if n := len(out); n > 0 && a.Name == out[n-1].Name {
+		if n := len(out); n > 0 && installKey(a) == installKey(out[n-1]) {
 			if a.Direct != nil && *a.Direct {
 				out[n-1].Direct = a.Direct
 			}
@@ -201,11 +210,32 @@ func ScanWithDeps(root, name string) ([]Asset, []Dep, error) {
 		}
 		out = append(out, a)
 	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	sort.Slice(deps, func(i, j int) bool {
 		a, b := deps[i], deps[j]
 		return a.Source+"\x00"+a.From+"\x00"+a.To < b.Source+"\x00"+b.From+"\x00"+b.To
 	})
 	return out, slices.Compact(deps), errors.Join(errs...)
+}
+
+// installKey is what makes two scanned assets one install: same directory,
+// ecosystem, package and version.
+func installKey(a Asset) string {
+	return path.Dir(a.Source) + "\x00" + a.Ecosystem + "\x00" + a.Package + "\x00" + a.Version
+}
+
+// keepFirst says whether lockfile a, not b, keeps a package version both
+// list in one directory. A file whose "depends on" pairs are read wins,
+// since the graph ties those pairs to the asset by its file; otherwise the
+// name sorting first. That puts bun.lock before yarn.lock, the right one:
+// bun can write a yarn.lock beside its own, yarn never writes a bun.lock.
+func keepFirst(a, b string) bool {
+	_, da := depParsers[path.Base(a)]
+	_, db := depParsers[path.Base(b)]
+	if da != db {
+		return da
+	}
+	return a < b
 }
 
 // validName accepts what a registry would: short, printable, no spaces.

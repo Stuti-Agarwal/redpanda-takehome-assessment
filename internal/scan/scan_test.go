@@ -217,6 +217,58 @@ func TestScanFollowsALinkedRootAndMergesDuplicates(t *testing.T) {
 	}
 }
 
+func TestScanMergesOneInstallListedByTwoLockfiles(t *testing.T) {
+	root := t.TempDir()
+	// Entries in the shape of Redpanda Console's frontend/, where bun wrote
+	// both files: clsx is in both, each file has one semver the other lacks.
+	write(t, filepath.Join(root, "frontend", "bun.lock"), `{
+  "lockfileVersion": 1,
+  "workspaces": { "": { "dependencies": { "clsx": "^2.1.1", }, }, },
+  "packages": {
+    "clsx": ["clsx@2.1.1", "", {}, "sha512-eYm0"],
+    "semver": ["semver@7.8.5", "", {}, "sha512-Y7/K"],
+  }
+}`)
+	write(t, filepath.Join(root, "frontend", "yarn.lock"), `# yarn lockfile v1
+
+clsx@^2.1.1:
+  version "2.1.1"
+  resolved "https://registry.npmjs.org/clsx/-/clsx-2.1.1.tgz"
+
+semver@^6.3.1:
+  version "6.3.1"
+  resolved "https://registry.npmjs.org/semver/-/semver-6.3.1.tgz"
+`)
+	// Another directory is another install: its copy stays.
+	write(t, filepath.Join(root, "docs", "yarn.lock"), "# yarn lockfile v1\n\nclsx@^2.1.1:\n  version \"2.1.1\"\n")
+	// The file whose dependency pairs are read wins over bun.lock, though
+	// bun.lock sorts first by name.
+	write(t, filepath.Join(root, "app", "bun.lock"), `{"lockfileVersion": 1, "packages": {"ms": ["ms@2.1.3", "", {}, "sha512-6Flz"]}}`)
+	write(t, filepath.Join(root, "app", "package-lock.json"), `{"packages": {"node_modules/ms": {"version": "2.1.3"}}}`)
+
+	got, err := Scan(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, a := range got {
+		names = append(names, strings.TrimPrefix(a.Name, filepath.Base(root)+"/"))
+	}
+	want := []string{
+		"app/package-lock.json:ms@2.1.3",
+		"docs/yarn.lock:clsx@2.1.1",
+		"frontend/bun.lock:clsx@2.1.1",
+		"frontend/bun.lock:semver@7.8.5",
+		"frontend/yarn.lock:semver@6.3.1",
+	}
+	if fmt.Sprint(names) != fmt.Sprint(want) {
+		t.Fatalf("got %v\nwant %v", names, want)
+	}
+	if d := got[2].Direct; d == nil || !*d {
+		t.Error("clsx is direct in bun.lock, so the merged asset is direct")
+	}
+}
+
 func TestScanRejectsNamesThatAreNotNames(t *testing.T) {
 	root := t.TempDir()
 	write(t, filepath.Join(root, "package-lock.json"), `{"packages": {"node_modules/ok": {"version": "1.0.0"},

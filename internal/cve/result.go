@@ -177,6 +177,10 @@ type AssetHit struct {
 	// vendor named with it differs from the inventory's. Such a result is
 	// sent to review; its priority is not changed.
 	MatchedBy string `json:"matched_by,omitempty"`
+	// OpenEnded: affected only through a range with no upper bound, and no
+	// release notes named the fix. Such a result is sent to review. Not
+	// stored: the review reason names the assets.
+	OpenEnded bool `json:"-"`
 }
 
 // NameCheck is one question "is this scanned package the advisory's

@@ -894,3 +894,63 @@ func TestFixFromPublisherRange(t *testing.T) {
 		t.Errorf("fixed versions %q, want none", res.Extraction.FixedVersions)
 	}
 }
+
+// The text says nothing about versions; the publisher's range ends below the
+// version we run, so the asset is not affected. Before, a publisher range
+// could only confirm an asset.
+func TestPublisherRangeCanClear(t *testing.T) {
+	rec := acme
+	rec.Description = "A flaw in Acme Server allows remote code execution."
+	rec.Affected = []cve.Affected{{Vendor: "Acme", Product: "Acme Server", Ranges: []cve.Range{{From: "5.0.0", ToExcl: "5.3.5"}}}}
+	b, _ := json.Marshal(cve.Extraction{Product: "Acme Server", AttackVector: "network", Mitigation: "disable the plugin"})
+	llm := &fakeLLM{answers: map[string][]string{"route": {routeVendor}, "extract": {string(b)}, "decide": {decideJSON("P3")}}}
+	if res := run(t, setup{llm: llm}, rec); res.Match.Affected != cve.No || res.Remediation != nil {
+		t.Errorf("affected %s, remediation %+v; want no and none", res.Match.Affected, res.Remediation)
+	}
+}
+
+// releases serves a GitHub releases page for a "/releases" URL and nothing
+// else.
+type releases string
+
+func (r releases) Advisories(_ context.Context, refs []cve.Reference, _ string) []cve.Document {
+	if len(refs) == 1 && strings.HasSuffix(refs[0].URL, "/releases") && r != "" {
+		return []cve.Document{{URL: refs[0].URL, Text: string(r)}}
+	}
+	return nil
+}
+
+// "5.0.0 and later" has no upper bound. With no release notes naming the fix
+// the result goes to review; release notes that name it close the range there.
+func TestOpenEndedRange(t *testing.T) {
+	const said = "Acme Server 5.0.0 and later is affected"
+	page := func(tag string) releases {
+		return releases("Releases · acme/server github-actions released this 11 Oct 00:56 v5.4.0 Features Faster parsing. " +
+			"github-actions released this 02 Oct 10:12 v" + tag + " Bug fixes Security fix for CVE-2026-10001 in the parser. ")
+	}
+	goMod := match.Asset{Name: "billing/go.mod:github.com/acme/server@5.3.10", Vendor: "Acme", Product: "Acme Server", Version: "5.3.10",
+		Ecosystem: "go", Package: "github.com/acme/server", Source: "go.mod", Repo: "billing"}
+	for name, c := range map[string]struct {
+		asset  match.Asset
+		notes  Fetcher
+		want   cve.Tri
+		review bool
+	}{
+		"no repository known: review":               {handWritten, nil, cve.Yes, true},
+		"notes do not name the CVE: review":         {goMod, page("5.3.12")[:60], cve.Yes, true},
+		"notes name 5.3.12: affected, no review":    {goMod, page("5.3.12"), cve.Yes, false},
+		"notes name 5.3.8: not affected, no review": {goMod, page("5.3.8"), cve.No, false},
+	} {
+		rec := acme
+		rec.Description = said + "."
+		ext := cve.Extraction{Vendor: "Acme", Product: "Acme Server", AttackVector: "network", AffectedRanges: []cve.Range{{From: "5.0.0"}},
+			Evidence: []cve.Evidence{{Field: "affected_ranges", Quote: said, Source: "nvd"}}}
+		b, _ := json.Marshal(ext)
+		llm := &fakeLLM{answers: map[string][]string{"route": {routeVendor}, "extract": {string(b)}, "decide": {decideJSON("P3")}}}
+		res := run(t, setup{llm: llm, assets: []match.Asset{c.asset}, notes: c.notes}, rec)
+		review := strings.Contains(res.ReviewReason, "no upper bound")
+		if res.Match.Affected != c.want || review != c.review {
+			t.Errorf("%s: affected %s, review %v (%q); want %s, %v", name, res.Match.Affected, review, res.ReviewReason, c.want, c.review)
+		}
+	}
+}

@@ -40,8 +40,8 @@ type Deps struct {
 	Cache *Cache
 }
 
-// Cache holds the same-package and breaking-change answers.
-type Cache struct{ links, breaks sync.Map }
+// Cache holds the same-package, breaking-change and release-notes fix answers.
+type Cache struct{ links, breaks, notes sync.Map }
 
 // Options are the tunable parts of the pipeline.
 type Options struct {
@@ -94,6 +94,8 @@ type Pipeline struct {
 	links *sync.Map
 	// breaks caches breaking-change answers; see Breaking.
 	breaks *sync.Map
+	// notes caches release-notes fix answers; see FixFromNotes.
+	notes *sync.Map
 }
 
 // New returns a Pipeline.
@@ -107,7 +109,7 @@ func New(d Deps, o Options) *Pipeline {
 	if d.Cache == nil {
 		d.Cache = &Cache{}
 	}
-	return &Pipeline{d: d, o: o, links: &d.Cache.links, breaks: &d.Cache.breaks}
+	return &Pipeline{d: d, o: o, links: &d.Cache.links, breaks: &d.Cache.breaks, notes: &d.Cache.notes}
 }
 
 // promptVersion is stored on every result and compared by the unchanged
@@ -457,14 +459,23 @@ func (p *Pipeline) judge(ctx context.Context, rec cve.Record, text []cve.Range, 
 // judgeHit sets whether h is affected from the text's ranges and the
 // publisher's for its product. When only a range with no upper bound holds
 // h's version, the package's release notes may name the fix that closes it;
-// if they do not, h is marked OpenEnded and the result goes to review.
+// if they do not, h.OpenEnded says why and the result goes to review.
 func (p *Pipeline) judgeHit(ctx context.Context, rec cve.Record, text []cve.Range, h *cve.AssetHit) {
 	pub := p.publisherRanges(rec, []cve.AssetHit{*h})
-	h.Affected, h.OpenEnded = match.Affected(h.Version, text, pub, "")
-	if h.OpenEnded {
-		if fix := p.fixFromNotes(ctx, rec.ID, *h); fix != "" {
-			h.Affected, h.OpenEnded = match.Affected(h.Version, text, pub, fix)
-		}
+	h.OpenEnded = ""
+	affected, open := match.Affected(h.Version, text, pub, "")
+	h.Affected = affected
+	if !open {
+		return
+	}
+	fix, why := p.FixFromNotes(ctx, rec.ID, *h)
+	if fix != "" {
+		// Still open: the fix is below h's version on another line (a backport).
+		h.Affected, open = match.Affected(h.Version, text, pub, fix)
+		why = "the release notes name the fix in " + fix + ", on another line than " + h.Version
+	}
+	if open {
+		h.OpenEnded = why
 	}
 }
 

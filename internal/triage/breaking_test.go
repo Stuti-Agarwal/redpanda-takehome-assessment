@@ -259,30 +259,3 @@ func TestCombineBreaking(t *testing.T) {
 		}
 	}
 }
-
-// The page text is in the shape fetch gives a GitHub releases page: one line,
-// each release after "<who> released this <date>", its tag first. The CVE
-// sentences are made up; aiohttp's real notes name no CVE.
-func TestFixedIn(t *testing.T) {
-	const head = "Releases · aio-libs/aiohttp 3.14.5 Latest Compare Security fix for CVE-2025-69223 elsewhere. "
-	rel := func(tag, body string) string {
-		return "github-actions released this 11 Oct 00:56 v" + tag + " This tag was signed. " + body + " "
-	}
-	for name, c := range map[string]struct {
-		text, want string
-	}{
-		"one release names the fix": {head + rel("3.14.5", "Bug fixes Stopped failing the WebSocket connection.") +
-			rel("3.13.3", "Security fixes Fixed CVE-2025-69223 in the request parser."), "3.13.3"},
-		"a backport and the main line: the higher": {rel("3.13.3", "Security fix for CVE-2025-69223.") +
-			rel("3.12.16", "Backported the security fix for cve-2025-69223."), "3.13.3"},
-		"a tag page":               {"bdraco released this 03 Jan 17:27 · 5064 commits to master since this release v3.13.3 Fixed CVE-2025-69223.", "3.13.3"},
-		"named, but not as fixed":  {rel("3.13.3", "CVE-2025-69223 affects older releases. We fixed a typo."), ""},
-		"another CVE":              {rel("3.13.3", "Fixed CVE-2025-69224."), ""},
-		"only the header names it": {head, ""},
-		"no page":                  {"", ""},
-	} {
-		if got := fixedIn(c.text, "CVE-2025-69223"); got != c.want {
-			t.Errorf("%s: got %q, want %q", name, got, c.want)
-		}
-	}
-}

@@ -76,7 +76,7 @@ const (
 	reasonKeptOnKEV       = "the CVE is known exploited, so a match the model said is not the same software was kept; confirm it: "
 	reasonNameOnlyPackage = "matched only on a package name with no publisher; confirm it is the same software"
 	reasonUnclearName     = "possible match not confirmed: "
-	reasonOpenEnded       = "affected only through a range with no upper bound, and no release notes named the fixed version; confirm whether a fix exists: "
+	reasonOpenEnded       = "affected only through a range with no upper bound that release notes did not close; confirm whether a fix exists: "
 )
 
 // withMatchChecks adds the checks of what the match established to those
@@ -90,7 +90,7 @@ const (
 //   - unclear close name: a package whose name is close to the advisory's
 //     was neither confirmed nor rejected (see linkNames).
 //   - open-ended: an affected asset is held only by a range with no upper
-//     bound, and no release notes named the fix (see judgeHit).
+//     bound, and release notes did not close it (see judgeHit, FixFromNotes).
 func withMatchChecks(action Action, failed []string, f Facts, m cve.Match) (Action, []string) {
 	var review []string
 	if kept := keptNames(m); kept != "" {
@@ -169,8 +169,8 @@ func nameOnly(m cve.Match) bool {
 func openEndedAssets(m cve.Match) string {
 	var out []string
 	for _, h := range m.Assets {
-		if h.OpenEnded && h.Affected == cve.Yes && h.ConfirmedBy == "" {
-			out = append(out, h.Name+" "+h.Version)
+		if h.OpenEnded != "" && h.Affected == cve.Yes && h.ConfirmedBy == "" {
+			out = append(out, h.Name+" "+h.Version+" ("+h.OpenEnded+")")
 		}
 	}
 	return strings.Join(out, ", ")

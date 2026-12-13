@@ -1,0 +1,13 @@
+{
+  "type": "object",
+  "properties": {
+    "verdict": {
+      "type": "string",
+      "enum": ["fixed", "not_fixed", "unclear"]
+    },
+    "release": { "type": "string" },
+    "quote": { "type": "string" }
+  },
+  "required": ["verdict", "release", "quote"],
+  "additionalProperties": false
+}

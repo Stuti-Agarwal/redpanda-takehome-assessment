@@ -8,7 +8,6 @@ import (
 	"context"
 	_ "embed"
 	"encoding/json"
-	"regexp"
 	"slices"
 	"strings"
 
@@ -170,56 +169,4 @@ func (p *Pipeline) repository(cveID string, a cve.AssetHit) string {
 		}
 	}
 	return ""
-}
-
-// fixFromNotes returns the version whose release notes say it fixes cveID,
-// for an asset affected only through a range with no upper bound. It reads
-// the package's GitHub releases page, the source the breaking-change step
-// reads, through the same fetcher. "" when reading release notes is off,
-// no repository is known for the package, or no release names the fix.
-//
-// shortcut: reads the first releases page only, cut to FETCH_MAX_CHARS; a fix
-// in an older release is not found and the result goes to review. Page back
-// through "?page=N" if that sends too much to review.
-func (p *Pipeline) fixFromNotes(ctx context.Context, cveID string, a cve.AssetHit) string {
-	if !p.o.ReleaseNotes {
-		return ""
-	}
-	repo := p.repository(cveID, a)
-	if repo == "" {
-		return ""
-	}
-	for _, d := range p.d.Fetcher.Advisories(ctx, []cve.Reference{{URL: repo + "/releases"}}, "") {
-		if fix := fixedIn(d.Text, cveID); fix != "" {
-			return fix
-		}
-	}
-	return ""
-}
-
-// releaseTag is the first dotted version after "released this" on a GitHub
-// releases page ("… released this 11 Oct 00:56 v3.14.5 …").
-var releaseTag = regexp.MustCompile(`\bv?(\d+(?:\.\d+)+)\b`)
-
-// fixedIn returns the highest release on a GitHub releases page (as text, one
-// line) whose notes have a sentence naming cveID and a fix. The highest, not
-// the lowest: a fix backported to an older line must not clear the versions
-// between the two. "" when no release names it.
-func fixedIn(text, cveID string) string {
-	best := ""
-	for _, release := range strings.Split(text, " released this ")[1:] {
-		tag := releaseTag.FindStringSubmatchIndex(release)
-		if tag == nil {
-			continue
-		}
-		version, notes := release[tag[2]:tag[3]], release[tag[1]:]
-		names := slices.ContainsFunc(strings.Split(notes, ". "), func(s string) bool {
-			s = strings.ToLower(s)
-			return strings.Contains(s, strings.ToLower(cveID)) && strings.Contains(s, "fix")
-		})
-		if c, _ := match.Compare(version, best); names && (best == "" || c > 0) {
-			best = version
-		}
-	}
-	return best
 }

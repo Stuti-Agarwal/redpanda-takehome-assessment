@@ -29,7 +29,7 @@ type fakeLLM struct {
 }
 
 func (f *fakeLLM) Complete(_ context.Context, system, user string, _ []byte) (string, error) {
-	step := map[string]string{routeSystem: "route", extractSystem: "extract", extractVerifySystem: "verify", decideSystem: "decide", singleSystem: "single", linkSystem: "link", breakingSystem: "breaking"}[system]
+	step := map[string]string{routeSystem: "route", extractSystem: "extract", extractVerifySystem: "verify", decideSystem: "decide", singleSystem: "single", linkSystem: "link", breakingSystem: "breaking", notesSystem: "notes"}[system]
 	if f.calls == nil {
 		f.calls = map[string]int{}
 	}
@@ -909,48 +909,63 @@ func TestPublisherRangeCanClear(t *testing.T) {
 	}
 }
 
-// releases serves a GitHub releases page for a "/releases" URL and nothing
-// else.
-type releases string
+// releasesPage serves a GitHub releases page for a "/releases" URL and
+// nothing else.
+type releasesPage string
 
-func (r releases) Advisories(_ context.Context, refs []cve.Reference, _ string) []cve.Document {
+func (r releasesPage) Advisories(_ context.Context, refs []cve.Reference, _ string) []cve.Document {
 	if len(refs) == 1 && strings.HasSuffix(refs[0].URL, "/releases") && r != "" {
 		return []cve.Document{{URL: refs[0].URL, Text: string(r)}}
 	}
 	return nil
 }
 
-// "5.0.0 and later" has no upper bound. With no release notes naming the fix
-// the result goes to review; release notes that name it close the range there.
+// notesJSON is a release-notes answer.
+func notesJSON(verdict, release, quote string) string {
+	b, _ := json.Marshal(notesAnswer{Verdict: verdict, Release: release, Quote: quote})
+	return string(b)
+}
+
+// "5.0.0 and later" has no upper bound. The release notes, read by the
+// model, may name the fix that closes it; otherwise the result goes to
+// review with the reason why.
 func TestOpenEndedRange(t *testing.T) {
 	const said = "Acme Server 5.0.0 and later is affected"
-	page := func(tag string) releases {
-		return releases("Releases · acme/server github-actions released this 11 Oct 00:56 v5.4.0 Features Faster parsing. " +
-			"github-actions released this 02 Oct 10:12 v" + tag + " Bug fixes Security fix for CVE-2026-10001 in the parser. ")
+	const fixed = "Security fix for CVE-2026-10001 in the parser"
+	page := func(tag string) releasesPage {
+		return releasesPage("Releases · acme/server github-actions released this 11 Oct 00:56 v5.4.0 Features Faster parsing. " +
+			"github-actions released this 02 Oct 10:12 v" + tag + " Bug fixes " + fixed + ". ")
 	}
 	goMod := match.Asset{Name: "billing/go.mod:github.com/acme/server@5.3.10", Vendor: "Acme", Product: "Acme Server", Version: "5.3.10",
 		Ecosystem: "go", Package: "github.com/acme/server", Source: "go.mod", Repo: "billing"}
 	for name, c := range map[string]struct {
 		asset  match.Asset
 		notes  Fetcher
+		answer string // the model's; "" means it must not be asked
 		want   cve.Tri
-		review bool
+		why    string // in the review reason; "" means no review
 	}{
-		"no repository known: review":               {handWritten, nil, cve.Yes, true},
-		"notes do not name the CVE: review":         {goMod, page("5.3.12")[:60], cve.Yes, true},
-		"notes name 5.3.12: affected, no review":    {goMod, page("5.3.12"), cve.Yes, false},
-		"notes name 5.3.8: not affected, no review": {goMod, page("5.3.8"), cve.No, false},
+		"no repository known":       {handWritten, page("5.3.12"), "", cve.Yes, "no GitHub repository"},
+		"the page does not name it": {goMod, page("5.3.12")[:60], "", cve.Yes, "no release on the first releases page"},
+		"fixed in 5.3.12":           {goMod, page("5.3.12"), notesJSON("fixed", "v5.3.12", fixed), cve.Yes, ""},
+		"fixed in 5.3.8":            {goMod, page("5.3.8"), notesJSON("fixed", "5.3.8", fixed), cve.No, ""},
+		"a backport to 5.2.9":       {goMod, page("5.2.9"), notesJSON("fixed", "5.2.9", fixed), cve.Yes, "on another line than 5.3.10"},
+		"quote not on the page":     {goMod, page("5.3.8"), notesJSON("fixed", "5.3.8", "Fixed CVE-2026-10001 in all versions"), cve.Yes, "quote is not in that release"},
+		"unclear":                   {goMod, page("5.3.8"), notesJSON("unclear", "", ""), cve.Yes, "could not tell"},
 	} {
 		rec := acme
 		rec.Description = said + "."
 		ext := cve.Extraction{Vendor: "Acme", Product: "Acme Server", AttackVector: "network", AffectedRanges: []cve.Range{{From: "5.0.0"}},
 			Evidence: []cve.Evidence{{Field: "affected_ranges", Quote: said, Source: "nvd"}}}
 		b, _ := json.Marshal(ext)
-		llm := &fakeLLM{answers: map[string][]string{"route": {routeVendor}, "extract": {string(b)}, "decide": {decideJSON("P3")}}}
+		llm := &fakeLLM{answers: map[string][]string{"route": {routeVendor}, "extract": {string(b)}, "decide": {decideJSON("P3")}, "notes": {c.answer}}}
 		res := run(t, setup{llm: llm, assets: []match.Asset{c.asset}, notes: c.notes}, rec)
 		review := strings.Contains(res.ReviewReason, "no upper bound")
-		if res.Match.Affected != c.want || review != c.review {
-			t.Errorf("%s: affected %s, review %v (%q); want %s, %v", name, res.Match.Affected, review, res.ReviewReason, c.want, c.review)
+		if res.Match.Affected != c.want || review != (c.why != "") || !strings.Contains(res.ReviewReason, c.why) {
+			t.Errorf("%s: affected %s, review reason %q; want %s, %q", name, res.Match.Affected, res.ReviewReason, c.want, c.why)
+		}
+		if asked := llm.calls["notes"]; asked != map[bool]int{true: 0, false: 1}[c.answer == ""] {
+			t.Errorf("%s: %d release-notes calls", name, asked)
 		}
 	}
 }

@@ -23,11 +23,11 @@ import (
 const LinkPromptVersion = "link-v3" // v3: every name of a CVE in one call, rule filters first
 
 // Prompts and SinglePrompts are what a result stores as its prompt version
-// in multi and single mode. Both modes ask the same-package and
-// breaking-change questions, so both carry those versions.
+// in multi and single mode. Both modes ask the same-package, breaking-change
+// and release-notes fix questions, so both carry those versions.
 const (
-	Prompts       = PromptVersion + "+" + LinkPromptVersion + "+" + BreakingPromptVersion
-	SinglePrompts = SinglePromptVersion + "+" + LinkPromptVersion + "+" + BreakingPromptVersion
+	Prompts       = PromptVersion + "+" + LinkPromptVersion + "+" + BreakingPromptVersion + "+" + NotesPromptVersion
+	SinglePrompts = SinglePromptVersion + "+" + LinkPromptVersion + "+" + BreakingPromptVersion + "+" + NotesPromptVersion
 )
 
 // maxNameChecks caps the names one CVE puts to the model: the owner's

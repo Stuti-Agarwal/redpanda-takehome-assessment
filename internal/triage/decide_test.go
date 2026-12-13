@@ -114,8 +114,8 @@ func TestWithMatchChecks(t *testing.T) {
 	nameOnlyPkg := cve.Match{Assets: []cve.AssetHit{{Name: "pkg", Affected: cve.Yes, NameOnly: true}}}
 	unclearPkg := exact
 	unclearPkg.NameChecks = []cve.NameCheck{{Product: "Next.js", Ecosystem: "npm", Package: "nextjs", Verdict: "unclear"}}
-	openEnded := cve.Match{Assets: []cve.AssetHit{{Name: "billing", Version: "5.3.10", Repo: "billing", Affected: cve.Yes, OpenEnded: true}}}
-	confirmed := cve.Match{Assets: []cve.AssetHit{{Name: "billing", Version: "5.3.10", Repo: "billing", Affected: cve.Yes, OpenEnded: true, ConfirmedBy: "govulncheck"}}}
+	openEnded := cve.Match{Assets: []cve.AssetHit{{Name: "billing", Version: "5.3.10", Repo: "billing", Affected: cve.Yes, OpenEnded: "no GitHub repository is known for the package"}}}
+	confirmed := cve.Match{Assets: []cve.AssetHit{{Name: "billing", Version: "5.3.10", Repo: "billing", Affected: cve.Yes, OpenEnded: "no GitHub repository is known for the package", ConfirmedBy: "govulncheck"}}}
 	unreached := "a scan of billing found no call path to the vulnerable code"
 	for name, c := range map[string]struct {
 		action Action
@@ -131,7 +131,7 @@ func TestWithMatchChecks(t *testing.T) {
 		"not reached, exploited":            {Publish, nil, Facts{InInventory: true, Affected: cve.Yes, Reachable: cve.No, KEV: true}, exact, Publish, ""},
 		"name-only package":                 {Publish, nil, ran, nameOnlyPkg, Review, reasonNameOnlyPackage},
 		"unclear close name":                {Publish, nil, ran, unclearPkg, Review, reasonUnclearName + "nextjs (npm) for Next.js"},
-		"open-ended range":                  {Publish, nil, ran, openEnded, Review, reasonOpenEnded + "billing 5.3.10"},
+		"open-ended range":                  {Publish, nil, ran, openEnded, Review, reasonOpenEnded + "billing 5.3.10 (no GitHub repository is known for the package)"},
 		"open-ended, scanner named the fix": {Publish, nil, ran, confirmed, Publish, ""},
 		"verify becomes review":             {Verify, []string{reasonNoAdvisory}, notRan, noCallPath, Review, unreached},
 		"after an existing review":          {Review, []string{reasonNoQuote}, ran, nameOnlyPkg, Review, reasonNameOnlyPackage},

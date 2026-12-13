@@ -2,6 +2,7 @@ package triage
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
@@ -42,15 +43,16 @@ func TestJudgeNotes(t *testing.T) {
 		fixes string // joined with ","
 		why   string
 	}{
-		"fixed, tag with a prefix":          {fixed(notesFix{"release-3.13.3", main}), "3.13.3", ""},
-		"fixed on two lines":                {fixed(notesFix{"3.13.3", main}, notesFix{"v3.12.16", backport}), "3.13.3,3.12.16", ""},
-		"not a release on the page":         {fixed(notesFix{"3.13.4", main}), "", "not a release on the page"},
-		"quote from another release":        {fixed(notesFix{"3.12.16", main}), "", "quote is not in that release"},
-		"quote without the CVE":             {fixed(notesFix{"3.13.3", "Security fixes Fixed"}), "", "does not name"},
-		"one bad entry sends all to review": {fixed(notesFix{"3.13.3", main}, notesFix{"3.12.16", main}), "", "quote is not in that release"},
-		"fixed but no release listed":       {fixed(), "", "could not tell"},
-		"not fixed":                         {notesAnswer{Verdict: "not_fixed"}, "", "no release fixes it"},
-		"no answer":                         {notesAnswer{}, "", "could not tell"},
+		"fixed, tag with a prefix":            {fixed(notesFix{"release-3.13.3", main, ""}), "3.13.3", ""},
+		"fixed on two lines":                  {fixed(notesFix{"3.13.3", main, ""}, notesFix{"v3.12.16", backport, ""}), "3.13.3,3.12.16", ""},
+		"quote starts with the version shown": {fixed(notesFix{"3.13.3", "3.13.3 Security fixes Fixed CVE-2025-69223", ""}), "3.13.3", ""},
+		"not a release on the page":           {fixed(notesFix{"3.13.4", main, ""}), "", "not a release on the page"},
+		"quote from another release":          {fixed(notesFix{"3.12.16", main, ""}), "", "quote is not in that release"},
+		"quote without the CVE":               {fixed(notesFix{"3.13.3", "Security fixes Fixed", ""}), "", "does not name"},
+		"one bad entry sends all to review":   {fixed(notesFix{"3.13.3", main, ""}, notesFix{"3.12.16", main, ""}), "", "quote is not in that release"},
+		"fixed but no release listed":         {fixed(), "", "could not tell"},
+		"not fixed":                           {notesAnswer{Verdict: "not_fixed"}, "", "no release fixes it"},
+		"no answer":                           {notesAnswer{}, "", "could not tell"},
 	} {
 		r := judgeNotes(c.ans, "CVE-2025-69223", named)
 		if strings.Join(r.fixes, ",") != c.fixes || !strings.Contains(r.why, c.why) || (c.why == "") != (r.why == "") {
@@ -68,17 +70,24 @@ func TestFixLineCheck(t *testing.T) {
 	const fixes = "[CVE-2026-96460 ] Token from token exchange can have unlimited expiration"
 	page := releasesPage("Releases github-actions released this 02 Oct 10:12 26.8.2 Security fixes " + incomplete + " #54693 " + bypass + " #54701 " + fixes + " #54700 ")
 	answer := func(quote string) string { return notesJSON("fixed", quote, "26.8.2") }
+	withHeading := func(h string) string {
+		b, _ := json.Marshal(notesAnswer{Verdict: "fixed", Fixes: []notesFix{{"26.8.2", fixes, h}}})
+		return string(b)
+	}
 	for name, c := range map[string]struct {
 		cve, notes, line string
 		err              error // the line check call's
 		fixes, why       string
+		sent             string // in the line check's prompt; "" for none
 	}{
-		"yes":                                  {"CVE-2026-96460", answer(fixes), `{"fixes_itself":"yes"}`, nil, "26.8.2", ""},
-		"a release listed twice, checked once": {"CVE-2026-96460", notesJSON("fixed", fixes, "26.8.2", "v26.8.2"), `{"fixes_itself":"yes"}`, nil, "26.8.2", ""},
-		"the line check call fails":            {"CVE-2026-96460", answer(fixes), "", errors.New("timeout"), "", "line check failed"},
-		"no: incomplete fix of CVE-2026-7307":  {"CVE-2026-7307", answer(incomplete), `{"fixes_itself":"no"}`, nil, "", "second reading"},
-		"no: bypasses CVE-2026-16102 fix":      {"CVE-2026-16102", answer(bypass), `{"fixes_itself":"no"}`, nil, "", "second reading"},
-		"bad JSON":                             {"CVE-2026-96460", answer(fixes), `yes`, nil, "", "second reading"},
+		"yes":                                  {"CVE-2026-96460", answer(fixes), `{"fixes_itself":"yes"}`, nil, "26.8.2", "", ""},
+		"the heading goes with the line":       {"CVE-2026-96460", withHeading("Security fixes"), `{"fixes_itself":"yes"}`, nil, "26.8.2", "", "<<<SOURCE section of release 26.8.2 up to the line>>>\nsecurity fixes [cve-2026-110931 ]"},
+		"a heading not on the page is dropped": {"CVE-2026-96460", withHeading("Bug fixes"), `{"fixes_itself":"yes"}`, nil, "26.8.2", "", ""},
+		"a release listed twice, checked once": {"CVE-2026-96460", notesJSON("fixed", fixes, "26.8.2", "v26.8.2"), `{"fixes_itself":"yes"}`, nil, "26.8.2", "", ""},
+		"the line check call fails":            {"CVE-2026-96460", answer(fixes), "", errors.New("timeout"), "", "line check failed", ""},
+		"no: incomplete fix of CVE-2026-7307":  {"CVE-2026-7307", answer(incomplete), `{"fixes_itself":"no"}`, nil, "", "second reading", ""},
+		"no: bypasses CVE-2026-16102 fix":      {"CVE-2026-16102", answer(bypass), `{"fixes_itself":"no"}`, nil, "", "second reading", ""},
+		"bad JSON":                             {"CVE-2026-96460", answer(fixes), `yes`, nil, "", "second reading", ""},
 	} {
 		llm := &fakeLLM{answers: map[string][]string{"notes": {c.notes}, "fixline": {c.line}}, errs: map[string]error{"fixline": c.err}}
 		p := New(Deps{LLM: llm, Fetcher: page, Vulns: osv.NewIndex([]osv.Vuln{{Repo: "r", Source: "s", Package: "keycloak", CVEs: []string{c.cve}, Repository: repo}})},
@@ -86,6 +95,26 @@ func TestFixLineCheck(t *testing.T) {
 		got, why := p.FixFromNotes(context.Background(), c.cve, cve.AssetHit{Package: "keycloak", Ecosystem: "maven", Repo: "r", Source: "s"})
 		if strings.Join(got, ",") != c.fixes || !strings.Contains(why, c.why) || (c.why == "") != (why == "") || llm.calls["fixline"] != 1 {
 			t.Errorf("%s: got %q, %q after %d line checks; want %q, %q", name, got, why, llm.calls["fixline"], c.fixes, c.why)
+		}
+		prompt := llm.users[len(llm.users)-1]
+		if headed := strings.Contains(prompt, "section of release"); headed != (c.sent != "") || !strings.Contains(prompt, c.sent) {
+			t.Errorf("%s: line check prompt %q, want it to hold %q", name, prompt, c.sent)
+		}
+	}
+}
+
+func TestSection(t *testing.T) {
+	const text = "26.8.2 Security fixes [CVE-1 ] Bad cookie #1 Known issues [CVE-2 ] Token expiry #2 Bug fixes #3 crash"
+	const quote = "[CVE-2 ] Token expiry"
+	for h, want := range map[string]string{
+		"Security fixes":  "security fixes [cve-1 ] bad cookie #1 known issues", // the later heading goes too
+		"known  ISSUES":   "known issues",                                       // the same once normalised
+		"Bug fixes":       "",                                                   // after the line
+		"Release summary": "",                                                   // not on the page
+		"":                "",
+	} {
+		if got := section(text, notesFix{"26.8.2", quote, h}); got != want {
+			t.Errorf("heading %q: got %q, want %q", h, got, want)
 		}
 	}
 }

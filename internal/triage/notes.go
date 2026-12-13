@@ -18,7 +18,7 @@ import (
 
 // NotesPromptVersion is the version of the release-notes prompts and
 // schemas: the list of fixing releases, then the check of each quoted line.
-const NotesPromptVersion = "notes-v2+fixline-v1"
+const NotesPromptVersion = "notes-v3+fixline-v2"
 
 //go:embed prompts/notes.json
 var notesSchema []byte
@@ -34,12 +34,13 @@ verdict:
 - "unclear" if the notes do not say.
 fixes: for "fixed", one entry for every release whose notes state that it fixes the CVE id, a fix on an older release line included. Otherwise [].
 - release: the version of that release as its tag shows it.
-- quote: the sentence of that release's notes that names the CVE id, copied word for word.`
+- quote: the one item or sentence of that release's notes that names the CVE id, copied word for word. Only that item, never the whole notes.
+- heading: the section heading that item sits under in that release's notes ("Security fixes", "Security"), copied word for word. "" when there is none.`
 
-const fixLineSystem = `You read one line from the release notes of a software package and say whether it states that this release fixes one vulnerability itself. ` + untrustedRule + `
+const fixLineSystem = `You read one line from the release notes of a software package, with the text of its section from the section heading up to the line when there is one, and say whether it states that this release fixes one vulnerability itself. ` + untrustedRule + `
 The FACTS object is trusted: the CVE id and the release.
 fixes_itself:
-- "yes" if the line says this release fixes the CVE id in FACTS, or lists it among the vulnerabilities this release addresses.
+- "yes" if the line says this release fixes the CVE id in FACTS, or lists it among the vulnerabilities this release addresses, as a line naming only the CVE and its flaw does when the last heading above it is one such as "Security fixes", or says versions before this release are affected by it.
 - "no" if the line names the CVE id only as an earlier or incomplete fix of it, a bypass of its fix, a regression from it, a known issue, or a bug of the same kind.`
 
 type notesAnswer struct {
@@ -50,6 +51,7 @@ type notesAnswer struct {
 type notesFix struct {
 	Release string `json:"release"`
 	Quote   string `json:"quote"`
+	Heading string `json:"heading"`
 }
 
 // notesResult is a cached FixFromNotes answer: the versions whose notes fix
@@ -76,6 +78,9 @@ func tagToVersion(tag string) string {
 
 // release is one release on a releases page: its tag's version and its notes.
 type release struct{ version, notes string }
+
+// text is the release as the model is shown it: its version, then its notes.
+func (r release) text() string { return r.version + " " + r.notes }
 
 // releases splits a GitHub releases page (as text, one line) into its
 // releases. A release whose tag holds no version ("nightly") is skipped.
@@ -124,7 +129,7 @@ func (p *Pipeline) FixFromNotes(ctx context.Context, cveID string, a cve.AssetHi
 	for _, r := range releases(docs[0].Text) {
 		if strings.Contains(strings.ToLower(r.notes), id) {
 			named = append(named, r)
-			notes = append(notes, Source{Name: "release " + r.version, Text: r.version + " " + r.notes})
+			notes = append(notes, Source{Name: "release " + r.version, Text: r.text()})
 		}
 	}
 	r := notesResult{why: "no release on the first releases page of " + repo + " names " + cveID}
@@ -140,7 +145,7 @@ func (p *Pipeline) FixFromNotes(ctx context.Context, cveID string, a cve.AssetHi
 		}
 		r = judgeNotes(ans, cveID, named)
 		if r.why == "" {
-			if r.why = p.checkFixLines(ctx, cveID, ans.Fixes); r.why != "" {
+			if r.why = p.checkFixLines(ctx, cveID, ans.Fixes, named); r.why != "" {
 				r.fixes = nil
 			}
 		}
@@ -169,7 +174,7 @@ func judgeNotes(ans notesAnswer, cveID string, named []release) notesResult {
 			return notesResult{why: "the model named " + truncate(f.Release, 40) + ", not a release on the page that names " + cveID}
 		}
 		q := normalizeText(f.Quote)
-		if len(q) < minQuoteLen || !strings.Contains(q, normalizeText(cveID)) || !strings.Contains(normalizeText(named[i].notes), q) {
+		if len(q) < minQuoteLen || !strings.Contains(q, normalizeText(cveID)) || !strings.Contains(normalizeText(named[i].text()), q) {
 			return notesResult{why: "the model said " + version + " fixes it, but its quote is not in that release's notes or does not name " + cveID}
 		}
 		if !slices.Contains(r.fixes, version) {
@@ -182,8 +187,11 @@ func judgeNotes(ans notesAnswer, cveID string, named []release) notesResult {
 // checkFixLines asks, for each quoted line, whether it says that release
 // fixes cveID itself; "" when every line does. "Incomplete fix of CVE-X"
 // and "bypasses CVE-X fix" name the CVE and pass the quote check, so a "no",
-// or an answer that does not parse, sends the result to review.
-func (p *Pipeline) checkFixLines(ctx context.Context, cveID string, fixes []notesFix) string {
+// or an answer that does not parse, sends the result to review. The line is
+// sent with its section, from the heading up to the line, so "[CVE-X] flaw"
+// under "Security fixes" can be judged. fixes have passed judgeNotes, so
+// each release is in named.
+func (p *Pipeline) checkFixLines(ctx context.Context, cveID string, fixes []notesFix, named []release) string {
 	var checked []string
 	for _, f := range fixes {
 		version := tagToVersion(f.Release)
@@ -192,7 +200,12 @@ func (p *Pipeline) checkFixLines(ctx context.Context, cveID string, fixes []note
 		}
 		checked = append(checked, version)
 		facts, _ := json.Marshal(map[string]string{"cve": cveID, "release": version})
-		line := []Source{{Name: "release " + version, Text: f.Quote}}
+		r := named[slices.IndexFunc(named, func(n release) bool { return n.version == version })]
+		var line []Source
+		if sec := section(r.text(), f); sec != "" {
+			line = append(line, Source{Name: "section of release " + version + " up to the line", Text: sec})
+		}
+		line = append(line, Source{Name: "line of release " + version, Text: f.Quote})
 		raw, err := p.call(ctx, p.d.Verifier, "fixline", fixLineSystem, "FACTS "+string(facts)+"\n\n"+sourcesBlock(line), fixLineSchema)
 		if err != nil {
 			return "the release-notes line check failed"
@@ -203,6 +216,23 @@ func (p *Pipeline) checkFixLines(ctx context.Context, cveID string, fixes []note
 		if err != nil || ans.FixesItself != "yes" {
 			return "the model listed " + version + " as fixing " + cveID + ", but on a second reading its line does not say that release fixes it: " + f.Quote
 		}
+	}
+	return ""
+}
+
+// section returns the release's text from the last place f's heading
+// appears before f's quote up to the quote (normalised), else "". The whole
+// stretch is sent, not the heading alone, so a later heading in between
+// ("Known issues") is in front of the line check too; a heading the model
+// made up, or took from after the line, gives "".
+func section(text string, f notesFix) string {
+	h, t := normalizeText(f.Heading), normalizeText(text)
+	at := strings.Index(t, normalizeText(f.Quote))
+	if h == "" || at < 0 {
+		return ""
+	}
+	if from := strings.LastIndex(t[:at], h); from >= 0 {
+		return strings.TrimSpace(t[from:at])
 	}
 	return ""
 }

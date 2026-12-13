@@ -59,9 +59,10 @@ func (g GitHub) In(scanned string) GitHub {
 
 // OpenPR opens one pull request for the proposal and returns its URL. It
 // makes no request at all unless Enabled. If the branch cve-fix/<cve_id>
-// already exists it returns "" and nil: an earlier triage of the same CVE
-// got there first, and its pull request (open, merged or closed by a person)
-// is the answer.
+// already exists it opens nothing and returns the URL of that branch's
+// newest pull request: an earlier triage (or a replay of this one) got there
+// first, and its pull request (open, merged or closed by a person) is the
+// answer. A branch with no pull request is an error.
 //
 // The change is recomputed from the manifest as it is on the default branch,
 // not copied from the local checkout, so a checkout that is behind cannot
@@ -70,8 +71,8 @@ func (g GitHub) In(scanned string) GitHub {
 // No error ever contains the token: errors name the method, path and status.
 //
 // shortcut: a failure after the branch is created leaves a branch without a
-// pull request and later runs skip it; delete the branch to retry. Move to a
-// GitHub App with a check for an open pull request when this runs unattended.
+// pull request, and later runs report it and open none; delete the branch to
+// retry. Move to a GitHub App when this runs unattended.
 func (g GitHub) OpenPR(ctx context.Context, cveID string, p Proposal) (url string, err error) {
 	if !g.Enabled() {
 		return "", nil
@@ -85,7 +86,18 @@ func (g GitHub) OpenPR(ctx context.Context, cveID string, p Proposal) (url strin
 	if status, err := g.call(ctx, http.MethodGet, repo+"/git/ref/heads/"+branch, nil, nil); err != nil {
 		return "", err
 	} else if status == http.StatusOK {
-		return "", nil
+		// The newest pull request first (GitHub's default order); one is enough.
+		owner, _, _ := strings.Cut(g.Repo, "/")
+		var prs []struct {
+			URL string `json:"html_url"`
+		}
+		if err := g.must(ctx, http.MethodGet, repo+"/pulls?head="+owner+":"+branch+"&state=all&per_page=1", nil, &prs); err != nil {
+			return "", err
+		}
+		if len(prs) == 0 {
+			return "", fmt.Errorf("fix: branch %s exists with no pull request; delete it to retry", branch)
+		}
+		return prs[0].URL, nil
 	}
 
 	var meta struct {

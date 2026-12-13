@@ -1,6 +1,6 @@
 // Uses a fake client to assert ordering: produce ack happens before commit, and a failed produce never commits.
 // A handler error after retries yields one DLQ record with the right headers and the offset still commits.
-// Shutdown mid-record and a closed gate leave records uncommitted; an outage holds a record instead of dead-lettering it; a fetch error does not spin; BeforeBatch runs once per poll.
+// Shutdown mid-record and a closed gate leave records uncommitted; an outage holds a record instead of dead-lettering it, a model 500 included (a 400 is not held); a fetch error does not spin; BeforeBatch runs once per poll.
 
 package kafka
 
@@ -10,13 +10,18 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/twmb/franz-go/pkg/kgo"
 
+	"cvetriage/internal/config"
+	"cvetriage/internal/llm"
 	"cvetriage/internal/retry"
 )
 
@@ -291,6 +296,47 @@ func TestOutageHoldsTheRecordInsteadOfDeadLettering(t *testing.T) {
 	c.Down = isDown
 	if run(); calls != 2 {
 		t.Errorf("handler calls %d, want 2", calls)
+	}
+}
+
+// A crashed Ollama runner answers 500. Each attempt's first model call
+// succeeds and resets the breaker, so it never opens; the record must still
+// be held and finish once the runner is back. A 400 is dead-lettered at once.
+// Down is the worker's, model part only.
+func TestModelServer500HoldsTheRecord(t *testing.T) {
+	for name, c := range map[string]struct {
+		status int
+		events string
+	}{
+		"runner crashed": {500, "produce triage.results, commit 0/5"},
+		"bad request":    {400, "produce triage.dlq, commit 0/5"},
+	} {
+		var fails atomic.Int32
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			raw, _ := io.ReadAll(r.Body)
+			if strings.Contains(string(raw), `"decide"`) && fails.Add(1) <= 3 { // more than one round of two attempts
+				w.WriteHeader(c.status)
+				io.WriteString(w, `{"error":"llama-server process no longer running: -1 "}`)
+				return
+			}
+			io.WriteString(w, `{"choices":[{"message":{"role":"assistant","content":"{}"}}]}`)
+		}))
+		t.Cleanup(srv.Close)
+		breaker := &llm.Breaker{Failures: 2, Cooldown: time.Millisecond}
+		model := llm.New(config.LLM{BaseURL: srv.URL, Model: "m", Timeout: 5 * time.Second}, breaker)
+		con, run := start(t, func(ctx context.Context, in *kgo.Record) ([]*kgo.Record, error) {
+			for _, step := range []string{"extract", "decide"} {
+				if _, err := model.Complete(ctx, "s", step, nil); err != nil {
+					return nil, err
+				}
+			}
+			return result(ctx, in)
+		}, fetch(rec(0, 5)))
+		con.Down = func(err error) bool { return breaker.Open() || llm.Unavailable(err) }
+		fake, err := run()
+		if got := strings.Join(fake.events, ", "); err != nil || got != c.events {
+			t.Errorf("%s: err %v, events %s, want %s", name, err, got, c.events)
+		}
 	}
 }
 

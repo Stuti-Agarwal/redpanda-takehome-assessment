@@ -218,11 +218,12 @@ func run(ctx context.Context, getenv func(string) string) error {
 			}
 			return nil
 		},
-		// ErrOpen is checked as well as the current state: another
-		// partition's probe can close the breaker between this record's
-		// refusal and the check.
+		// The error is checked as well as the breaker: another partition's
+		// probe can close the breaker between this record's refusal and the
+		// check, and a step that succeeds between two failed ones resets the
+		// count, so a crashing model server may never open it.
 		Down: func(err error) bool {
-			return breaker.Open() || errors.Is(err, llm.ErrOpen) || !dbUp(context.Background())
+			return breaker.Open() || llm.Unavailable(err) || !dbUp(context.Background())
 		},
 		// A new graph load takes effect at the next poll batch.
 		BeforeBatch: pipeline.Reload,

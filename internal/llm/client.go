@@ -1,6 +1,7 @@
 // Client for any OpenAI-compatible endpoint (Ollama by default): Complete posts to /chat/completions with temperature 0 and a JSON schema.
 // Ping for readiness and the breaker's probe; request timeout and max tokens from config.
 // classify maps 429, 5xx, 401, 403, 404 and network failures to transient errors and other 4xx to permanent ones.
+// Unavailable tells the worker which transient errors mean the server is down, so it holds the record.
 
 package llm
 
@@ -11,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"strings"
 	"time"
@@ -158,12 +160,12 @@ func (c *Client) post(ctx context.Context, body []byte) (string, error) {
 	}
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return "", fmt.Errorf("model call: %w", err)
+		return "", serverDown(fmt.Errorf("model call: %w", err))
 	}
 	defer resp.Body.Close()
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes))
 	if err != nil {
-		return "", fmt.Errorf("read model response: %w", err)
+		return "", serverDown(fmt.Errorf("read model response: %w", err))
 	}
 	if err := classify(resp.StatusCode, raw); err != nil {
 		return "", err
@@ -226,6 +228,12 @@ func (c *Client) Ping(ctx context.Context) error {
 // record within seconds of a bad key or a proxy that refuses us, so they
 // open the breaker and hold the records instead. Any other 4xx means the
 // request itself is wrong and will fail the same way again.
+//
+// Every transient status is also marked Unavailable. Ollama answers 500 both
+// when its runner crashed ("llama-server process no longer running") and for
+// some faults a request causes; the body cannot tell them apart reliably, so
+// a 500 is held like an outage. A request that keeps causing one is still
+// dead-lettered once the consumer's outage rounds run out.
 func classify(status int, body []byte) error {
 	if status == http.StatusOK {
 		return nil
@@ -235,10 +243,34 @@ func classify(status int, body []byte) error {
 	err := fmt.Errorf("model call: status %d: %s", status, msg)
 	switch status {
 	case http.StatusTooManyRequests, http.StatusNotFound, http.StatusUnauthorized, http.StatusForbidden:
-		return err
+		return unavailable{err}
 	}
 	if status >= 500 {
-		return err
+		return unavailable{err}
 	}
 	return retry.Permanent(err)
+}
+
+// unavailable marks an error that is about the model server, not the request.
+type unavailable struct{ error }
+
+func (u unavailable) Unwrap() error { return u.error }
+
+// serverDown marks a transport failure (refused, reset, cut off) as
+// unavailable. A timeout is left unmarked: a slow call can be the record's own
+// size, and a server that hangs on every call still opens the breaker.
+func serverDown(err error) error {
+	if ne, ok := errors.AsType[net.Error](err); ok && ne.Timeout() {
+		return err
+	}
+	return unavailable{err}
+}
+
+// Unavailable reports whether err says the model server cannot answer right
+// now (breaker open, connection failed, a 5xx or another endpoint status), as
+// opposed to a bad request or a bad answer. The worker holds such a record
+// instead of dead-lettering it.
+func Unavailable(err error) bool {
+	_, ok := errors.AsType[unavailable](err)
+	return ok || errors.Is(err, ErrOpen)
 }

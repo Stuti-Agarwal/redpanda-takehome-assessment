@@ -80,6 +80,31 @@ func TestModelLinksACloseName(t *testing.T) {
 	}
 }
 
+// A product named for its project ("Apache Tomcat", "Spring Framework")
+// shares no stem with the Maven package that ships it, so before the
+// first-word candidates the model was never asked and the CVE came out as
+// "not in inventory" (dev rows CVE-2026-101296 and CVE-2026-41840).
+func TestModelIsAskedAboutAPackageOfTheProject(t *testing.T) {
+	for product, coord := range map[string]string{
+		"Apache Tomcat":    "org.apache.tomcat.embed:tomcat-embed-core",
+		"Spring Framework": "org.springframework:spring-core",
+	} {
+		quote := "Maven users should upgrade the package " + coord
+		asset := pkg("maven", coord, "5.3.10")
+		asset.Product = coord[strings.LastIndex(coord, ":")+1:]
+		rec := advisoryFor(product)
+		rec.Description += " " + quote + "."
+		llm := linkLLM(product, yes(quote))
+		res := run(t, setup{llm: llm, assets: []match.Asset{asset}}, rec)
+		if llm.calls["link"] != 1 || len(res.Match.NameChecks) != 1 || res.Match.NameChecks[0].Package != coord {
+			t.Fatalf("%s: %d questions, checks %+v", product, llm.calls["link"], res.Match.NameChecks)
+		}
+		if a := res.Match.Assets; len(a) != 1 || a[0].LinkedBy != "model" || a[0].Affected != cve.Yes {
+			t.Errorf("%s: assets %+v", product, a)
+		}
+	}
+}
+
 // "yes" links the package and nothing more: a version outside the affected
 // range is still not affected.
 func TestModelYesDoesNotDecideAffected(t *testing.T) {

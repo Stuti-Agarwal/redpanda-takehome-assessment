@@ -1,4 +1,4 @@
-// Stem and Inventory.Candidates: the base name match that finds a scanned package whose name differs from the advisory's product only by punctuation or a common affix (protobuf.js and protobufjs, Next.js and next).
+// Stem and Inventory.Candidates: the base name match that finds a scanned package whose name differs from the advisory's product only by punctuation or a common affix (protobuf.js and protobufjs, Next.js and next), or, when that finds nothing, whose first word is a word of the product (spring-core for Spring Framework).
 // A candidate is a question, never a match: the worker asks the model whether the two are the same software.
 // The same two patterns and word list are repeated in connect/streams/enrich_route.yaml (the router); change them together.
 
@@ -6,6 +6,7 @@ package match
 
 import (
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -45,17 +46,41 @@ func Stem(name string) string {
 
 // Candidates returns the scanned packages whose name may be another
 // spelling of product. A package spelled exactly like product (ignoring
-// case) is not a candidate: that is a name match already.
+// case) is not a candidate: that is a name match already. A product name
+// that reaches no asset and no stem may still be the project a package
+// belongs to, named by the package's first word (tomcat-embed-core for
+// "Apache Tomcat", spring-core for "Spring Framework"); those packages are
+// candidates too.
 func (inv *Inventory) Candidates(product string) []Asset {
-	stem := Stem(product)
-	if stem == "" {
-		return nil
-	}
 	var out []Asset
-	for _, a := range inv.byStem[stem] {
-		if !strings.EqualFold(product, a.Package) {
-			out = append(out, a)
+	if stem := Stem(product); stem != "" {
+		for _, a := range inv.byStem[stem] {
+			if !strings.EqualFold(product, a.Package) {
+				out = append(out, a)
+			}
 		}
 	}
+	if len(out) > 0 || len(inv.byProduct[inv.normalize(product)]) > 0 {
+		return out
+	}
+	w := words(product)
+	slices.Sort(w)
+	for _, word := range slices.Compact(w) {
+		out = append(out, inv.byWord[word]...)
+	}
 	return out
+}
+
+// firstWord is the first word of a package's own name, after the scope,
+// owner or Maven group (tomcat for org.apache.tomcat.embed:tomcat-embed-core).
+// It returns "" on the terms Stem does: under four characters, or a common word.
+func firstWord(pkg string) string {
+	if i := strings.LastIndexAny(pkg, "/:"); i >= 0 {
+		pkg = pkg[i+1:]
+	}
+	w := words(pkg)
+	if len(w) == 0 || len(w[0]) < 4 || commonWords[w[0]] {
+		return ""
+	}
+	return w[0]
 }

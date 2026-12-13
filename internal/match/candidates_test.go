@@ -43,7 +43,8 @@ func TestCandidates(t *testing.T) {
 		return Asset{Name: "repo/lock:" + name, Product: name, Package: name, Ecosystem: eco, Repo: "repo", Source: "lock"}
 	}
 	inv, err := New([]Asset{pkg("protobufjs", "npm"), pkg("next", "npm"), pkg("requests", "pypi"), pkg("google.golang.org/protobuf", "go"),
-		pkg("core", "npm"), {Name: "fw", Product: "nextjs"}}, nil)
+		pkg("core", "npm"), {Name: "fw", Product: "nextjs"}, pkg("org.springframework:spring-core", "maven"),
+		pkg("org.apache.tomcat.embed:tomcat-embed-core", "maven"), pkg("Django", "pypi"), pkg("django-cms", "pypi")}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -54,6 +55,10 @@ func TestCandidates(t *testing.T) {
 		"Requests":    "", // spelled the same: a name match already
 		"core.js":     "",
 		"left-pad":    "",
+		// No stem and no asset of that name: the packages whose first word is a word of it.
+		"Spring Framework": "org.springframework:spring-core",
+		"Apache Tomcat":    "org.apache.tomcat.embed:tomcat-embed-core",
+		"Django":           "", // a name match already, so django-cms is not asked
 	} {
 		got := ""
 		for i, a := range inv.Candidates(product) {

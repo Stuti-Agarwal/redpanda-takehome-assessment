@@ -1328,11 +1328,11 @@ func TestPublisherProductsStopsAtTen(t *testing.T) {
 // the model still reads.
 func TestDescriptionIsSanitized(t *testing.T) {
 	rec := acme
-	rec.Description = "A flaw in Acme Server​ allows‮ remote code execution."
+	rec.Description = "A flaw in Acme Server\u200b allows\u202e remote code execution."
 	llm := &fakeLLM{answers: map[string][]string{"route": {routeVendor}, "extract": {"Sorry, I could not find a product."}}}
 	run(t, setup{llm: llm}, rec)
 	for _, u := range llm.users {
-		if strings.ContainsAny(u, "​‮") {
+		if strings.ContainsAny(u, "\u200b\u202e") {
 			t.Fatalf("a prompt kept an invisible character: %q", u)
 		}
 	}

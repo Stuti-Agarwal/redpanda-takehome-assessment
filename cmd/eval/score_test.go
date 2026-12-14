@@ -11,6 +11,8 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -91,6 +93,22 @@ func TestAccuracyNeedsEnoughScoredRows(t *testing.T) {
 		if withheld := r.right == nil; withheld != (n < minScored) {
 			t.Errorf("%d rows: withheld=%v, out %q", n, withheld, out.String())
 		}
+	}
+}
+
+func TestScoreCountsTheRowsItRuns(t *testing.T) {
+	// The label file clears the bar; a one-row -only run must not.
+	id := "CVE-2021-26855"
+	saved := filepath.Join(t.TempDir(), "saved.json")
+	b, _ := json.Marshal(map[string]cve.Result{id: {CVEID: id}})
+	if err := os.WriteFile(saved, b, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	err := runScore(context.Background(), []string{"-model", "m", "-labels", "../../eval/labels.json", "-samples", testSamples,
+		"-inventory", "../../seed/infrastructure.json", "-load", saved, "-only", id}, &out)
+	if err != nil || !strings.Contains(out.String(), "NO ACCURACY PRINTED: this run scores 1 rows") {
+		t.Errorf("err %v, out %q", err, out.String())
 	}
 }
 

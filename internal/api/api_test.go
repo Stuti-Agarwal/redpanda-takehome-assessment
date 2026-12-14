@@ -2,7 +2,7 @@
 // A script tag inside a rationale or a quote is rendered escaped; a link that is not https is not rendered as a link.
 // Security headers are present on every response; every request reaches the store with a deadline; internal errors are not leaked.
 // The board marks a full column with "+", tags each card with its priority and links what it leaves out; the detail page says yes, no or unknown and explains each fix action.
-// Every P1 is in the P1 column whatever its status, tagged with it, and not in the review column.
+// Every P1 is in the P1 column whatever its status, tagged with it, and the review column's query leaves P1 out.
 
 package api
 
@@ -117,6 +117,9 @@ func TestBadRequests(t *testing.T) {
 		"/api/cves?limit=ten",
 		"/api/cves?since=yesterday",
 		"/api/cves?before=yesterday",
+		"/api/cves?before=2026-12-01T00:00:00Z",
+		"/api/cves?before=2026-12-01T00:00:00Z,CVE-26-1",
+		"/api/cves?before=,CVE-2026-10001",
 	} {
 		resp, body := get(t, s, target)
 		if resp.StatusCode != http.StatusBadRequest {
@@ -142,12 +145,12 @@ func TestBadRequests(t *testing.T) {
 
 func TestListFilter(t *testing.T) {
 	for target, want := range map[string]store.Filter{
-		"/api/cves":                                    {Limit: store.MaxLimit},
-		"/api/cves?limit=100000":                       {Limit: store.MaxLimit},
-		"/api/cves?limit=7":                            {Limit: 7},
-		"/api/cves?priority=p1&status=REVIEW":          {Priority: "P1", Status: "review", Limit: store.MaxLimit},
-		"/api/cves?since=2026-12-01T00:00:00Z":         {Since: time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC), Limit: store.MaxLimit},
-		"/api/cves?before=2026-12-01T00:00:00.123456Z": {Before: time.Date(2026, 12, 1, 0, 0, 0, 123456000, time.UTC), Limit: store.MaxLimit},
+		"/api/cves":                            {Limit: store.MaxLimit},
+		"/api/cves?limit=100000":               {Limit: store.MaxLimit},
+		"/api/cves?limit=7":                    {Limit: 7},
+		"/api/cves?priority=p1&status=REVIEW":  {Priority: "P1", Status: "review", Limit: store.MaxLimit},
+		"/api/cves?since=2026-12-01T00:00:00Z": {Since: time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC), Limit: store.MaxLimit},
+		"/api/cves?before=2026-12-01T00:00:00.123456Z,cve-2026-10001": {Before: time.Date(2026, 12, 1, 0, 0, 0, 123456000, time.UTC), BeforeID: "CVE-2026-10001", Limit: store.MaxLimit},
 	} {
 		s := hostile()
 		resp, body := get(t, s, target)
@@ -351,6 +354,8 @@ func TestBoardShowsEveryP1(t *testing.T) {
 		switch {
 		case f.Priority == "P1" && f.Status == "":
 			return []store.Summary{p1Review, p1Failed}
+		case f.Status == "review" && f.NotPriority == "P1" && f.Priority == "":
+			return []store.Summary{p2Review}
 		case f.Status == "review":
 			return []store.Summary{p1Review, p2Review}
 		}
@@ -363,7 +368,7 @@ func TestBoardShowsEveryP1(t *testing.T) {
 	}
 	p1, review := sections[1], sections[3]
 	for _, want := range []string{
-		"P1: patch now (2)",
+		"<h2>P1 (2)</h2>",
 		`CVE-2026-10011</a> <span class="tag">P1</span> <span class="tag">review</span>`,
 		`CVE-2026-10012</a> <span class="tag">P1</span> <span class="tag">extraction_failed</span>`,
 	} {
@@ -373,5 +378,9 @@ func TestBoardShowsEveryP1(t *testing.T) {
 	}
 	if strings.Contains(review, "CVE-2026-10011") || !strings.Contains(review, "Needs review (1)") || !strings.Contains(review, "CVE-2026-10013") {
 		t.Errorf("review column should hold the P2 only:\n%s", review)
+	}
+	// The query leaves P1 out, so the column fills its 50 with real review rows.
+	if want := (store.Filter{Status: "review", NotPriority: "P1", Limit: 50}); !slices.Contains(s.filters, want) {
+		t.Errorf("no review query %+v in %+v", want, s.filters)
 	}
 }

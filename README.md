@@ -45,7 +45,7 @@ Useful commands:
 | `make ps` | Every service and its health |
 | `make logs` | Follow all logs |
 | `docker-compose logs webhook` | The P1 alerts that were sent (the default webhook is a stand-in that prints them) |
-| `curl -s http://127.0.0.1:8080/api/cves` | Results as JSON, newest first, up to 200 a page (filters: `priority`, `status`, `since`, `limit`); `?before=<the last row's updated_at>` gives the next page |
+| `curl -s http://127.0.0.1:8080/api/cves` | Results as JSON, newest first, up to 200 a page (filters: `priority`, `status`, `since`, `limit`); `?before=<updated_at>,<cve_id>` of the last row gives the next page, e.g. `?before=2026-12-01T09:30:00.123456Z,CVE-2026-10001` |
 | `make test` / `make lint` | Go and Connect unit tests; gofmt, vet and Connect lint. Need Go on the host: both build `seed/inventory.json` first, which Connect reads |
 | `make drill-status` | Record counts per topic, backlog per lane, rows by status, and any CVE a lane handed over that has no row |
 | `make replay-dlq` | Once the cause is fixed, copy every record dead-lettered before the run started from `triage.dlq` back to the topic it came from. A record that fails again during the run stops it and is copied once more (with any fetched alongside it); fix that cause and run it again |

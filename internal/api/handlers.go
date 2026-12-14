@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -20,7 +19,7 @@ import (
 )
 
 // list serves GET /api/cves?priority=&status=&since=&before=&limit=, newest
-// first; before=<the last row's updated_at> gives the next page.
+// first; before=<the last row's updated_at>,<its cve_id> gives the next page.
 func (s *server) list(w http.ResponseWriter, r *http.Request) {
 	f, err := parseFilter(r.URL.Query())
 	if err != nil {
@@ -60,9 +59,10 @@ func (s *server) index(w http.ResponseWriter, r *http.Request) {
 		title  string
 		filter store.Filter
 	}{
-		{"P1: patch now", store.Filter{Priority: "P1", Limit: 50}},
+		// Not "patch now": a card tagged with a status other than published is a P1 still in review.
+		{"P1", store.Filter{Priority: "P1", Limit: 50}},
 		{"P2: patch this cycle", store.Filter{Priority: "P2", Status: "published", Limit: 50}},
-		{"Needs review", store.Filter{Status: "review", Limit: 50}},
+		{"Needs review", store.Filter{Status: "review", NotPriority: "P1", Limit: 50}},
 	}
 	board := make([]column, 0, len(columns))
 	for _, c := range columns {
@@ -71,13 +71,7 @@ func (s *server) index(w http.ResponseWriter, r *http.Request) {
 			s.fail(w, r, err)
 			return
 		}
-		full := len(rows) == c.filter.Limit
-		if c.filter.Priority == "" {
-			// shortcut: P1 rows are dropped after the query, so the review column can show fewer
-			// than its limit while more reviews exist (still marked +); filter in SQL if that bites.
-			rows = slices.DeleteFunc(rows, func(r store.Summary) bool { return r.Priority == "P1" })
-		}
-		board = append(board, column{Title: c.title, Rows: rows, Full: full})
+		board = append(board, column{Title: c.title, Rows: rows, Full: len(rows) == c.filter.Limit})
 	}
 	s.render(w, "index.html", board)
 }
@@ -166,14 +160,21 @@ func parseFilter(q url.Values) (store.Filter, error) {
 	if !validStatus[f.Status] {
 		return f, errors.New("status must be one of published, review, extraction_failed, low_value")
 	}
-	for name, dst := range map[string]*time.Time{"since": &f.Since, "before": &f.Before} {
-		if v := q.Get(name); v != "" {
-			t, err := time.Parse(time.RFC3339, v)
-			if err != nil {
-				return f, errors.New(name + " must be an RFC 3339 timestamp")
-			}
-			*dst = t
+	if v := q.Get("since"); v != "" {
+		t, err := time.Parse(time.RFC3339, v)
+		if err != nil {
+			return f, errors.New("since must be an RFC 3339 timestamp")
 		}
+		f.Since = t
+	}
+	if v := q.Get("before"); v != "" {
+		ts, id, _ := strings.Cut(v, ",")
+		t, err := time.Parse(time.RFC3339, ts)
+		id = strings.ToUpper(id)
+		if err != nil || !cve.ValidID(id) {
+			return f, errors.New("before must be the last row's updated_at and cve_id, as <RFC 3339 timestamp>,<CVE id>")
+		}
+		f.Before, f.BeforeID = t, id
 	}
 	if v := q.Get("limit"); v != "" {
 		n, err := strconv.Atoi(v)

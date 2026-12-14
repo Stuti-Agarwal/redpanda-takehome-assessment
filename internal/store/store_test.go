@@ -1,6 +1,6 @@
 // Integration tests against real Postgres (skipped without TEST_DSN, which must be a role that can create schemas and roles; the tests work in their own schema).
 // Sink upsert SQL, read from connect/streams/sink_results.yaml: an older version does not overwrite and is reported with the stored version, an equal or newer one does, the history trigger fires on a priority or status change, and updated_at is the database's time of the write.
-// List filters and limit cap; Get, History, Listed and Prior lookups.
+// List filters, limit cap and the (updated_at, cve_id) page cursor; Get, History, Listed and Prior lookups.
 
 package store
 
@@ -220,6 +220,7 @@ func TestReads(t *testing.T) {
 		"priority":                {Filter{Priority: "P1"}, "CVE-2026-10002 CVE-2026-10001"},
 		"status":                  {Filter{Status: "published"}, "CVE-2026-10003 CVE-2026-10001"},
 		"priority and status":     {Filter{Priority: "P1", Status: "published"}, "CVE-2026-10001"},
+		"not priority":            {Filter{NotPriority: "P1"}, "CVE-2026-10003"},
 		"since":                   {Filter{Since: mark}, "CVE-2026-10003 CVE-2026-10002"},
 		// The next page down from a page whose last row was stored at mark.
 		"before":   {Filter{Before: mark}, "CVE-2026-10001"},
@@ -285,6 +286,36 @@ func TestReads(t *testing.T) {
 	}
 	if err := s.Ping(ctx); err != nil {
 		t.Errorf("Ping: %v", err)
+	}
+}
+
+// Rows stored in the same microsecond are paged by cve_id: a page ending in
+// one of them leaves the others for the next page instead of skipping them.
+func TestPageThroughTies(t *testing.T) {
+	s := open(t)
+	q := sinkSQL(t)
+	ctx := context.Background()
+	for _, id := range []string{"CVE-2026-10001", "CVE-2026-10002", "CVE-2026-10003"} {
+		sink(t, s, q, id, "P2", "published", 1)
+	}
+	if _, err := s.pool.Exec(ctx, `UPDATE triage SET updated_at = '2026-12-01T00:00:00.123456Z'`); err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	f := Filter{Limit: 1}
+	for range 4 {
+		rows, err := s.List(ctx, f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(rows) == 0 {
+			break
+		}
+		got = append(got, rows[0].CVEID)
+		f.Before, f.BeforeID = rows[0].UpdatedAt, rows[0].CVEID
+	}
+	if want := "CVE-2026-10003 CVE-2026-10002 CVE-2026-10001"; strings.Join(got, " ") != want {
+		t.Errorf("pages: %s, want %s", strings.Join(got, " "), want)
 	}
 }
 

@@ -22,14 +22,16 @@ const MaxLimit = 200
 
 // Filter narrows List. Zero values mean "no filter".
 type Filter struct {
-	Priority string
-	Status   string
-	Since    time.Time
-	// Before pages back: the next page starts below the last row's updated_at.
-	// shortcut: a row stored in the same microsecond as a page's last row is
-	// skipped; add cve_id to the cursor if ties appear.
-	Before time.Time
-	Limit  int
+	Priority    string
+	NotPriority string // leaves this priority out
+	Status      string
+	Since       time.Time
+	// Before and BeforeID page back: the next page starts below the last
+	// row's (updated_at, cve_id), so rows stored in the same microsecond are
+	// split by cve_id instead of skipped.
+	Before   time.Time
+	BeforeID string
+	Limit    int
 }
 
 // Summary is one row of the board.
@@ -81,9 +83,10 @@ func (s *Store) List(ctx context.Context, f Filter) ([]Summary, error) {
 		WHERE ($1 = '' OR priority = $1)
 		  AND ($2 = '' OR status = $2)
 		  AND updated_at >= $3
-		  AND ($5::timestamptz IS NULL OR updated_at < $5)
-		ORDER BY updated_at DESC
-		LIMIT $4`, f.Priority, f.Status, f.Since, limit, before)
+		  AND ($5::timestamptz IS NULL OR (updated_at, cve_id) < ($5, $6))
+		  AND ($7 = '' OR priority <> $7)
+		ORDER BY updated_at DESC, cve_id DESC
+		LIMIT $4`, f.Priority, f.Status, f.Since, limit, before, f.BeforeID, f.NotPriority)
 	if err != nil {
 		return nil, fmt.Errorf("list triage: %w", err)
 	}

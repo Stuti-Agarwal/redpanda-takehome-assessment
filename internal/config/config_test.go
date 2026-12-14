@@ -6,6 +6,7 @@ package config
 
 import (
 	"fmt"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -145,5 +146,37 @@ func TestVerifyRetryFollowsRetryAndBreaker(t *testing.T) {
 	w, err = LoadWorker(fromMap(map[string]string{"DATABASE_URL": "postgres://u:p@db/x", "VERIFY_RETRY_MAX": "2", "VERIFY_RETRY_BACKOFF": "1s"}))
 	if err != nil || w.VerifyRetry.Attempts != 2 || w.VerifyRetry.Base != time.Second {
 		t.Errorf("set: %+v, %v", w.VerifyRetry, err)
+	}
+}
+
+// Every VERIFY_ setting the worker reads reaches it through docker-compose.yml's
+// x-worker-env and is listed in .env.example; one left out is silently ignored.
+func TestComposePassesVerifySettings(t *testing.T) {
+	var keys []string
+	if _, err := LoadWorker(func(k string) string {
+		if strings.HasPrefix(k, "VERIFY_") {
+			keys = append(keys, k)
+		}
+		return map[string]string{"DATABASE_URL": "postgres://u:p@db/x"}[k]
+	}); err != nil || len(keys) == 0 {
+		t.Fatalf("keys %v, err %v", keys, err)
+	}
+	compose, err := os.ReadFile("../../docker-compose.yml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	example, err := os.ReadFile("../../.env.example")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, env, _ := strings.Cut(string(compose), "\nx-worker-env:")
+	env, _, _ = strings.Cut(env, "\nx-worker:")
+	for _, k := range keys {
+		if !strings.Contains(env, "\n  "+k+": ${"+k+":-") {
+			t.Errorf("%s is not passed through x-worker-env", k)
+		}
+		if !strings.Contains(string(example), "\n# "+k+"=") {
+			t.Errorf("%s is not in .env.example", k)
+		}
 	}
 }

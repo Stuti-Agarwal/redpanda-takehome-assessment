@@ -49,6 +49,11 @@ x-worker-env: &worker-env
   LLM_MAX_CONCURRENCY: ${LLM_MAX_CONCURRENCY:-1}
   # The server queue is 2 deep (two workers x 1) and the slowest CPU call measured was 165 s: 2 x 165 s.
   LLM_TIMEOUT: ${LLM_TIMEOUT:-330s}
+  # The second extraction's model: empty runs it on LLM_MODEL and the other two must stay empty. An empty URL means
+  # LLM_BASE_URL, whose LLM_API_KEY is then used if VERIFY_API_KEY is empty (cmd/worker/main.go, verifierFor).
+  VERIFY_MODEL: ${VERIFY_MODEL:-}
+  VERIFY_BASE_URL: ${VERIFY_BASE_URL:-}
+  VERIFY_API_KEY: ${VERIFY_API_KEY:-}
   # Empty: the worker derives them from RETRY_ATTEMPTS and BREAKER_COOLDOWN (internal/config, LoadWorker).
   VERIFY_RETRY_MAX: ${VERIFY_RETRY_MAX:-}
   VERIFY_RETRY_BACKOFF: ${VERIFY_RETRY_BACKOFF:-}

@@ -416,13 +416,20 @@ func runScore(ctx context.Context, args []string, out io.Writer) error {
 	}
 	fmt.Fprintf(out, "\noutcomes: %d published, %d review (%d from a rejected first \"yes\"), %d other; %d CVEs with a package linked on recheck; %d went through the second extraction\n",
 		counts[cve.StatusPublished], counts[cve.StatusReview], rejected, len(rows)-counts[cve.StatusPublished]-counts[cve.StatusReview], onRecheck, verified)
-	if pr := score(published, got); r.right != nil && pr.scored > 0 {
+	printPublished(out, r, published, got)
+	return nil
+}
+
+// printPublished prints accuracy on the published rows alone. It is held to
+// the same bar as the headline (minScored): a smaller set gives a number
+// that moves by more than 2 points per row and reads as a result.
+func printPublished(out io.Writer, r report, published []label, got map[string]outcome) {
+	if pr := score(published, got); r.right != nil && pr.scored >= minScored {
 		fmt.Fprintf(out, "published rows only (%d):\n", pr.scored)
 		for _, f := range fields {
 			fmt.Fprintf(out, "  %-22s %s\n", f, pct(pr.right[f], pr.scored))
 		}
 	}
-	return nil
 }
 
 // stepStats counts what the extraction step did, from the pipeline's hook.

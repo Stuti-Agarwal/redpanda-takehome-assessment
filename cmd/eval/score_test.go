@@ -95,6 +95,25 @@ func TestAccuracyNeedsEnoughScoredRows(t *testing.T) {
 	}
 }
 
+func TestPublishedAccuracyNeedsEnoughRows(t *testing.T) {
+	// The published subset is held to the headline's bar: 49 published rows
+	// print no accuracy even when the whole run cleared it.
+	for _, n := range []int{minScored - 1, minScored} {
+		var published []label
+		got := map[string]outcome{}
+		for i := range n {
+			id := fmt.Sprintf("CVE-2026-%04d", i)
+			published = append(published, label{CVEID: id, Lane: "priority", Priority: "P2"})
+			got[id] = outcome{res: cve.Result{CVEID: id, Status: cve.StatusPublished, Decision: cve.Decision{Priority: cve.P2}}}
+		}
+		var out bytes.Buffer
+		printPublished(&out, report{scored: 60, right: map[string]int{}}, published, got)
+		if printed := strings.Contains(out.String(), "published rows only"); printed != (n >= minScored) {
+			t.Errorf("%d published rows: printed=%v, out %q", n, printed, out.String())
+		}
+	}
+}
+
 func TestLabelsFileMatchesTheSeedData(t *testing.T) {
 	// Every labelled CVE must exist in the recorded data, or a run fails late.
 	// This also keeps the projection honest on the two facts the rules use.

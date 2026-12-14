@@ -23,7 +23,10 @@ import (
 // v5.4: the extraction repair wraps the previous answer as untrusted data.
 // v5.5: repair problems name a value by field and index, never by its text,
 // and a version no accepted quote contains is dropped on its own.
-const PromptVersion = "v5.5"
+// v5.7: the same text; a version the publisher marks unaffected is not
+// affected, and a lone version under defaultStatus affected starts a range
+// (after v5.6 on fix/derive-constants).
+const PromptVersion = "v5.7"
 
 var (
 	//go:embed prompts/route.json

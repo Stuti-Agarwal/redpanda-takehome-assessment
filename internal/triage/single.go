@@ -29,7 +29,9 @@ const (
 // (after single-v5.3 on fix/path-classes).
 // single-v5.5: repair problems name a value by field and index, never by
 // its text, and a version no accepted quote contains is dropped on its own.
-const SinglePromptVersion = "single-v5.5"
+// single-v5.7: the same text; the publisher ranges block leaves a lone version
+// open when defaultStatus is affected, as v5.7 does (after single-v5.6 on fix/derive-constants).
+const SinglePromptVersion = "single-v5.7"
 
 // maxSourceChars caps each source text in the one prompt. Advisory pages
 // are already cut by the fetcher; this also bounds the feed's description.

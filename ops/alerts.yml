@@ -50,8 +50,10 @@ groups:
         # The lag is read every minute (lagEvery) and scraped every minute,
         # so after a lane drains it can show records for up to 2m while the
         # oldest-record gauge is already 0. 3m is that plus one scrape. A
-        # failed commit also leaves lag behind with nothing in hand, until
-        # the next record of that partition commits past it.
+        # failed commit, or a late one that sets the offset back after a
+        # rebalance (internal/kafka/consumer.go), also leaves lag with nothing
+        # in hand until that partition commits again; on an idle lane that
+        # fires it, and a worker restart re-reads and commits past it.
         for: 3m
         annotations:
           summary: "{{ $labels.lane }}: records wait on the lane and no worker has fetched one"

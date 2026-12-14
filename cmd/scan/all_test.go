@@ -16,8 +16,8 @@ import (
 	"time"
 
 	"cvetriage/internal/cve"
-	"cvetriage/internal/match"
 	"cvetriage/internal/graph"
+	"cvetriage/internal/match"
 	"cvetriage/internal/osv"
 	"cvetriage/internal/reach"
 )

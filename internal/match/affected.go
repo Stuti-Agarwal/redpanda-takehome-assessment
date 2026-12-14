@@ -73,7 +73,8 @@ func Affected(v string, text, publisher []cve.Range, fix string) (affected cve.T
 
 // Unaffected reports whether one of the publisher's not-affected ranges
 // holds v. An upper bound like "6.12.*" (the Linux CNA's fixed stable
-// lines) means the rest of that line.
+// lines) means the rest of that line; a lone version means that version
+// only, as in publisherRanges.
 func Unaffected(v string, rs []cve.Range) bool {
 	return slices.ContainsFunc(rs, func(r cve.Range) bool {
 		if line, ok := strings.CutSuffix(r.ToIncl, "*"); ok && line != "" {
@@ -81,6 +82,8 @@ func Unaffected(v string, rs []cve.Range) bool {
 				return false
 			}
 			r.ToIncl = ""
+		} else if r.ToExcl == "" && r.ToIncl == "" && !strings.ContainsAny(r.From, "<>=") {
+			r.ToIncl = r.From
 		}
 		in, known := InRange(v, r)
 		return in && known

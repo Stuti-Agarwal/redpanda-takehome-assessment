@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"reflect"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -335,40 +336,92 @@ func TestConnectLookup(t *testing.T) {
 	}
 	s := open(t)
 	ctx := context.Background()
-	lookup := func(vendors, products, stems, id string) (loaded, vendor, product bool) {
+	lookup := func(vendors, products, stems, id, words, prefixes string) (loaded, vendor, product bool) {
 		t.Helper()
-		if err := s.Pool.QueryRow(ctx, query, vendors, products, stems, id).Scan(&loaded, &vendor, &product); err != nil {
+		if err := s.Pool.QueryRow(ctx, query, vendors, products, stems, id, words, prefixes).Scan(&loaded, &vendor, &product); err != nil {
 			t.Fatal(err)
 		}
 		return
 	}
-	if loaded, _, _ := lookup(`[]`, `[]`, `[]`, ""); loaded {
+	if loaded, _, _ := lookup(`[]`, `[]`, `[]`, "", `[]`, `[]`); loaded {
 		t.Error("an empty table reads as loaded")
 	}
 	keys := Keys([]match.Asset{
 		{Name: "fw", Vendor: "Fortinet", Product: "FortiOS"},
 		{Name: "r/package-lock.json:protobufjs@7.0.0", Product: "protobufjs", Package: "protobufjs"},
 		{Name: "r/go.mod:x@1", Product: "text", Package: "golang.org/x/text"},
-	}, []string{"CVE-2021-38561"})
+		{Name: "r/pom.xml:org.springframework:spring-core@6.1.0", Product: "spring-core", Package: "org.springframework:spring-core"},
+		{Name: "vc", Vendor: "VMware", Product: "vCenter Server"},
+	}, nil, []string{"CVE-2021-38561"})
 	if err := s.Load(ctx, Result{}, keys); err != nil {
 		t.Fatal(err)
 	}
 	for _, c := range []struct {
-		name                         string
-		vendors, products, stems, id string
-		vendor, product              bool
+		name                                          string
+		vendors, products, stems, id, words, prefixes string
+		vendor, product                               bool
 	}{
-		{"product we run", `["fortinet"]`, `["fortios"]`, `["fortio"]`, "CVE-1", true, true},
-		{"vendor only", `["fortinet"]`, `["fortiweb"]`, `["fortiweb"]`, "CVE-1", true, false},
-		{"another spelling of a scanned package", `["protobufjsproject"]`, `["protobufjsx"]`, `["protobuf"]`, "CVE-1", false, true},
-		{"a common word is no stem", `[]`, `["x"]`, `["text"]`, "CVE-1", false, false},
-		{"found by a scan", `[]`, `["na"]`, `[]`, "CVE-2021-38561", false, true},
-		{"not ours", `["initech"]`, `["tps"]`, `["tpsreport"]`, "CVE-1", false, false},
-		{"no product entries", `[]`, `[]`, `[]`, "CVE-1", false, false},
+		{"product we run", `["fortinet"]`, `["fortios"]`, `["fortio"]`, "CVE-1", `[]`, `[]`, true, true},
+		{"vendor only", `["fortinet"]`, `["fortiweb"]`, `["fortiweb"]`, "CVE-1", `[]`, `[]`, true, false},
+		{"another spelling of a scanned package", `["protobufjsproject"]`, `["protobufjsx"]`, `["protobuf"]`, "CVE-1", `[]`, `[]`, false, true},
+		{"a common word is no stem", `[]`, `["x"]`, `["text"]`, "CVE-1", `[]`, `[]`, false, false},
+		{"found by a scan", `[]`, `["na"]`, `[]`, "CVE-2021-38561", `[]`, `[]`, false, true},
+		{"not ours", `["initech"]`, `["tps"]`, `["tpsreport"]`, "CVE-1", `[]`, `[]`, false, false},
+		{"no product entries", `[]`, `[]`, `[]`, "CVE-1", `[]`, `[]`, false, false},
+		{"a package's first word is a word of the product", `["spring"]`, `["springframework"]`, `["springframework"]`, "CVE-1", `["spring/spring", "spring/framework"]`, `["spring/springframework"]`, false, true},
+		{"the same words under a vendor that does not own the package", `["initech"]`, `["springframework"]`, `["springframework"]`, "CVE-1", `["initech/spring", "initech/framework"]`, `["initech/springframework"]`, false, false},
+		{"the product is a product's leading words, same vendor", `["vmware"]`, `["vcenter"]`, `["vcenter"]`, "CVE-1", `["vmware/vcenter"]`, `["vmware/vcenter"]`, true, true},
+		{"the leading words under another vendor", `["initech"]`, `["vcenter"]`, `["vcenter"]`, "CVE-1", `["initech/vcenter"]`, `["initech/vcenter"]`, false, false},
 	} {
-		loaded, vendor, product := lookup(c.vendors, c.products, c.stems, c.id)
+		loaded, vendor, product := lookup(c.vendors, c.products, c.stems, c.id, c.words, c.prefixes)
 		if !loaded || vendor != c.vendor || product != c.product {
 			t.Errorf("%s: loaded %v vendor %v product %v", c.name, loaded, vendor, product)
+		}
+	}
+}
+
+// The worker (match.Inventory.Candidates) and the router (the word keys,
+// looked up with the words enrich_route builds: vendor/word for each word of
+// the product) must reach the same first-word candidates.
+func TestWordKeysAgree(t *testing.T) {
+	pkg := func(name, eco string) match.Asset {
+		return match.Asset{Name: "r/lock:" + name, Product: name, Package: name, Ecosystem: eco}
+	}
+	assets := []match.Asset{pkg("org.springframework:spring-core", "maven"), pkg("com.github.docker-java:docker-java", "maven"),
+		pkg("com.vaadin.external.google:android-json", "maven"), pkg("io.micronaut.grpc:micronaut-protobuff-json-support", "maven"),
+		pkg("org.apache.tomcat.embed:tomcat-embed-core", "maven"), pkg("github.com/spf13/cobra", "go"), pkg("express", "npm")}
+	aliases := map[string]string{"apache": "apachesoftwarefoundation"}
+	inv, err := match.New(assets, aliases)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keys := map[[2]string]bool{}
+	for _, k := range Keys(assets, aliases, nil) {
+		keys[k] = true
+	}
+	words := regexp.MustCompile(`[a-z0-9]+`)
+	for _, c := range []struct {
+		vendor, product string
+		want            bool
+	}{
+		{"Spring", "Spring Framework", true},                  // through ownerAliases: springframework is spring
+		{"VMware", "Spring Framework", false},                 // not the owner
+		{"Docker", "Docker Desktop", false},                   // docker is not the whole segment dockerjava
+		{"Apache Software Foundation", "Apache Tomcat", true}, // through the inventory's alias apache
+		{"Google", "Android", true},                           // a known wrong agreement: google is a segment of the vaadin group; the model is asked
+		{"micronaut-projects", "micronaut-grpc", false},       // a known loss (CVE-2026-81191): the GitHub organisation is not the group
+		{"spf13", "Cobra CLI", true},                          // a Go owner, the host github.com dropped
+		{"github", "Cobra CLI", false},                        // the host is no owner
+		{"OpenJS Foundation", "Express Gateway", false},       // an unscoped npm package has no owner
+		{"n/a", "Spring Framework", false},
+	} {
+		cands, _ := inv.Candidates([]string{c.vendor}, c.product)
+		router := false
+		for _, w := range words.FindAllString(strings.ToLower(c.product), -1) {
+			router = router || keys[[2]string{"word", notKey.ReplaceAllString(strings.ToLower(c.vendor), "") + "/" + w}]
+		}
+		if (len(cands) > 0) != c.want || router != c.want {
+			t.Errorf("%s / %s: worker %d candidates, router %v, want %v", c.vendor, c.product, len(cands), router, c.want)
 		}
 	}
 }

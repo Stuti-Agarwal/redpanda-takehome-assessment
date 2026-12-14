@@ -10,7 +10,9 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 
 	"cvetriage/internal/match"
 )
@@ -307,6 +309,36 @@ func TestScanNeverFollowsSymlinks(t *testing.T) {
 	got, err := Scan(root)
 	if err != nil || len(got) != 0 {
 		t.Fatalf("a link out of the root must not be read: got %+v, %v", got, err)
+	}
+
+	// pyproject.toml is read beside a lockfile, not found by the walk, so the
+	// read itself must refuse a link.
+	write(t, filepath.Join(outside, "pyproject.toml"), "[project]\ndependencies = [\"jinja2\"]\n")
+	py := t.TempDir()
+	write(t, filepath.Join(py, "poetry.lock"), "[[package]]\nname = \"jinja2\"\nversion = \"3.1.2\"\n")
+	if err := os.Symlink(filepath.Join(outside, "pyproject.toml"), filepath.Join(py, "pyproject.toml")); err != nil {
+		t.Fatal(err)
+	}
+	got, err = Scan(py)
+	if err != nil || len(got) != 1 || got[0].Direct != nil {
+		t.Fatalf("a linked pyproject.toml must not be read: got %+v, %v", got, err)
+	}
+
+	// A pipe as pyproject.toml would block the open forever.
+	fifo := t.TempDir()
+	write(t, filepath.Join(fifo, "poetry.lock"), "[[package]]\nname = \"jinja2\"\nversion = \"3.1.2\"\n")
+	if err := syscall.Mkfifo(filepath.Join(fifo, "pyproject.toml"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { _, err := Scan(fifo); done <- err }()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second): // the scan of two tiny files takes milliseconds; the rest is room for a loaded CI machine
+		t.Fatal("a pipe as pyproject.toml blocked the scan")
 	}
 }
 

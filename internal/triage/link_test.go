@@ -79,6 +79,74 @@ func TestModelLinksACloseName(t *testing.T) {
 	}
 }
 
+// A product named for its project ("Apache Tomcat", "Spring Framework")
+// shares no stem with the Maven package that ships it, so before the
+// first-word candidates the model was never asked and the CVE came out as
+// "not in inventory" (dev rows CVE-2026-101296 and CVE-2026-41840). The
+// record's vendor must own the package (match.Inventory.Candidates).
+func TestModelIsAskedAboutAPackageOfTheProject(t *testing.T) {
+	for product, coord := range map[string]string{
+		"Apache Tomcat":    "org.apache.tomcat.embed:tomcat-embed-core",
+		"Spring Framework": "org.springframework:spring-core",
+	} {
+		quote := "Maven users should upgrade the package " + coord
+		asset := pkg("maven", coord, "5.3.10")
+		asset.Product = coord[strings.LastIndex(coord, ":")+1:]
+		rec := advisoryFor(product)
+		other := run(t, setup{llm: linkLLM(product, yes(quote)), assets: []match.Asset{asset}}, rec)
+		if len(other.Match.NameChecks) != 0 {
+			t.Errorf("%s under vendor vercel: checks %+v", product, other.Match.NameChecks)
+		}
+		rec.Affected[0].Vendor = strings.Fields(product)[0]
+		rec.Description += " " + quote + "."
+		llm := linkLLM(product, yes(quote))
+		res := run(t, setup{llm: llm, assets: []match.Asset{asset}}, rec)
+		if llm.calls["link"] != 1 || len(res.Match.NameChecks) != 1 || res.Match.NameChecks[0].Package != coord {
+			t.Fatalf("%s: %d questions, checks %+v", product, llm.calls["link"], res.Match.NameChecks)
+		}
+		if a := res.Match.Assets; len(a) != 1 || a[0].LinkedBy != "model" || a[0].Affected != cve.Yes {
+			t.Errorf("%s: assets %+v", product, a)
+		}
+	}
+}
+
+// A "no" for a package found only by its first word stands only when the
+// sources name the package; otherwise a person decides, and the demoted
+// answer is not reused for the next CVE.
+func TestFirstWordNoGoesToReview(t *testing.T) {
+	for product, coord := range map[string]string{
+		"Apache Tomcat":    "org.apache.tomcat.embed:tomcat-embed-core",
+		"Spring Framework": "org.springframework:spring-core",
+	} {
+		asset := pkg("maven", coord, "5.3.10")
+		asset.Product = coord[strings.LastIndex(coord, ":")+1:]
+		llm := linkLLM(product, no)
+		p := setup{llm: llm, assets: []match.Asset{asset}}.pipeline(t)
+		for n, named := range []bool{true, false, false} {
+			rec := advisoryFor(product)
+			rec.ID = fmt.Sprintf("CVE-2026-1000%d", n)
+			rec.Affected[0].Vendor = strings.Fields(product)[0]
+			if named {
+				rec.Description += " Maven users should upgrade " + coord + "."
+			}
+			res, _, err := p.Run(context.Background(), rec)
+			if err != nil {
+				t.Fatal(err)
+			}
+			c := res.Match.NameChecks
+			if len(c) != 1 || !c[0].FirstWord || llm.calls["link"] != n+1 {
+				t.Fatalf("%s, CVE %d: %d questions, checks %+v", product, n, llm.calls["link"], c)
+			}
+			if named && (c[0].Verdict != "no" || strings.Contains(res.ReviewReason, "possible match")) {
+				t.Errorf("%s, package named: verdict %s, status %s, reason %q", product, c[0].Verdict, res.Status, res.ReviewReason)
+			}
+			if !named && (c[0].Verdict != "unclear" || res.Status != cve.StatusReview || !strings.Contains(res.ReviewReason, "possible match not confirmed: "+coord)) {
+				t.Errorf("%s, package not named: verdict %s, status %s, reason %q", product, c[0].Verdict, res.Status, res.ReviewReason)
+			}
+		}
+	}
+}
+
 // "yes" links the package and nothing more: a version outside the affected
 // range is still not affected.
 func TestModelYesDoesNotDecideAffected(t *testing.T) {
@@ -95,8 +163,10 @@ func TestModelRejectsALookAlike(t *testing.T) {
 		if res.Match.InInventory || len(res.Match.Assets) != 0 || llm.calls["link"] != 1 || res.Decision.Priority != cve.P4 {
 			t.Errorf("%s: match %+v, %d questions, priority %s", product, res.Match, llm.calls["link"], res.Decision.Priority)
 		}
-		// Rejected, and on record.
-		if len(res.Match.NameChecks) != 1 || res.Match.NameChecks[0].Verdict != "no" || res.Match.NameChecks[0].Package != name {
+		// Rejected, and on record. A stem match keeps a "no" even when the
+		// sources never name the package (request, color): only a first-word
+		// candidate is demoted.
+		if c := res.Match.NameChecks; len(c) != 1 || c[0].Verdict != "no" || c[0].Package != name || c[0].FirstWord {
 			t.Errorf("%s: checks %+v", product, res.Match.NameChecks)
 		}
 		if strings.Contains(res.ReviewReason, "possible match") {
@@ -294,7 +364,7 @@ func TestRecheckSettlesAnUnclearAnswer(t *testing.T) {
 	if llm.calls["link"] != 2 || c.Verdict != "yes" || c.Note != "first answer: the model said unclear; recheck: yes" || res.Status != cve.StatusPublished {
 		t.Errorf("%d questions, check %+v, status %s (%s)", llm.calls["link"], c, res.Status, res.ReviewReason)
 	}
-	if q := llm.users[len(llm.users)-2]; !strings.Contains(q, "Your previous answer was:\n"+unclear) {
+	if q := llm.users[len(llm.users)-2]; !strings.Contains(q, "<<<SOURCE your previous answer>>>\n"+unclear) {
 		t.Errorf("recheck prompt: %q", q[max(0, len(q)-300):])
 	}
 }
@@ -435,7 +505,7 @@ func TestNamesAreAskedInOneCall(t *testing.T) {
 	// The recheck lists only the two unclear names, under their first ids.
 	var recheck string
 	for _, u := range llm.users {
-		if strings.Contains(u, "Your previous answer was:") {
+		if strings.Contains(u, "<<<SOURCE your previous answer>>>") {
 			recheck = u
 		}
 	}

@@ -162,8 +162,8 @@ func notReached(f Facts, m cve.Match) string {
 }
 
 // publisherLists reports whether the CVE's publisher names the extracted
-// product (either name containing the other), and unknown when the
-// publisher names no product at all.
+// product (either name's words appearing in a row in the other's, so "go"
+// is not "django"), and unknown when the publisher names no product at all.
 func publisherLists(rec cve.Record, product string) cve.Tri {
 	known := false
 	for _, a := range rec.Affected {
@@ -171,7 +171,7 @@ func publisherLists(rec cve.Record, product string) cve.Tri {
 			continue
 		}
 		known = true
-		x, y := normalizeText(a.Product), normalizeText(product)
+		x, y := " "+words(a.Product)+" ", " "+words(product)+" "
 		if strings.Contains(x, y) || strings.Contains(y, x) {
 			return cve.Yes
 		}

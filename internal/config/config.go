@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"strconv"
 	"strings"
 	"time"
@@ -311,6 +312,18 @@ func (w Worker) validate() []error {
 	}
 	if w.MaxRepairs < 0 {
 		errs = append(errs, fmt.Errorf("MAX_REPAIRS: must not be negative, got %d", w.MaxRepairs))
+	}
+	// The pages, the answer and the rest of the prompt must fit the context the
+	// server runs, or every long prompt is refused with a 400 and dead-lettered.
+	// The figures are docker-compose.yml's FETCH_MAX_CHARS derivation: 2.79
+	// chars a token (densest page measured), 886 tokens of other prompt text
+	// and 1041 for one repair round.
+	if w.MinContext > 0 {
+		need := int(math.Ceil(float64(w.Fetch.MaxRefs)*float64(w.Fetch.MaxChars)/2.79)) + w.LLM.MaxTokens + 886 + 1041
+		if need > w.MinContext {
+			errs = append(errs, fmt.Errorf("FETCH_MAX_REFS x FETCH_MAX_CHARS: %d pages of %d chars, LLM_MAX_TOKENS and the prompt need %d tokens, more than LLM_MIN_CONTEXT (%d)",
+				w.Fetch.MaxRefs, w.Fetch.MaxChars, need, w.MinContext))
+		}
 	}
 	return errs
 }

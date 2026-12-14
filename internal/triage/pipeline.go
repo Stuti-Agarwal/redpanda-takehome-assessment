@@ -180,7 +180,7 @@ func (p *Pipeline) promptVersion() string {
 }
 
 // Run triages one record. skip is true when the same input was already
-// triaged with the current prompts, in which case there is no result.
+// triaged with the current prompts and model, in which case there is no result.
 //
 // An error means a dependency failed (the store or the model endpoint) and
 // the record should be retried. That includes a model call in the middle of
@@ -224,11 +224,13 @@ func (p *Pipeline) Run(ctx context.Context, rec cve.Record) (res cve.Result, ski
 	var sc scanResult
 	sc.hits, sc.fix, sc.ordered = p.scanHits(rec.ID)
 	hash += p.inventoryHash(rec, sc.hits)
-	priorHash, priorPrompt, priorPriority, err := p.d.Seen.Prior(ctx, rec.ID)
+	priorHash, priorPrompt, priorModel, priorPriority, err := p.d.Seen.Prior(ctx, rec.ID)
 	if err != nil {
 		return cve.Result{}, false, fmt.Errorf("prior lookup: %w", err)
 	}
-	if priorHash == hash && priorPrompt == p.promptVersion() {
+	// Another model (the -text fallback at start, or a new LLM_MODEL) may
+	// answer differently, so its results are not reused.
+	if priorHash == hash && priorPrompt == p.promptVersion() && priorModel == p.o.Model {
 		return cve.Result{}, true, nil
 	}
 
@@ -313,7 +315,9 @@ func (p *Pipeline) Run(ctx context.Context, rec cve.Record) (res cve.Result, ski
 	markRepoOrg(res.Sources, res.Match.Assets)
 
 	// Step 5: decide inside the rule bounds.
-	if res.Decision, err = p.decide(ctx, rec, got.ext, res.Match, res.Remediation, facts); err != nil {
+	// The settled extraction, as stored: the model does not argue from a
+	// precondition or bound the verifier did not confirm.
+	if res.Decision, err = p.decide(ctx, rec, res.Extraction, res.Match, res.Remediation, facts); err != nil {
 		return cve.Result{}, false, err
 	}
 	res.Match.BlastRadius = blastRadius(holders, res.Match.Assets)
@@ -418,6 +422,9 @@ func (p *Pipeline) matchInventory(ctx context.Context, rec cve.Record, ext cve.E
 	if ext, err = p.settlePreconditions(ctx, ext); err != nil {
 		return facts, err
 	}
+	// Stored as settled: a precondition the verifier did not confirm did not
+	// cap the priority, so the result must not list it.
+	res.Extraction.Preconditions = ext.Preconditions
 	// Each asset is judged on the text's ranges and the publisher's for its
 	// product together (match.Affected): either may say yes or no, a range
 	// bounded at both ends outweighs one that is not, and a range with no

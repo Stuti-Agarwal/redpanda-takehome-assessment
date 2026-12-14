@@ -113,7 +113,7 @@ func dbNow(t *testing.T, s *Store) time.Time {
 // reports: whether it wrote, and the version stored before it ran.
 func sink(t *testing.T, s *Store, query, id, priority, status string, version int64) (written bool, stored *int64) {
 	t.Helper()
-	payload := fmt.Sprintf(`{"cve_id":%q,"reason":"kev_added","review_reason":"a check failed","extraction":{"product":"Acme Server"},"decision":{"priority":%q,"rationale":"v%d"}}`, id, priority, version)
+	payload := fmt.Sprintf(`{"cve_id":%q,"model":"m","reason":"kev_added","review_reason":"a check failed","extraction":{"product":"Acme Server"},"decision":{"priority":%q,"rationale":"v%d"}}`, id, priority, version)
 	args := []any{id, priority, status, true, fmt.Sprintf("hash-%d", version), "v2", version, payload}
 	if strings.Contains(query, "$9") {
 		// A query that still stores the worker's time ($9) gets one an hour behind
@@ -259,12 +259,12 @@ func TestReads(t *testing.T) {
 		t.Errorf("History of a missing CVE: %v, %v", h, err)
 	}
 
-	hash, prompt, priority, err := s.Prior(ctx, "CVE-2026-10002")
-	if err != nil || hash != "hash-1" || prompt != "v2" || priority != "P1" {
-		t.Errorf("Prior = %q %q %q, %v", hash, prompt, priority, err)
+	hash, prompt, model, priority, err := s.Prior(ctx, "CVE-2026-10002")
+	if err != nil || hash != "hash-1" || prompt != "v2" || model != "m" || priority != "P1" {
+		t.Errorf("Prior = %q %q %q %q, %v", hash, prompt, model, priority, err)
 	}
-	if hash, prompt, priority, err := s.Prior(ctx, "CVE-2026-99999"); err != nil || hash+prompt+priority != "" {
-		t.Errorf("Prior of a missing CVE = %q %q %q, %v", hash, prompt, priority, err)
+	if hash, prompt, model, priority, err := s.Prior(ctx, "CVE-2026-99999"); err != nil || hash+prompt+model+priority != "" {
+		t.Errorf("Prior of a missing CVE = %q %q %q %q, %v", hash, prompt, model, priority, err)
 	}
 
 	if _, err := s.pool.Exec(ctx, `INSERT INTO kev (cve_id, entry) VALUES ('CVE-2026-10001', '{}')`); err != nil {

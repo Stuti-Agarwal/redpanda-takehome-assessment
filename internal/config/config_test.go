@@ -7,6 +7,7 @@ package config
 import (
 	"fmt"
 	"os"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -233,5 +234,34 @@ func TestComposePassesVerifySettings(t *testing.T) {
 		if !strings.Contains(string(example), "\n# "+k+"=") {
 			t.Errorf("%s is not in .env.example", k)
 		}
+	}
+}
+
+// Pages that do not fit the server's context are refused at start: the
+// shipped compose defaults fit, 12,000-character pages (the dead-lettered
+// demo run, docs/tradeoffs.md) do not, and LLM_MIN_CONTEXT=0 skips the check.
+func TestPagesMustFitTheContext(t *testing.T) {
+	compose, err := os.ReadFile("../../docker-compose.yml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	shipped := func(key string) string {
+		m := regexp.MustCompile(`\$\{` + key + `:-(\d+)\}`).FindSubmatch(compose)
+		if m == nil {
+			t.Fatalf("no %s default in docker-compose.yml", key)
+		}
+		return string(m[1])
+	}
+	env := map[string]string{"DATABASE_URL": "postgres://u:p@db/x", "LLM_MIN_CONTEXT": shipped("OLLAMA_CONTEXT_LENGTH"), "FETCH_MAX_CHARS": shipped("FETCH_MAX_CHARS")}
+	if _, err := LoadWorker(fromMap(env)); err != nil {
+		t.Errorf("compose defaults: %v", err)
+	}
+	env["FETCH_MAX_CHARS"] = "12000"
+	if _, err := LoadWorker(fromMap(env)); err == nil || !strings.Contains(err.Error(), "LLM_MIN_CONTEXT") {
+		t.Errorf("12000-character pages in an 8k context: %v, want LLM_MIN_CONTEXT named", err)
+	}
+	env["LLM_MIN_CONTEXT"] = "0"
+	if _, err := LoadWorker(fromMap(env)); err != nil {
+		t.Errorf("LLM_MIN_CONTEXT=0 must skip the check: %v", err)
 	}
 }

@@ -25,7 +25,9 @@ import (
 // and a version no accepted quote contains is dropped on its own.
 // v5.6: the same text; a KEV CVE we hold keeps its class ceiling and goes to
 // review when the versions say not affected, and a range is no longer
-// rewritten from wording anywhere in the sources (settleBounds asks).
+// rewritten from wording anywhere in the sources (settleBounds asks); the
+// publisher check compares whole words, and an unconfirmed precondition is
+// neither stored nor shown to the decide step.
 const PromptVersion = "v5.6"
 
 var (

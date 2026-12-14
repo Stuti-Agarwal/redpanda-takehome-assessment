@@ -75,6 +75,8 @@ func TestCheck(t *testing.T) {
 	page := []cve.Document{{URL: "https://acme.example/adv"}}
 	noProduct := acme
 	noProduct.Affected = []cve.Affected{{Vendor: "Acme", Product: "n/a"}}
+	django := acme
+	django.Affected = []cve.Affected{{Vendor: "Django Software Foundation", Product: "Django"}}
 	for name, c := range map[string]struct {
 		rec             cve.Record
 		class           cve.AssetClass
@@ -95,8 +97,10 @@ func TestCheck(t *testing.T) {
 		"no advisory page":          {acme, cve.ClassVendorProduct, "Acme Server", 2, 2, nil, Verify, []string{reasonNoAdvisory}},
 		// A review reason wins, and the verify reasons are kept beside it.
 		"review and verify": {acme, cve.ClassUnknown, "Acme Server", 2, 0, nil, Review, []string{reasonNoQuote, reasonUnclassified, reasonNoAdvisory}},
-		// Either name containing the other is the same product.
-		"shorter product name": {acme, cve.ClassVendorProduct, "acme server 5", 2, 2, page, Publish, nil},
+		// Either name containing the other on whole words is the same
+		// product; "go" is not part of "django".
+		"shorter product name":       {acme, cve.ClassVendorProduct, "acme server 5", 2, 2, page, Publish, nil},
+		"a word inside another word": {django, cve.ClassVendorProduct, "go", 2, 2, page, Review, []string{reasonOtherProduct}},
 	} {
 		ext.Product = c.product
 		got, reasons := check(c.rec, c.class, ext, c.claimed, c.backed, nil, c.docs)

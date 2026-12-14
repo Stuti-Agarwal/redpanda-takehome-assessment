@@ -18,6 +18,19 @@ import (
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 )
 
+// The healthcheck chain: readyTimeout < probeTimeout < the compose
+// healthcheck's timeout (TestHealthcheckTimeoutChain), so each layer
+// reports its own error before the layer above gives up.
+const (
+	// The 1 s under probeTimeout covers a loopback round trip, so a slow
+	// dependency reaches the healthcheck as a 503 that names it, not as a
+	// client timeout that names nothing.
+	readyTimeout = 3 * time.Second
+	// Under the compose healthcheck's 5 s timeout, so the probe reports its
+	// own error before Docker kills it.
+	probeTimeout = 4 * time.Second
+)
+
 // Handler returns the operational endpoints. /healthz says the process is
 // alive; /readyz says its dependencies answer, so an orchestrator can hold
 // traffic or restarts until they do.
@@ -42,10 +55,6 @@ func Handler(reg prometheus.Gatherer, ready func(context.Context) error, profile
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)
 	})
-	// Under Probe's 4 s, so a slow dependency reaches the healthcheck as a
-	// 503 that names it, not as a client timeout that names nothing. The
-	// 1 s left covers a loopback round trip.
-	const readyTimeout = 3 * time.Second
 	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(r.Context(), readyTimeout)
 		defer cancel()
@@ -106,9 +115,6 @@ func ListenAndServe(ctx context.Context, addr string, h http.Handler) error {
 // machine. The binaries call it for `<binary> healthcheck [path]`, because the
 // runtime image has no shell or curl for a container healthcheck to use.
 func Probe(opsAddr, path string) error {
-	// Under the compose healthcheck's 5 s timeout, so the probe reports its
-	// own error before Docker kills it.
-	const probeTimeout = 4 * time.Second
 	ctx, cancel := context.WithTimeout(context.Background(), probeTimeout)
 	defer cancel()
 	return Get(ctx, opsAddr, path)

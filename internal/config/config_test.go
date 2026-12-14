@@ -30,6 +30,9 @@ func TestWorkerDefaults(t *testing.T) {
 	if w.Mode != "multi" || w.LLM.MaxTokensField != "max_tokens" || w.LLM.OmitTemperature {
 		t.Errorf("mode and request defaults: %q %+v", w.Mode, w.LLM)
 	}
+	if w.VerifyRetry != (Retry{Attempts: 3, Base: 15 * time.Second, Max: 30 * time.Second}) {
+		t.Errorf("verify retry defaults: %+v", w.VerifyRetry)
+	}
 	// The verifier is off unless a model is named.
 	if w.Verify.Model != "" {
 		t.Errorf("verify model default = %q, want empty", w.Verify.Model)
@@ -43,12 +46,13 @@ func TestWorkerReportsEveryError(t *testing.T) {
 		"KAFKA_BROKERS":    " , ",
 		"KAFKA_SASL_USER":  "svc",
 		"RETRY_ATTEMPTS":   "0",
+		"VERIFY_RETRY_MAX": "0",
 		"LLM_FALLBACK_URL": "http://ollama:11434/v1",
 	}))
 	if err == nil {
 		t.Fatal("no error")
 	}
-	for _, key := range []string{"DATABASE_URL", "LLM_TIMEOUT", "MAX_REPAIRS", "KAFKA_BROKERS", "KAFKA_SASL_USER", "RETRY_ATTEMPTS", "LLM_FALLBACK_URL"} {
+	for _, key := range []string{"DATABASE_URL", "LLM_TIMEOUT", "MAX_REPAIRS", "KAFKA_BROKERS", "KAFKA_SASL_USER", "RETRY_ATTEMPTS", "VERIFY_RETRY_MAX", "LLM_FALLBACK_URL"} {
 		if !strings.Contains(err.Error(), key) {
 			t.Errorf("error does not mention %s:\n%v", key, err)
 		}
@@ -123,5 +127,21 @@ func TestHostedModelSettings(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("error %v does not name %s", err, want)
 		}
+	}
+}
+
+// The verify retry follows RETRY_ATTEMPTS and BREAKER_COOLDOWN unless set.
+func TestVerifyRetryFollowsRetryAndBreaker(t *testing.T) {
+	w, err := LoadWorker(fromMap(map[string]string{"DATABASE_URL": "postgres://u:p@db/x",
+		"RETRY_ATTEMPTS": "5", "BREAKER_COOLDOWN": "40s", "RETRY_MAX": "1m"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if w.VerifyRetry != (Retry{Attempts: 5, Base: 40 * time.Second, Max: time.Minute}) {
+		t.Errorf("derived: %+v", w.VerifyRetry)
+	}
+	w, err = LoadWorker(fromMap(map[string]string{"DATABASE_URL": "postgres://u:p@db/x", "VERIFY_RETRY_MAX": "2", "VERIFY_RETRY_BACKOFF": "1s"}))
+	if err != nil || w.VerifyRetry.Attempts != 2 || w.VerifyRetry.Base != time.Second {
+		t.Errorf("set: %+v, %v", w.VerifyRetry, err)
 	}
 }

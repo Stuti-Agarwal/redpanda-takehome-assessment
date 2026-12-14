@@ -1,6 +1,6 @@
 // Consumer and Handler type: poll, process each partition in order (partitions in parallel); per record: produce outputs, wait for acks, then commit.
 // Gate blocks processing while a dependency is down, so the backlog waits in Redpanda instead of flooding the DLQ. BeforeBatch runs once per poll, before its records.
-// Transient handler errors are retried, then sent to the DLQ; knows nothing about CVEs.
+// Transient handler errors are retried, then sent to the DLQ, as is a record whose output the broker refuses as too large or invalid; knows nothing about CVEs.
 
 package kafka
 
@@ -9,9 +9,11 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"sync"
 	"time"
 
+	"github.com/twmb/franz-go/pkg/kerr"
 	"github.com/twmb/franz-go/pkg/kgo"
 
 	"cvetriage/internal/retry"
@@ -37,6 +39,11 @@ const maxPollRecords = 24
 // maxOutageRounds is how many times one record is retried across dependency
 // outages before it is dead-lettered after all.
 const maxOutageRounds = 5
+
+// recordRefusals are the produce errors a broker gives for the record itself
+// (too large, or malformed), which no replay can change. Only these send an
+// input to the dead-letter topic when its output is refused.
+var recordRefusals = []error{kerr.MessageTooLarge, kerr.RecordListTooLarge, kerr.InvalidRecord}
 
 // Consumer runs the consume, process, produce, commit loop.
 type Consumer struct {
@@ -70,13 +77,19 @@ type Consumer struct {
 	// Observe, when set, is told the outcome of each record and how long
 	// it took, so this package needs no metrics library.
 	Observe func(outcome string, took time.Duration)
-	Log     *slog.Logger
+	// OnHold, when set, is called once per hold round, with the warning
+	// that names the record and the round, so a held record shows in
+	// metrics before it finishes.
+	OnHold func()
+	Log    *slog.Logger
 }
 
 // Run processes records until ctx is cancelled (returns nil) or a broker
 // write fails (returns the error). On a write failure the process should
 // exit: nothing was committed for the failed record, so a restart resumes
-// from the last committed offset and replays it.
+// from the last committed offset and replays it. A write the broker refuses
+// for the record itself (recordRefusals: too large, invalid) sends the input
+// to the dead-letter topic instead, since a replay would fail the same way.
 func (c *Consumer) Run(ctx context.Context) error {
 	for {
 		fetches := c.Client.PollRecords(ctx, maxPollRecords)
@@ -167,6 +180,9 @@ func (c *Consumer) processPartition(ctx context.Context, recs []*kgo.Record) err
 			c.Log.Warn("dependency down, holding record",
 				"topic", rec.Topic, "partition", rec.Partition, "offset", rec.Offset,
 				"key", string(rec.Key), "attempts", attempts, "round", round, "err", herr)
+			if c.OnHold != nil {
+				c.OnHold()
+			}
 		}
 		if ctx.Err() != nil {
 			// Shutting down mid-record: leave it uncommitted so it is
@@ -189,12 +205,35 @@ func (c *Consumer) processPartition(ctx context.Context, recs []*kgo.Record) err
 		// the record uncommitted, so the replay sends them (see outputs in
 		// internal/worker for why the result goes last).
 		for _, r := range out {
-			if perr := c.Client.ProduceSync(ctx, r).FirstErr(); perr != nil {
+			perr := c.Client.ProduceSync(ctx, r).FirstErr()
+			if perr == nil {
+				continue
+			}
+			if ctx.Err() != nil {
+				return nil
+			}
+			perr = fmt.Errorf("produce for %s[%d]@%d to %s: %w", rec.Topic, rec.Partition, rec.Offset, r.Topic, perr)
+			// A refusal of this record itself would fail every replay of this
+			// offset: dead-letter the input. Any other error, retriable or not
+			// (an unauthorized topic, the network), is a fault of the setup that
+			// every record would hit: fail the run, so nothing is committed and
+			// the backlog is not moved to the dead-letter topic.
+			if herr != nil || !slices.ContainsFunc(recordRefusals, func(e error) bool { return errors.Is(perr, e) }) {
+				return perr
+			}
+			c.Log.Error("output refused, sending record to dead-letter topic",
+				"topic", rec.Topic, "partition", rec.Partition, "offset", rec.Offset,
+				"key", string(rec.Key), "err", perr)
+			if derr := c.Client.ProduceSync(ctx, dlqRecord(c.DLQTopic, rec, perr, attempts)).FirstErr(); derr != nil {
 				if ctx.Err() != nil {
 					return nil
 				}
-				return fmt.Errorf("produce for %s[%d]@%d: %w", rec.Topic, rec.Partition, rec.Offset, perr)
+				c.Log.Error("dead-letter write failed too, leaving record uncommitted",
+					"topic", rec.Topic, "partition", rec.Partition, "offset", rec.Offset, "err", derr)
+				return perr
 			}
+			outcome = "dlq"
+			break
 		}
 		if c.Observe != nil {
 			c.Observe(outcome, time.Since(start))

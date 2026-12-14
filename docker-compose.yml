@@ -276,6 +276,10 @@ services:
       CVSS_STANDARD: ${CVSS_STANDARD:-7.0}
       EPSS_PRIORITY: ${EPSS_PRIORITY:-0.1}
       NVD_SAMPLE_PATH: ${NVD_SAMPLE_PATH:-/seed/nvd_demo.json}
+      # 90% of mem_limit 512m, Connect's own rule for its benchmark runs
+      # (connect/benchmarking/aws/runner/scenario.go:116-120): 0.9 x 512 = 460.8,
+      # rounded down. The Go heap then collects before the cgroup kills the process.
+      GOMEMLIMIT: 460MiB
     volumes:
       - ./connect:/connect:ro
       - ./seed:/seed:ro

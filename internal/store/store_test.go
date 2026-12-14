@@ -1,5 +1,5 @@
 // Integration tests against real Postgres (skipped without TEST_DSN, which must be a role that can create schemas and roles; the tests work in their own schema).
-// Sink upsert SQL, read from connect/streams/sink_results.yaml: an older version does not overwrite and is reported with the stored version, an equal or newer one does, and the history trigger fires on a priority or status change.
+// Sink upsert SQL, read from connect/streams/sink_results.yaml: an older version does not overwrite and is reported with the stored version, an equal or newer one does, the history trigger fires on a priority or status change, and updated_at is the database's time of the write.
 // List filters and limit cap; Get, History, Listed and Prior lookups.
 
 package store
@@ -102,14 +102,30 @@ END $$;`
 	return s
 }
 
+// dbNow reads the database clock, the one the sink stamps updated_at with.
+func dbNow(t *testing.T, s *Store) time.Time {
+	t.Helper()
+	var now time.Time
+	if err := s.pool.QueryRow(context.Background(), `SELECT clock_timestamp()`).Scan(&now); err != nil {
+		t.Fatal(err)
+	}
+	return now
+}
+
 // sink writes one result the way sink_results does: the same statement and
-// the same nine arguments in the same order. It returns what the statement
+// the same eight arguments in the same order. It returns what the statement
 // reports: whether it wrote, and the version stored before it ran.
-func sink(t *testing.T, s *Store, query, id, priority, status string, version int64, at time.Time) (written bool, stored *int64) {
+func sink(t *testing.T, s *Store, query, id, priority, status string, version int64) (written bool, stored *int64) {
 	t.Helper()
 	payload := fmt.Sprintf(`{"cve_id":%q,"reason":"kev_added","review_reason":"a check failed","extraction":{"product":"Acme Server"},"decision":{"priority":%q,"rationale":"v%d"}}`, id, priority, version)
-	err := s.pool.QueryRow(context.Background(), query,
-		id, priority, status, true, fmt.Sprintf("hash-%d", version), "v2", version, payload, at.Format(time.RFC3339)).Scan(&written, &stored)
+	args := []any{id, priority, status, true, fmt.Sprintf("hash-%d", version), "v2", version, payload}
+	if strings.Contains(query, "$9") {
+		// A query that still stores the worker's time ($9) gets one an hour behind
+		// the database, as a skewed worker or a late write would, so the
+		// updated_at checks below fail on it instead of only on argument count.
+		args = append(args, dbNow(t, s).Add(-time.Hour).Format(time.RFC3339))
+	}
+	err := s.pool.QueryRow(context.Background(), query, args...).Scan(&written, &stored)
 	if err != nil {
 		t.Fatalf("sink %s v%d: %v", id, version, err)
 	}
@@ -121,7 +137,6 @@ func TestSinkUpsertVersionGuard(t *testing.T) {
 	q := sinkSQL(t)
 	ctx := context.Background()
 	const id = "CVE-2026-10001"
-	at := time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC)
 	rationale := func() string {
 		t.Helper()
 		d, err := s.Get(ctx, id)
@@ -131,33 +146,34 @@ func TestSinkUpsertVersionGuard(t *testing.T) {
 		return d.Priority + " " + d.Status + " " + d.Rationale
 	}
 
-	if written, stored := sink(t, s, q, id, "P2", "review", 10, at); !written || stored != nil {
+	if written, stored := sink(t, s, q, id, "P2", "review", 10); !written || stored != nil {
 		t.Errorf("first insert reported written=%v stored=%v", written, stored)
 	}
 	if got := rationale(); got != "P2 review v10" {
 		t.Fatalf("insert: %s", got)
 	}
 	// A stale replay: not written, and reported with the version that blocked it.
-	if written, stored := sink(t, s, q, id, "P4", "published", 9, at.Add(time.Minute)); written || stored == nil || *stored != 10 {
+	if written, stored := sink(t, s, q, id, "P4", "published", 9); written || stored == nil || *stored != 10 {
 		t.Errorf("stale write reported written=%v stored=%v, want false and 10", written, stored)
 	}
 	if got := rationale(); got != "P2 review v10" {
 		t.Errorf("an older version overwrote the row: %s", got)
 	}
-	if written, _ := sink(t, s, q, id, "P2", "published", 10, at.Add(2*time.Minute)); !written { // the same input, triaged again
+	if written, _ := sink(t, s, q, id, "P2", "published", 10); !written { // the same input, triaged again
 		t.Error("an equal version was reported as skipped")
 	}
 	if got := rationale(); got != "P2 published v10" {
 		t.Errorf("an equal version did not overwrite: %s", got)
 	}
-	sink(t, s, q, id, "P1", "published", 11, at.Add(3*time.Minute))
+	sink(t, s, q, id, "P1", "published", 11)
 	if got := rationale(); got != "P1 published v11" {
 		t.Errorf("a newer version did not win: %s", got)
 	}
-	sink(t, s, q, id, "P1", "published", 12, at.Add(4*time.Minute)) // nothing the history tracks changed
+	before := dbNow(t, s)
+	sink(t, s, q, id, "P1", "published", 12) // nothing the history tracks changed
 
 	d, err := s.Get(ctx, id)
-	if err != nil || !d.KEV || d.ReviewReason != "a check failed" || d.Product != "Acme Server" || !d.UpdatedAt.Equal(at.Add(4*time.Minute)) || len(d.Payload) == 0 {
+	if err != nil || !d.KEV || d.ReviewReason != "a check failed" || d.Product != "Acme Server" || d.UpdatedAt.Before(before) || len(d.Payload) == 0 {
 		t.Errorf("stored row: %+v, %v", d, err)
 	}
 
@@ -182,7 +198,7 @@ func TestSinkUpsertVersionGuard(t *testing.T) {
 		"bad priority": {"CVE-2026-10002", "P0", "published"},
 		"bad status":   {"CVE-2026-10002", "P1", "done"},
 	} {
-		_, err := s.pool.Exec(ctx, q, append(args, false, "h", "v2", int64(1), `{}`, at.Format(time.RFC3339))...)
+		_, err := s.pool.Exec(ctx, q, append(args, false, "h", "v2", int64(1), `{}`)...)
 		if err == nil {
 			t.Errorf("%s: accepted", name)
 		}
@@ -193,10 +209,12 @@ func TestReads(t *testing.T) {
 	s := open(t)
 	q := sinkSQL(t)
 	ctx := context.Background()
-	at := time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC)
-	sink(t, s, q, "CVE-2026-10001", "P1", "published", 1, at)
-	sink(t, s, q, "CVE-2026-10002", "P1", "review", 1, at.Add(time.Hour))
-	sink(t, s, q, "CVE-2026-10003", "P2", "published", 1, at.Add(2*time.Hour))
+	sink(t, s, q, "CVE-2026-10001", "P1", "published", 1)
+	// A poll from here must list the rows stored after it, whenever the
+	// worker triaged them: a stalled sink or a DLQ replay stores late.
+	mark := dbNow(t, s)
+	sink(t, s, q, "CVE-2026-10002", "P1", "review", 1)
+	sink(t, s, q, "CVE-2026-10003", "P2", "published", 1)
 
 	for name, c := range map[string]struct {
 		f    Filter
@@ -206,7 +224,7 @@ func TestReads(t *testing.T) {
 		"priority":                {Filter{Priority: "P1"}, "CVE-2026-10002 CVE-2026-10001"},
 		"status":                  {Filter{Status: "published"}, "CVE-2026-10003 CVE-2026-10001"},
 		"priority and status":     {Filter{Priority: "P1", Status: "published"}, "CVE-2026-10001"},
-		"since":                   {Filter{Since: at.Add(30 * time.Minute)}, "CVE-2026-10003 CVE-2026-10002"},
+		"since":                   {Filter{Since: mark}, "CVE-2026-10003 CVE-2026-10002"},
 		"limit":                   {Filter{Limit: 1}, "CVE-2026-10003"},
 		"no match":                {Filter{Priority: "P4"}, ""},
 		// The value is a bound parameter, so it is compared, never executed.

@@ -1,6 +1,6 @@
 // Parse is tested against two recorded runs of the real scanner (see testdata/README.md).
 // A called function is "yes" with its symbol; required-only and imported-only are "no"; a scan that could not look for call paths is "unknown".
-// Lookup picks the strongest finding, and a missing or broken scan never reads as "no".
+// A missing or broken scan never reads as "no".
 
 package reach
 
@@ -27,11 +27,19 @@ func parseFile(t *testing.T, name string) *Index {
 	return NewIndex(got)
 }
 
+// only returns a CVE's single finding; false when it has none or several.
+func only(ix *Index, id string) (Finding, bool) {
+	if fs := ix.Findings(id); len(fs) == 1 {
+		return fs[0], true
+	}
+	return Finding{}, false
+}
+
 func TestParseRecordedScans(t *testing.T) {
 	called, imported := parseFile(t, "called.json"), parseFile(t, "imported.json")
 
 	// The repo calls language.Parse: reachable, with the symbol.
-	f, ok := called.Lookup("CVE-2021-38561", "golang.org/x/text")
+	f, ok := only(called, "CVE-2021-38561")
 	if !ok || f.Reachable != cve.Yes || len(f.Symbols) != 1 || f.Symbols[0] != "Parse" {
 		t.Errorf("called function: %+v ok=%v, want reachable yes with symbol Parse", f, ok)
 	}
@@ -39,23 +47,20 @@ func TestParseRecordedScans(t *testing.T) {
 		t.Errorf("versions and package: %+v", f)
 	}
 	// Same package imported, a different vulnerability in it not called.
-	if f, ok := called.Lookup("CVE-2022-32149", ""); !ok || f.Reachable != cve.No || len(f.Symbols) != 0 {
+	if f, ok := only(called, "CVE-2022-32149"); !ok || f.Reachable != cve.No || len(f.Symbols) != 0 {
 		t.Errorf("imported, not called: %+v ok=%v, want reachable no", f, ok)
 	}
 	// Module required, vulnerable package not even imported.
-	if f, ok := called.Lookup("CVE-2026-56852", ""); !ok || f.Reachable != cve.No || f.Package != "" {
+	if f, ok := only(called, "CVE-2026-56852"); !ok || f.Reachable != cve.No || f.Package != "" {
 		t.Errorf("required only: %+v ok=%v, want reachable no and no package", f, ok)
 	}
 	// The other repo imports the package and calls nothing vulnerable.
-	if f, ok := imported.Lookup("CVE-2021-38561", ""); !ok || f.Reachable != cve.No {
+	if f, ok := only(imported, "CVE-2021-38561"); !ok || f.Reachable != cve.No {
 		t.Errorf("imported repo: %+v ok=%v, want reachable no", f, ok)
 	}
 	// A CVE the scan says nothing about has no finding: not "no".
-	if _, ok := called.Lookup("CVE-1999-0001", ""); ok {
+	if _, ok := only(called, "CVE-1999-0001"); ok {
 		t.Error("a CVE absent from the scan must have no finding")
-	}
-	if _, ok := called.Lookup("CVE-2021-38561", "example.com/other"); ok {
-		t.Error("pkg must narrow the lookup")
 	}
 }
 
@@ -103,21 +108,9 @@ func TestParseAliases(t *testing.T) {
 	}
 }
 
-func TestLookupStrongestWinsAndLoadIsCautious(t *testing.T) {
-	ix := NewIndex([]Finding{
-		{CVE: "CVE-1", Module: "a", Reachable: cve.No},
-		{CVE: "CVE-1", Module: "b", Reachable: cve.Unknown},
-		{CVE: "CVE-2", Module: "a", Reachable: cve.No},
-		{CVE: "CVE-2", Module: "b", Reachable: cve.Yes},
-	})
-	if f, _ := ix.Lookup("CVE-1", ""); f.Reachable != cve.Unknown {
-		t.Errorf("unknown must beat no: %+v", f)
-	}
-	if f, _ := ix.Lookup("CVE-2", ""); f.Reachable != cve.Yes {
-		t.Errorf("yes must beat no: %+v", f)
-	}
+func TestLoadIsCautious(t *testing.T) {
 	var none *Index
-	if _, ok := none.Lookup("CVE-1", ""); ok {
+	if none.Findings("CVE-1") != nil {
 		t.Error("a nil index has no findings")
 	}
 
@@ -129,7 +122,7 @@ func TestLookupStrongestWinsAndLoadIsCautious(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if f, _ := ix.Lookup("CVE-3", ""); f.Reachable != cve.Unknown || f.Repo != "shop" {
+	if f, _ := only(ix, "CVE-3"); f.Reachable != cve.Unknown || f.Repo != "shop" {
 		t.Errorf("an unreadable verdict must load as unknown, with the report's repo: %+v", f)
 	}
 	if _, err := Load(filepath.Join(t.TempDir(), "missing.json")); err == nil {

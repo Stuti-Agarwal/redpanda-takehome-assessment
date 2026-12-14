@@ -54,17 +54,10 @@ func goGraph(ctx context.Context, dir string, graph func(context.Context, string
 	defer func() { _ = os.RemoveAll(tmp) }() // a leftover copy of go.mod in the temp dir is harmless
 	for _, name := range []string{"go.mod", "go.sum"} {
 		from := filepath.Join(dir, name)
-		info, err := os.Lstat(from)
+		b, err := readBounded(from)
 		if name == "go.sum" && errors.Is(err, os.ErrNotExist) {
 			continue
 		}
-		if err != nil {
-			return nil, err
-		}
-		if !info.Mode().IsRegular() {
-			return nil, fmt.Errorf("%s is not a regular file", name)
-		}
-		b, err := readBounded(from)
 		if err != nil {
 			return nil, err
 		}

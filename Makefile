@@ -6,7 +6,7 @@ CONNECT_IMAGE ?= docker.redpanda.com/redpandadata/connect:4.122.0
 COMPOSE ?= docker-compose
 # Lint and test only parse the configs; the DSN and webhook URL are placeholders.
 CONNECT = docker run --rm -v "$(CURDIR)/connect:/c:ro" -v "$(CURDIR)/seed:/seed:ro" \
-	-e CONNECT_DSN=postgres://x:y@pg/db -e ALERT_WEBHOOK_URL=http://stub/ $(CONNECT_IMAGE)
+	-e CONNECT_DSN=postgres://x:y@pg/db -e ALERT_WEBHOOK_URL=http://stub/ -e REPLAY_START_MS=0 $(CONNECT_IMAGE)
 
 SAMPLE_REPO ?= seed/sample-repo
 SCAN = go run ./cmd/scan
@@ -89,7 +89,7 @@ lint: inventory golangci-version
 
 # Copies every record in triage.dlq back to the topic it came from. Run it once the cause is fixed.
 replay-dlq:
-	$(COMPOSE) run --rm --no-deps --entrypoint /redpanda-connect connect run /connect/tools/replay_dlq.yaml
+	$(COMPOSE) run --rm --no-deps -e REPLAY_START_MS=$$(date +%s)000 $(if $(REPLAY_IDLE_TIMEOUT),-e REPLAY_IDLE_TIMEOUT=$(REPLAY_IDLE_TIMEOUT)) --entrypoint /redpanda-connect connect run /connect/tools/replay_dlq.yaml
 
 # Failure drills against the running stack, e.g. `make drill-status` or `make drill-poison`. See scripts/drills.sh.
 drill-%:

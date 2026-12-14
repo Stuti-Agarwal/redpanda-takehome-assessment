@@ -10,7 +10,9 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 
 	"cvetriage/internal/match"
 )
@@ -243,10 +245,11 @@ semver@^6.3.1:
 	write(t, filepath.Join(root, "docs", "yarn.lock"), "# yarn lockfile v1\n\nclsx@^2.1.1:\n  version \"2.1.1\"\n")
 	// The same name and version in another ecosystem is another package.
 	write(t, filepath.Join(root, "docs", "requirements.txt"), "clsx==2.1.1\n")
-	// The file whose dependency pairs are read wins over bun.lock, though
-	// bun.lock sorts first by name.
-	write(t, filepath.Join(root, "app", "bun.lock"), `{"lockfileVersion": 1, "packages": {"ms": ["ms@2.1.3", "", {}, "sha512-6Flz"]}}`)
-	write(t, filepath.Join(root, "app", "package-lock.json"), `{"packages": {"node_modules/ms": {"version": "2.1.3"}}}`)
+	// The file whose dependency pairs are read wins over Pipfile.lock, though
+	// Pipfile.lock sorts first by name; and PyPI names are one package however
+	// they are written (PEP 503), so Typing_Extensions is typing-extensions.
+	write(t, filepath.Join(root, "app", "Pipfile.lock"), `{"_meta": {}, "default": {"Typing_Extensions": {"version": "==4.12.2"}}}`)
+	write(t, filepath.Join(root, "app", "poetry.lock"), "[[package]]\nname = \"typing-extensions\"\nversion = \"4.12.2\"\n")
 
 	got, err := Scan(root)
 	if err != nil {
@@ -257,7 +260,7 @@ semver@^6.3.1:
 		names = append(names, strings.TrimPrefix(a.Name, filepath.Base(root)+"/"))
 	}
 	want := []string{
-		"app/package-lock.json:ms@2.1.3",
+		"app/poetry.lock:typing-extensions@4.12.2",
 		"docs/requirements.txt:clsx@2.1.1",
 		"docs/yarn.lock:clsx@2.1.1",
 		"frontend/bun.lock:clsx@2.1.1",
@@ -307,6 +310,36 @@ func TestScanNeverFollowsSymlinks(t *testing.T) {
 	got, err := Scan(root)
 	if err != nil || len(got) != 0 {
 		t.Fatalf("a link out of the root must not be read: got %+v, %v", got, err)
+	}
+
+	// pyproject.toml is read beside a lockfile, not found by the walk, so the
+	// read itself must refuse a link.
+	write(t, filepath.Join(outside, "pyproject.toml"), "[project]\ndependencies = [\"jinja2\"]\n")
+	py := t.TempDir()
+	write(t, filepath.Join(py, "poetry.lock"), "[[package]]\nname = \"jinja2\"\nversion = \"3.1.2\"\n")
+	if err := os.Symlink(filepath.Join(outside, "pyproject.toml"), filepath.Join(py, "pyproject.toml")); err != nil {
+		t.Fatal(err)
+	}
+	got, err = Scan(py)
+	if err != nil || len(got) != 1 || got[0].Direct != nil {
+		t.Fatalf("a linked pyproject.toml must not be read: got %+v, %v", got, err)
+	}
+
+	// A pipe as pyproject.toml would block the open forever.
+	fifo := t.TempDir()
+	write(t, filepath.Join(fifo, "poetry.lock"), "[[package]]\nname = \"jinja2\"\nversion = \"3.1.2\"\n")
+	if err := syscall.Mkfifo(filepath.Join(fifo, "pyproject.toml"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { _, err := Scan(fifo); done <- err }()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second): // the scan of two tiny files takes milliseconds; the rest is room for a loaded CI machine
+		t.Fatal("a pipe as pyproject.toml blocked the scan")
 	}
 }
 
@@ -558,6 +591,31 @@ version = "0.0.1"
 name = "markupsafe"
 version = "2.1.3"
 
+[[package]]
+name = "auth"
+version = "0.1.0"
+
+[package.source]
+type = "directory"
+url = "libs/auth"
+
+[[package]]
+name = "billing"
+version = "1.0.0"
+
+[package.source]
+type = "legacy"
+url = "https://pypi.example.internal/simple"
+reference = "internal"
+
+[[package]]
+name = "requests"
+version = "2.31.0"
+
+[package.source]
+type = "file"
+url = "wheels/requests-2.31.0-py3-none-any.whl"
+
 [metadata]
 lock-version = "2.1"
 name = "not a package"
@@ -565,7 +623,11 @@ name = "not a package"
 	if err != nil {
 		t.Fatal(err)
 	}
-	check(t, poetry, []want{{"", "jinja2", "jinja2", "3.1.2", ""}, {"", "markupsafe", "markupsafe", "2.1.3", ""}})
+	// auth is a path dependency (code in this repository), so it is not a
+	// PyPI package; billing comes from an index and requests from a wheel
+	// on disk, so both are.
+	check(t, poetry, []want{{"", "jinja2", "jinja2", "3.1.2", ""}, {"", "markupsafe", "markupsafe", "2.1.3", ""},
+		{"", "billing", "billing", "1.0.0", ""}, {"", "requests", "requests", "2.31.0", ""}})
 
 	uv, err := parseTOMLLock([]byte(`version = 1
 [[package]]

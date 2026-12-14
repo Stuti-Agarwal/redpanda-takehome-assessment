@@ -187,7 +187,7 @@ func TestFetchLimits(t *testing.T) {
 	}
 	for path, want := range map[string]string{
 		"/pdf": "unsupported content type", "/json": "unsupported content type",
-		"/missing": "status 404", "/empty": "no readable text",
+		"/missing": "page not found", "/empty": "no readable text",
 	} {
 		if _, err := f.Fetch(ctx, "https://example.com"+path); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%s: err = %v, want %q", path, err, want)
@@ -220,7 +220,18 @@ func TestAdvisoriesSkipsFailures(t *testing.T) {
 	}
 	docs := f.Advisories(context.Background(), refs, "Example")
 	// MaxRefs is 2: the broken page and /a are tried, /a is returned.
-	if len(docs) != 1 || docs[0].URL != "https://example.com/a" || !docs[0].VendorDomain || failures != 1 {
+	if len(docs) != 1 || docs[0].URL != "https://example.com/a" || docs[0].VendorEvidence != cve.EvidenceDomain || failures != 1 {
+		t.Errorf("docs %+v, failures %d", docs, failures)
+	}
+}
+
+// A 404 is a page that does not exist, not a failed fetch: the release-tag
+// lookup tries two tag forms and one of them 404s every time.
+func TestAdvisoriesNotFoundIsNoFailure(t *testing.T) {
+	f := site(t, testCfg, http.NotFoundHandler())
+	failures := 0
+	f.OnFailure = func() { failures++ }
+	if docs := f.Advisories(context.Background(), []cve.Reference{{URL: "https://example.com/releases/tag/v1.2.4"}}, ""); len(docs) != 0 || failures != 0 {
 		t.Errorf("docs %+v, failures %d", docs, failures)
 	}
 }
@@ -239,14 +250,14 @@ func TestRank(t *testing.T) {
 	}
 	var got []string
 	for _, c := range rank(refs, "Acme") {
-		got = append(got, fmt.Sprintf("%s vendor=%v", c.url, c.vendor))
+		got = append(got, fmt.Sprintf("%s evidence=%s", c.url, c.evidence))
 	}
 	want := []string{
-		"https://nvd.example/detail vendor=false",
-		"https://support.acme.example/kb/1 vendor=true",
-		"https://github.com/acme/server/commit/abc vendor=false",
-		"https://lists.example.org/2 vendor=false",
-		"https://blog.example.org/post vendor=false",
+		"https://nvd.example/detail evidence=nvd_tag",
+		"https://support.acme.example/kb/1 evidence=domain",
+		"https://github.com/acme/server/commit/abc evidence=",
+		"https://lists.example.org/2 evidence=",
+		"https://blog.example.org/post evidence=",
 	}
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Errorf("rank order:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
@@ -257,11 +268,37 @@ func TestRank(t *testing.T) {
 	}{
 		{"advisories.octopus.com", "Octopus Deploy", true},
 		{"access.redhat.com", "Red Hat", true},
-		{"incident.example.com", "Foo Inc", false}, // short words match too much
+		{"incident.example.com", "Foo Inc", false}, // a word in a subdomain
 		{"example.com", "", false},
+		{"192.0.2.1", "", false},            // no registered domain, no vendor
+		{"www.ibm.com", "IBM", true},        // a short whole name
+		{"support.hp.com", "HP Inc.", true}, // a short word
+		{"me.sap.com", "SAP_SE", true},      // "_" splits words
+		{"fortiguard.fortinet.com", "Fortinet, Inc.", true},
+		{"fortinet.attacker.example", "Fortinet", false},   // vendor name in a subdomain
+		{"redhat.atlassian.net", "Red Hat", false},         // a tenant on a shared host
+		{"gitlab.freedesktop.org", "freedesktop", false},   // freedesktop.org is a public suffix
+		{"vbulletin2shell.com", "vBulletin", false},        // vendor name inside another name
+		{"chromereleases.googleblog.com", "Google", false}, // another domain, even the vendor's
 	} {
 		if got := matchesVendor(c.host, c.vendor); got != c.want {
 			t.Errorf("matchesVendor(%q, %q) = %v", c.host, c.vendor, got)
+		}
+	}
+	for _, c := range []struct {
+		host, vendor string
+		tags         []string
+		want         string
+	}{
+		{"chromereleases.googleblog.com", "Google", nil, cve.EvidenceDomainAlias},
+		{"support.hp.com", "HP Inc.", nil, cve.EvidenceDomain},
+		{"googleblog.attacker.example", "Google", nil, ""},                                  // alias only as the registered domain
+		{"support.broadcom.com", "Google", nil, ""},                                         // another vendor's alias
+		{"support.broadcom.com", "VMware", []string{"Vendor Advisory"}, cve.EvidenceNVDTag}, // the tag wins
+		{"www.vmware.com", "VMware", nil, cve.EvidenceDomain},
+	} {
+		if got := vendorEvidence(c.host, c.tags, c.vendor); got != c.want {
+			t.Errorf("vendorEvidence(%q, %v, %q) = %q, want %q", c.host, c.tags, c.vendor, got, c.want)
 		}
 	}
 }
@@ -276,8 +313,31 @@ func TestHTMLToText(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := Sanitize(text, 1000)
-	if want := "T Advisory Fixed in 5.3.50 . one two"; got != want {
+	if want := "T Advisory Fixed in 5.3.50. one two"; got != want {
 		t.Errorf("text = %q, want %q", got, want)
+	}
+}
+
+// Block and void tags separate words; inline tags do not.
+func TestHTMLToTextBoundaries(t *testing.T) {
+	for in, want := range map[string]string{
+		"fixed in 2.4.1<br>2.5.3":                             "fixed in 2.4.1 2.5.3",
+		"fixed in 2.4.1<br/>2.5.3":                            "fixed in 2.4.1 2.5.3",
+		"<ul><li>2.4.1<li>2.5.3</ul>":                         "2.4.1 2.5.3",
+		"<table><tr><td>2.4.1<td>2.5.3</table>":               "2.4.1 2.5.3",
+		"<p>2.4.1<p>2.5.3":                                    "2.4.1 2.5.3",
+		"<div>2.4.1</div><div>2.5.3</div>":                    "2.4.1 2.5.3",
+		"<span>2.4.1</span><span>2.5.3</span>":                "2.4.1 2.5.3",
+		"up<b>grade</b> to <code>5.3</code>.50":               "upgrade to 5.3.50",
+		"CVE-<span>2024</span>-<a href=x>1234</a>, <i>ok</i>": "CVE-2024-1234, ok",
+	} {
+		text, err := HTMLToText(strings.NewReader(in))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := Sanitize(text, 1000); got != want {
+			t.Errorf("HTMLToText(%q) = %q, want %q", in, got, want)
+		}
 	}
 }
 

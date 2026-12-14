@@ -131,11 +131,12 @@ func yarnDepSpec(line string) string {
 }
 
 // yarnDev returns, by "name@version", whether only devDependencies lead to
-// every block of that version. manifests are the package.json beside the
-// lockfile and those of its workspaces. A spec the headers do not list (a
-// hand-edited lockfile) resolves to every block of that name, which can only
-// make a package product.
-func yarnDev(blocks []yarnBlock, manifests [][]byte) map[string]bool {
+// every block of that version, and whether a manifest asks for it itself
+// (direct). manifests are the package.json beside the lockfile and those of
+// its workspaces. A spec the headers do not list (a hand-edited lockfile)
+// resolves to every block of that name, which can only make a package
+// product, and direct.
+func yarnDev(blocks []yarnBlock, manifests [][]byte) (dev, direct map[string]bool) {
 	bySpec, byName := map[string][]string{}, map[string][]string{}
 	for i, k := range blocks {
 		id := strconv.Itoa(i)
@@ -158,7 +159,7 @@ func yarnDev(blocks []yarnBlock, manifests [][]byte) map[string]bool {
 			edges[strconv.Itoa(i)] = append(edges[strconv.Itoa(i)], resolve(d)...)
 		}
 	}
-	var runtime, dev []string
+	var runtime, devRoots []string
 	for _, m := range manifests {
 		var p struct {
 			Dependencies, DevDependencies, OptionalDependencies, PeerDependencies map[string]string
@@ -172,17 +173,21 @@ func yarnDev(blocks []yarnBlock, manifests [][]byte) map[string]bool {
 			}
 		}
 		for name, rng := range p.DevDependencies {
-			dev = append(dev, resolve(name+"@"+rng)...)
+			devRoots = append(devRoots, resolve(name+"@"+rng)...)
 		}
 	}
-	devIDs := devOnly(edges, runtime, dev)
-	out := map[string]bool{}
+	devIDs, roots := devOnly(edges, runtime, devRoots), map[string]bool{}
+	for _, id := range slices.Concat(runtime, devRoots) {
+		roots[id] = true
+	}
+	dev, direct = map[string]bool{}, map[string]bool{}
 	for i, k := range blocks {
 		v := k.name + "@" + k.version
-		d, seen := out[v]
-		out[v] = devIDs[strconv.Itoa(i)] && (d || !seen)
+		d, seen := dev[v]
+		dev[v] = devIDs[strconv.Itoa(i)] && (d || !seen)
+		direct[v] = direct[v] || roots[strconv.Itoa(i)]
 	}
-	return out
+	return dev, direct
 }
 
 // yarnSpec splits "name@range" into the registry name it installs and
@@ -196,10 +201,12 @@ func yarnSpec(spec string) (name string, registry bool) {
 	}
 	name, rng := spec[:at], spec[at+1:]
 	if real, ok := strings.CutPrefix(rng, "npm:"); ok {
-		if strings.Contains(real[min(1, len(real)):], "@") {
-			return yarnSpec(real)
-		}
 		rng = real // "x@npm:^1" is x itself
+		// One level only: npm refuses an alias of an alias ("nested aliases not
+		// supported"), so a deeper one keeps its ":" and is not a registry range.
+		if at := strings.Index(real[min(1, len(real)):], "@") + 1; at > 0 {
+			name, rng = real[:at], real[at+1:]
+		}
 	}
 	return name, !strings.ContainsAny(rng, ":/#")
 }
@@ -245,6 +252,23 @@ func yarnManifests(dir string) [][]byte {
 			if b := read(m); b != nil {
 				out = append(out, b)
 			}
+		}
+	}
+	return out
+}
+
+// yarnDeps reads each block's dependencies and optionalDependencies. An
+// alias, `wrap "npm:wrap-ansi@^7"`, is a need for the package it installs.
+func yarnDeps(b []byte) []Dep {
+	blocks, err := readYarnLock(b)
+	if err != nil {
+		return nil
+	}
+	var out []Dep
+	for _, k := range blocks {
+		for _, d := range k.deps {
+			to, _ := yarnSpec(d)
+			out = append(out, Dep{From: k.name, To: to})
 		}
 	}
 	return out

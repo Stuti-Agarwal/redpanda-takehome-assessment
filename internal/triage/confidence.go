@@ -83,6 +83,7 @@ const (
 	reasonUnclearName     = "possible match not confirmed: "
 	reasonOpenEnded       = "affected only through a range with no upper bound that release notes did not close; confirm whether a fix exists: "
 	reasonRejectedYes     = "the package-context check rejected the model's yes; confirm it: "
+	reasonKEVNotAffected  = "the CVE is known exploited and we hold the product, but the versions say none we run is affected; confirm it, since a wrong range reading would drop it to P4"
 )
 
 // withMatchChecks adds the checks of what the match established to those
@@ -90,6 +91,8 @@ const (
 // settle any of them, so none is a verify reason. Their reasons come first.
 //   - kept on KEV: an exact-name package the model rejected, kept because
 //     the CVE is known exploited (see keptNames). First, so its reason leads.
+//   - known exploited, not affected: we hold the product of a KEV CVE and
+//     the versions say none is affected; Bounds keeps the class ceiling.
 //   - not reached: a code scan found no call path (see notReached).
 //   - name-only package: every affected asset is a scanned package tied to
 //     the CVE by name, with no publisher to confirm it.
@@ -107,6 +110,9 @@ func withMatchChecks(action Action, failed []string, f Facts, m cve.Match) (Acti
 	}
 	if kept := keptNames(m); kept != "" {
 		review = append(review, reasonKeptOnKEV+truncate(kept, 200))
+	}
+	if f.KEV && f.InInventory && f.Affected == cve.No {
+		review = append(review, reasonKEVNotAffected)
 	}
 	if r := notReached(f, m); r != "" {
 		review = append(review, r)

@@ -23,7 +23,9 @@ import (
 // v5.4: the extraction repair wraps the previous answer as untrusted data.
 // v5.5: repair problems name a value by field and index, never by its text,
 // and a version no accepted quote contains is dropped on its own.
-const PromptVersion = "v5.5"
+// v5.6: the same text; a KEV CVE we hold keeps its class ceiling and goes to
+// review when the versions say not affected.
+const PromptVersion = "v5.6"
 
 var (
 	//go:embed prompts/route.json

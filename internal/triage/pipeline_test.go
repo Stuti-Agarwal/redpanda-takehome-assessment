@@ -1464,3 +1464,22 @@ func TestMemoIsBounded(t *testing.T) {
 		t.Errorf("replacing a held key changed the size to %d", n)
 	}
 }
+
+// The CVE-2026-46316 shape: the publisher lists a lone version, read as
+// exactly that version, so the asset we run reads as not affected. On a KEV
+// CVE that answer must not drop it to P4: it keeps the class ceiling and goes
+// to review, in both modes.
+func TestKEVNotAffectedByVersionGoesToReview(t *testing.T) {
+	rec := acme
+	rec.Description = "A flaw in Acme Server allows remote code execution."
+	rec.Affected = []cve.Affected{{Vendor: "Acme", Product: "Acme Server", Ranges: []cve.Range{{From: "5.3.0"}}}}
+	b, _ := json.Marshal(cve.Extraction{Product: "Acme Server", AttackVector: "network", Mitigation: "disable the plugin"})
+	for _, mode := range []string{"", ModeSingle} {
+		llm := &fakeLLM{answers: map[string][]string{"route": {routeVendor}, "extract": {string(b)}, "decide": {decideJSON("P4")},
+			"single": {singleJSON("Acme Server", "P4", 0.9)}}}
+		res := run(t, setup{llm: llm, kev: fakeKEV{listed: true}, mode: mode}, rec)
+		if res.Match.Affected != cve.No || res.Decision.Priority != cve.P1 || res.Status != cve.StatusReview || !strings.Contains(res.ReviewReason, reasonKEVNotAffected) {
+			t.Errorf("mode %q: affected %s, %s %s (%s); want not affected, P1, review", mode, res.Match.Affected, res.Decision.Priority, res.Status, res.ReviewReason)
+		}
+	}
+}

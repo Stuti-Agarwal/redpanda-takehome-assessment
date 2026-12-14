@@ -16,7 +16,7 @@ import (
 func TestPagesReplayWhatWasRecorded(t *testing.T) {
 	dir := t.TempDir()
 	want := []cve.Document{{URL: "https://acme.example/advisories/1", Text: "Acme Widget before 1.2.3 lets anyone read files.",
-		Hash: "abc", FetchedAt: time.Date(2026, 12, 13, 0, 0, 0, 0, time.UTC), VendorDomain: true}}
+		Hash: "abc", FetchedAt: time.Date(2026, 12, 13, 0, 0, 0, 0, time.UTC)}}
 	if err := savePages(dir, "CVE-2026-0001", want); err != nil {
 		t.Fatal(err)
 	}

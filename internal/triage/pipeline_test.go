@@ -1255,3 +1255,28 @@ func TestTemplateCodeIsCappedBelowProductCode(t *testing.T) {
 		}
 	}
 }
+
+// The repair loop keeps the attempt that backs the most fields, not the one
+// that cleared the fewest: an answer whose only claim was cleared holds less
+// than one that backs two fields and loses two.
+func TestExtractKeepsTheMostBackedAttempt(t *testing.T) {
+	unbacked := `{"product":"Acme Server","attack_vector":"network","mitigation":"Block port 80","evidence":[{"field":"mitigation","quote":"block the port at the firewall","source":"nvd"}]}`
+	e := cve.Extraction{
+		Product: "Acme Server", AttackVector: "network",
+		AffectedRanges: []cve.Range{{ToExcl: "5.3.50"}}, FixedVersions: []string{"5.3.50"},
+		Preconditions: []string{"admin login"}, Mitigation: "Block port 80",
+		Evidence: []cve.Evidence{
+			{Field: "affected_ranges", Quote: quoteAffected, Source: "nvd"},
+			{Field: "fixed_versions", Quote: quoteFixed, Source: "nvd"},
+		},
+	}
+	b, _ := json.Marshal(e)
+	llm := &fakeLLM{answers: map[string][]string{"extract": {unbacked, string(b)}}}
+	got, err := setup{llm: llm}.pipeline(t).extract(context.Background(), llm, acme, []Source{{Name: "nvd", Text: acme.Description}}, false)
+	if err != nil || !got.ok {
+		t.Fatalf("extract: ok=%v err=%v", got.ok, err)
+	}
+	if got.backed != 2 || len(got.ext.FixedVersions) != 1 {
+		t.Errorf("kept claimed %d backed %d, fixed %v; want the attempt that backs 2", got.claimed, got.backed, got.ext.FixedVersions)
+	}
+}

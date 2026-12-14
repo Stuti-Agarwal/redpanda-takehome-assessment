@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"cvetriage/internal/cve"
+	"cvetriage/internal/match"
 )
 
 func parseFile(t *testing.T, name string) *Index {
@@ -125,5 +126,24 @@ func TestLoadIsCautious(t *testing.T) {
 	}
 	if _, err := Load(filepath.Join(t.TempDir(), "missing.json")); err == nil {
 		t.Error("a missing report must be an error")
+	}
+}
+
+func TestUnpinnedNamesFindingsWithNoAsset(t *testing.T) {
+	inv, err := match.New([]match.Asset{
+		{Name: "app/go.mod:golang.org/x/text@0.3.7", Product: "golang.org/x/text", Version: "0.3.7", Ecosystem: "go", Package: "golang.org/x/text", Source: "go.mod", Repo: "app"},
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ix := NewIndex([]Finding{
+		{CVE: "CVE-2000-0001", Module: "golang.org/x/text", FoundVersion: "v0.3.7", Repo: "app", Source: "go.mod"},
+		{CVE: "CVE-2000-0002", Module: "stdlib", FoundVersion: "v1.22.3", Repo: "app", Source: "go.mod"},
+	})
+	if got := ix.Unpinned(inv); len(got) != 1 || got[0] != "CVE-2000-0002" {
+		t.Errorf("Unpinned = %v, want the stdlib finding only", got)
+	}
+	if (*Index)(nil).Unpinned(inv) != nil {
+		t.Error("a nil Index has no findings")
 	}
 }

@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"cvetriage/internal/cve"
+	"cvetriage/internal/match"
 	"cvetriage/internal/graph"
 	"cvetriage/internal/osv"
 	"cvetriage/internal/reach"
@@ -425,4 +426,32 @@ type noAdvisories struct{}
 
 func (noAdvisories) RoundTrip(*http.Request) (*http.Response, error) {
 	return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{"results":[{}]}`)), Header: http.Header{}}, nil
+}
+
+// A govulncheck finding on the standard library gets a Go toolchain asset in
+// the inventory `scan all` writes, so the worker ties it to that go.mod.
+func TestAllGivesStdlibFindingsAnAsset(t *testing.T) {
+	stubGo(t)
+	scanModule = func(context.Context, string, []string) ([]reach.Finding, error) {
+		return []reach.Finding{{CVE: "CVE-2024-24790", Module: "stdlib", Package: "net/netip", FoundVersion: "v1.22.3", FixedVersion: "v1.22.4", Reachable: cve.Yes}}, nil
+	}
+	out := t.TempDir()
+	if err := all([]string{"-config", "../../seed/repos.json", "-out", out, "-offline", "-only", "payments"}); err != nil {
+		t.Fatal(err)
+	}
+	inv, err := match.Load(filepath.Join(out, "inventory.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := inv.ByPackage("payments", "stdlib")
+	if len(got) != 1 || got[0].Version != "1.22.3" || got[0].Vendor != "golang" || got[0].Product != "go" {
+		t.Fatalf("stdlib assets = %+v, want one golang/go 1.22.3", got)
+	}
+	scans, err := reach.Load(filepath.Join(out, "reach.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ids := scans.Unpinned(inv); len(ids) != 0 {
+		t.Errorf("unpinned findings = %v, want none", ids)
+	}
 }

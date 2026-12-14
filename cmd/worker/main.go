@@ -146,6 +146,9 @@ func run(ctx context.Context, getenv func(string) string) error {
 			if scans, err = reach.Load(cfg.ReachPath); err != nil {
 				return nil, err
 			}
+			if ids := scans.Unpinned(inventory); len(ids) > 0 {
+				log.Warn("call-path findings tie to no inventory asset, so they lift no priority", "count", len(ids), "cves", ids)
+			}
 		}
 		// Optional: an OSV report (`scan vulns`). Unset means no report.
 		var vulns *osv.Index

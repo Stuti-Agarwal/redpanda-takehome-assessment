@@ -25,7 +25,9 @@ import (
 	"golang.org/x/sync/errgroup"
 
 	"cvetriage/internal/graph"
+	"cvetriage/internal/match"
 	"cvetriage/internal/osv"
+	"cvetriage/internal/reach"
 	"cvetriage/internal/scan"
 )
 
@@ -324,6 +326,7 @@ func scanSource(ctx context.Context, s Source, o options) (graph.Snapshot, error
 		default:
 			snap.Findings, snap.ReachScanned = report.Findings, true
 		}
+		snap.Assets = append(snap.Assets, stdlibAssets(s.Name, snap.Findings)...)
 	}
 	return snap, nil
 }
@@ -493,4 +496,28 @@ func replaceFile(path string, b []byte) error {
 		return err
 	}
 	return os.Rename(tmp, path)
+}
+
+// stdlibAssets gives each go.mod with a govulncheck finding on the standard
+// library one asset, the Go toolchain at the version govulncheck saw, so the
+// finding ties to an asset (reach.Finding.Pins) instead of to nothing.
+// shortcut: the version is the scanning host's toolchain, not the one the
+// service is built with, and a module with no stdlib finding gets no asset;
+// read govulncheck's config go_version for every module when Go CVEs must be
+// matched by version too.
+func stdlibAssets(repo string, findings []reach.Finding) []scan.Asset {
+	var out []scan.Asset
+	for _, f := range findings {
+		v := strings.TrimPrefix(f.FoundVersion, "v")
+		name := repo + "/" + f.Source + ":stdlib@" + v
+		if f.Module != "stdlib" || v == "" || slices.ContainsFunc(out, func(a scan.Asset) bool { return a.Name == name }) {
+			continue
+		}
+		out = append(out, scan.Asset{
+			Asset: match.Asset{Name: name, Vendor: "golang", Product: "go", Version: v, Ecosystem: "go",
+				Package: "stdlib", Source: f.Source, Repo: repo},
+			OSVEcosystem: "Go", OSVName: "stdlib",
+		})
+	}
+	return out
 }

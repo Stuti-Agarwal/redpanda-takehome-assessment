@@ -265,7 +265,7 @@ func score(labels []label, got map[string]outcome) report {
 // whatever -split or -only chose; the counts and mismatches still print.
 func (r *report) withhold(out io.Writer) {
 	if r.scored < minScored {
-		fmt.Fprintf(out, "\nNO ACCURACY PRINTED: this run scores %d rows and %d are needed.\n", r.scored, minScored)
+		_, _ = fmt.Fprintf(out, "\nNO ACCURACY PRINTED: this run scores %d rows and %d are needed.\n", r.scored, minScored)
 		r.right = nil
 	}
 }
@@ -478,7 +478,7 @@ func printPublished(out io.Writer, r report, published []label, got map[string]o
 	switch {
 	case r.right == nil: // the headline was withheld and says why
 	case pr.scored < minScored:
-		fmt.Fprintf(out, "published rows only (%d): fewer than %d, no accuracy printed\n", pr.scored, minScored)
+		_, _ = fmt.Fprintf(out, "published rows only (%d): fewer than %d, no accuracy printed\n", pr.scored, minScored)
 	default:
 		fmt.Fprintf(out, "published rows only (%d):\n", pr.scored)
 		for _, f := range fields {

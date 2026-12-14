@@ -1,5 +1,5 @@
 // rank: order a CVE's reference URLs by how useful they are to fetch.
-// Prefers pages on the vendor's own domain and links tagged as advisories, then GitHub advisories and commits.
+// Prefers pages on the vendor's own registered domain and links tagged as advisories, then GitHub advisories and commits.
 // Skips denied hosts (aggregators, social links) via an explicit denylist.
 
 package fetch
@@ -8,6 +8,8 @@ import (
 	"sort"
 	"strings"
 	"unicode"
+
+	"golang.org/x/net/publicsuffix"
 
 	"cvetriage/internal/cve"
 )
@@ -51,24 +53,38 @@ func rank(refs []cve.Reference, vendor string) []candidate {
 	return cs
 }
 
-// matchesVendor reports whether host looks like it belongs to vendor:
-// "advisories.octopus.com" for "Octopus Deploy", "access.redhat.com" for
-// "Red Hat".
+// matchesVendor reports whether host's registered domain (the label left of
+// its public suffix) is the vendor's name: "advisories.octopus.com" for
+// "Octopus Deploy", "access.redhat.com" for "Red Hat". The vendor's name
+// anywhere else in the host does not count: anyone can register
+// "fortinet.attacker.example" or a "fortinet" tenant on a shared host.
 func matchesVendor(host, vendor string) bool {
-	host = alnum(host)
+	label := registeredLabel(host)
 	words := strings.FieldsFunc(strings.ToLower(vendor), func(r rune) bool {
 		return !unicode.IsLetter(r) && !unicode.IsDigit(r)
 	})
-	if joined := strings.Join(words, ""); len(joined) >= 4 && strings.Contains(host, joined) {
+	if joined := strings.Join(words, ""); len(joined) >= 4 && label == joined {
 		return true
 	}
 	for _, w := range words {
 		// Short words ("inc", "red") match too many unrelated hosts.
-		if len(w) >= 5 && strings.Contains(host, w) {
+		if len(w) >= 5 && label == w {
 			return true
 		}
 	}
 	return false
+}
+
+// registeredLabel is the label left of host's public suffix (ICANN and
+// private sections), letters and digits only: "redhat" for
+// "access.redhat.com", "x" for "x.readthedocs.io". "" when host has none.
+func registeredLabel(host string) string {
+	domain, err := publicsuffix.EffectiveTLDPlusOne(strings.ToLower(strings.TrimSuffix(host, ".")))
+	if err != nil {
+		return ""
+	}
+	label, _, _ := strings.Cut(domain, ".")
+	return alnum(label)
 }
 
 func isDenied(host string) bool {

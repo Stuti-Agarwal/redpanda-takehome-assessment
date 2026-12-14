@@ -259,6 +259,12 @@ func TestRank(t *testing.T) {
 		{"access.redhat.com", "Red Hat", true},
 		{"incident.example.com", "Foo Inc", false}, // short words match too much
 		{"example.com", "", false},
+		{"fortiguard.fortinet.com", "Fortinet, Inc.", true},
+		{"fortinet.attacker.example", "Fortinet", false},   // vendor name in a subdomain
+		{"redhat.atlassian.net", "Red Hat", false},         // a tenant on a shared host
+		{"gitlab.freedesktop.org", "freedesktop", false},   // freedesktop.org is a public suffix
+		{"vbulletin2shell.com", "vBulletin", false},        // vendor name inside another name
+		{"chromereleases.googleblog.com", "Google", false}, // another domain, even the vendor's
 	} {
 		if got := matchesVendor(c.host, c.vendor); got != c.want {
 			t.Errorf("matchesVendor(%q, %q) = %v", c.host, c.vendor, got)

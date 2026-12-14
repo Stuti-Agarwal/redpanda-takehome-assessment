@@ -63,8 +63,9 @@ type Document struct {
 	Text      string    `json:"-"`
 	Hash      string    `json:"hash"`
 	FetchedAt time.Time `json:"fetched_at"`
-	// VendorDomain is true when the page is hosted on a domain that matches
-	// the vendor. Only those pages count as a high-quality source.
+	// VendorDomain is true when the page's registered domain is the vendor's
+	// name (fetch.matchesVendor). It is recorded on the result; no check
+	// reads it yet.
 	VendorDomain bool `json:"vendor_domain"`
 }
 

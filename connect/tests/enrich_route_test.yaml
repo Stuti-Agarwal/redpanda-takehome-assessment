@@ -113,13 +113,15 @@ tests:
       /pipeline/processors/0/try/6/while/processors/0/branch/processors/0:
         mapping: root = this
     # One batch per poll, as in the stream: `while` checks a batch's first message.
+    # Each later page starts one record early (index n * 99), so 2 pages cover
+    # 1 + 2 * 99 = 199 records: 178 takes 2, 200 takes a third.
     input_batches:
       - - json_content: {start: "2026-12-01T00:00:00Z", end: "2026-12-02T00:00:00Z", total: 178, pages: []}
       - - json_content: {start: "2026-12-01T00:00:00Z", end: "2026-12-02T00:00:00Z", total: 200, pages: []}
       - - json_content: {start: "2026-12-01T00:00:00Z", end: "2026-12-02T00:00:00Z", total: 1, pages: []}
     output_batches:
-      - - bloblang: 'this.pages.map_each(p -> p.index) == [0, 100] && this.pages.all(p -> p.size == 100 && p.start == "2026-12-01T00:00:00Z" && p.end == "2026-12-02T00:00:00Z")'
-      - - bloblang: 'this.pages.map_each(p -> p.index) == [0, 100]'
+      - - bloblang: 'this.pages.map_each(p -> p.index) == [0, 99] && this.pages.all(p -> p.size == 100 && p.start == "2026-12-01T00:00:00Z" && p.end == "2026-12-02T00:00:00Z")'
+      - - bloblang: 'this.pages.map_each(p -> p.index) == [0, 99, 198]'
       - - bloblang: 'this.pages.map_each(p -> p.index) == [0]'
 
   # A count answer without a numeric totalResults must fail the poll (the

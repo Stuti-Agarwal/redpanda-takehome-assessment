@@ -2,6 +2,10 @@
 # Creates every topic with its partition count and cleanup policy before anything produces,
 # so none is auto-created with one partition and default retention.
 # Safe to re-run: an existing topic is reported and left as it is.
+# No replication factor: the dev stack has one broker, so every topic has one copy and
+# acks=all waits for that copy alone. Production needs -r 3 on three or more brokers
+# (Redpanda production-readiness checklist): a majority of 3 still acknowledges, and
+# keeps every acknowledged record, when one broker is lost.
 set -u
 
 brokers="${REDPANDA_BROKERS:-redpanda:9092}"

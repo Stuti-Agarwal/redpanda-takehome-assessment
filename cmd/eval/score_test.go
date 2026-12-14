@@ -293,10 +293,10 @@ func TestSystemOneDeciders(t *testing.T) {
 			return
 		}
 		if req.Questions["priority"].Type == "score" {
-			fmt.Fprint(w, `{"answers":{"priority":{"probabilities":{"0":0.1,"1":0.2,"2":0.6,"3":0.1}}}}`)
+			_, _ = fmt.Fprint(w, `{"answers":{"priority":{"probabilities":{"0":0.1,"1":0.2,"2":0.6,"3":0.1}}}}`)
 			return
 		}
-		fmt.Fprint(w, `{"answers":{"priority":{"choice":"P3"}}}`)
+		_, _ = fmt.Fprint(w, `{"answers":{"priority":{"choice":"P3"}}}`)
 	}))
 	defer srv.Close()
 	for name, want := range map[string]cve.Priority{"systemone:m": cve.P3, "systemone-score:m": cve.P2, "rules": cve.P4} {

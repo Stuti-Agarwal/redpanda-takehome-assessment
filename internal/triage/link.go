@@ -430,7 +430,7 @@ func (p *Pipeline) linkNames(ctx context.Context, rec cve.Record, ext cve.Extrac
 				}
 			}
 		case "no":
-			if slices.ContainsFunc(m.Assets, mine) && !(kev && check.By == "model") {
+			if slices.ContainsFunc(m.Assets, mine) && (!kev || check.By != "model") {
 				kept := cve.Match{Affected: cve.No, PreconditionMet: cve.No, NameChecks: m.NameChecks}
 				m = merge(kept, cve.Match{Assets: slices.DeleteFunc(slices.Clone(m.Assets), mine)})
 			}

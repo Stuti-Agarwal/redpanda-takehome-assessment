@@ -81,7 +81,7 @@ func imageSBOM(ctx context.Context, ref string) ([]byte, []scan.Asset, error) {
 		if err != nil {
 			return nil, nil, err
 		}
-		defer os.RemoveAll(dir)
+		defer func() { _ = os.RemoveAll(dir) }() // a tarball left in the cache dir costs disk only; the scan does not read it again
 		tarball = filepath.Join(dir, "image.tar")
 		if out, err := exec.CommandContext(ctx, "docker", "image", "save", "-o", tarball, id).CombinedOutput(); err != nil {
 			return nil, nil, fmt.Errorf("docker image save %s: %w: %s", ref, err, lastLine(string(out)))
@@ -102,8 +102,8 @@ func imageSBOM(ctx context.Context, ref string) ([]byte, []scan.Asset, error) {
 	// could make syft write more than memory holds.
 	sbom, err := scan.ReadCapped(stdout)
 	if err != nil {
-		cancel() // docker would otherwise block writing to a pipe nobody reads
-		cmd.Wait()
+		cancel()       // docker would otherwise block writing to a pipe nobody reads
+		_ = cmd.Wait() // reaps the cancelled syft; the read error is the one returned
 		return nil, nil, fmt.Errorf("syft output: %w", err)
 	}
 	if err := cmd.Wait(); err != nil {

@@ -367,7 +367,7 @@ func scanAll(ctx context.Context, sources []Source, previous map[string]graph.Sn
 			return nil
 		})
 	}
-	g.Wait()
+	_ = g.Wait() // every task returns nil: a failed source keeps its previous snapshot instead
 	return graph.Result{Sources: out}
 }
 

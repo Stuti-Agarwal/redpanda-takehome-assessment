@@ -35,4 +35,4 @@ FETCH_MAX_REFS=1 go run ./cmd/eval pages -dir ../.eval-pages   # one request at 
 make inventory && go run ./cmd/eval score -split dev -mode multi -model <model> -pages ../.eval-pages
 ```
 
-A replay makes no request. A row with no recorded file stops the run before any model call; a row whose fetch found nothing replays as no page. The pages are other people's text: keep them out of the repository and do not commit them. The page cap (`FETCH_MAX_CHARS`, 7,300) is derived for the 8k context in `docker-compose.yml`; on a smaller context some prompts are refused as too long (measured in `docs/tradeoffs.md`, "Known cost").
+A replay makes no request. A row with no recorded file stops the run before any model call; a row whose fetch found nothing replays as no page. The pages are other people's text: keep them out of the repository and do not commit them. The page cap (`FETCH_MAX_CHARS`, 7,300) is derived for the 8k context in `docker-compose.yml`; on a smaller context some prompts are refused as too long, and none at 8,192 (measured in `docs/tradeoffs.md`, "Known cost").

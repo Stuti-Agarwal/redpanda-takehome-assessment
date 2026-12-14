@@ -1,0 +1,302 @@
+# Beyond the brief: the repository check, the graph and proposed fixes
+
+Off by default. The brief matches CVEs against a hand-written inventory; these extras read the inventory from the code and the images instead. The reason they exist is reachability: a call path from our code to the vulnerable function is what lets a CVE become P1 without being on the KEV list. Each part is off until its setting is given, except the inventory scan, which runs at every start.
+
+## The repository check
+
+"Do we run this?" is answered from what the code and the images hold, not from a hand-written list. One command runs every step:
+
+```sh
+docker pull alpine:3.14.0   # the demo image must be in the local daemon; nothing is pulled for you
+make repo-check             # writes seed/images/, seed/inventory.json, seed/reach.json, seed/vulns.json (all git-ignored)
+INVENTORY_PATH=/seed/inventory.json REACH_PATH=/seed/reach.json VULNS_PATH=/seed/vulns.json FIX_MANIFEST_DIR=/seed/sample-repo make up-offline
+```
+
+`scan` builds and runs on Linux and macOS only: it opens each manifest with `O_NOFOLLOW`, so it never follows a link out of the repository, and Windows has no such flag.
+
+| Step | Command | What it proves | What it does not |
+|---|---|---|---|
+| Image packages | `scan image` | which OS and language packages an image holds, at which version | whether any of them runs |
+| Inventory | `scan inventory` | which package versions the lockfiles pin | that the lockfile is what is deployed |
+| Reachability | `scan reach` | for Go: our code has, or has no, call path to the vulnerable function | anything for other languages; calls through reflection |
+| Known vulnerabilities | `scan vulns` | OSV lists this exact ecosystem, package and version under this CVE | that the vulnerable code is used; that a package with no entry is safe |
+| Fix diff | in the worker | the one manifest line a non-breaking bump would change | that the bump builds or passes tests |
+
+Two ways tie a CVE to an asset, and they are kept apart on every result:
+
+- **By name** (always on): the CVE record's vendor and product against the inventory. Works for appliances and well-named packages; misses badly named records and false-hits on common words.
+- **By exact package version** (when a report is given): govulncheck or OSV says this package at this version is affected. The asset then shows `confirmed_by` (`govulncheck` or `osv:<advisory id>`), is marked affected whatever the record calls the product, and gets the scanner's fixed version. This is the main link for image packages and Maven artifacts, whose names rarely match NVD's.
+
+The inventory step needs nothing but the files and also runs inside compose at every start (the one-shot `inventory` service), so a bare `docker-compose up` uses the scanned repository with no manual step and no extra network. Everything else is off until its setting is given.
+
+**What leaves the machine:** `scan vulns` sends the ecosystem, package name and version of each scanned package to `https://api.osv.dev`, and nothing else: no repository name, path or asset name. A name matched by the skip list (`-osv-skip`, below) is never sent. `OSV_OFFLINE=1` (or `-offline`) sends nothing; no report is written, so no package counts as checked. `scan reach` downloads modules from the Go module proxy and asks `vuln.go.dev`; govulncheck fetches that database's whole module index and the entries it needs by id, so it sends no module path, but the `go` command fetches every dependency through `GOPROXY`: set `GOPRIVATE` for private modules, as for any Go build. `scan image` runs with no network.
+
+## Where the inventory comes from
+
+| What | Source | File |
+|---|---|---|
+| Packages (npm, PyPI, Go, Composer, and anything in an SBOM) | read from the repository | `seed/sample-repo/` here; your checkout with `-repo` |
+| Infrastructure (appliances, platforms, servers: FortiOS, RHEL, OpenShift, Exchange...) | declared by hand, with deployment notes | `seed/infrastructure.json` |
+
+No lockfile lists a firewall, so that half stays declared. `scan inventory -merge seed/infrastructure.json` puts both in one file (`INVENTORY_PATH`). The workers load it; the `graph-load` service writes its vendor, product and package names into the `inventory_keys` table, and Connect looks each CVE record up there with one indexed query instead of reading the file per record.
+
+```sh
+go run ./cmd/scan inventory -repo <checkout> -sbom <bom.cdx.json> -merge seed/infrastructure.json -out seed/inventory.json
+INVENTORY_PATH=/seed/inventory.json make up    # the file must sit under seed/, which the containers mount
+```
+
+- **Lockfiles read:** `go.mod`, `package-lock.json` (lockfile version 2 or 3), `yarn.lock` (yarn v1), `pnpm-lock.yaml` (lockfile 6 and 9; its importers mark the packages a `package.json` asks for as `direct`, and those only `devDependencies` lead to, through each package's dependencies, as `dev`; `file:`, `link:`, git and tarball entries are skipped at WARN), `bun.lock` (Bun's text lockfile; `workspace:`, `link:`, `file:`, git and tarball entries are skipped as not from a registry), `composer.lock`, and for Python `requirements.txt`, `poetry.lock`, `uv.lock` and `Pipfile.lock`, anywhere up to 8 directories deep. Beside a `poetry.lock` or `uv.lock`, `pyproject.toml` is read only to mark which packages the project asked for itself (`direct`); beside a `yarn.lock`, the `package.json` and its workspaces' do the same. A Poetry package whose `[package.source]` type is `directory` is this repository's code and is skipped, as uv's local sources are. `bun.lock`, `yarn.lock` and `uv.lock` mark no package dev, so the scan walks their "depends on" pairs: a package is dev when the dev dependencies lead to it and no runtime dependency does (bun: each workspace's `devDependencies` against its `dependencies`, `optionalDependencies` and `peerDependencies`, nested copies resolved the way node_modules lookup finds them; yarn: the same roots from the `package.json` beside the lockfile and its workspaces' (no `package.json`, nothing is dev); uv: the project packages' dependency groups against their dependencies and extras). A package no root reaches stays product. Where `bun.lock` and a `yarn.lock` sit in one directory, `bun.lock`'s verdict decides: bun wrote that `yarn.lock`, without peer dependencies. `.git`, `node_modules`, `vendor` and `testdata` are skipped, and so is a `go.mod` in a directory whose name starts with `.` or `_`: the go command builds none of them (`go help packages`). The `.` and `_` rule is Go's alone, so a `package-lock.json` under `.github/actions/` (code CI runs) is still read. Two lockfiles in one directory that list the same package version (bun can write a `yarn.lock` beside its `bun.lock`) give one asset: its `source` is a file whose "depends on" pairs are read when one of them lists it, else the file name sorting first, so `bun.lock` over `yarn.lock` and `poetry.lock` over `uv.lock`; the other file's pairs still reach it, as the graph looks a name up in the folder when that file no longer holds it. PyPI names are compared as PEP 503 normalises them, so `Flask` and `flask` are one asset, and a pair naming `typing-extensions` reaches the asset written `typing_extensions`. A version only one file lists is kept.
+- **SBOM read:** `-sbom` takes CycloneDX JSON, the format `syft`, `trivy` and `cdxgen` write. Each component's package URL gives ecosystem, package and version; nested components are read; `file` entries are not. This is the route for ecosystems with no reader here (the sample's Maven service is listed this way). It is read as a manifest is: not through a link, not from a pipe or device, and not over 32 MiB.
+- **Never:** runs anything from the repository, follows a symbolic link inside it, or reads a manifest over 32 MiB. A manifest it cannot read fails the command and nothing is written.
+- **Writes:** the declared assets first, then one asset per package and version with `ecosystem`, `package`, `source`, `repo` and, where the manifest says, `direct`. Sorted, so two runs give the same bytes.
+- **Naming:** a CVE record is matched on vendor and product. A Go module on a code host gives both (`github.com/qax-os/excelize/v2` → `qax-os`, `excelize`), as do a Composer name (`contao/contao`) and a scoped npm name. A bare npm or PyPI name gives only the product; the vendor is left empty and then any vendor matches. A scanned package matched on its exact name with no vendor to compare, in the inventory or in the CVE (`n/a`), is put to the model like a close name (below).
+- **Rule "name-only match needs review":** a result whose match rests only on scanned packages with no vendor is never published on its own. It goes to review with the reason; it still alerts if the rules make it P1. A model `yes` with a quote that names the package lifts it, as does a scan that confirms the exact package version (govulncheck or OSV). OSV having no entry lifts nothing and clears nothing. Decided: kept as shipped, because publishing on a name alone is the riskier mistake (the alternatives are in `docs/tradeoffs.md`).
+- **Known misses:**
+  - A package whose registry name differs from the name in the CVE record is missed (the record says `next.js`, the lockfile says `next`; Maven artifacts are named `log4j-core`, the record says "Apache Log4j"). For Go modules the reachability scan closes this gap, because it matches on module path and version.
+  - Not read: `replace` directives in `go.mod`, npm lockfile version 1, yarn berry (v2 and later) `yarn.lock`, git, path and `link:` entries in `yarn.lock` (each logged at WARN), the binary `bun.lockb` (Bun 1.1 and older; `bun install --save-text-lockfile` writes a `bun.lock`), `-r` includes and URL or VCS requirements in `requirements.txt`. A manifest of an ecosystem no parser reads (`Cargo.lock`, `Gemfile.lock`, `pom.xml`, `build.gradle`, `gradle.lockfile`, `bun.lockb`, NuGet `packages.lock.json`, `mix.lock`, `Podfile.lock`, `Package.resolved`, `pubspec.lock`, and pip requirement files other than `requirements.txt`) is logged at WARN, listed in the source's `unread` in `scan.json`, and counted in the `scan all` summary line, so a short inventory is never silent. Container images and other ecosystems need an SBOM.
+- **Sample:** `seed/sample-repo/` holds manifests chosen against the recorded CVEs, plus one small Go service with real code; its README lists what each should produce.
+
+## Container images
+
+```sh
+go run ./cmd/scan image -ref alpine:3.14.0 -out seed/images/alpine_3.14.0.cdx.json   # an image in the local daemon
+go run ./cmd/scan image -ref ./saved.tar   -out seed/images/saved.cdx.json           # a `docker save` tarball
+```
+
+- **Tool:** [syft](https://github.com/anchore/syft) v1.57.2, run as a container pinned by digest, with `--network none` and only an image tarball mounted read-only, never the Docker socket (a socket mounted read-only still accepts every API call). An image in the local daemon is first written with `docker image save` to a temporary file under the user cache directory (inside the home directory, which colima shares with its VM), so the scan needs free disk about the size of the image. It was chosen over trivy because it only lists packages, which is all this step needs; trivy would bring its own vulnerability database and a second opinion to reconcile. Nothing is pulled or pushed: an image that is not local is an error.
+- **Output:** CycloneDX JSON, read by `scan inventory -sbom`. Each package becomes an asset with `source: image:<ref>@<image id>`, so the same package in two images is two assets.
+- **Naming:** an OS package has no vendor (the namespace in its package URL is the distribution). By name it can only match a CVE record that uses the same word, and then goes to review. The real link is OSV, by the CVE's id.
+- **Limits:** OSV is asked about Alpine (`Alpine:v3.14`), Debian (`Debian:12`) and Ubuntu (`Ubuntu:24.04:LTS`, or `Ubuntu:25.10` for an interim release) packages, under the source package name. Ubuntu Pro (ESM) fixes are not asked for, nor is an Ubuntu release that is not in YY.MM form (logged once per release). Other distributions are listed in the inventory but not checked. `scan image` itself runs the `docker` command, which is as powerful as the daemon: run it on a machine you would run `docker` on.
+- **Our own image** (`uc1-cvetriage:local`, distroless): 5 Debian packages (`base-files`, `ca-certificates`, `media-types`, `netbase`, `tzdata`) and the Go modules compiled into the binaries.
+
+## Known vulnerabilities (OSV)
+
+```sh
+go run ./cmd/scan vulns -inventory seed/inventory.json -out seed/vulns.json
+```
+
+One `POST /v1/querybatch` per 100 package versions, then one `GET /v1/vulns/{id}` per advisory. OSV decides whether a version is affected; nothing here compares versions to decide. Any failure fails the whole check and writes no file.
+
+- **Skip list (`-osv-skip`, on `scan vulns` and `scan all`):** a JSON file `{"skip": ["^github\\.com/acme-internal/.+$"]}` of patterns for names that must never leave the machine, such as private module prefixes. Each pattern must compile and start with `^` and end with `$` outside any group, so it matches whole names only; Go's regexp runs in linear time. A bad file stops the command before anything is sent. Matched names are not sent and only their count is printed; they count as not checked. In `scan all` the list also holds back `go mod graph` for each `go.mod` that lists a matched module, as that command would ask the module proxy for it by name: that `go.mod` gets no `DEPENDS_ON` pairs and a note on stderr. The call-path scan (govulncheck, in `scan reach` and `scan all`) does not read the list; set `GOPRIVATE` for those modules. `make repo-check` and `make repo-graph` pass `seed/osv_skip.json`, shipped empty.
+
+- **Fixed version:** for a language package, the lowest fixed version above ours. For a distribution package, the advisory's fixed version is copied only when it names exactly one: distribution versions (`1.1.1k-r0`, `2026b-0+deb12u1`) are not dotted numbers and are never compared here.
+- **In the worker (`VULNS_PATH`):** an entry applies only to the asset with the same repository or image, manifest, package and version. A CVE arriving from NVD is looked up by its id among the entries' CVE aliases, so it reaches a worker and is tied to the asset even when the record's product name matches nothing.
+- **Python reachability:** there is no call-path scanner for Python in this build. An OSV-confirmed Python or image asset shows `reachable: unknown` with the reason, and unknown changes nothing. A real answer would need a call-graph tool that understands dynamic imports, plus the vulnerable symbols per advisory, which OSV has for Go and only rarely for PyPI.
+
+## Names that are close but not equal
+
+An advisory says "protobuf.js" or "Next.js"; the lockfile says `protobufjs` or `next`. Three steps settle such a pair, for the inventory match and, through it, for the fix diff.
+
+1. **Candidates, in code** (`internal/match/candidates.go`, repeated in the router). Both names are reduced to a stem: last path segment (dropping `@scope/`, `owner/`, a Maven group), letters and digits only, minus one listed prefix (`node`, `python`, `py`, `go`, `lib`) and one listed suffix (`js`, `s`) as long as four characters remain. Equal stems make a candidate. Names under four characters and common words (`server`, `client`, `config`, `core`, `utils`, ...) make none. A package spelled exactly like the product is not a candidate: it is a name match already, and is put to the model only when there is no vendor to compare. A product name that reaches no asset and no stem ("Apache Tomcat", "Spring Framework") also makes a candidate of each package whose first word is a word of it (`tomcat-embed-core`, `spring-core`), but only when the vendor the record names with that product owns the package: the normalised vendor, with the inventory's vendor aliases applied, equals one whole segment of the package's group or owner path (the part before the last `/` or `:`, registry host dropped, split at `/` and `.`). "Apache Software Foundation" owns `org.apache.tomcat.embed:tomcat-embed-core` through the alias `apache`; "Spring" owns `org.springframework:spring-core` through a separate owner alias table used only in this comparison (`springframework` to `spring`; the inventory's alias table would also rename the product "Spring Framework"); "Docker" does not own `com.github.docker-java:docker-java`. Each new owner alias needs a real measured miss. Unscoped npm packages and PyPI packages have no owner, so they never become first-word candidates: over the week of NVD changes measured (5 to 12 December 2026), every such hit (django, flask, express, next, mongoose, pydantic) named a different package, so nothing was lost. A vendor spelled as a GitHub organisation that differs from the group is a known loss: `micronaut-projects` does not own `io.micronaut.grpc:*` (CVE-2026-81191). A vendor can still own an unrelated group: "Google" owns `com.vaadin.external.google:android-json`, so Android CVEs ask the model about it. The router's `word` keys are `owner/first word`, one per vendor spelling that owns the package, so the router and the worker apply the same rule (`TestWordKeysAgree`).
+2. **Rules, in code, before any model call** (`internal/triage/link.go`, `linkNames`). A package OSV or govulncheck already tied to the CVE is not a candidate. A candidate in another ecosystem than every package a scan tied the CVE to is a `no` (`by: rule`): the advisory is about those. A candidate in the same ecosystem as a package OSV lists for the CVE is a `no` (`by: osv`): OSV was asked about it too. One package reached through two spellings of the product is asked once, under the extracted name.
+3. **Decision, by the model** (`SamePackages`, prompt version `link-v6`). The names left, at most 10 per CVE (the owner's cap), go in one call: for each, is this package, in this ecosystem, the software the advisory is about? Each answer is `yes`, `no` or `unclear`, with a quote, and the quote checks apply per name. The names whose first answer was unclear are asked once more, together, in one recheck with the first answer and the reasons attached (as in the extraction repair); `name_checks` keeps both reasons. Names past the cap are dropped unasked and counted on the result (`name_checks_dropped`, also in the worker's `triaged` log line); a close name dropped this way causes no review, while an exact-name package with no vendor stays a name-only match, which goes to review as before. Ecosystem and exact package name are given as facts; the advisory text is fenced as untrusted. A settled answer is kept in memory per (product, ecosystem, package), so a pair is asked once per worker; a kept answer is reused only while it fits the text in hand (a yes when its quote passes the quote checks on this text, a no when the text does not name the package).
+
+What each answer does:
+
+| Answer | Effect |
+|---|---|
+| `yes`, with a quote that is in the sources and names the package as a package (package wording such as "package", "pip install" or "pkg:", or the name next to a version), not as a common word. For five PyPI packages whose module has another name (PyYAML `yaml`, Pillow `PIL`, opencv-python `cv2`, scikit-learn `sklearn`, beautifulsoup4 `bs4`) the module name also names the package, so "import yaml" can support PyYAML | the package is linked (`linked_by: model`). Whether its version is affected is still decided by comparison in code, and the priority bounds still apply |
+| `no` from the model with a quote found in the sources, or from a rule | not linked, or taken out if a name match had put it in; recorded under `name_checks`, and the CVE stays quiet (no review). One exception: an exact name with no vendor stays linked when the CVE is on KEV, because a wrong `no` would hide a P1; the result goes to review and the first reason names the model's `no` |
+| `unclear`, an unreadable answer, no answer for the name, a `yes` without such a quote, or a model `no` without a quote in the sources, twice | listed as a **possible match**; the result goes to review and is never published as a match |
+| a failed call (endpoint down, timeout, error status) | no result: the worker holds the record and tries it again, as for a failed extraction |
+| a first `yes` whose quote names the package only as a word, and a recheck that gives such a quote | linked, marked `linked_by: model_recheck` on the asset and `by: model_recheck` on the name check, so the links this rule made can be pulled from the stored payload (`payload @> '{"match":{"assets":[{"linked_by":"model_recheck"}]}}'`). `eval pairs` and `eval score` count them |
+| a first `yes` whose quote names the package only as a word, and any other recheck answer | not linked and not dropped: the result goes to review with the reason "the package-context check rejected the model's yes; confirm it: model linked yaml (pypi) to PyYAML; check found 'yaml' only as a word; recheck said no". `eval pairs` and `eval score` count these reviews |
+
+OSV outranks the model both ways: a package OSV confirms for the CVE is linked without a question (`linked_by: osv`), and when OSV ties the CVE to another scanned package of the same ecosystem the look-alike is not linked. Every matched asset carries `linked_by`: `exact`, `name_only`, `model`, `model_recheck`, `osv` or `govulncheck`. How well the model decides these pairs is under [Evaluation](../README.md#evaluation).
+
+## Is the fix a breaking change?
+
+Every remediation with a version to move to carries a verdict, one per affected asset (`remediation.assets[]`) and one for the suggested step: `breaking: no | likely | yes | unknown`, `breaking_reasons`, `breaking_decided_by: rules | model`. **It informs the action only. It never changes a priority.**
+
+1. **Rules, from the version numbers** (`internal/match/breaking.go`; sources: semver.org 2.0.0, the Go Modules Reference, npm's node-semver README, PEP 440):
+
+| From, to | Verdict | Why |
+|---|---|---|
+| same major, 1 or above | no | the version contract promises compatibility |
+| a new major | yes | where incompatible changes are released; in Go also a new module path (`/vN`), so every import changes. Release notes can lower it to `likely`, never to `no` |
+| 0.x to another 0.x minor | likely | below 1.0 nothing is promised |
+| 0.x patch | no | nothing is promised, but package managers treat it as compatible |
+| pre-releases, Go pseudo-versions, `+incompatible`, PEP 440 epochs, calendar versions | unknown | no rule applies |
+| image (distribution) packages, declared appliances | unknown | their versions follow other rules |
+
+2. **The model, only with text to read** (`internal/triage/breaking.go`, prompt version `breaking-v3`, on by default; `RELEASE_NOTES_FETCH=false` turns it off). The worker fetches the fixed version's release page from the package's GitHub repository, through the same guarded fetcher as advisories, and asks one question: breaking yes, no or unclear, with quotes and what a user must change. The repository is the one the OSV advisory names, or the module path for a Go module on GitHub. Limits on the model:
+   - every answer needs at least one quote found in the fetched notes, or it counts as unclear and the rules' verdict stands;
+   - it settles `likely` and `unknown` either way;
+   - it can raise a rules `no` to `likely`, never straight to `yes`;
+   - it can lower a rules `yes` (a major bump) to `likely` when the notes say nothing breaks, never to `no`: a major bump never gets a pull request on the model's word;
+   - nothing fetched: the verdict stays as the rules left it and the reason says so. A tag with no GitHub release counts as nothing fetched: its page holds only the tag's commit message;
+   Answers are kept in memory per (ecosystem, package, from, to). Unlike the name checks (at most 10 per CVE), these steps have no cap: one per affected asset, each up to two page fetches and one model call, minus the steps already answered. Decided: no cap, because the count is already bounded by the affected assets and a step left out would leave an asset on the rules' verdict alone.
+
+3. **What the verdict does:**
+
+| Verdict | Action | Diff | Pull request (if switched on) |
+|---|---|---|---|
+| no | `bump` | yes | yes |
+| likely, unknown | `bump` | yes, labelled | no |
+| yes | `upgrade_needs_code_changes`, with the reasons | no | no |
+
+The fixed version suggested is the lowest fix above the version in use, which is the lowest one in the current major whenever such a fix exists; each asset gets the fix OSV names for its own version.
+
+When the advisory names no fix that orders against the version in use (the action would be `mitigate`), the publisher's ranges may still name one (`FixFromRanges`, `internal/match/remediation.go`): the exclusive upper bound of the range that holds the version, provided no affected range holds that bound. The nearest bound above is not used: nginx 1.26.2 sits in 1.13.10 to before 1.31.2, and the nearer 1.30.3 is still affected. The result is `upgrade` to that version or later on the asset's branch, never `bump`, so it never becomes a pull request: a publisher bound need not be a release (Spring lists 7.0.7.1). `extraction.fixed_versions` is left as the text gave it. There is no target, and the action stays `mitigate`, when the holding range has only an inclusive upper bound, a version does not compare (build numbers, distribution NEVRA, "0unspecified", pre-releases with the same numbers), any range runs backwards (a build-number scheme), or the publisher does not list the asset's branch. A publisher `>= X` with no upper bound marks where a branch starts (Atlassian lists one per release) when another range ends above X, so it is then ignored when checking the target. The same rule decides whether the asset is affected at all; the publisher's ranges and the advisory's are judged together (`match.Affected`, `docs/tradeoffs.md`), and an "X and later" that release notes do not close goes to review.
+
+**What leaves the machine:** unless `RELEASE_NOTES_FETCH=false`, requests to `github.com/<owner>/<repo>/releases/tag/<version>`, which tell GitHub which package version is being looked at, and to `github.com/<owner>/<repo>/releases` for a CVE whose range has no upper bound (below). Nothing else is sent.
+
+**What the verdict cannot know:** behaviour that changes with no API change; breakage in the fixed version's own dependencies; anything the release notes leave out; releases between the two versions (only the fixed version's page is read); packages whose notes are not GitHub releases. No code is compared: `scan` does not yet diff the exported API of the two versions (Go's `apidiff` could; see `docs/tradeoffs.md`). Runtime floors (npm `engines`, `requires-python`, the `go` directive) are not checked, because the lockfile records them for the installed version only.
+
+`RELEASE_NOTES_LIVE=1 go test ./internal/triage -run Live` runs the fetch path against github.com, unauthenticated, on five rows (at most 10 page requests). Measured on 12 December 2026: the release pages of jinja2 3.1.3, logrus 1.9.3 and flask 3.0.0 were read with their notes intact; a missing tag (jinja 9.9.9) gave two 404s and the rules' verdict; lodash 4.17.21, a tag with no release, came back as a 200 page and was given to the model until the tag-page check above was added. These are web pages, not the REST API: its 60-an-hour quota stayed at 60. No rate limit was hit; a 429 is handled like a 404, with no retry.
+
+## Reachability
+
+The inventory says "we pin this package". For Go code, `scan reach` says whether our code calls the vulnerable function.
+
+```sh
+go run ./cmd/scan reach -repo <checkout> -out seed/reach.json
+```
+
+It runs the pinned `govulncheck` (v1.11.0) with `-format json` in every Go module of the repository the inventory lists (not those under `testdata` or a `.` or `_` directory) and writes one finding per CVE and module:
+
+| Reachable | When |
+|---|---|
+| `yes` | govulncheck found a call path from the repository's code to a vulnerable function; the functions are listed. |
+| `no` | the module is required, or its package imported, at a vulnerable version, and no call path was found. |
+| `unknown` | the scan could not look for call paths (not a source scan at symbol level). |
+
+A CVE the scan says nothing about has no finding. A module that does not build is named, listed under `skipped` and has no findings. Neither is ever read as "no". If no module at all could be scanned, the command fails and writes no report.
+
+How the worker uses a finding (`REACH_PATH`):
+
+- **It belongs to one asset.** A finding names a repository, a `go.mod` and a module at a version; it applies only to the inventory asset scanned from that same manifest. A declared asset, or the same module in a repository that was not scanned, is untouched. A finding on the Go standard library (module `stdlib`) ties to a Go toolchain asset (`golang` / `go`, package `stdlib`) that `scan all` adds to that `go.mod` at the Go it builds with: the `toolchain` line's version, or with only a `go` line that version as a floor (`version_floor`), the least the build may use. govulncheck checks the scanning host's Go, so its finding ties to the asset only when that is the toolchain line's version, or at or above the floor. A floor never reads as not affected: a range that would clear it leaves the asset unknown and sends the result to review, since the build may run a later version on another line. `scan inventory` adds none, so with its inventory a stdlib finding ties to nothing: `scan keys` and `scan load` print the count of findings that tie to no asset, and the worker logs it at WARN ("call-path findings tie to no inventory asset") each time it loads the files.
+- **It can add a match.** govulncheck matches on module path and version, so a CVE it reports is in our code even when the CVE record uses a name the inventory does not (`golang.org/x/text` is "n/a" in its NVD record). The router sends such a CVE to a worker, the asset is listed as affected, and the fix version comes from the scanner.
+- **"Not reachable" goes to review; it never lowers the priority.** When every asset that may be affected was scanned and none calls the vulnerable code, the result keeps its priority and goes to review. The review reason names the scanned repositories, says "from a stale scan" when a holder's last scan failed, and says why the priority stands: the scan may be incomplete or out of date, and a remediation deadline may still apply, so a person confirms reachability and sets the timeline. No second extraction is run for it. A known-exploited CVE stays P1 and is published as before. `yes` is what lets a CVE that is not known exploited reach P1 (`hard_bounds`); `unknown` changes nothing.
+- The verdict is part of the input hash, so a changed scan result is triaged again the next time the CVE arrives.
+
+Limits:
+
+- Go only. CVEs in other ecosystems get no finding.
+- The scan needs the Go toolchain and network access (the module proxy, and https://vuln.go.dev), so it runs on the host or in CI, not inside compose.
+- Run it on trusted repositories only: the Go toolchain loads and type-checks the code, and cgo packages invoke the C compiler. It does not run tests, binaries or `go:generate`.
+- Static analysis misses calls made through reflection, and code that was not scanned.
+- `scan reach` writes one report for one repository; `scan all` ([Several repositories](#several-repositories-the-dependency-graph)) merges the reports of several.
+
+## Proposed fixes (optional, off by default)
+
+When a result's remediation is a non-breaking bump (same major version), the worker can show the one-line change it would make to a dependency file. It is a dry run: nothing is sent anywhere and the checkout is only read.
+
+Switch it on by naming a checked-out repository the workers can read. `seed/` is already mounted, so for the sample repository `FIX_MANIFEST_DIR=/seed/sample-repo` is enough. For your own checkout, mount it read-only:
+
+```yaml
+# docker-compose.override.yml
+services:
+  worker-priority: &fix
+    volumes: ["/path/to/your/checkout:/repo:ro"]
+    environment: { FIX_MANIFEST_DIR: /repo }
+  worker-standard: *fix
+```
+
+For an asset that came from the repository scan, the worker reads the manifest beside the lockfile the asset was found in (`web/package-lock.json` → `web/package.json`) and looks for the exact package name the scan recorded. Otherwise it looks at `go.mod`, `package.json` and `requirements.txt` at the top of that directory. The diff is stored on the result (field `fix`), shown on the CVE's page, and written to `fix.proposals`.
+
+A proposal is made only when all of these hold:
+
+- the fix keeps the major version, and is above the version in use;
+- the package is declared exactly once, and its line holds the affected version;
+- the line is a pin, or a `^`/`~` range that does not already allow the fix. `^1.2.3` already allows any later 1.x and `~1.2.3` any later 1.2.x; then the installed version comes from the lockfile, which this does not touch.
+
+Lockfiles are out of scope, `go.sum` included (run `go mod tidy` after applying a `go.mod` diff); Renovate or Dependabot do that properly. A CVE triaged before the setting was switched on gets its diff the next time it is triaged, not at once: an unchanged record is skipped. For an asset that was not scanned, the package is looked up under the advisory's product name, `vendor/product` and `github.com/vendor/product`, so a package whose registry name differs from the advisory's (`protobuf.js` and `protobufjs`) gets a proposal only when the inventory was built by the scan.
+
+**Real pull requests** need two more settings, and both must be set: `FIX_REPO` and `GITHUB_TOKEN`. `FIX_REPO=owner/name` names one repository; with a graph, `FIX_REPO=payments=acme/payments,search=acme/search` maps scanned repository names to GitHub repositories, each listed once, and each one listed gets its own pull request for its own manifest (a scanned repository not listed gets the diff only). Use a fine-grained token limited to those repositories with "Contents: read and write" and "Pull requests: read and write". The worker then opens one pull request per CVE on branch `cve-fix/<cve_id>`, and only for a published result: one sent to review, or whose extraction failed, keeps its diff for a person. If a pull request was ever opened from that branch (open, merged, or closed by a person, even with the branch deleted) it opens nothing and links the newest one instead, so a re-triage or a replay cannot open a second one and still carries the link. The change is recomputed from the default branch, not copied from the local checkout. A failed pull request is logged and its reason shown on the CVE page, and the triage result is otherwise unaffected; a failure after the branch was created deletes that branch, so the next run tries again. This path is tested against a stand-in server only; it has never been run against GitHub.
+
+Compose passes both settings to the workers, so a `GITHUB_TOKEN` exported in your shell now reaches the worker containers; without `FIX_REPO` it is never used, and the worker never logs it.
+
+## Several repositories: the dependency graph
+
+`scan all` scans every repository in a config file and joins the results into one graph: which repository pins which package, which package needs which, which image holds which, and which CVE affects which exact version.
+
+```sh
+make repo-graph    # scans the three fixture repositories in seed/repos.json into seed/graph/ (git-ignored)
+INVENTORY_PATH=/seed/graph/inventory.json REACH_PATH=/seed/graph/reach.json VULNS_PATH=/seed/graph/vulns.json \
+  GRAPH_PATH=/seed/graph/scan.json FIX_MANIFEST_DIR=/seed/repos make up-offline
+```
+
+The config is JSON (`seed/repos.json`), one entry per source:
+
+```json
+{"sources": [
+  {"name": "payments", "path": "repos/payments", "owner": "team-payments", "service": "checkout", "images": ["alpine:3.14.0"]},
+  {"name": "web", "git": "git@github.com:example/web.git", "ref": "main", "reach": false}
+]}
+```
+
+| Field | Meaning |
+|---|---|
+| `name` | Required, unique, lower case. The repository's name everywhere else. |
+| `path` or `git` | Exactly one. A directory (relative to the config file), or an `https`/`ssh` URL with an optional `ref` (branch or tag). |
+| `owner`, `service` | Optional. Shown with every CVE that reaches the repository. |
+| `images`, `sboms` | Optional. Image references in the local Docker daemon (scanned with syft), or CycloneDX files already written. |
+| `reach` | Run the call-path scan. Default: `true` for `path`, `false` for `git`. |
+
+What a run does, per source and at most `-jobs` (default 4) at once: inventory from the lockfiles, images, OSV lookup, call-path scan. It writes `scan.json` (one snapshot per source) and derives `inventory.json`, `reach.json` and `vulns.json` from the same graph, so the worker's inputs cannot disagree with it.
+
+- **One source failing does not blank the others.** A source that cannot be cloned or scanned keeps its previous snapshot, marked `stale` with the error; the page shows the mark. A source that never scanned is listed, empty and stale. A failed call-path scan alone is not stale: the snapshot says `reach_scanned: false` and why.
+- **Rescanning some sources.** `-only payments,search` scans the named sources (each must be in the config); every other source keeps its snapshot from the last run's `scan.json`, not marked stale, with only `owner` and `service` taken from the config (as for a source that failed). One left out that has no snapshot yet is listed, empty and stale. `scan.json` and the worker files therefore always cover the whole config.
+- **The config is the list.** A source taken out of the config is not carried forward, and the next `scan load` deletes its rows.
+- **Same input, same output.** Sources, assets, nodes and edges are sorted; only `scanned_at` differs between two runs over unchanged repositories.
+- **Cloning.** Clones are kept in `-cache` between runs. A kept clone is updated with `git fetch --depth 1 --no-tags --no-recurse-submodules <url> <ref>`, `checkout --force --detach FETCH_HEAD` and `clean -ffdx`, so nothing changed or left in it survives; if any step fails it is deleted and cloned again. The clone is `git clone --depth 1 --single-branch --no-tags --no-recurse-submodules --template=`; every git call runs with `core.hooksPath=/dev/null`, `GIT_TERMINAL_PROMPT=0`, `GIT_ALLOW_PROTOCOL=https:ssh` and `GIT_LFS_SKIP_SMUDGE=1`. Credentials are the ones git already has (credential helper, ssh agent). A URL that carries a user or token is refused and never printed. No hook, template or submodule of the repository is used, and nothing in the clone is executed. Objects of earlier commits stay in the cache; delete `<cache>/<name>` when it grows too large.
+- **Go dependency pairs.** `go.mod` does not say which module needs which, so each `go.mod` and its `go.sum`, copied alone to a temporary directory, are given to `go mod graph`. No code of the repository runs: there is no source file in that directory, and the command only reads module requirements. It runs with the same go environment as the call-path scan below, plus `GOFLAGS=-mod=mod`, within the run's `-timeout`. It needs the module proxy, or the modules already in the local cache. A `go.mod` whose graph cannot be had gets no pairs and a note on stderr; the source is not marked stale. `-offline` (or `OSV_OFFLINE=1`) skips this step as well as OSV and prints one line saying so; Go modules then get no `DEPENDS_ON` pairs.
+- **The call-path scan on code you have not read.** govulncheck makes the go command load and type-check the code; that is why `reach` is off by default for a `git` source. When you turn it on for one, the scan runs with `GOFLAGS=-mod=readonly`, `GOTOOLCHAIN=local` (a `toolchain` line cannot fetch another Go), `CGO_ENABLED=0` (no C compiler is started; calls made only from cgo files are not seen), `GOWORK=off`, `GOVCS=*:off` (no git for a module the proxy lacks), `GOAUTH=off`, `NETRC=/dev/null` and `GIT_TERMINAL_PROMPT=0` (no credentials), and your `GOPROXY` without `direct` (`https://proxy.golang.org` if nothing is left), so a module the proxies lack fails instead of go asking the host its path names, which a `go.mod` could aim anywhere. Such a module is then reported as not resolved. It still needs the network: the module proxy for the dependencies and vuln.go.dev. For code you do not trust at all, run `scan all` in a throwaway container.
+
+### The graph
+
+Two Postgres tables, `nodes` and `edges` (migrations `0002_graph.sql` and `0004_graph_sources.sql`), loaded by the `graph-load` service at start. Every edge carries the source it came from; a load replaces, in one transaction per source, the rows of the sources in `scan.json`, then deletes the rows of every source `scan.json` does not list (it lists the whole config, see `-only`) and every node no edge uses any more. Each load bumps a counter (`load_version`), which the workers watch.
+
+| Node | Key |
+|---|---|
+| repository, service, manifest, image | `repo:<name>`, `service:<name>`, `manifest:<repo>/<path>`, `image:<ref>@<id>` |
+| package version | `pkg:<ecosystem>/<name>@<version>` |
+| vulnerability, function | `vuln:<CVE id>`, `symbol:<module>#<function>` |
+
+| Edge | From, to | Established by (`by`) |
+|---|---|---|
+| `CONTAINS` | repository, manifest | the scan |
+| `DECLARES` | manifest, package version (with `direct`) | the manifest's file name |
+| `DEPENDS_ON` | package version, package version | the lockfile (`package-lock.json`, `bun.lock`, `yarn.lock`, `poetry.lock`, `uv.lock`), or `go mod graph` for `go.mod` |
+| `INCLUDES` | image, package version | syft |
+| `AFFECTS` | vulnerability, package version (with the fixed version) | `osv:<advisory id>` or `govulncheck` |
+| `CALLS` | repository, function | govulncheck |
+| `RUNS`, `BUILT_FROM` | service to image, service to repository | the config |
+
+Every edge carries `by` and `scanned_at`. Three questions are answered by walking edges with recursive queries (`internal/graph/store.go`), also from the command line:
+
+```sh
+export GRAPH_DSN=postgres://worker_ro:...@localhost:5432/triage
+go run ./cmd/scan query -cve CVE-2021-38561                    # blast radius: every repository, service and image, each with the path
+go run ./cmd/scan query -repo reports                          # the open CVEs of one repository
+go run ./cmd/scan query -package pkg:pypi/markupsafe@2.1.3     # what depends on a package, through any number of hops
+```
+
+What changes in a result when a graph is loaded:
+
+- `match.blast_radius` lists every holder with its version, its own reachability verdict, the fixed version, owner, services and the path; the detail page shows the list.
+- `remediation.assets` carries a diff per repository (with `FIX_MANIFEST_DIR` pointing at the directory that holds one checkout per repository name).
+- Reachability uses the worst case: one repository that calls the vulnerable code (or could not be told) keeps the result out of the "not reachable" review, whatever the others say. The rationale names every holder.
+- The affected set is part of the input hash: a repository that starts or stops holding the package, a service that starts running it, or a scan going stale triggers a re-triage the next time the CVE arrives (or at once with `make reroute`).
+
+Without `GRAPH_PATH` no graph is loaded (rows of an earlier load are kept; on a fresh database the graph is empty and results look as before); the single-repository commands (`scan inventory`, `reach`, `image`, `vulns`) are unchanged.
+
+Limits:
+
+- A repository is affected when its own manifest or image pins an affected version. `DEPENDS_ON` explains why a package is there; it is read for `package-lock.json`, `bun.lock`, `yarn.lock`, poetry, uv and Go modules only. `composer.lock` records it (each package lists its `require`) but has no reader for it yet; `requirements.txt` and `Pipfile.lock` do not say which package needs which.
+- A load deletes the rows of every source its `scan.json` does not list. Load a `scan.json` written by `scan all` from the current config, never one cut down by hand: a source missing from it loses its rows.
+- The workers read the three files at start and again after each graph load. A reload that fails keeps the files read before, logs why and counts in `triage_inventory_reload_failures_total{step="build"}`; it is not retried until the next load. A load count that cannot be read logs a warning and counts under `step="check"`. `triage_inventory_loaded_timestamp_seconds` keeps the time of the files still served: a worker whose time is older than the last `graph-load` still serves the files from before it. The workers check the load counter once per poll batch, before the batch's records, one indexed single-row read, so there is no interval to tune: a load takes effect at the next batch, and every record of one batch runs against the same files. The in-memory answers to "same package?", "breaking change?" and the release-notes fix are kept across a reload and reused, since none depends on the graph. Each answer cache holds at most 1,024 entries; past that an arbitrary entry is dropped and its question is asked again. An answer is at most one model reply (`LLM_MAX_TOKENS`, 1,024 tokens at about 4 bytes each, so 4 KiB), so the three caches hold about 12 MiB when full, under 5% of a worker's 256 MiB memory limit. After a new `make repo-graph`, re-run `graph-load` with the same paths (`make up-offline` does); the workers need no restart.
+
+## How the extras were evaluated
+
+- **Same package?** (the `pairs` command in the README's Evaluation) `eval/name_pairs.json` has 13 pairs: 9 drafts written before any run and not reviewed, then a PyYAML row quoting the real CVE-2020-14343 advisory, added for the clean-recheck path, then three Maven rows for the first-word candidates, written before any model run on them, with no score recorded here yet: Apache Tomcat against `tomcat-embed-core` from the CVE-2026-101296 description, expected `unclear`, and two made-up Spring rows against `spring-core`, Spring Framework expected `yes` and Spring Security `unclear`. The bundled model got 8 of the 9 drafts with one wrong `yes` ("Requests" and `python-requests`); that is why a `yes` must quote text naming the package. With that guard: 9 of 9, no wrong `yes`. Nine pairs show the step is sane, not how good it is. The last run (13 December 2026, `qwen3.5:4b`, the 10 rows before the Maven ones): 10 of 10, no wrong `yes`, 1 review from a rejected first `yes` (PyYAML against `yaml`), 0 linked on recheck, at 12 calls, 4173 tokens in and 14.3 model seconds. The live model answered the PyYAML row `yes` on the first call with a quote that passed, so it did not take the recheck path; only a fake-model test drives that path. The eval asks one name per call, so it cannot show the saving on a CVE with many close names (`docs/tradeoffs.md`, close names). Earlier prompt versions and their scores are in `docs/tradeoffs.md`.
+- **Breaking change?** (the `breaking` command) `eval/breaking_rows.json` holds 12 draft bumps of real packages with their recorded release notes. One label changed on 13 December 2026, after model runs had been seen: requests 2.31.0 to 2.32.0, whose notes drop CPython 3.7, went from `no` to `yes`, then to `likely`. `likely` is how the other two same-major bumps that raise a runtime floor are labelled: `golang.org/x/text` 0.4.0 (its `go` directive goes from 1.11 to 1.17) and pyyaml 5.4 (drops Python 3.5). Re-scored from the five saved runs of 12 and 13 December, with no new model call (right of 12, then wrong `no`, under `no` → `yes` → `likely`):
+
+| Run | Answer on the row | Right | Wrong `no` |
+|---|---|---|---|
+| `gemma4:e4b` | `no` | 10 → 9 → 9 | 1 → 2 → 2 |
+| `qwen3.5:9b` | `no` | 10 → 9 → 9 | 1 → 2 → 2 |
+| `qwen3.5:4b` | `likely` | 10 → 10 → 11 | 1 → 1 → 1 |
+| `gemma4:12b` | `likely` | 10 → 10 → 11 | 1 → 1 → 1 |
+| `nuextract3` | `likely` | 9 → 9 → 10 | 1 → 1 → 1 |

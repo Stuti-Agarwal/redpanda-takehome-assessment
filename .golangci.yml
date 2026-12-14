@@ -1,0 +1,7 @@
+# golangci-lint v2 with its default linters (errcheck, govet, ineffassign, staticcheck, unused). No exclusions and no baseline: every finding fails lint.
+version: "2"
+
+issues:
+  # The defaults cap the report at 50 per linter and 3 of the same kind, which hides findings until earlier ones are fixed.
+  max-issues-per-linter: 0
+  max-same-issues: 0

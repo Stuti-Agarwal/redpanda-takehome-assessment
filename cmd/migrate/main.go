@@ -44,7 +44,7 @@ func run(ctx context.Context, cmd, dsn string) error {
 		// The driver can echo parts of the DSN, which holds a password.
 		return fmt.Errorf("invalid MIGRATE_DSN")
 	}
-	defer conn.Close()
+	defer func() { _ = conn.Close() }() // runs after the migrations have committed or failed: a close error changes neither
 	if err := conn.PingContext(ctx); err != nil {
 		return fmt.Errorf("connect: %w", err)
 	}

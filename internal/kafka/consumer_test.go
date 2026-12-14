@@ -296,8 +296,8 @@ func TestOutageHoldsTheRecordInsteadOfDeadLettering(t *testing.T) {
 	calls = 0
 	c, run = start(t, func(context.Context, *kgo.Record) ([]*kgo.Record, error) { calls++; return nil, errors.New("other") }, fetch(rec(0, 5)))
 	c.Down = isDown
-	if run(); calls != 2 {
-		t.Errorf("handler calls %d, want 2", calls)
+	if _, err := run(); err != nil || calls != 2 {
+		t.Errorf("err %v, handler calls %d, want 2", err, calls)
 	}
 }
 
@@ -332,16 +332,16 @@ func TestModelServer500(t *testing.T) {
 		var calls atomic.Int32
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if r.URL.Path == "/models" {
-				io.WriteString(w, `{"data":[{"id":"m"}]}`)
+				_, _ = io.WriteString(w, `{"data":[{"id":"m"}]}`)
 				return
 			}
 			raw, _ := io.ReadAll(r.Body)
 			if c.fails(int(calls.Add(1)), strings.Contains(string(raw), "Say ok.")) {
 				w.WriteHeader(c.status)
-				io.WriteString(w, `{"error":"llama-server process no longer running: -1 "}`)
+				_, _ = io.WriteString(w, `{"error":"llama-server process no longer running: -1 "}`)
 				return
 			}
-			io.WriteString(w, `{"choices":[{"message":{"role":"assistant","content":"{}"}}]}`)
+			_, _ = io.WriteString(w, `{"choices":[{"message":{"role":"assistant","content":"{}"}}]}`)
 		}))
 		t.Cleanup(srv.Close)
 		// Two failures open it, so the record's own 500s do: the canary must skip it.

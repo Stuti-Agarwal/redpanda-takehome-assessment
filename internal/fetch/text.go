@@ -45,16 +45,15 @@ func HTMLToText(r io.Reader) (string, error) {
 			return b.String(), nil
 		case html.StartTagToken, html.EndTagToken, html.SelfClosingTagToken:
 			raw, _ := z.TagName()
-			name := string(raw)
 			switch {
-			case tt == html.StartTagToken && skipped[name]:
+			case tt == html.StartTagToken && skipped[string(raw)]:
 				depth++
-			case tt == html.EndTagToken && skipped[name] && depth > 0:
+			case tt == html.EndTagToken && skipped[string(raw)] && depth > 0:
 				depth--
 			}
 			// Adjacent inline siblings ("<span>2.4.1</span><span>2.5.3</span>",
 			// badge lists) are kept apart too: merging them invents a version.
-			if !inline[name] || (tt == html.StartTagToken && last == html.EndTagToken) {
+			if !inline[string(raw)] || (tt == html.StartTagToken && last == html.EndTagToken) {
 				b.WriteByte(' ') // keep "2.4.1<br>2.5.3" from reading "2.4.12.5.3"
 			}
 			last = tt

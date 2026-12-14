@@ -107,7 +107,7 @@ func ollamaCall(ctx context.Context, c config.LLM, method, url string, body []by
 	if err != nil {
 		return nil, err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }() // read only: a close error loses nothing
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxOllamaBytes))
 	if err == nil && resp.StatusCode != http.StatusOK {
 		err = fmt.Errorf("%s: status %d", url, resp.StatusCode)

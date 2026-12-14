@@ -87,7 +87,11 @@ END $$;`
 		t.Fatal(err)
 	}
 	conn := stdlib.OpenDBFromPool(pool)
-	t.Cleanup(func() { conn.Close() })
+	t.Cleanup(func() {
+		if err := conn.Close(); err != nil {
+			t.Error(err)
+		}
+	})
 	p, err := goose.NewProvider(goose.DialectPostgres, conn, files)
 	if err != nil {
 		t.Fatal(err)

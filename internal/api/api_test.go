@@ -393,7 +393,7 @@ func TestBoardShowsEveryP1(t *testing.T) {
 		"P1: patch now (2)",
 		`CVE-2026-10011</a> <span class="tag">P1</span> <span class="tag">review</span>`,
 		`CVE-2026-10012</a> <span class="tag">P1</span> <span class="tag">extraction_failed</span>`,
-		"Affects billing, edge · fix version 1.2.4",
+		"Assets: billing, edge · fix version 1.2.4",
 	} {
 		if !strings.Contains(p1, want) {
 			t.Errorf("P1 column lacks %s", want)
@@ -405,7 +405,7 @@ func TestBoardShowsEveryP1(t *testing.T) {
 }
 
 // The detail page says why a CVE is P1: the KEV listing and the CVSS and
-// EPSS the rules used, and says so when EPSS is unknown.
+// EPSS the rules used, and says so when EPSS is unknown or was not looked up.
 func TestDetailShowsSignals(t *testing.T) {
 	s := hostile()
 	var res cve.Result
@@ -425,6 +425,13 @@ func TestDetailShowsSignals(t *testing.T) {
 	_, body = get(t, s, "/cve/CVE-2026-10001")
 	if !strings.Contains(body, "CVSS not stated · EPSS unknown (lookup failed)") {
 		t.Error("missing CVSS and unknown EPSS are not said")
+	}
+	// A KEV CVE routed without an EPSS lookup stores 0; that is not a score.
+	res.Signals = cve.Signals{KEV: true, CVSSScore: 9.8, CVSSVersion: "3.1"}
+	s.detail.Payload, _ = json.Marshal(res)
+	_, body = get(t, s, "/cve/CVE-2026-10001")
+	if !strings.Contains(body, "EPSS none (routing did not need it, or FIRST has no score)") || strings.Contains(body, "EPSS 0<") {
+		t.Error("an EPSS that was never looked up is shown as a score")
 	}
 }
 

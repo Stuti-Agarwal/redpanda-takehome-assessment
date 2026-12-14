@@ -21,7 +21,7 @@ The detail behind the README's [Run it](../README.md#run-it), [Reading the board
 
 Click a card on the board for its detail page, at `/cve/<id>`. It has, in order:
 
-- The priority, status and `exploited` tags, then the signals routing used: whether the CVE is on CISA's known-exploited list, the CVSS score and version (`not stated` when NVD gives none) and the EPSS score (`unknown (lookup failed)` when EPSS did not answer).
+- The priority, status and `exploited` tags, then the signals routing used: whether the CVE is on CISA's known-exploited list, the CVSS score and version (`not stated` when NVD gives none) and the EPSS score (`unknown (lookup failed)` when EPSS did not answer, `none` when routing decided without it, as for a known-exploited CVE).
 - The rationale, then **Needs review** and **Failed checks** in plain sentences when the result is in review, and **Checks on the answer**: each guard and its outcome.
 - **Decided by:** `model` when the model's priority was used as it was; `classifier` when the classifier stood in for the model, clamped to the bounds; `rules` when the model failed or went outside the bounds. The model and prompt versions follow.
 - **What the advisory says:** product, affected versions, fixed versions and preconditions.

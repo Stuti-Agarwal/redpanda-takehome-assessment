@@ -15,7 +15,7 @@
 <body>
   <p><a href="/">← Board</a></p>
   <h1>{{.Summary.CVEID}} <span class="tag">{{.Summary.Priority}}</span> <span class="tag">{{.Summary.Status}}</span>{{if .Summary.KEV}} <span class="tag">exploited</span>{{end}}</h1>
-  {{with .Result.Signals}}<p class="meta">{{if $.Summary.KEV}}On CISA's known-exploited list · {{end}}CVSS {{if .CVSSScore}}{{.CVSSScore}} ({{.CVSSVersion}}){{else}}not stated{{end}} · EPSS {{if .EPSSUnavailable}}unknown (lookup failed){{else}}{{.EPSS}}{{end}}</p>{{end}}
+  {{with .Result.Signals}}<p class="meta">{{if $.Summary.KEV}}On CISA's known-exploited list · {{end}}CVSS {{if .CVSSScore}}{{.CVSSScore}} ({{.CVSSVersion}}){{else}}not stated{{end}} · EPSS {{if .EPSSUnavailable}}unknown (lookup failed){{else if .EPSS}}{{.EPSS}}{{else}}none (routing did not need it, or FIRST has no score){{end}}</p>{{end}}
   <p>{{.Result.Decision.Rationale}}</p>
   {{with .Result.ReviewReason}}<p>Needs review: {{.}}</p>{{end}}
   {{with .Result.FailedChecks}}<p class="meta">Failed checks: {{range $i, $c := .}}{{if $i}}; {{end}}{{$c}}{{end}}</p>{{end}}

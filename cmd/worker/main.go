@@ -13,7 +13,6 @@ import (
 	"os"
 	"os/signal"
 	"strconv"
-	"strings"
 	"syscall"
 	"time"
 
@@ -65,14 +64,6 @@ func main() {
 		fmt.Fprintln(os.Stderr, "worker:", err)
 		os.Exit(1)
 	}
-}
-
-// sameServer reports whether the verifier calls the main model server: an
-// unset VERIFY_BASE_URL means the main one, and a trailing slash is the same
-// URL. It reads the setting as configured, so it holds however the verifier
-// client was built.
-func sameServer(verify, main string) bool {
-	return verify == "" || strings.TrimRight(verify, "/") == strings.TrimRight(main, "/")
 }
 
 func run(ctx context.Context, getenv func(string) string) error {
@@ -156,8 +147,9 @@ func run(ctx context.Context, getenv func(string) string) error {
 			},
 		}.Wait
 		model.Yield = yield
-		// A verifier on the same server competes for the same call.
-		if verifier != model && sameServer(cfg.Verify.BaseURL, cfg.LLM.BaseURL) {
+		// A verifier on the same server competes for the same call. An unset
+		// VERIFY_BASE_URL was filled with the main one above.
+		if verifier != model && cfg.Verify.BaseURL == cfg.LLM.BaseURL {
 			verifier.Yield = yield
 		}
 	}

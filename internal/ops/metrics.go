@@ -23,7 +23,17 @@ type Metrics struct {
 	Canaries       *prometheus.CounterVec   // canaries sent after a model 5xx, by answered: true (the record is suspect), false (held)
 	ReloadFailures *prometheus.CounterVec   // by step: check (load count unreadable), build (rebuild after a load failed); the worker kept the inventory it had
 	InventoryAt    prometheus.Gauge         // unix time the inventory the worker serves was built
-	LaneOldest     *prometheus.GaugeVec     // by lane: unix time the oldest fetched, unfinished record was written to the lane; 0 when none
+	// A dead worker exports nothing, so the lane-age alert goes silent with
+	// it. The worker sets its lane's series at start, so its absence means
+	// the worker is down or unscraped, not idle. Alert TriageWorkerDown:
+	//   expr: absent(triage_lane_oldest_record_timestamp_seconds{lane="cve.priority"})
+	//      or absent(triage_lane_oldest_record_timestamp_seconds{lane="cve.standard"})
+	//   for: 2m
+	// Why 2m: a failed scrape ends the series at once (a staleness marker),
+	// so the alert can fire one scrape interval after the worker dies. Two
+	// intervals at Prometheus's default scrape_interval of 1m means one
+	// missed scrape alone does not page. Scrape faster, shorten it to match.
+	LaneOldest *prometheus.GaugeVec // by lane: unix time the oldest fetched, unfinished record was written to the lane; 0 when none
 }
 
 // NewMetrics creates the metrics and registers them on reg.

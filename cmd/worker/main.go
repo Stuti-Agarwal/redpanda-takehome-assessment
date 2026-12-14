@@ -73,6 +73,8 @@ func run(ctx context.Context, getenv func(string) string) error {
 	log := ops.NewLogger(os.Stdout, cfg.LogLevel, "worker").With("lane", cfg.Kafka.InputTopic)
 	log.Info("starting", "config", cfg.Redacted())
 	metrics := ops.NewMetrics(prometheus.DefaultRegisterer)
+	// The series exists from start, so TriageWorkerDown's absent() means a dead worker, not an idle one.
+	metrics.LaneOldest.WithLabelValues(cfg.Kafka.InputTopic).Set(0)
 
 	db, err := store.New(ctx, cfg.DSN)
 	if err != nil {

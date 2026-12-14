@@ -15,7 +15,9 @@ import (
 	"strconv"
 	"strings"
 
+	"cvetriage/internal/cve"
 	"cvetriage/internal/match"
+	"cvetriage/internal/scan"
 )
 
 // Manifests are the files Find looks for, at the top of the repository.
@@ -32,6 +34,11 @@ type Proposal struct {
 	To      string
 	Diff    string
 	After   []byte // the whole manifest with the one line changed
+	// The breaking verdict the bump is proposed under, what decided it and
+	// why: the pull request body states them.
+	Breaking  cve.Breaking
+	DecidedBy string
+	Reasons   []string
 }
 
 // Propose returns a unified diff that changes exactly one version line of
@@ -128,8 +135,15 @@ func bumpLine(kind, line, pkg, from, to string) (next string, hit bool) {
 		if m == nil {
 			return "", false
 		}
-		if m[2] != from {
+		// The inventory stores a version without "+incompatible" and OSV may
+		// add it to the fix, so compare without it and keep the line's own form.
+		v, inc := strings.CutSuffix(m[2], "+incompatible")
+		if v != strings.TrimSuffix(from, "+incompatible") {
 			return "", true
+		}
+		to = strings.TrimSuffix(to, "+incompatible")
+		if inc {
+			to += "+incompatible"
 		}
 		return m[1] + to + m[3], true
 	case "package.json":
@@ -149,7 +163,7 @@ func bumpLine(kind, line, pkg, from, to string) (next string, hit bool) {
 		// Only an exact pin is rewritten. Names compare as PEP 503 says:
 		// case-insensitive, with "-", "_" and "." equal.
 		m := regexp.MustCompile(`^(\s*)([A-Za-z0-9._-]+)(\s*==\s*)([^\s;#]+)(.*\n?)$`).FindStringSubmatch(line)
-		if m == nil || pep503(m[2]) != pep503(pkg) {
+		if m == nil || scan.PEP503(m[2]) != scan.PEP503(pkg) {
 			return "", false
 		}
 		if m[4] != from {
@@ -184,10 +198,6 @@ func segment(v string, i int) int {
 		return -1
 	}
 	return n
-}
-
-func pep503(name string) string {
-	return strings.ToLower(strings.NewReplacer("_", "-", ".", "-").Replace(name))
 }
 
 // unifiedDiff renders the change of lines[i] to next with three lines of

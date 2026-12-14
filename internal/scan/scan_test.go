@@ -10,7 +10,9 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 
 	"cvetriage/internal/match"
 )
@@ -217,6 +219,62 @@ func TestScanFollowsALinkedRootAndMergesDuplicates(t *testing.T) {
 	}
 }
 
+func TestScanMergesOneInstallListedByTwoLockfiles(t *testing.T) {
+	root := t.TempDir()
+	// Entries in the shape of Redpanda Console's frontend/, where bun wrote
+	// both files: clsx is in both, each file has one semver the other lacks.
+	write(t, filepath.Join(root, "frontend", "bun.lock"), `{
+  "lockfileVersion": 1,
+  "workspaces": { "": { "dependencies": { "clsx": "^2.1.1", }, }, },
+  "packages": {
+    "clsx": ["clsx@2.1.1", "", {}, "sha512-eYm0"],
+    "semver": ["semver@7.8.5", "", {}, "sha512-Y7/K"],
+  }
+}`)
+	write(t, filepath.Join(root, "frontend", "yarn.lock"), `# yarn lockfile v1
+
+clsx@^2.1.1:
+  version "2.1.1"
+  resolved "https://registry.npmjs.org/clsx/-/clsx-2.1.1.tgz"
+
+semver@^6.3.1:
+  version "6.3.1"
+  resolved "https://registry.npmjs.org/semver/-/semver-6.3.1.tgz"
+`)
+	// Another directory is another install: its copy stays.
+	write(t, filepath.Join(root, "docs", "yarn.lock"), "# yarn lockfile v1\n\nclsx@^2.1.1:\n  version \"2.1.1\"\n")
+	// The same name and version in another ecosystem is another package.
+	write(t, filepath.Join(root, "docs", "requirements.txt"), "clsx==2.1.1\n")
+	// The file whose dependency pairs are read wins over Pipfile.lock, though
+	// Pipfile.lock sorts first by name; and PyPI names are one package however
+	// they are written (PEP 503), so Typing_Extensions is typing-extensions.
+	write(t, filepath.Join(root, "app", "Pipfile.lock"), `{"_meta": {}, "default": {"Typing_Extensions": {"version": "==4.12.2"}}}`)
+	write(t, filepath.Join(root, "app", "poetry.lock"), "[[package]]\nname = \"typing-extensions\"\nversion = \"4.12.2\"\n")
+
+	got, err := Scan(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, a := range got {
+		names = append(names, strings.TrimPrefix(a.Name, filepath.Base(root)+"/"))
+	}
+	want := []string{
+		"app/poetry.lock:typing-extensions@4.12.2",
+		"docs/requirements.txt:clsx@2.1.1",
+		"docs/yarn.lock:clsx@2.1.1",
+		"frontend/bun.lock:clsx@2.1.1",
+		"frontend/bun.lock:semver@7.8.5",
+		"frontend/yarn.lock:semver@6.3.1",
+	}
+	if fmt.Sprint(names) != fmt.Sprint(want) {
+		t.Fatalf("got %v\nwant %v", names, want)
+	}
+	if d := got[3].Direct; d == nil || !*d {
+		t.Error("clsx is direct in bun.lock, so the merged asset is direct")
+	}
+}
+
 func TestScanRejectsNamesThatAreNotNames(t *testing.T) {
 	root := t.TempDir()
 	write(t, filepath.Join(root, "package-lock.json"), `{"packages": {"node_modules/ok": {"version": "1.0.0"},
@@ -253,6 +311,36 @@ func TestScanNeverFollowsSymlinks(t *testing.T) {
 	if err != nil || len(got) != 0 {
 		t.Fatalf("a link out of the root must not be read: got %+v, %v", got, err)
 	}
+
+	// pyproject.toml is read beside a lockfile, not found by the walk, so the
+	// read itself must refuse a link.
+	write(t, filepath.Join(outside, "pyproject.toml"), "[project]\ndependencies = [\"jinja2\"]\n")
+	py := t.TempDir()
+	write(t, filepath.Join(py, "poetry.lock"), "[[package]]\nname = \"jinja2\"\nversion = \"3.1.2\"\n")
+	if err := os.Symlink(filepath.Join(outside, "pyproject.toml"), filepath.Join(py, "pyproject.toml")); err != nil {
+		t.Fatal(err)
+	}
+	got, err = Scan(py)
+	if err != nil || len(got) != 1 || got[0].Direct != nil {
+		t.Fatalf("a linked pyproject.toml must not be read: got %+v, %v", got, err)
+	}
+
+	// A pipe as pyproject.toml would block the open forever.
+	fifo := t.TempDir()
+	write(t, filepath.Join(fifo, "poetry.lock"), "[[package]]\nname = \"jinja2\"\nversion = \"3.1.2\"\n")
+	if err := syscall.Mkfifo(filepath.Join(fifo, "pyproject.toml"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { _, err := Scan(fifo); done <- err }()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second): // the scan of two tiny files takes milliseconds; the rest is room for a loaded CI machine
+		t.Fatal("a pipe as pyproject.toml blocked the scan")
+	}
 }
 
 func TestScanSkipsDependencyDirectoriesAndDeepTrees(t *testing.T) {
@@ -272,6 +360,29 @@ func TestScanSkipsDependencyDirectoriesAndDeepTrees(t *testing.T) {
 	}
 	if strings.Join(names, ",") != "deep,ray" {
 		t.Errorf("got %v, want deep and ray only", names)
+	}
+}
+
+// The go command builds nothing under testdata or a directory starting with
+// "." or "_"; only testdata means the same to the other package managers.
+func TestScanSkipsWhatGoDoesNotBuild(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "testdata") // the root itself is never skipped
+	write(t, filepath.Join(root, "go.mod"), "module m\nrequire a.example/kept v1.0.0\n")
+	for _, dir := range []string{"x/testdata/fixture", "_tools", ".config/y"} {
+		write(t, filepath.Join(root, dir, "go.mod"), "module f\nrequire a.example/hidden v1.0.0\n")
+	}
+	write(t, filepath.Join(root, "testdata", "requirements.txt"), "hidden==1.0.0\n")
+	write(t, filepath.Join(root, ".github", "action", "requirements.txt"), "ci==1.0.0\n")
+	got, err := Scan(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, a := range got {
+		names = append(names, a.Package)
+	}
+	if strings.Join(names, ",") != "ci,a.example/kept" { // sorted by source path
+		t.Errorf("got %v, want a.example/kept and ci only", names)
 	}
 }
 
@@ -480,6 +591,31 @@ version = "0.0.1"
 name = "markupsafe"
 version = "2.1.3"
 
+[[package]]
+name = "auth"
+version = "0.1.0"
+
+[package.source]
+type = "directory"
+url = "libs/auth"
+
+[[package]]
+name = "billing"
+version = "1.0.0"
+
+[package.source]
+type = "legacy"
+url = "https://pypi.example.internal/simple"
+reference = "internal"
+
+[[package]]
+name = "requests"
+version = "2.31.0"
+
+[package.source]
+type = "file"
+url = "wheels/requests-2.31.0-py3-none-any.whl"
+
 [metadata]
 lock-version = "2.1"
 name = "not a package"
@@ -487,7 +623,11 @@ name = "not a package"
 	if err != nil {
 		t.Fatal(err)
 	}
-	check(t, poetry, []want{{"", "jinja2", "jinja2", "3.1.2", ""}, {"", "markupsafe", "markupsafe", "2.1.3", ""}})
+	// auth is a path dependency (code in this repository), so it is not a
+	// PyPI package; billing comes from an index and requests from a wheel
+	// on disk, so both are.
+	check(t, poetry, []want{{"", "jinja2", "jinja2", "3.1.2", ""}, {"", "markupsafe", "markupsafe", "2.1.3", ""},
+		{"", "billing", "billing", "1.0.0", ""}, {"", "requests", "requests", "2.31.0", ""}})
 
 	uv, err := parseTOMLLock([]byte(`version = 1
 [[package]]
@@ -506,7 +646,7 @@ dependencies = [
 [[package]]
 name = "local-lib"
 version = "0.2.0"
-source = { editable = "libs/local" }
+source = { editable = "libs/github-url-registry" }
 `))
 	if err != nil {
 		t.Fatal(err)
@@ -707,5 +847,143 @@ func TestDeps(t *testing.T) {
 	}
 	if !found {
 		t.Errorf("sample repo: %v", deps)
+	}
+}
+
+// A package is dev only where its manifest says only development needs it,
+// and only if every copy in its directory is dev: a runtime need anywhere
+// there makes it product code.
+func TestDevFlag(t *testing.T) {
+	devOf := func(assets []Asset) map[string]bool {
+		out := map[string]bool{}
+		for _, a := range assets {
+			out[a.Package+"@"+a.Version] = a.Dev
+		}
+		return out
+	}
+	npm, _ := parsePackageLock([]byte(`{"packages": {"node_modules/vite": {"version": "5.0.0", "dev": true},
+		"node_modules/react": {"version": "18.0.0"}, "node_modules/fsevents": {"version": "2.3.3", "devOptional": true}}}`))
+	composer, _ := parseComposerLock([]byte(`{"packages": [{"name": "a/run", "version": "1.0.0"}], "packages-dev": [{"name": "phpunit/phpunit", "version": "10.5.2"}]}`))
+	pipfile, _ := parsePipfileLock([]byte(`{"_meta": {}, "default": {"requests": {"version": "==2.25.0"}}, "develop": {"pytest": {"version": "==8.0.0"}}}`))
+	poetry, _ := parseTOMLLock([]byte("[[package]]\nname = \"black\"\nversion = \"24.1.0\"\ngroups = [\"dev\", \"lint\"]\n\n" +
+		"[[package]]\nname = \"httpx\"\nversion = \"0.27.0\"\ngroups = [\"main\", \"dev\"]\n\n" +
+		"[[package]]\nname = \"pytest\"\nversion = \"7.0.0\"\ncategory = \"dev\"\n\n" +
+		"[[package]]\nname = \"wrapped\"\nversion = \"1.0.0\"\ngroups = [\n"))
+	// bun.lock and uv.lock mark nothing dev: the walk from the roots does.
+	bun, err := parseBunLock([]byte(`{
+  "workspaces": {
+    "": {
+      "dependencies": { "clsx": "^2.1.1" },
+      "devDependencies": { "@babel/core": "^7.29.7", "vite": "^5.0.0", "@types/node": "^22.0.0" },
+      "peerDependencies": { "react": "^18.0.0" },
+    },
+    "packages/ui": { "name": "ui", "dependencies": { "lodash": "^4.17.0" } },
+  },
+  "packages": {
+    "@babel/core": ["@babel/core@7.29.7", "", { "dependencies": { "semver": "^6.3.1" } }, "sha512-a"],
+    "@babel/core/semver": ["semver@6.3.1", "", {}, "sha512-b"],
+    "semver": ["semver@7.8.5", "", {}, "sha512-c"],
+    "clsx": ["clsx@2.1.1", "", { "dependencies": { "semver": "^7.0.0", "picocolors": "^1.0.0" }, "peerDependencies": { "@types/node": "*" }, "optionalPeers": ["@types/node"] }, "sha512-d"],
+    "vite": ["vite@5.0.0", "", { "dependencies": { "picocolors": "^1.0.0", "lodash": "^3.0.0" }, "optionalDependencies": { "fsevents": "~2.3.3" } }, "sha512-e"],
+    "picocolors": ["picocolors@1.1.0", "", {}, "sha512-f"],
+    "fsevents": ["fsevents@2.3.3", "", {}, "sha512-g"],
+    "@types/node": ["@types/node@22.0.0", "", {}, "sha512-h"],
+    "react": ["react@18.2.0", "", {}, "sha512-i"],
+    "lodash": ["lodash@3.10.1", "", {}, "sha512-j"],
+    "ui": ["ui@workspace:packages/ui"],
+    "ui/lodash": ["lodash@4.17.21", "", {}, "sha512-k"],
+    "orphan": ["orphan@1.0.0", "", {}, "sha512-l"],
+  }
+}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	uvLock := `version = 1
+
+[[package]]
+name = "app"
+version = "0.1.0"
+source = { editable = "." }
+dependencies = [
+    { name = "httpx" },
+]
+
+[package.optional-dependencies]
+cli = [
+    { name = "rich" },
+]
+
+[package.dev-dependencies]
+dev = [
+    { name = "pytest" },
+    { name = "rich" },
+]
+lint = [{ name = "Ruff" }]
+
+[package.metadata.requires-dev]
+dev = [{ name = "notlocked" }]
+
+[[package]]
+name = "httpx"
+version = "0.27.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [{ name = "idna" }]
+
+[package.optional-dependencies]
+http2 = [
+    { name = "h2" },
+]
+
+[[package]]
+name = "pytest"
+version = "8.0.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "idna" },
+    { name = "iniconfig" },
+]
+`
+	for _, n := range []string{"idna", "h2", "iniconfig", "ruff", "rich"} {
+		uvLock += fmt.Sprintf("\n[[package]]\nname = %q\nversion = \"1.0\"\nsource = { registry = \"https://pypi.org/simple\" }\n", n)
+	}
+	uv, err := parseUVLock([]byte(uvLock))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, c := range map[string]struct {
+		got  map[string]bool
+		want map[string]bool
+	}{
+		"package-lock.json": {devOf(npm), map[string]bool{"vite@5.0.0": true, "react@18.0.0": false, "fsevents@2.3.3": false}},
+		"composer.lock":     {devOf(composer), map[string]bool{"a/run@1.0.0": false, "phpunit/phpunit@10.5.2": true}},
+		"Pipfile.lock":      {devOf(pipfile), map[string]bool{"requests@2.25.0": false, "pytest@8.0.0": true}},
+		"poetry.lock":       {devOf(poetry), map[string]bool{"black@24.1.0": true, "httpx@0.27.0": false, "pytest@7.0.0": true, "wrapped@1.0.0": false}},
+		// Nested key: @babel/core's semver 6 is dev, the top-level 7 is clsx's. Shared: picocolors.
+		// An optional peer is not followed; a workspace resolves from its own copies (ui/lodash).
+		// A package no root reaches (orphan) stays product.
+		"bun.lock": {devOf(bun), map[string]bool{"@babel/core@7.29.7": true, "semver@6.3.1": true, "semver@7.8.5": false,
+			"clsx@2.1.1": false, "vite@5.0.0": true, "picocolors@1.1.0": false, "fsevents@2.3.3": true, "@types/node@22.0.0": true,
+			"react@18.2.0": false, "lodash@3.10.1": true, "lodash@4.17.21": false, "orphan@1.0.0": false}},
+		// rich is a dev group's and an extra's: extras are runtime. idna is shared; h2, an extra of httpx, is runtime.
+		"uv.lock": {devOf(uv), map[string]bool{"httpx@0.27.0": false, "pytest@8.0.0": true, "idna@1.0": false, "h2@1.0": false,
+			"iniconfig@1.0": true, "ruff@1.0": true, "rich@1.0": false}},
+	} {
+		if fmt.Sprint(c.got) != fmt.Sprint(c.want) {
+			t.Errorf("%s: dev %v, want %v", name, c.got, c.want)
+		}
+	}
+
+	root := t.TempDir()
+	// vite is dev in package-lock.json, but yarn.lock beside it cannot say:
+	// it stays product. esbuild is dev at both of its install paths.
+	write(t, filepath.Join(root, "web", "package-lock.json"), `{"packages": {"node_modules/vite": {"version": "5.0.0", "dev": true},
+		"node_modules/esbuild": {"version": "0.21.0", "dev": true}, "node_modules/vite/node_modules/esbuild": {"version": "0.21.0", "dev": true}}}`)
+	write(t, filepath.Join(root, "web", "yarn.lock"), "# yarn lockfile v1\n\nvite@^5.0.0:\n  version \"5.0.0\"\n")
+	got, err := Scan(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d := devOf(got); len(got) != 2 || d["vite@5.0.0"] || !d["esbuild@0.21.0"] {
+		t.Errorf("merged: %d assets, dev %v; want vite product, esbuild dev", len(got), d)
 	}
 }

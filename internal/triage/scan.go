@@ -22,13 +22,12 @@ func (p *Pipeline) scanHits(cveID string) (hits []cve.AssetHit, fixed string, or
 	ordered = true
 	for _, f := range p.d.Reach.Findings(cveID) {
 		for _, a := range p.d.Inventory.ByPackage(f.Repo, f.Module) {
-			found := strings.TrimPrefix(f.FoundVersion, "v")
-			if (f.Source != "" && f.Source != a.Source) || (found != "" && found != a.Version) {
+			if !f.Pins(a) {
 				continue
 			}
 			hits = append(hits, cve.AssetHit{Name: a.Name, Version: a.Version, Affected: cve.Yes, Precondition: cve.Unknown,
 				Package: a.Package, Source: a.Source, Repo: a.Repo, Reachable: f.Reachable, ConfirmedBy: "govulncheck",
-				Ecosystem: a.Ecosystem, Fixed: strings.TrimPrefix(f.FixedVersion, "v")})
+				Ecosystem: a.Ecosystem, Fixed: strings.TrimPrefix(f.FixedVersion, "v"), Dev: a.Dev})
 			if fixed == "" {
 				fixed = strings.TrimPrefix(f.FixedVersion, "v")
 			}
@@ -48,7 +47,7 @@ func (p *Pipeline) scanHits(cveID string) (hits []cve.AssetHit, fixed string, or
 			}
 			hits = append(hits, cve.AssetHit{Name: a.Name, Version: a.Version, Affected: cve.Yes, Precondition: cve.Unknown,
 				Package: a.Package, Source: a.Source, Repo: a.Repo, Reachable: cve.Unknown, ReachNote: note, ConfirmedBy: "osv:" + v.ID,
-				Ecosystem: a.Ecosystem, Fixed: v.Fixed})
+				Ecosystem: a.Ecosystem, Fixed: v.Fixed, Dev: a.Dev})
 			if fixed == "" && v.Fixed != "" {
 				fixed, ordered = v.Fixed, !strings.Contains(v.Ecosystem, ":")
 			}

@@ -18,7 +18,12 @@ import (
 // the old version are then re-triaged on replay instead of being skipped as
 // unchanged.
 // v5.1: the v5 prompt text; a P1 now needs KEV or a call path.
-const PromptVersion = "v5.1"
+// v5.2: the same text; a CVE pinned only in template code is at most P2.
+// v5.3: the same text; dev dependencies are at most P2 and test folders at most P3.
+// v5.4: the extraction repair wraps the previous answer as untrusted data.
+// v5.5: repair problems name a value by field and index, never by its text,
+// and a version no accepted quote contains is dropped on its own.
+const PromptVersion = "v5.5"
 
 var (
 	//go:embed prompts/route.json
@@ -86,9 +91,13 @@ rationale: one or two sentences a busy engineer can act on, naming the affected 
 
 // wrapUntrusted marks text as data. The delimiter characters are removed
 // from the text first, so nothing inside can end the block early and have
-// the rest read as instructions.
+// the rest read as instructions. One pass is not enough: removing ">>>"
+// from "<<>>><" joins a new "<<<", so it repeats until none is left. Single
+// "<" and ">" stay, because version ranges such as "< 2.4.1" need them.
 func wrapUntrusted(label, text string) string {
-	text = strings.NewReplacer("<<<", "", ">>>", "").Replace(text)
+	for strip := strings.NewReplacer("<<<", "", ">>>", ""); strings.Contains(text, "<<<") || strings.Contains(text, ">>>"); {
+		text = strip.Replace(text)
+	}
 	return fmt.Sprintf("<<<SOURCE %s>>>\n%s\n<<<END SOURCE>>>", label, text)
 }
 
@@ -113,8 +122,10 @@ func extractPrompt(rec cve.Record, sources []Source, verify bool) (system, user 
 }
 
 // decidePrompt gives the model structured facts only. The advisory text is
-// not repeated here: by this step everything taken from it has passed
-// validation, which keeps untrusted text away from the decision.
+// not repeated here, which keeps untrusted text away from the decision.
+// Product, vendor, attack vector, versions and the evidenced fields have
+// passed validation by this step; not_affected and auth_required are the
+// model's answer, unchecked.
 func decidePrompt(rec cve.Record, ext cve.Extraction, m cve.Match, rem *cve.Remediation, f Facts) (system, user string, schema []byte) {
 	// Whether the fix is breaking informs the action, never the priority,
 	// so the decision is not shown it.

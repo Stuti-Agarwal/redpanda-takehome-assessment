@@ -8,7 +8,9 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 
 	"cvetriage/internal/match"
 	"cvetriage/internal/scan"
@@ -62,5 +64,31 @@ func TestBuildRefusesAnInventoryThatWouldNotLoad(t *testing.T) {
 	}
 	if _, err := build(nil, merge); err == nil {
 		t.Error("want an error for an asset the worker would reject")
+	}
+}
+
+// An SBOM passed with -sbom may sit in a repository nobody here wrote: as a
+// link it is not followed, and as a pipe it does not block the command.
+func TestInventorySBOMIsReadBounded(t *testing.T) {
+	dir := t.TempDir()
+	link, fifo := filepath.Join(dir, "link.cdx.json"), filepath.Join(dir, "fifo.cdx.json")
+	target, _ := filepath.Abs("../../seed/sample-repo/billing/bom.cdx.json")
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Mkfifo(fifo, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, sbom := range []string{link, fifo} {
+		done := make(chan error, 1)
+		go func() { done <- inventory([]string{"-sbom", sbom, "-out", filepath.Join(dir, "out.json")}) }()
+		select {
+		case err := <-done:
+			if err == nil || !strings.Contains(err.Error(), "not read") {
+				t.Errorf("%s: %v", filepath.Base(sbom), err)
+			}
+		case <-time.After(5 * time.Second): // reading one tiny file takes milliseconds; the rest is room for a loaded CI machine
+			t.Fatalf("%s blocked the command", filepath.Base(sbom))
+		}
 	}
 }

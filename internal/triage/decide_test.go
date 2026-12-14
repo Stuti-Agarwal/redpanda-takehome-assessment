@@ -1,4 +1,4 @@
-// Bounds table: KEV + in inventory gives P1; not in inventory gives P4; precondition not met caps at P3; P1 needs KEV or a call path.
+// Bounds table: KEV + in inventory gives P1; not in inventory gives P4; precondition not met caps at P3; P1 needs KEV or a call path; template code and dev dependencies cap at P2, test folders at P3 (TestBoundsByPath, TestClassOf).
 // FallbackPriority table: severity and exploitation probability inside the same bounds.
 // check: one case per named check, and a review reason beating a verify one.
 
@@ -96,10 +96,16 @@ func TestCheck(t *testing.T) {
 		"shorter product name": {acme, cve.ClassVendorProduct, "acme server 5", 2, 2, page, Publish, nil},
 	} {
 		ext.Product = c.product
-		got, reasons := check(c.rec, c.class, ext, c.claimed, c.backed, c.docs)
+		got, reasons := check(c.rec, c.class, ext, c.claimed, c.backed, nil, c.docs)
 		if got != c.want || !slices.Equal(reasons, c.reasons) {
 			t.Errorf("%s: %s %q, want %s %q", name, got, reasons, c.want, c.reasons)
 		}
+	}
+	// A value dropped on its own is a verify reason, named by field and index.
+	ext.Product = "Acme Server"
+	if got, reasons := check(acme, cve.ClassVendorProduct, ext, 2, 2, []string{"affected_ranges[1]"}, page); got != Verify ||
+		!slices.Equal(reasons, []string{reasonDropped + "affected_ranges[1]"}) {
+		t.Errorf("a dropped value: %s %q", got, reasons)
 	}
 }
 
@@ -114,6 +120,9 @@ func TestWithMatchChecks(t *testing.T) {
 	nameOnlyPkg := cve.Match{Assets: []cve.AssetHit{{Name: "pkg", Affected: cve.Yes, NameOnly: true}}}
 	unclearPkg := exact
 	unclearPkg.NameChecks = []cve.NameCheck{{Product: "Next.js", Ecosystem: "npm", Package: "nextjs", Verdict: "unclear"}}
+	openEnded := cve.Match{Assets: []cve.AssetHit{{Name: "billing", Version: "5.3.10", Repo: "billing", Affected: cve.Yes, OpenEnded: "no GitHub repository is known for the package"}}}
+	confirmed := cve.Match{Assets: []cve.AssetHit{{Name: "billing", Version: "5.3.10", Repo: "billing", Affected: cve.Yes, OpenEnded: "no GitHub repository is known for the package", ConfirmedBy: "govulncheck"}}}
+	otherVendor := cve.Match{Assets: []cve.AssetHit{{Name: "billing", Repo: "billing", Affected: cve.Yes, MatchedBy: cve.MatchedByNameOnly}}}
 	unreached := "a scan of billing found no call path to the vulnerable code"
 	for name, c := range map[string]struct {
 		action Action
@@ -123,14 +132,17 @@ func TestWithMatchChecks(t *testing.T) {
 		want   Action
 		first  string // the first reason; "" means the input comes back unchanged
 	}{
-		"every check passes":       {Publish, nil, ran, exact, Publish, ""},
-		"verify is kept":           {Verify, []string{reasonNoAdvisory}, ran, exact, Verify, ""},
-		"not reached":              {Publish, nil, notRan, noCallPath, Review, unreached},
-		"not reached, exploited":   {Publish, nil, Facts{InInventory: true, Affected: cve.Yes, Reachable: cve.No, KEV: true}, exact, Publish, ""},
-		"name-only package":        {Publish, nil, ran, nameOnlyPkg, Review, reasonNameOnlyPackage},
-		"unclear close name":       {Publish, nil, ran, unclearPkg, Review, reasonUnclearName + "nextjs (npm) for Next.js"},
-		"verify becomes review":    {Verify, []string{reasonNoAdvisory}, notRan, noCallPath, Review, unreached},
-		"after an existing review": {Review, []string{reasonNoQuote}, ran, nameOnlyPkg, Review, reasonNameOnlyPackage},
+		"every check passes":                {Publish, nil, ran, exact, Publish, ""},
+		"verify is kept":                    {Verify, []string{reasonNoAdvisory}, ran, exact, Verify, ""},
+		"not reached":                       {Publish, nil, notRan, noCallPath, Review, unreached},
+		"not reached, exploited":            {Publish, nil, Facts{InInventory: true, Affected: cve.Yes, Reachable: cve.No, KEV: true}, exact, Publish, ""},
+		"name-only package":                 {Publish, nil, ran, nameOnlyPkg, Review, reasonNameOnlyPackage},
+		"unclear close name":                {Publish, nil, ran, unclearPkg, Review, reasonUnclearName + "nextjs (npm) for Next.js"},
+		"open-ended range":                  {Publish, nil, ran, openEnded, Review, reasonOpenEnded + "billing 5.3.10 (no GitHub repository is known for the package)"},
+		"open-ended, scanner named the fix": {Publish, nil, ran, confirmed, Publish, ""},
+		"verify becomes review":             {Verify, []string{reasonNoAdvisory}, notRan, noCallPath, Review, unreached},
+		"after an existing review":          {Review, []string{reasonNoQuote}, ran, nameOnlyPkg, Review, reasonNameOnlyPackage},
+		"other vendor's name, after verify": {Verify, []string{reasonNoAdvisory}, ran, otherVendor, Review, nameOnlyReason},
 	} {
 		got, reasons := withMatchChecks(c.action, c.failed, c.f, c.m)
 		if got != c.want {
@@ -243,6 +255,72 @@ func TestP1NeedsARuleSignal(t *testing.T) {
 			if d := res.Decision; d.DecidedBy != c.by || (c.by == "rules") != strings.HasPrefix(d.Rationale, "Decided by rules: the model proposed P1") {
 				t.Errorf("%s, %s mode: decided by %s, rationale %q", name, mode, d.DecidedBy, d.Rationale)
 			}
+		}
+	}
+}
+
+// Where the pinned package sits decides how urgent it can be: code the
+// product runs, then template code users copy and dev dependencies, then
+// test folders; test fixtures are not in the inventory at all (see
+// scan.TestScanSkipsWhatGoDoesNotBuild).
+func TestBoundsByPath(t *testing.T) {
+	hit := func(source string, dev bool) cve.AssetHit {
+		return cve.AssetHit{Source: source, Dev: dev, Affected: cve.Yes}
+	}
+	for name, c := range map[string]struct {
+		assets          []cve.AssetHit
+		held, kev       bool
+		reach           cve.Tri
+		highest, lowest cve.Priority
+	}{
+		"product, exploited":           {[]cve.AssetHit{hit("go.mod", false)}, true, true, "", cve.P1, cve.P1},
+		"product, reachable":           {[]cve.AssetHit{hit("go.mod", false)}, true, false, cve.Yes, cve.P1, cve.P4},
+		"template, exploited":          {[]cve.AssetHit{hit("internal/agent/template/uv.lock", false)}, true, true, "", cve.P2, cve.P2},
+		"template, reachable":          {[]cve.AssetHit{hit("examples/basic/go.mod", false)}, true, false, cve.Yes, cve.P2, cve.P4},
+		"dev, exploited":               {[]cve.AssetHit{hit("frontend/package-lock.json", true)}, true, true, "", cve.P2, cve.P2},
+		"dev, reachable":               {[]cve.AssetHit{hit("frontend/package-lock.json", true)}, true, false, cve.Yes, cve.P2, cve.P4},
+		"test folder, exploited":       {[]cve.AssetHit{hit("tests/e2e/package-lock.json", false)}, true, true, "", cve.P3, cve.P3},
+		"test folder, no signal":       {[]cve.AssetHit{hit("spec/requirements.txt", false)}, true, false, "", cve.P3, cve.P4},
+		"mixed: product wins":          {[]cve.AssetHit{hit("tests/go.mod", false), hit("go.mod", false)}, true, true, "", cve.P1, cve.P1},
+		"mixed: dev beats test folder": {[]cve.AssetHit{hit("tests/go.mod", false), hit("package-lock.json", true)}, true, true, "", cve.P2, cve.P2},
+		"test fixture, exploited":      {[]cve.AssetHit{hit("internal/rpcplugin/testdata/catshout/go.mod", false)}, false, true, "", cve.P4, cve.P4},
+	} {
+		f := Facts{InInventory: c.held, KEV: c.kev, Affected: cve.Yes, Reachable: c.reach, Class: classOf(c.assets)}
+		if hi, lo := Bounds(f); hi != c.highest || lo != c.lowest {
+			t.Errorf("%s: Bounds = %s..%s, want %s..%s", name, hi, lo, c.highest, c.lowest)
+		}
+	}
+}
+
+func TestClassOf(t *testing.T) {
+	hit := func(source string, affected cve.Tri) cve.AssetHit {
+		return cve.AssetHit{Source: source, Affected: affected}
+	}
+	dev := func(source string) cve.AssetHit {
+		return cve.AssetHit{Source: source, Affected: cve.Yes, Dev: true}
+	}
+	for name, c := range map[string]struct {
+		assets []cve.AssetHit
+		want   Class
+	}{
+		"template dir":                 {[]cve.AssetHit{hit("internal/agent/template/uv.lock", cve.Yes)}, Template},
+		"any case, nested":             {[]cve.AssetHit{hit("Examples/a/b/package-lock.json", cve.Unknown)}, Template},
+		"scaffold, samples, templates": {[]cve.AssetHit{hit("scaffold/go.mod", cve.Yes), hit("samples/x/requirements.txt", cve.Yes), hit("templates/go.mod", cve.Yes)}, Template},
+		"repository root":              {[]cve.AssetHit{hit("go.mod", cve.Yes)}, Product},
+		"a word inside a name":         {[]cve.AssetHit{hit("internal/templating/go.mod", cve.Yes), hit("internal/testing/go.mod", cve.Yes)}, Product},
+		"declared, not scanned":        {[]cve.AssetHit{hit("", cve.Yes)}, Product},
+		"image named like a folder":    {[]cve.AssetHit{hit("image:ghcr.io/acme/examples/web@1.0", cve.Yes)}, Product},
+		"also in product code":         {[]cve.AssetHit{hit("template/uv.lock", cve.Yes), hit("go.mod", cve.Unknown)}, Product},
+		"product copy is fixed":        {[]cve.AssetHit{hit("template/uv.lock", cve.Yes), hit("go.mod", cve.No)}, Template},
+		"nothing affected":             {[]cve.AssetHit{hit("template/uv.lock", cve.No)}, Product},
+		"dev dependency":               {[]cve.AssetHit{dev("frontend/package-lock.json")}, Dev},
+		"dev and runtime copies":       {[]cve.AssetHit{dev("frontend/package-lock.json"), hit("go.mod", cve.Yes)}, Product},
+		"test folders, any case":       {[]cve.AssetHit{hit("Tests/go.mod", cve.Yes), hit("a/test/x/package-lock.json", cve.Yes), hit("fixtures/uv.lock", cve.Yes), hit("src/__tests__/package-lock.json", cve.Yes), hit("spec/requirements.txt", cve.Yes)}, Test},
+		"test folder beats template":   {[]cve.AssetHit{hit("examples/app/tests/requirements.txt", cve.Yes)}, Test},
+		"test folder beats dev":        {[]cve.AssetHit{dev("tests/package-lock.json")}, Test},
+	} {
+		if got := classOf(c.assets); got != c.want {
+			t.Errorf("%s: classOf = %q, want %q", name, got, c.want)
 		}
 	}
 }

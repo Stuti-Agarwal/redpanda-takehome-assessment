@@ -7,12 +7,14 @@ package triage
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
 
 	"cvetriage/internal/cve"
 	"cvetriage/internal/match"
+	"cvetriage/internal/reach"
 )
 
 // singleJSON is a complete single-call answer for the Acme CVE.
@@ -68,9 +70,20 @@ func TestSingleRepairsOnce(t *testing.T) {
 		t.Fatalf("calls = %d, status = %s; want 2 calls and a published result", llm.total(), res.Status)
 	}
 	repair := llm.users[1]
-	if !strings.Contains(repair, "<<<SOURCE your previous answer>>>") || !strings.Contains(repair, `version "9.9.9" does not appear in the sources`) {
+	if !strings.Contains(repair, "<<<SOURCE your previous answer>>>") || !strings.Contains(repair, `fixed_versions: fixed_versions[0] does not appear in the sources`) {
 		t.Errorf("repair prompt does not carry the wrapped answer and the reason:\n%s", repair)
 	}
+}
+
+// The single-call repair wraps the previous answer the same way.
+func TestSingleRepairCannotBeClosedByThePreviousAnswer(t *testing.T) {
+	llm, s := single(hostileAnswer, singleJSON("Acme Server", "P2", 0.9))
+	s.docs = advisory
+	run(t, s, acme)
+	if llm.total() != 2 {
+		t.Fatalf("calls = %d, want 2", llm.total())
+	}
+	fencedRepair(t, llm.users[1])
 }
 
 func TestSingleSecondFailureLeavesNothingFromTheModel(t *testing.T) {
@@ -215,7 +228,7 @@ func TestSingleOtherProductGoesToReview(t *testing.T) {
 }
 
 func TestModeSwitchDoesNotReuseTheOtherModesSkip(t *testing.T) {
-	hash := acme.InputHash(false)
+	hash := run(t, setup{llm: goodLLM(0.9, "P2")}, acme).InputHash
 	for name, c := range map[string]struct {
 		mode, stored string
 		skip         bool
@@ -313,5 +326,51 @@ func TestSingleUsesTheScanAndTheGraph(t *testing.T) {
 	if res.Status != cve.StatusExtractionFailed || !res.Match.InInventory || res.Match.Assets[0].Name != scanned.Name ||
 		res.Remediation == nil || res.Remediation.To != "5.3.50" {
 		t.Errorf("failed answer: status %s, match %+v, remediation %+v", res.Status, res.Match, res.Remediation)
+	}
+}
+
+// The one prompt shows the model the call path, the P1 signal it cannot read
+// in the sources; without a scan finding the field is absent.
+func TestSinglePromptShowsTheCallPath(t *testing.T) {
+	for _, c := range []struct {
+		reach *reach.Index
+		want  bool
+	}{{nil, false}, {finding(acme.ID, "billing", cve.Yes), true}} {
+		llm, s := single(singleJSON("Acme Server", "P1", 0.9))
+		s.docs, s.reach, s.assets = advisory, c.reach, []match.Asset{scanned}
+		run(t, s, acme)
+		if got := strings.Contains(llm.users[0], `"code_scan_found_a_call_path": true`); got != c.want {
+			t.Errorf("reachable finding %v: call path in prompt %v", c.want, got)
+		}
+	}
+}
+
+// The single-call prompt lists at most 10 of the assets the publisher's
+// product matches.
+func TestDeploymentListsTenAssets(t *testing.T) {
+	var assets []match.Asset
+	for i := range 12 {
+		assets = append(assets, match.Asset{Name: fmt.Sprintf("svc%d", i), Vendor: "Acme", Product: "Acme Server", Version: "5.3.10"})
+	}
+	var got struct {
+		Assets []struct{ Name string } `json:"assets_we_run_matching_the_publisher_product"`
+	}
+	if err := json.Unmarshal([]byte(setup{assets: assets}.pipeline(t).deployment(acme, Facts{})), &got); err != nil || len(got.Assets) != 10 {
+		t.Errorf("listed %d assets (%v), want 10", len(got.Assets), err)
+	}
+}
+
+// A failed answer still labels the page of the scanned module's own GitHub
+// owner: the scan's match is all that path has.
+func TestExtractionFailedMarksRepoOrg(t *testing.T) {
+	gh := scanned
+	gh.Name, gh.Package = "billing/go.mod:github.com/acme/server@5.3.10", "github.com/acme/server"
+	_, s := single("not json", "still not json")
+	s.docs, s.assets = fakeFetcher{{URL: "https://github.com/acme/server/commit/abc"}}, []match.Asset{gh}
+	s.reach = reach.NewIndex([]reach.Finding{{CVE: acme.ID, Module: gh.Package, FoundVersion: "v5.3.10", FixedVersion: "v5.3.50",
+		Reachable: cve.Yes, Repo: "billing", Source: "go.mod"}})
+	res := run(t, s, acme)
+	if res.Status != cve.StatusExtractionFailed || len(res.Sources) != 1 || res.Sources[0].VendorEvidence != cve.EvidenceRepoOrg {
+		t.Errorf("status %s, sources %+v, match %+v", res.Status, res.Sources, res.Match.Assets)
 	}
 }

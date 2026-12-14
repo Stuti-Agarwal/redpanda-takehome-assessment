@@ -1,0 +1,24 @@
+{
+  "type": "object",
+  "properties": {
+    "verdict": {
+      "type": "string",
+      "enum": ["fixed", "not_fixed", "unclear"]
+    },
+    "fixes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "release": { "type": "string" },
+          "quote": { "type": "string" },
+          "heading": { "type": "string" }
+        },
+        "required": ["release", "quote", "heading"],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": ["verdict", "fixes"],
+  "additionalProperties": false
+}

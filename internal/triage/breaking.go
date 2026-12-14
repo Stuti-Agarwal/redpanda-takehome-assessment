@@ -39,11 +39,11 @@ type breakingAnswer struct {
 
 // fixVerdicts fills in the breaking verdict on the remediation: one entry
 // per affected asset, and the entry for the suggested step on top. A fix
-// that is breaking is no longer a "bump".
-func (p *Pipeline) fixVerdicts(ctx context.Context, res *cve.Result) {
+// that is breaking is no longer a "bump". The error is a failed model call.
+func (p *Pipeline) fixVerdicts(ctx context.Context, res *cve.Result) error {
 	r := res.Remediation
 	if r == nil || r.To == "" {
-		return
+		return nil
 	}
 	// shortcut: no cap on steps per CVE (the owner's decision; name checks keep theirs): a CVE on many assets costs up to two page fetches and one model call per distinct step, add a cap when a CVE's breaking calls outweigh the rest of its triage.
 	for _, a := range res.Match.Assets {
@@ -54,30 +54,36 @@ func (p *Pipeline) fixVerdicts(ctx context.Context, res *cve.Result) {
 		if to == "" {
 			to = r.To
 		}
-		r.Assets = append(r.Assets, p.Breaking(ctx, res.CVEID, a, to))
+		fix, err := p.Breaking(ctx, res.CVEID, a, to)
+		if err != nil {
+			return err
+		}
+		r.Assets = append(r.Assets, fix)
 	}
 	i := slices.IndexFunc(r.Assets, func(f cve.AssetFix) bool { return f.From == r.From && f.To == r.To })
 	if i < 0 {
 		r.Breaking, r.BreakingReasons = match.BreakingByRules("", "", r.From, r.To)
 		r.BreakingDecidedBy = "rules"
-		return
+		return nil
 	}
 	r.Breaking, r.BreakingReasons, r.BreakingDecidedBy = r.Assets[i].Breaking, r.Assets[i].BreakingReasons, r.Assets[i].BreakingDecidedBy
 	if r.Breaking == cve.BreakYes && r.Action == cve.ActionBump {
 		r.Action = cve.ActionCodeChanges
 	}
+	return nil
 }
 
-// Breaking is the verdict for moving one asset to the version to.
-func (p *Pipeline) Breaking(ctx context.Context, cveID string, a cve.AssetHit, to string) cve.AssetFix {
+// Breaking is the verdict for moving one asset to the version to. A failed
+// model call is returned as the error, with the rules' verdict noted so.
+func (p *Pipeline) Breaking(ctx context.Context, cveID string, a cve.AssetHit, to string) (cve.AssetFix, error) {
 	fix := cve.AssetFix{Asset: a.Name, Package: a.Package, From: a.Version, To: to, BreakingDecidedBy: "rules"}
 	fix.Breaking, fix.BreakingReasons = match.BreakingByRules(a.Ecosystem, a.Package, a.Version, to)
 	if a.Package == "" {
-		return fix
+		return fix, nil
 	}
-	note := func(why string) cve.AssetFix {
+	note := func(why string) (cve.AssetFix, error) {
 		fix.BreakingReasons = append(fix.BreakingReasons, "release notes not read: "+why)
-		return fix
+		return fix, nil
 	}
 	if !p.o.ReleaseNotes {
 		return note("reading them is switched off (RELEASE_NOTES_FETCH)")
@@ -105,19 +111,19 @@ func (p *Pipeline) Breaking(ctx context.Context, cveID string, a cve.AssetHit, t
 		facts, _ := json.Marshal(map[string]string{"ecosystem": a.Ecosystem, "package": a.Package, "from": a.Version, "to": to})
 		raw, err := p.call(ctx, p.d.Verifier, "breaking", breakingSystem, "FACTS "+string(facts)+"\n\n"+sourcesBlock(notes), breakingSchema)
 		if err != nil {
-			return note("the model call failed")
+			fix, _ = note("the model call failed")
+			return fix, err
 		}
 		ans, err = ParseJSON[breakingAnswer](raw)
 		// Every quote must be in the notes, and there must be one.
 		quoted := err == nil && len(ans.Quotes) > 0 && !slices.ContainsFunc(ans.Quotes, func(q string) bool {
 			n := normalizeText(q)
-			return len(n) < minQuoteLen || !slices.ContainsFunc(notes, func(s Source) bool { return strings.Contains(normalizeText(s.Text), n) })
+			return !quoteSaysMore(q, a.Package) || !slices.ContainsFunc(notes, func(s Source) bool { return strings.Contains(normalizeText(s.Text), n) })
 		})
 		if !quoted || (ans.Breaking != "yes" && ans.Breaking != "no") {
 			fix.BreakingReasons = append(fix.BreakingReasons, "release notes of "+to+" read; the model's answer was unclear or its quotes are not in them")
-			return fix
+			return fix, nil
 		}
-		// shortcut: kept in this process and never emptied, like the name answers; move both to Postgres together.
 		p.breaks.Store(key, ans)
 	}
 	verdict, byModel := combineBreaking(fix.Breaking, ans.Breaking)
@@ -131,7 +137,7 @@ func (p *Pipeline) Breaking(ctx context.Context, cveID string, a cve.AssetHit, t
 	} else {
 		fix.BreakingReasons = append(fix.BreakingReasons, "release notes of "+to+" read; they change nothing")
 	}
-	return fix
+	return fix, nil
 }
 
 // combineBreaking applies a quoted model answer ("yes" or "no") to what

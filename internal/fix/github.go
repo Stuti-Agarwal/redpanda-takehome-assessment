@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	neturl "net/url"
 	"regexp"
 	"strings"
 
@@ -58,10 +59,11 @@ func (g GitHub) In(scanned string) GitHub {
 }
 
 // OpenPR opens one pull request for the proposal and returns its URL. It
-// makes no request at all unless Enabled. If the branch cve-fix/<cve_id>
-// already exists it returns "" and nil: an earlier triage of the same CVE
-// got there first, and its pull request (open, merged or closed by a person)
-// is the answer.
+// makes no request at all unless Enabled. If any pull request was ever
+// opened from cve-fix/<cve_id> it opens nothing and returns the newest one's
+// URL: an earlier triage (or a replay of this one) got there first, and its
+// pull request (open, merged, or closed by a person, branch deleted or not)
+// is the answer. A branch with no pull request is an error.
 //
 // The change is recomputed from the manifest as it is on the default branch,
 // not copied from the local checkout, so a checkout that is behind cannot
@@ -69,9 +71,10 @@ func (g GitHub) In(scanned string) GitHub {
 //
 // No error ever contains the token: errors name the method, path and status.
 //
-// shortcut: a failure after the branch is created leaves a branch without a
-// pull request and later runs skip it; delete the branch to retry. Move to a
-// GitHub App with a check for an open pull request when this runs unattended.
+// A failure after the branch is created deletes the branch again, so a later
+// run can retry.
+//
+// shortcut: a personal token; move to a GitHub App when this runs unattended.
 func (g GitHub) OpenPR(ctx context.Context, cveID string, p Proposal) (url string, err error) {
 	if !g.Enabled() {
 		return "", nil
@@ -82,10 +85,24 @@ func (g GitHub) OpenPR(ctx context.Context, cveID string, p Proposal) (url strin
 	repo := g.API + "/repos/" + g.Repo
 	branch := "cve-fix/" + cveID
 
+	// Pull requests first, not the branch: a pull request keeps its head
+	// ref after the branch is deleted, and head= with state=all still finds
+	// it, so one a person closed is not opened again. Newest first
+	// (GitHub's default order); one is enough.
+	owner, _, _ := strings.Cut(g.Repo, "/")
+	var prs []struct {
+		URL string `json:"html_url"`
+	}
+	if err := g.must(ctx, http.MethodGet, repo+"/pulls?head="+owner+":"+branch+"&state=all&per_page=1", nil, &prs); err != nil {
+		return "", err
+	}
+	if len(prs) > 0 {
+		return prs[0].URL, nil
+	}
 	if status, err := g.call(ctx, http.MethodGet, repo+"/git/ref/heads/"+branch, nil, nil); err != nil {
 		return "", err
 	} else if status == http.StatusOK {
-		return "", nil
+		return "", fmt.Errorf("fix: branch %s exists with no pull request; delete it to retry", branch)
 	}
 
 	var meta struct {
@@ -106,7 +123,8 @@ func (g GitHub) OpenPR(ctx context.Context, cveID string, p Proposal) (url strin
 		SHA     string `json:"sha"`
 		Content string `json:"content"`
 	}
-	if err := g.must(ctx, http.MethodGet, repo+"/contents/"+p.File+"?ref="+meta.DefaultBranch, nil, &file); err != nil {
+	contents := repo + "/contents/" + escapePath(p.File)
+	if err := g.must(ctx, http.MethodGet, contents+"?ref="+meta.DefaultBranch, nil, &file); err != nil {
 		return "", err
 	}
 	remote, err := base64.StdEncoding.DecodeString(strings.ReplaceAll(file.Content, "\n", ""))
@@ -123,7 +141,20 @@ func (g GitHub) OpenPR(ctx context.Context, cveID string, p Proposal) (url strin
 		map[string]string{"ref": "refs/heads/" + branch, "sha": ref.Object.SHA}, nil); err != nil {
 		return "", err
 	}
-	if err := g.must(ctx, http.MethodPut, repo+"/contents/"+p.File, map[string]string{
+	// From here a failure deletes the branch again, so the next run starts
+	// over instead of finding a branch with no pull request. Not under ctx,
+	// whose deadline may be what failed: g.Client's timeout bounds the call.
+	// shortcut: if the pull request was created but its answer was lost, the
+	// delete closes it and the next run returns that closed one; revisit if
+	// that shows up.
+	defer func() {
+		if err != nil {
+			if derr := g.must(context.WithoutCancel(ctx), http.MethodDelete, repo+"/git/refs/heads/"+branch, nil, nil); derr != nil {
+				err = errors.Join(err, derr)
+			}
+		}
+	}()
+	if err := g.must(ctx, http.MethodPut, contents, map[string]string{
 		"message": title, "content": base64.StdEncoding.EncodeToString(fresh.After), "sha": file.SHA, "branch": branch,
 	}, nil); err != nil {
 		return "", err
@@ -131,12 +162,28 @@ func (g GitHub) OpenPR(ctx context.Context, cveID string, p Proposal) (url strin
 	var pr struct {
 		URL string `json:"html_url"`
 	}
+	verdict := "Breaking change: " + string(p.Breaking) + " (decided by " + p.DecidedBy + ")"
+	if len(p.Reasons) > 0 {
+		// In a code span: a reason can quote release notes, and an @name or
+		// a link there must not notify anyone or render.
+		verdict += ": `" + strings.NewReplacer("`", "'", "\n", " ").Replace(p.Reasons[0]) + "`"
+	}
 	err = g.must(ctx, http.MethodPost, repo+"/pulls", map[string]string{
 		"title": title, "head": branch, "base": meta.DefaultBranch,
 		"body": "Proposed by CVE triage for " + cveID + ". The manifest line is changed; the lockfile is not. " +
-			"Same major version, which semantic versioning claims is non-breaking: run the tests before merging.",
+			verdict + ". Run the tests before merging.",
 	}, &pr)
 	return pr.URL, err
+}
+
+// escapePath escapes each segment of a repository path, so a "#", "?" or
+// "%" in a file name stays part of the path.
+func escapePath(p string) string {
+	segs := strings.Split(p, "/")
+	for i, s := range segs {
+		segs[i] = neturl.PathEscape(s)
+	}
+	return strings.Join(segs, "/")
 }
 
 // must is call for requests where anything but 2xx is a failure.

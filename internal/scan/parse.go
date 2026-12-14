@@ -84,6 +84,7 @@ func parsePackageLock(b []byte) ([]Asset, error) {
 			Name            string            `json:"name"` // set when installed under an alias
 			Version         string            `json:"version"`
 			Link            bool              `json:"link"`
+			Dev             bool              `json:"dev"` // only devDependencies need it; "devOptional" is also an optional runtime need, not read
 			Dependencies    map[string]string `json:"dependencies"`
 			DevDependencies map[string]string `json:"devDependencies"`
 		} `json:"packages"`
@@ -114,6 +115,7 @@ func parsePackageLock(b []byte) ([]Asset, error) {
 		_, dev := root.DevDependencies[installed]
 		direct := (dep || dev) && i == 0
 		a.Direct = &direct
+		a.Dev = p.Dev
 		out = append(out, a)
 	}
 	return out, nil
@@ -168,7 +170,7 @@ func parseRequirements(b []byte) ([]Asset, error) {
 }
 
 // parseComposerLock reads a PHP Composer lockfile: "packages" and
-// "packages-dev", each entry named "vendor/package".
+// "packages-dev" (marked dev), each entry named "vendor/package".
 // shortcut: direct is never set, the lockfile does not say which packages composer.json asked for; read composer.json beside it when that matters.
 func parseComposerLock(b []byte) ([]Asset, error) {
 	type pkg struct {
@@ -186,12 +188,14 @@ func parseComposerLock(b []byte) ([]Asset, error) {
 		return nil, errors.New("no \"packages\" list")
 	}
 	var out []Asset
-	for _, p := range append(lock.Packages, lock.PackagesDev...) {
+	for i, p := range append(lock.Packages, lock.PackagesDev...) {
 		vendor, product, ok := strings.Cut(p.Name, "/")
 		if !ok || vendor == "" || product == "" {
 			return nil, fmt.Errorf("package name %q is not vendor/package", p.Name)
 		}
-		out = append(out, asset("composer", vendor, product, p.Name, strings.TrimPrefix(p.Version, "v")))
+		a := asset("composer", vendor, product, p.Name, strings.TrimPrefix(p.Version, "v"))
+		a.Dev = i >= len(lock.Packages)
+		out = append(out, a)
 	}
 	return out, nil
 }

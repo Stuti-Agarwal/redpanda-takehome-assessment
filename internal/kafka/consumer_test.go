@@ -1,6 +1,6 @@
 // Uses a fake client to assert ordering: produce ack happens before commit, and a failed produce never commits.
-// A handler error after retries yields one DLQ record with the right headers and the offset still commits.
-// Shutdown mid-record and a closed gate leave records uncommitted; an outage holds a record instead of dead-lettering it; a fetch error does not spin; BeforeBatch runs once per poll.
+// A handler error after retries, or an output the broker refuses for good, yields one DLQ record with the right headers and the offset still commits.
+// Shutdown mid-record and a closed gate leave records uncommitted; an outage holds a record instead of dead-lettering it; after a model 500 the client's canary decides between holding and dead-lettering (a 400 is not held); a fetch error does not spin; BeforeBatch runs once per poll.
 
 package kafka
 
@@ -10,13 +10,19 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/twmb/franz-go/pkg/kerr"
 	"github.com/twmb/franz-go/pkg/kgo"
 
+	"cvetriage/internal/config"
+	"cvetriage/internal/llm"
 	"cvetriage/internal/retry"
 )
 
@@ -258,10 +264,10 @@ func TestClosedGateHoldsRecords(t *testing.T) {
 
 func TestOutageHoldsTheRecordInsteadOfDeadLettering(t *testing.T) {
 	down := errors.New("model unavailable: circuit breaker open")
-	isDown := func(err error) bool { return errors.Is(err, down) }
+	isDown := func(_ context.Context, err error, _ int) (bool, error) { return errors.Is(err, down), err }
 
 	// The dependency comes back on the third round: the record is processed.
-	calls, gates := 0, 0
+	calls, gates, holds := 0, 0, 0
 	c, run := start(t, func(ctx context.Context, in *kgo.Record) ([]*kgo.Record, error) {
 		if calls++; calls <= 4 { // two rounds of two attempts
 			return nil, down
@@ -270,9 +276,10 @@ func TestOutageHoldsTheRecordInsteadOfDeadLettering(t *testing.T) {
 	}, fetch(rec(0, 5)))
 	c.Down = isDown
 	c.Gate = func(context.Context) error { gates++; return nil }
+	c.OnHold = func() { holds++ }
 	fake, err := run()
-	if err != nil || strings.Join(fake.events, ", ") != "produce triage.results, commit 0/5" || gates != 3 {
-		t.Errorf("err %v, events %v, gate waits %d", err, fake.events, gates)
+	if err != nil || strings.Join(fake.events, ", ") != "produce triage.results, commit 0/5" || gates != 3 || holds != 2 {
+		t.Errorf("err %v, events %v, gate waits %d, holds %d", err, fake.events, gates, holds)
 	}
 
 	// It never comes back: after maxOutageRounds the record is dead-lettered
@@ -291,6 +298,74 @@ func TestOutageHoldsTheRecordInsteadOfDeadLettering(t *testing.T) {
 	c.Down = isDown
 	if run(); calls != 2 {
 		t.Errorf("handler calls %d, want 2", calls)
+	}
+}
+
+// A crashed Ollama runner and a record that crashes it both answer 500. The
+// real llm Hold (the worker's Down, model part) sends a canary to tell them
+// apart; the gate is the worker's, database part left out.
+func TestModelServer500(t *testing.T) {
+	for name, c := range map[string]struct {
+		status   int
+		fails    func(call int, canary bool) bool // which model calls (from 1, canaries included) get status
+		attempts int                              // RETRY_ATTEMPTS
+		events   string
+		tries    int
+		reason   string // in the dead-letter header
+	}{
+		"server down, canary fails too: held": {500, func(n int, _ bool) bool { return n <= 3 }, 2,
+			"produce triage.results, commit 0/5", 3, ""},
+		"record crashes it, canary answers: dead-lettered": {500, func(_ int, canary bool) bool { return !canary }, 2,
+			"produce triage.dlq, commit 0/5", 2, "canary answered after 2 tries"},
+		"one try per round: still two tries": {500, func(_ int, canary bool) bool { return !canary }, 1,
+			"produce triage.dlq, commit 0/5", 2, "canary answered after 2 tries"},
+		"one 500, then an answer": {500, func(n int, _ bool) bool { return n == 1 }, 2,
+			"produce triage.results, commit 0/5", 2, ""},
+		"rate limited: held without a canary": {429, func(n int, _ bool) bool { return n <= 2 }, 2,
+			"produce triage.results, commit 0/5", 3, ""},
+		"bad request: no canary, dead-lettered at once": {400, func(_ int, canary bool) bool { return !canary }, 2,
+			"produce triage.dlq, commit 0/5", 1, "status 400"},
+	} {
+		var calls atomic.Int32
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/models" {
+				io.WriteString(w, `{"data":[{"id":"m"}]}`)
+				return
+			}
+			raw, _ := io.ReadAll(r.Body)
+			if c.fails(int(calls.Add(1)), strings.Contains(string(raw), "Say ok.")) {
+				w.WriteHeader(c.status)
+				io.WriteString(w, `{"error":"llama-server process no longer running: -1 "}`)
+				return
+			}
+			io.WriteString(w, `{"choices":[{"message":{"role":"assistant","content":"{}"}}]}`)
+		}))
+		t.Cleanup(srv.Close)
+		// Two failures open it, so the record's own 500s do: the canary must skip it.
+		breaker := &llm.Breaker{Failures: 2, Cooldown: time.Millisecond}
+		model := llm.New(config.LLM{BaseURL: srv.URL, Model: "m", Timeout: 5 * time.Second}, breaker)
+		tries := 0
+		con, run := start(t, func(ctx context.Context, in *kgo.Record) ([]*kgo.Record, error) {
+			tries++
+			if _, err := model.Complete(ctx, "s", "u", nil); err != nil {
+				return nil, err
+			}
+			return result(ctx, in)
+		}, fetch(rec(0, 5)))
+		con.Retry.Attempts = c.attempts
+		con.Gate = func(ctx context.Context) error { return breaker.Wait(ctx, model.Ping) }
+		con.Down = model.Hold
+		fake, err := run()
+		if got := strings.Join(fake.events, ", "); err != nil || got != c.events || tries != c.tries {
+			t.Errorf("%s: err %v, events %s, tries %d; want %s, %d tries", name, err, got, tries, c.events, c.tries)
+		}
+		for _, r := range fake.produced {
+			for _, h := range r.Headers {
+				if h.Key == "dlq-error" && !strings.Contains(string(h.Value), c.reason) {
+					t.Errorf("%s: dead-letter reason %q, want it to say %q", name, h.Value, c.reason)
+				}
+			}
+		}
 	}
 }
 
@@ -398,5 +473,57 @@ func TestBeforeBatchRunsOncePerPoll(t *testing.T) {
 	// Three records of two events each between the two batches.
 	if fmt.Sprint(at) != "[0 7]" || len(fake.events) != 10 {
 		t.Errorf("events: %v", fake.events)
+	}
+}
+
+// An output the broker refuses for good (here, too large) cannot succeed on
+// a replay, so the input goes to the dead-letter topic and is committed
+// instead of failing the run on the same offset forever.
+func TestUnsendableOutputGoesToDLQ(t *testing.T) {
+	var seen []string
+	c, run := start(t, result, fetch(rec(0, 5)))
+	c.Observe = func(outcome string, _ time.Duration) { seen = append(seen, outcome) }
+	fake := c.Client.(*fakeClient)
+	fake.produceErr, fake.failTopic = kerr.MessageTooLarge, "triage.results"
+	if _, err := run(); err != nil {
+		t.Fatalf("Run returned %v, want the record dead-lettered", err)
+	}
+	if got := strings.Join(fake.events, ", "); got != "produce triage.dlq, commit 0/5" || strings.Join(seen, ",") != "dlq" {
+		t.Fatalf("events %s, outcomes %v", got, seen)
+	}
+	var cause string
+	for _, h := range fake.produced[0].Headers {
+		if h.Key == "dlq-error" {
+			cause = string(h.Value)
+		}
+	}
+	if !strings.Contains(cause, "triage.results") || !strings.Contains(cause, "MESSAGE_TOO_LARGE") {
+		t.Errorf("dlq-error %q does not name the topic and the produce error", cause)
+	}
+	if string(fake.produced[0].Key) != "CVE-2026-0005" {
+		t.Errorf("dead-lettered key %q, want the input's", fake.produced[0].Key)
+	}
+}
+
+// A refusal that is not about the record (here: the worker may not write
+// the output topic) would hit every record: the run fails and nothing is
+// committed or dead-lettered, so the backlog stays where it is.
+func TestUnauthorizedOutputFailsTheRun(t *testing.T) {
+	c, run := start(t, result, fetch(rec(0, 5), rec(0, 6)))
+	fake := c.Client.(*fakeClient)
+	fake.produceErr, fake.failTopic = kerr.TopicAuthorizationFailed, "triage.results"
+	if _, err := run(); !errors.Is(err, kerr.TopicAuthorizationFailed) || len(fake.events) != 0 {
+		t.Errorf("err %v, events %v: want the run failed with nothing produced or committed", err, fake.events)
+	}
+}
+
+// When the dead-letter write is refused too, nothing is committed and the
+// run fails, as for any other failed write.
+func TestUnsendableDLQFailsTheRun(t *testing.T) {
+	c, run := start(t, result, fetch(rec(0, 5)))
+	c.Client.(*fakeClient).produceErr = kerr.TopicAuthorizationFailed
+	fake, err := run()
+	if !errors.Is(err, kerr.TopicAuthorizationFailed) || len(fake.events) != 0 {
+		t.Errorf("err %v, events %v", err, fake.events)
 	}
 }

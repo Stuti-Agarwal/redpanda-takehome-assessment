@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 
@@ -84,16 +85,7 @@ func TestReportSaysWhenLabelsAreDraft(t *testing.T) {
 func TestLabelsFileMatchesTheSeedData(t *testing.T) {
 	// Every labelled CVE must exist in the recorded data, or a run fails late.
 	// This also keeps the projection honest on the two facts the rules use.
-	recs := map[string]cve.Record{}
-	for _, path := range []string{"../../seed/nvd_demo.json", "../../seed/nvd_sample.json", "../../eval/nvd_eval.json"} {
-		list, err := loadRecords(path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, r := range list {
-			recs[r.ID] = r
-		}
-	}
+	recs := seedRecords(t)
 	// Both label files get the same checks.
 	for _, path := range []string{"../../eval/labels.json", "../../eval/labels.fable.json"} {
 		b, err := os.ReadFile(path)
@@ -127,6 +119,88 @@ func TestLabelsFileMatchesTheSeedData(t *testing.T) {
 	}
 	if r := recs["CVE-2026-104883"]; len(r.Affected) != 1 || len(r.Affected[0].Ranges) != 2 {
 		t.Errorf("CVE-2026-104883: affected = %+v, want one product with two ranges", r.Affected)
+	}
+}
+
+// seedRecords loads every recorded NVD record `eval score` reads by default.
+func seedRecords(t *testing.T) map[string]cve.Record {
+	t.Helper()
+	recs := map[string]cve.Record{}
+	for _, path := range []string{"../../seed/nvd_demo.json", "../../seed/nvd_sample.json", "../../eval/nvd_eval.json"} {
+		list, err := loadRecords(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, r := range list {
+			recs[r.ID] = r
+		}
+	}
+	return recs
+}
+
+// offSplit lists every scored row whose place in list differs from the rule,
+// and every listed id that is not a scored row.
+func offSplit(labels []label, list []string, kev map[string]bool) []string {
+	rule := testSplit(labels, kev)
+	where := func(in []string, id string) string {
+		if slices.Contains(in, id) {
+			return "test"
+		}
+		return "dev"
+	}
+	var off []string
+	scored := map[string]bool{}
+	for _, l := range labels {
+		if l.Lane == "ignored" {
+			continue
+		}
+		scored[l.CVEID] = true
+		if want, got := where(rule, l.CVEID), where(list, l.CVEID); want != got {
+			off = append(off, fmt.Sprintf("%s: rule says %s, list says %s", l.CVEID, want, got))
+		}
+	}
+	for _, id := range list {
+		if !scored[id] {
+			off = append(off, fmt.Sprintf("%s: rule says not a scored row, list says test", id))
+		}
+	}
+	return off
+}
+
+// TestSplitFollowsItsRule stops a relabelling from leaving the test list
+// off its rule unnoticed (on 12 December 2026 one left 17 rows off).
+func TestSplitFollowsItsRule(t *testing.T) {
+	kev := map[string]bool{}
+	for id, r := range seedRecords(t) {
+		kev[id] = r.Signals.KEV
+	}
+	files := map[string]labelFile{}
+	for _, path := range []string{"../../eval/labels.json", "../../eval/labels.fable.json"} {
+		b, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var lf labelFile
+		if err := json.Unmarshal(b, &lf); err != nil {
+			t.Fatalf("%s: %v", path, err)
+		}
+		files[path] = lf
+	}
+	lf := files["../../eval/labels.json"]
+	if off := offSplit(lf.Labels, lf.Split.Test, kev); len(off) > 0 {
+		want, _ := json.Marshal(testSplit(lf.Labels, kev))
+		t.Errorf("eval/labels.json split.test is off its rule on %d rows:\n%s\nthe rule gives \"test\": %s", len(off), strings.Join(off, "\n"), want)
+	}
+	// labels.fable.json copies the list so runs on either file use the same rows.
+	if fable := files["../../eval/labels.fable.json"].Split.Test; !slices.Equal(fable, lf.Split.Test) {
+		t.Errorf("eval/labels.fable.json split.test differs from eval/labels.json:\n%v\n%v", fable, lf.Split.Test)
+	}
+
+	// The check itself: moving one row out of test must be reported.
+	rule := testSplit(lf.Labels, kev)
+	id, moved := rule[0], rule[1:]
+	if off := offSplit(lf.Labels, moved, kev); len(off) != 1 || !strings.HasPrefix(off[0], id+": rule says test, list says dev") {
+		t.Errorf("moving %s out of test: off = %q, want that one row", id, off)
 	}
 }
 

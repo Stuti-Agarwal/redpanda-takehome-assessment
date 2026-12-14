@@ -1,0 +1,49 @@
+# Connect unit tests for tools/resend.yaml: a stored CVE goes out as its stored record, unchanged; one with no stored record goes out raw with this run's mark;
+# a record this run wrote is skipped, so the run ends; a failed lookup leaves the CVE out. The database is mocked.
+# `make test-connect` runs the container with hostname connect-test, which is the run's mark here.
+
+tests:
+  - name: a stored CVE goes out as its stored record, reason and version kept
+    target_processors: '../tools/resend.yaml#/pipeline/processors'
+    mocks:
+      /pipeline/processors/1/branch/processors/0:
+        mapping: |
+          root = [{"input": "{\"id\":\"CVE-2026-10001\",\"description\":\"A flaw.\",\"reason\":\"kev_added\",\"signals\":{\"kev\":true,\"epss\":0.2},\"version\":7}"}]
+    input_batch:
+      - json_content: {id: CVE-2026-10001, vulnStatus: Modified, descriptions: [{lang: en, value: "A flaw, edited."}]}
+    output_batches:
+      - - json_equals: {id: CVE-2026-10001, description: A flaw., reason: kev_added, signals: {kev: true, epss: 0.2}, version: 7}
+          metadata_equals: {route: stored}
+          bloblang: '!meta().exists("resend_run")'
+
+  - name: a CVE with no stored record goes out raw, marked with this run
+    target_processors: '../tools/resend.yaml#/pipeline/processors'
+    mocks:
+      /pipeline/processors/1/branch/processors/0:
+        mapping: 'root = [{"input": null}]'
+    input_batch:
+      - json_content: {id: CVE-2026-10002, vulnStatus: Analyzed}
+        # Written by an earlier run: sent again.
+        metadata: {resend_run: 0123456789ab}
+    output_batches:
+      - - json_equals: {id: CVE-2026-10002, vulnStatus: Analyzed}
+          metadata_equals: {route: raw, resend_run: connect-test}
+
+  - name: this run's own write is skipped, so the run ends
+    target_processors: '../tools/resend.yaml#/pipeline/processors'
+    mocks:
+      /pipeline/processors/1/branch/processors/0:
+        mapping: 'root = [{"input": null}]'
+    input_batch:
+      - json_content: {id: CVE-2026-10003}
+        metadata: {resend_run: connect-test}
+    output_batches: []
+
+  - name: a failed lookup leaves the CVE out
+    target_processors: '../tools/resend.yaml#/pipeline/processors'
+    mocks:
+      /pipeline/processors/1/branch/processors/0:
+        mapping: root = throw("database down")
+    input_batch:
+      - json_content: {id: CVE-2026-10004}
+    output_batches: []

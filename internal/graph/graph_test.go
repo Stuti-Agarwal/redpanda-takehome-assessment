@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"reflect"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -257,6 +258,33 @@ func TestQueries(t *testing.T) {
 	}
 }
 
+// A stored row whose attrs do not decode is an error, not an answer with "no
+// fix" or "no owner" in it.
+func TestCorruptAttrs(t *testing.T) {
+	s := open(t)
+	ctx := context.Background()
+	for _, c := range []struct{ name, update string }{
+		{"fix on the AFFECTS edge", `UPDATE edges SET attrs = '{"fixed": 1}' WHERE kind = 'AFFECTS'`},
+		{"repository owner", `UPDATE nodes SET attrs = '{"owner": 1}' WHERE key = 'repo:payments'`},
+	} {
+		load(t, s, fixture())
+		if _, err := s.Pool.Exec(ctx, c.update); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := s.BlastRadius(ctx, "CVE-2021-38561"); err == nil {
+			t.Errorf("%s: blast radius gave %+v, want an error", c.name, got)
+		}
+	}
+	// The first case's edge, as OpenCVEs reads it.
+	load(t, s, fixture())
+	if _, err := s.Pool.Exec(ctx, `UPDATE edges SET attrs = '{"fixed": 1}' WHERE kind = 'AFFECTS'`); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s.OpenCVEs(ctx, "payments"); err == nil {
+		t.Errorf("open CVEs gave %+v, want an error", got)
+	}
+}
+
 // A load replaces each source's rows and deletes the rows of a source it no
 // longer lists; an edge two sources hold is walked once.
 func TestLoadFollowsTheConfig(t *testing.T) {
@@ -335,40 +363,163 @@ func TestConnectLookup(t *testing.T) {
 	}
 	s := open(t)
 	ctx := context.Background()
-	lookup := func(vendors, products, stems, id string) (loaded, vendor, product bool) {
+	lookup := func(vendors, products, stems, id, words, prefixes string) (loaded, vendor, product bool) {
 		t.Helper()
-		if err := s.Pool.QueryRow(ctx, query, vendors, products, stems, id).Scan(&loaded, &vendor, &product); err != nil {
+		if err := s.Pool.QueryRow(ctx, query, vendors, products, stems, id, words, prefixes).Scan(&loaded, &vendor, &product); err != nil {
 			t.Fatal(err)
 		}
 		return
 	}
-	if loaded, _, _ := lookup(`[]`, `[]`, `[]`, ""); loaded {
+	if loaded, _, _ := lookup(`[]`, `[]`, `[]`, "", `[]`, `[]`); loaded {
 		t.Error("an empty table reads as loaded")
 	}
 	keys := Keys([]match.Asset{
 		{Name: "fw", Vendor: "Fortinet", Product: "FortiOS"},
 		{Name: "r/package-lock.json:protobufjs@7.0.0", Product: "protobufjs", Package: "protobufjs"},
 		{Name: "r/go.mod:x@1", Product: "text", Package: "golang.org/x/text"},
-	}, []string{"CVE-2021-38561"})
+		{Name: "r/pom.xml:org.springframework:spring-core@6.1.0", Product: "spring-core", Package: "org.springframework:spring-core"},
+		{Name: "vc", Vendor: "VMware", Product: "vCenter Server"},
+	}, nil, []string{"CVE-2021-38561"})
 	if err := s.Load(ctx, Result{}, keys); err != nil {
 		t.Fatal(err)
 	}
 	for _, c := range []struct {
-		name                         string
-		vendors, products, stems, id string
-		vendor, product              bool
+		name                                          string
+		vendors, products, stems, id, words, prefixes string
+		vendor, product                               bool
 	}{
-		{"product we run", `["fortinet"]`, `["fortios"]`, `["fortio"]`, "CVE-1", true, true},
-		{"vendor only", `["fortinet"]`, `["fortiweb"]`, `["fortiweb"]`, "CVE-1", true, false},
-		{"another spelling of a scanned package", `["protobufjsproject"]`, `["protobufjsx"]`, `["protobuf"]`, "CVE-1", false, true},
-		{"a common word is no stem", `[]`, `["x"]`, `["text"]`, "CVE-1", false, false},
-		{"found by a scan", `[]`, `["na"]`, `[]`, "CVE-2021-38561", false, true},
-		{"not ours", `["initech"]`, `["tps"]`, `["tpsreport"]`, "CVE-1", false, false},
-		{"no product entries", `[]`, `[]`, `[]`, "CVE-1", false, false},
+		{"product we run", `["fortinet"]`, `["fortios"]`, `["fortio"]`, "CVE-1", `[]`, `[]`, true, true},
+		{"vendor only", `["fortinet"]`, `["fortiweb"]`, `["fortiweb"]`, "CVE-1", `[]`, `[]`, true, false},
+		{"another spelling of a scanned package", `["protobufjsproject"]`, `["protobufjsx"]`, `["protobuf"]`, "CVE-1", `[]`, `[]`, false, true},
+		{"a common word is no stem", `[]`, `["x"]`, `["text"]`, "CVE-1", `[]`, `[]`, false, false},
+		{"found by a scan", `[]`, `["na"]`, `[]`, "CVE-2021-38561", `[]`, `[]`, false, true},
+		{"not ours", `["initech"]`, `["tps"]`, `["tpsreport"]`, "CVE-1", `[]`, `[]`, false, false},
+		{"no product entries", `[]`, `[]`, `[]`, "CVE-1", `[]`, `[]`, false, false},
+		{"a package's first word is a word of the product", `["spring"]`, `["springframework"]`, `["springframework"]`, "CVE-1", `["spring/spring", "spring/framework"]`, `["spring/springframework"]`, false, true},
+		{"the same words under a vendor that does not own the package", `["initech"]`, `["springframework"]`, `["springframework"]`, "CVE-1", `["initech/spring", "initech/framework"]`, `["initech/springframework"]`, false, false},
+		{"the product is a product's leading words, same vendor", `["vmware"]`, `["vcenter"]`, `["vcenter"]`, "CVE-1", `["vmware/vcenter"]`, `["vmware/vcenter"]`, true, true},
+		{"the leading words under another vendor", `["initech"]`, `["vcenter"]`, `["vcenter"]`, "CVE-1", `["initech/vcenter"]`, `["initech/vcenter"]`, false, false},
 	} {
-		loaded, vendor, product := lookup(c.vendors, c.products, c.stems, c.id)
+		loaded, vendor, product := lookup(c.vendors, c.products, c.stems, c.id, c.words, c.prefixes)
 		if !loaded || vendor != c.vendor || product != c.product {
 			t.Errorf("%s: loaded %v vendor %v product %v", c.name, loaded, vendor, product)
+		}
+	}
+}
+
+// The worker (match.Inventory.Candidates) and the router (the word keys,
+// looked up with the words enrich_route builds: vendor/word for each word of
+// the product) must reach the same first-word candidates.
+func TestWordKeysAgree(t *testing.T) {
+	pkg := func(name, eco string) match.Asset {
+		return match.Asset{Name: "r/lock:" + name, Product: name, Package: name, Ecosystem: eco}
+	}
+	assets := []match.Asset{pkg("org.springframework:spring-core", "maven"), pkg("com.github.docker-java:docker-java", "maven"),
+		pkg("com.vaadin.external.google:android-json", "maven"), pkg("io.micronaut.grpc:micronaut-protobuff-json-support", "maven"),
+		pkg("org.apache.tomcat.embed:tomcat-embed-core", "maven"), pkg("github.com/spf13/cobra", "go"), pkg("express", "npm")}
+	aliases := map[string]string{"apache": "apachesoftwarefoundation"}
+	inv, err := match.New(assets, aliases)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keys := map[[2]string]bool{}
+	for _, k := range Keys(assets, aliases, nil) {
+		keys[k] = true
+	}
+	words := regexp.MustCompile(`[\p{L}\p{Nd}]+`) // as enrich_route splits a product into words
+	for _, c := range []struct {
+		vendor, product string
+		want            bool
+	}{
+		{"Spring", "Spring Framework", true},                  // through ownerAliases: springframework is spring
+		{"VMware", "Spring Framework", false},                 // not the owner
+		{"Docker", "Docker Desktop", false},                   // docker is not the whole segment dockerjava
+		{"Apache Software Foundation", "Apache Tomcat", true}, // through the inventory's alias apache
+		{"Google", "Android", true},                           // a known wrong agreement: google is a segment of the vaadin group; the model is asked
+		{"micronaut-projects", "micronaut-grpc", false},       // a known loss (CVE-2026-81191): the GitHub organisation is not the group
+		{"spf13", "Cobra CLI", true},                          // a Go owner, the host github.com dropped
+		{"github", "Cobra CLI", false},                        // the host is no owner
+		{"OpenJS Foundation", "Express Gateway", false},       // an unscoped npm package has no owner
+		{"n/a", "Spring Framework", false},
+	} {
+		cands, _ := inv.Candidates([]string{c.vendor}, c.product)
+		router := false
+		for _, w := range words.FindAllString(strings.ToLower(c.product), -1) {
+			router = router || keys[[2]string{"word", routerKey(c.vendor) + "/" + w}]
+		}
+		if (len(cands) > 0) != c.want || router != c.want {
+			t.Errorf("%s / %s: worker %d candidates, router %v, want %v", c.vendor, c.product, len(cands), router, c.want)
+		}
+	}
+}
+
+// The router (the vendor, product and prefix keys, looked up with the names
+// enrich_route cleans) and the worker (match.Inventory.Normalize and Lookup)
+// must read every spelling in the alias table of seed/infrastructure.json
+// alike: "Red Hat, Inc." is a vendor we buy from, and "Grafana OSS" a
+// product we run, on both sides.
+func TestAliasKeysAgree(t *testing.T) {
+	b, err := os.ReadFile("../../seed/infrastructure.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var f struct {
+		Assets  []match.Asset     `json:"assets"`
+		Aliases map[string]string `json:"aliases"`
+	}
+	if err := json.Unmarshal(b, &f); err != nil {
+		t.Fatal(err)
+	}
+	// Names with letters outside ASCII, as CNAs write them in NVD's affected
+	// data (Wärtsilä, in the 5 to 12 December 2026 change files): an asset
+	// named so, and an alias so spelled for an asset named in ASCII.
+	f.Assets = append(f.Assets, match.Asset{Name: "zurich-suite", Vendor: "Zürich Soft", Product: "Zürich Suite Server"},
+		match.Asset{Name: "npl", Vendor: "Wartsila", Product: "Navi-Planner"})
+	f.Aliases["wärtsilä"] = "wartsila"
+	f.Aliases["zürichsoftag"] = "zürichsoft"
+	inv, err := match.New(f.Assets, f.Aliases)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keys := map[[2]string]bool{}
+	for _, k := range Keys(f.Assets, f.Aliases, nil) {
+		keys[k] = true
+	}
+	// The rows the Connect test "names outside ASCII are cleaned as the
+	// worker cleans them" finds enrich_route asking for.
+	for _, k := range [][2]string{{"vendor", "wärtsilä"}, {"prefix", "wärtsilä/navi"}, {"prefix", "zürichsoft/zürichsuite"}} {
+		if !keys[k] {
+			t.Errorf("Keys has no row %v", k)
+		}
+	}
+	// Every name a record could carry that either side might know, as the
+	// record writes it: each alias and what it leads to, and each asset's
+	// vendor, product and runs of leading words. The router looks a name up
+	// as routerKey cleans it; the worker reads it as written.
+	names := map[string]bool{}
+	for from, to := range f.Aliases {
+		names[from], names[to] = true, true
+	}
+	for _, a := range f.Assets {
+		names[a.Vendor], names[a.Product] = true, true
+		for _, w := range match.LeadingWords(a.Product) {
+			names[w] = true
+		}
+	}
+	delete(names, "")
+	for v := range names {
+		ours := false
+		for _, a := range f.Assets {
+			ours = ours || inv.Normalize(a.Vendor) == inv.Normalize(v)
+		}
+		if keys[[2]string{"vendor", routerKey(v)}] != ours {
+			t.Errorf("vendor %s: router %v, worker %v", v, !ours, ours)
+		}
+		for p := range names {
+			worker := len(inv.Lookup(v, p)) > 0
+			if router := keys[[2]string{"product", routerKey(p)}] || keys[[2]string{"prefix", routerKey(v) + "/" + routerKey(p)}]; router != worker {
+				t.Errorf("%s / %s: router %v, worker %v", v, p, router, worker)
+			}
 		}
 	}
 }
@@ -460,4 +611,77 @@ func TestScale(t *testing.T) {
 		got, err := s.Dependents(ctx, "pkg:npm/hub@1.0.0", "repo-010/package-lock.json")
 		return len(got), err
 	})
+}
+
+// routerKey cleans a name as enrich_route's request_map does; the Connect
+// test "names outside ASCII are cleaned as the worker cleans them" checks
+// that the YAML gives the keys this test expects.
+func routerKey(s string) string { return notRouterKey.ReplaceAllString(strings.ToLower(s), "") }
+
+var notRouterKey = regexp.MustCompile(`[^\p{L}\p{Nd}]`)
+
+// A folder with poetry.lock and uv.lock: Scan keeps one asset per version
+// both pin, from poetry.lock, so uv.lock's pairs must still reach it.
+func TestBuildKeepsPairsOfAMergedLockfile(t *testing.T) {
+	root := t.TempDir()
+	for name, body := range map[string]string{
+		"poetry.lock": "[[package]]\nname = \"rich\"\nversion = \"13.0.0\"\n\n[package.dependencies]\npygments = \">=2\"\n\n" +
+			"[[package]]\nname = \"pygments\"\nversion = \"2.18.0\"\n",
+		"uv.lock": "version = 1\n[[package]]\nname = \"rich\"\nversion = \"13.0.0\"\ndependencies = [\n    { name = \"markdown-it-py\" },\n    { name = \"pygments\" },\n]\n\n" +
+			"[[package]]\nname = \"pygments\"\nversion = \"2.18.0\"\n\n" +
+			"[[package]]\nname = \"markdown-it-py\"\nversion = \"3.0.0\"\ndependencies = [{ name = \"mdurl\" }]\n\n" +
+			"[[package]]\nname = \"mdurl\"\nversion = \"0.1.2\"\n",
+	} {
+		if err := os.WriteFile(root+"/"+name, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	assets, deps, err := scan.ScanWithDeps(root, "r")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, edges := Build(Result{Sources: []Snapshot{{Name: "r", ScannedAt: at, Assets: assets, Deps: deps}}})
+	got := map[string]bool{}
+	for _, e := range edges {
+		if e.Kind == DependsOn {
+			got[e.Src+" > "+e.Dst] = true
+		}
+	}
+	for _, want := range []string{
+		"pkg:pypi/rich@13.0.0 > pkg:pypi/pygments@2.18.0",
+		"pkg:pypi/rich@13.0.0 > pkg:pypi/markdown-it-py@3.0.0", // rich's asset is poetry.lock's, the pair uv.lock's
+		"pkg:pypi/markdown-it-py@3.0.0 > pkg:pypi/mdurl@0.1.2",
+	} {
+		if !got[want] {
+			t.Errorf("no edge %s in %v", want, got)
+		}
+	}
+}
+
+// PyPI compares names in PEP 503 form, so a pair naming typing-extensions
+// reaches the asset written typing_extensions; npm names stay exact either way.
+func TestBuildMatchesPyPINamesInPEP503Form(t *testing.T) {
+	assets := []scan.Asset{
+		asset("r", "poetry.lock", "pypi", "Pydantic", "2.0.0", true),
+		asset("r", "poetry.lock", "pypi", "typing_extensions", "4.12.0", false),
+		asset("r", "package-lock.json", "npm", "app", "1.0.0", true),
+		asset("r", "package-lock.json", "npm", "a_b", "1.0.0", false),
+		asset("r", "package-lock.json", "npm", "c-d", "1.0.0", false),
+	}
+	deps := []scan.Dep{
+		{Source: "poetry.lock", From: "pydantic", To: "typing-extensions"},
+		{Source: "package-lock.json", From: "app", To: "a-b"},
+		{Source: "package-lock.json", From: "app", To: "c_d"},
+	}
+	_, edges := Build(Result{Sources: []Snapshot{{Name: "r", ScannedAt: at, Assets: assets, Deps: deps}}})
+	got := map[string]bool{}
+	for _, e := range edges {
+		if e.Kind == DependsOn {
+			got[e.Src+" > "+e.Dst] = true
+		}
+	}
+	want := map[string]bool{"pkg:pypi/Pydantic@2.0.0 > pkg:pypi/typing_extensions@4.12.0": true}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("DEPENDS_ON edges %v, want %v", got, want)
+	}
 }

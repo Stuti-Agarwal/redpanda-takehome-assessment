@@ -1,5 +1,5 @@
 // Scan: walk a repository and turn every dependency manifest into inventory assets.
-// Bounded depth and file size; symlinks are never followed; .git, node_modules and vendor are skipped.
+// Bounded depth and file size; symlinks are never followed; .git, node_modules, vendor and testdata are skipped, and so is a go.mod the go command would not build.
 // naming.go decides the vendor and product each package is listed under, which is what CVE records are matched on.
 
 package scan
@@ -9,11 +9,14 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"log/slog"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"sort"
 	"strings"
+	"syscall"
 
 	"cvetriage/internal/match"
 )
@@ -34,20 +37,33 @@ type Asset struct {
 
 const (
 	maxDepth = 8        // directories below the root
-	maxBytes = 32 << 20 // per manifest; a lockfile of a large app is a few MiB
+	maxBytes = 32 << 20 // per manifest; a lockfile of a large app is a few MiB. A syft image SBOM: ~5 KiB a package (this worker image, 10 Dec: 313 KiB, 60), so about 6000
 )
 
-var skipDirs = map[string]bool{".git": true, "node_modules": true, "vendor": true}
+// skipDirs holds no manifest a build installs from, whatever the ecosystem.
+// testdata is Go's name for test fixtures, and no other package manager
+// installs from a directory of that name either.
+var skipDirs = map[string]bool{".git": true, "node_modules": true, "vendor": true, "testdata": true}
+
+// GoIgnoresDir is the go command's rule ("go help packages"): a directory
+// named testdata, or whose name starts with "." or "_", is in no build. It is
+// applied to go.mod only: npm, pip and the rest have no such rule, and
+// .github/actions/<name>/package-lock.json, for one, is code CI runs.
+func GoIgnoresDir(name string) bool {
+	return name == "testdata" || strings.HasPrefix(name, ".") || strings.HasPrefix(name, "_")
+}
 
 // parsers maps a manifest file name to the function that reads it.
 var parsers = map[string]func([]byte) ([]Asset, error){
 	"go.mod":            parseGoMod,
 	"package-lock.json": parsePackageLock,
+	"yarn.lock":         parseYarnLock,
 	"requirements.txt":  parseRequirements,
 	"composer.lock":     parseComposerLock,
 	"poetry.lock":       parseTOMLLock,
-	"uv.lock":           parseTOMLLock,
+	"uv.lock":           parseUVLock,
 	"Pipfile.lock":      parsePipfileLock,
+	"bun.lock":          parseBunLock,
 }
 
 // Scan returns one asset per pinned dependency found under root, sorted. A
@@ -60,7 +76,7 @@ func Scan(root string) ([]Asset, error) {
 }
 
 // ScanWithDeps is Scan plus the "depends on" pairs the lockfiles record
-// (package-lock.json, poetry.lock, uv.lock), sorted. name is the
+// (package-lock.json, poetry.lock, uv.lock, bun.lock, yarn.lock), sorted. name is the
 // repository's name on every asset; empty means the directory's name.
 func ScanWithDeps(root, name string) ([]Asset, []Dep, error) {
 	// The root is the caller's choice, so a link there is followed; WalkDir
@@ -99,7 +115,7 @@ func ScanWithDeps(root, name string) ([]Asset, []Dep, error) {
 		}
 		rel, _ := filepath.Rel(root, path)
 		if d.IsDir() {
-			if skipDirs[d.Name()] || rel != "." && strings.Count(rel, string(filepath.Separator)) >= maxDepth {
+			if rel != "." && (skipDirs[d.Name()] || strings.Count(rel, string(filepath.Separator)) >= maxDepth) {
 				return filepath.SkipDir
 			}
 			return nil
@@ -111,6 +127,9 @@ func ScanWithDeps(root, name string) ([]Asset, []Dep, error) {
 			return nil
 		}
 		rel = filepath.ToSlash(rel)
+		if dirs := strings.Split(rel, "/"); d.Name() == "go.mod" && slices.ContainsFunc(dirs[:len(dirs)-1], GoIgnoresDir) {
+			return nil
+		}
 		b, err := readBounded(path)
 		if err != nil {
 			errs = append(errs, fmt.Errorf("%s: %w", rel, err))
@@ -136,8 +155,26 @@ func ScanWithDeps(root, name string) ([]Asset, []Dep, error) {
 			if pp, err := readBounded(filepath.Join(filepath.Dir(path), "pyproject.toml")); err == nil {
 				direct := pyprojectDirect(pp)
 				for i := range found {
-					is := direct[pep503(found[i].Package)]
+					is := direct[PEP503(found[i].Package)]
 					found[i].Direct = &is
+				}
+			}
+		}
+		if d.Name() == "yarn.lock" {
+			blocks, _ := readYarnLock(b) // parsed without error above
+			for _, k := range blocks {
+				if !k.registry {
+					slog.Warn("scan: yarn.lock package is not from a registry, so it is not listed or checked", "file", rel, "spec", k.specs[0])
+				}
+			}
+			// Without a package.json beside it the roots are unknown, so
+			// every package stays product and Direct is not set.
+			if manifests := yarnManifests(filepath.Dir(path)); manifests != nil {
+				dev, direct := yarnDev(blocks, manifests)
+				for i := range found {
+					v := found[i].Package + "@" + found[i].Version
+					is := direct[v]
+					found[i].Dev, found[i].Direct = dev[v], &is
 				}
 			}
 		}
@@ -172,24 +209,64 @@ func ScanWithDeps(root, name string) ([]Asset, []Dep, error) {
 		errs = append(errs, fmt.Errorf("scan: %w", walkErr))
 	}
 
-	sort.Slice(assets, func(i, j int) bool { return assets[i].Name < assets[j].Name })
-	// A lockfile lists a package once per place it is installed. One entry
-	// is kept, and it is direct if any copy was.
+	// A lockfile lists a package once per place it is installed, and two
+	// lockfiles in one directory (bun can write a yarn.lock beside its
+	// bun.lock) list the same installs. One asset per directory, ecosystem,
+	// package and version is kept, from the file keepFirst picks, and it is
+	// direct if any copy was and dev only if every copy was (a runtime need
+	// anywhere in the directory makes it product code). A version only one
+	// file has is kept as is.
+	sort.Slice(assets, func(i, j int) bool {
+		if ki, kj := installKey(assets[i]), installKey(assets[j]); ki != kj {
+			return ki < kj
+		}
+		return keepFirst(assets[i].Source, assets[j].Source)
+	})
 	out := assets[:0]
 	for _, a := range assets {
-		if n := len(out); n > 0 && a.Name == out[n-1].Name {
+		if n := len(out); n > 0 && installKey(a) == installKey(out[n-1]) {
 			if a.Direct != nil && *a.Direct {
 				out[n-1].Direct = a.Direct
+			}
+			if path.Base(out[n-1].Source) != "bun.lock" || path.Base(a.Source) != "yarn.lock" {
+				out[n-1].Dev = out[n-1].Dev && a.Dev
 			}
 			continue
 		}
 		out = append(out, a)
 	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	sort.Slice(deps, func(i, j int) bool {
 		a, b := deps[i], deps[j]
 		return a.Source+"\x00"+a.From+"\x00"+a.To < b.Source+"\x00"+b.From+"\x00"+b.To
 	})
 	return out, slices.Compact(deps), errors.Join(errs...)
+}
+
+// installKey is what makes two scanned assets one install: same directory,
+// ecosystem, package and version. A PyPI name is compared as PEP 503
+// normalises it: pip installs Flask and flask as one package.
+func installKey(a Asset) string {
+	pkg := a.Package
+	if a.Ecosystem == "pypi" {
+		pkg = PEP503(pkg)
+	}
+	return path.Dir(a.Source) + "\x00" + a.Ecosystem + "\x00" + pkg + "\x00" + a.Version
+}
+
+// keepFirst says whether lockfile a, not b, keeps a package version both
+// list in one directory. A file whose "depends on" pairs are read wins,
+// since the graph ties those pairs to the asset by its file first (and by
+// the folder only for a name that file no longer holds); otherwise the
+// name sorting first. That puts bun.lock before yarn.lock, the right one:
+// bun can write a yarn.lock beside its own, yarn never writes a bun.lock.
+func keepFirst(a, b string) bool {
+	_, da := depParsers[path.Base(a)]
+	_, db := depParsers[path.Base(b)]
+	if da != db {
+		return da
+	}
+	return a < b
 }
 
 // validName accepts what a registry would: short, printable, no spaces.
@@ -205,14 +282,33 @@ func validName(s string) bool {
 	return true
 }
 
-// readBounded reads a manifest, refusing one larger than maxBytes.
+// readBounded reads a manifest, refusing one larger than maxBytes and
+// anything that is not a regular file: a link (its target may be anywhere on
+// the machine), a device or a pipe (a read could block forever).
 func readBounded(path string) ([]byte, error) {
-	f, err := os.Open(path)
+	// O_NOFOLLOW refuses a link as the last path element and O_NONBLOCK keeps
+	// a pipe from blocking the open; the mode is checked on the opened file,
+	// so it cannot be swapped between check and read.
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if errors.Is(err, syscall.ELOOP) {
+		return nil, fmt.Errorf("%s is a symbolic link, not read", filepath.Base(path))
+	}
 	if err != nil {
 		return nil, err
 	}
 	defer f.Close()
-	b, err := io.ReadAll(io.LimitReader(f, maxBytes+1))
+	if info, err := f.Stat(); err != nil {
+		return nil, err
+	} else if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("%s is not a regular file, not read", filepath.Base(path))
+	}
+	return ReadCapped(f)
+}
+
+// ReadCapped reads r to the end, refusing more than maxBytes: the cap on a
+// manifest, and on an SBOM a scanner writes (scan image).
+func ReadCapped(r io.Reader) ([]byte, error) {
+	b, err := io.ReadAll(io.LimitReader(r, maxBytes+1))
 	if err != nil {
 		return nil, err
 	}

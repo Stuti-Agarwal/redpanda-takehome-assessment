@@ -1,6 +1,7 @@
 // End-to-end runs over fakes for the happy path, fetch failure and extraction failure.
 // Router stop: hobby project with no inventory makes exactly one model call.
 // Unchanged-skip: same hash and prompt version makes zero model calls.
+// Inventory change: a new match or a new asset version between two arrivals re-triages; match order does not move the hash.
 
 package triage
 
@@ -8,15 +9,19 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"cvetriage/internal/cve"
+	llmpkg "cvetriage/internal/llm"
 	"cvetriage/internal/match"
 	"cvetriage/internal/osv"
 	"cvetriage/internal/reach"
+	"cvetriage/internal/retry"
 )
 
 // fakeLLM answers by step, which it recognises from the system prompt. Each
@@ -24,19 +29,23 @@ import (
 type fakeLLM struct {
 	answers map[string][]string
 	errs    map[string]error
+	errsFor map[string]int // when set for a step, its error applies to the first n calls only
 	calls   map[string]int
-	users   []string // every user prompt, in order
+	users   []string            // every user prompt, in order
+	prompts map[string][]string // the user prompts of each step, in order
 }
 
 func (f *fakeLLM) Complete(_ context.Context, system, user string, _ []byte) (string, error) {
-	step := map[string]string{routeSystem: "route", extractSystem: "extract", extractVerifySystem: "verify", decideSystem: "decide", singleSystem: "single", linkSystem: "link", breakingSystem: "breaking"}[system]
+	step := map[string]string{routeSystem: "route", extractSystem: "extract", extractVerifySystem: "verify", decideSystem: "decide", singleSystem: "single", linkSystem: "link", breakingSystem: "breaking", notesSystem: "notes", fixLineSystem: "fixline"}[system]
 	if f.calls == nil {
 		f.calls = map[string]int{}
+		f.prompts = map[string][]string{}
 	}
 	n := f.calls[step]
 	f.calls[step]++
 	f.users = append(f.users, user)
-	if err := f.errs[step]; err != nil {
+	f.prompts[step] = append(f.prompts[step], user)
+	if err := f.errs[step]; err != nil && (f.errsFor[step] == 0 || n < f.errsFor[step]) {
 		return "", err
 	}
 	list := f.answers[step]
@@ -86,7 +95,7 @@ var acme = cve.Record{
 }
 
 // advisory is a page read for acme; with it every check can pass.
-var advisory = fakeFetcher{{URL: "https://acme.example/adv", Text: quoteAffected + ". " + quoteFixed + ".", VendorDomain: true}}
+var advisory = fakeFetcher{{URL: "https://acme.example/adv", Text: quoteAffected + ". " + quoteFixed + ".", VendorEvidence: cve.EvidenceDomain}}
 
 // other is a CVE in a product the inventory does not hold.
 var other = cve.Record{
@@ -141,6 +150,8 @@ type setup struct {
 	assets   []match.Asset // the inventory; nil means the one hand-written asset below
 	graph    Graph
 	mode     string
+	verify   retry.Policy // the verify retry; zero tries once
+	observe  func(Call)
 }
 
 func (s setup) pipeline(t *testing.T) *Pipeline {
@@ -166,6 +177,8 @@ func (s setup) pipeline(t *testing.T) *Pipeline {
 		ReleaseNotes: s.notes != nil,
 		MaxRepairs:   2,
 		Mode:         s.mode,
+		VerifyRetry:  s.verify,
+		Observe:      s.observe,
 		Model:        "test-model",
 		Now:          func() time.Time { return time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC) },
 	})
@@ -197,7 +210,7 @@ func TestRunPublishes(t *testing.T) {
 		t.Errorf("remediation: %+v", res.Remediation)
 	}
 	if res.CVEID != acme.ID || res.Version != 42 || res.Model != "test-model" || res.PromptVersion != Prompts ||
-		res.InputHash != acme.InputHash(false) || res.PreviousPriority != cve.P3 || res.TriagedAt.IsZero() {
+		!strings.HasPrefix(res.InputHash, acme.InputHash(false)+"+inventory:") || res.PreviousPriority != cve.P3 || res.TriagedAt.IsZero() || res.Input.ID != acme.ID || res.Input.Description != acme.Description {
 		t.Errorf("bookkeeping fields: %+v", res)
 	}
 	if s.llm.total() != 3 || res.ModelCalls != 3 {
@@ -265,7 +278,7 @@ func TestUnusableRouteAnswerDoesNotStop(t *testing.T) {
 
 func TestUnchangedSkip(t *testing.T) {
 	llm := goodLLM(0.9, "P2")
-	seen := fakeSeen{hash: acme.InputHash(false), prompt: Prompts, priority: "P2"}
+	seen := fakeSeen{hash: run(t, setup{llm: goodLLM(0.9, "P2")}, acme).InputHash, prompt: Prompts, priority: "P2"}
 	_, skip, err := setup{llm: llm, seen: seen}.pipeline(t).Run(context.Background(), acme)
 	if err != nil || !skip || llm.total() != 0 {
 		t.Errorf("skip=%v err=%v model calls=%d; want a skip with zero calls", skip, err, llm.total())
@@ -292,6 +305,45 @@ func TestUnchangedSkip(t *testing.T) {
 	}
 }
 
+// Regression (M5): the inventory gains a match, or a matched asset moves
+// version, between two arrivals of one CVE. The second arrival must be a
+// fresh triage, not an "unchanged" skip. The order of the matches must not
+// change the hash.
+func TestInventoryChangeRetriages(t *testing.T) {
+	unrelated := match.Asset{Name: "wiki", Vendor: "Wiki", Product: "Wiki Server", Version: "1.0"}
+	first := run(t, setup{llm: goodLLM(0.9, "P2"), assets: []match.Asset{unrelated}}, acme)
+	moved := handWritten
+	moved.Version = "5.3.50"
+	// otherVendor is a scanned package of the same product name under another
+	// vendor. Only an extraction with no vendor matches it, on the name alone
+	// (see linkNames), so the record's vendor-narrowed lookup never sees it.
+	otherVendor := scanned
+	otherVendor.Vendor, otherVendor.Name = "Other", "billing/go.mod:other.example/server@5.3.10"
+	for name, c := range map[string]struct{ before, now []match.Asset }{
+		"match added":           {[]match.Asset{unrelated}, []match.Asset{unrelated, handWritten}},
+		"version changed":       {[]match.Asset{unrelated, moved}, []match.Asset{unrelated, handWritten}},
+		"name-only match added": {[]match.Asset{unrelated, handWritten}, []match.Asset{unrelated, handWritten, otherVendor}},
+	} {
+		seen := fakeSeen{hash: run(t, setup{llm: goodLLM(0.9, "P2"), assets: c.before}, acme).InputHash, prompt: Prompts}
+		llm := goodLLM(0.9, "P2")
+		_, skip, err := setup{llm: llm, seen: seen, assets: c.now}.pipeline(t).Run(context.Background(), acme)
+		if err != nil || skip || llm.total() == 0 {
+			t.Errorf("%s: skip=%v err=%v calls=%d; want a fresh triage", name, skip, err, llm.total())
+		}
+	}
+	if first.InputHash != acme.InputHash(false) {
+		t.Error("with no inventory match the hash must keep its old form, so stored hashes stay valid")
+	}
+
+	worker := handWritten
+	worker.Name = "billing-worker"
+	a := run(t, setup{llm: goodLLM(0.9, "P2"), assets: []match.Asset{handWritten, worker}}, acme)
+	b := run(t, setup{llm: goodLLM(0.9, "P2"), assets: []match.Asset{worker, handWritten}}, acme)
+	if a.InputHash != b.InputHash {
+		t.Errorf("the order of the inventory matches changed the hash: %s vs %s", a.InputHash, b.InputHash)
+	}
+}
+
 // Outcome verify: no advisory page was read, a softer check, so a second
 // extraction decides.
 func TestVerify(t *testing.T) {
@@ -305,7 +357,7 @@ func TestVerify(t *testing.T) {
 		"second extraction agrees":    {&fakeLLM{answers: map[string][]string{"verify": {agree}}}, cve.StatusPublished, "", 1},
 		"second extraction disagrees": {&fakeLLM{answers: map[string][]string{"verify": {extractionJSON("Acme Server", 0.9)}}}, cve.StatusReview, "disagreed", 1},
 		"second extraction unusable":  {&fakeLLM{answers: map[string][]string{"verify": {"no idea"}}}, cve.StatusReview, "disagreed", 3},
-		"verify endpoint is down":     {&fakeLLM{errs: map[string]error{"verify": errors.New("connection refused")}}, cve.StatusReview, "did not run", 1},
+		"verify endpoint is down":     {&fakeLLM{errs: map[string]error{"verify": errors.New("connection refused")}}, cve.StatusReview, VerifyError, 1},
 	} {
 		res, skip, err := setup{llm: goodLLM(0.9, "P2"), verifier: c.verifier}.pipeline(t).Run(context.Background(), acme)
 		if err != nil || skip {
@@ -324,6 +376,153 @@ func TestVerify(t *testing.T) {
 		if !slices.Equal(res.FailedChecks, []string{reasonNoAdvisory}) {
 			t.Errorf("%s: failed checks %q", name, res.FailedChecks)
 		}
+	}
+}
+
+// Only the second extraction is tried again when its call fails: the first
+// result is kept and no other step runs twice. Past the cap, or after a 4xx
+// no retry fixes, the result goes to review with verify_error.
+func TestVerifyRetry(t *testing.T) {
+	down := errors.New("connection refused")
+	bad := retry.Permanent(errors.New("model call: status 400: prompt too long"))
+	const failed, exhausted = OutcomeVerifyFailed, OutcomeVerifyExhausted
+	for name, c := range map[string]struct {
+		err      error
+		fails    int // leading verify calls that fail
+		status   cve.Status
+		calls    int
+		outcomes []string
+	}{
+		"fails twice, then agrees": {down, 2, cve.StatusPublished, 3, []string{failed, failed}},
+		"fails past the cap":       {down, 5, cve.StatusReview, 3, []string{failed, failed, failed, exhausted}},
+		"a 4xx is not retried":     {bad, 5, cve.StatusReview, 1, []string{failed, exhausted}},
+	} {
+		llm := goodLLM(0.9, "P2")
+		verifier := &fakeLLM{answers: map[string][]string{"verify": {extractionJSON("Acme Server", 0.9, "5.3.50")}},
+			errs: map[string]error{"verify": c.err}, errsFor: map[string]int{"verify": c.fails}}
+		var seen []string
+		s := setup{llm: llm, verifier: verifier, verify: retry.Policy{Attempts: 3, Base: time.Millisecond, Max: time.Millisecond},
+			observe: func(call Call) {
+				if call.Step == "verify" {
+					seen = append(seen, call.Outcome)
+				}
+			}}
+		res := run(t, s, acme)
+		if res.Status != c.status || strings.HasPrefix(res.ReviewReason, VerifyError+":") != (c.status == cve.StatusReview) {
+			t.Errorf("%s: status %s, review reason %q", name, res.Status, res.ReviewReason)
+		}
+		if verifier.calls["verify"] != c.calls || llm.calls["route"] != 1 || llm.calls["extract"] != 1 || llm.calls["decide"] != 1 {
+			t.Errorf("%s: verify calls %d, want %d; other calls %v, want one each", name, verifier.calls["verify"], c.calls, llm.calls)
+		}
+		if res.Decision.Priority != cve.P2 || res.Extraction.Product != "Acme Server" {
+			t.Errorf("%s: the first result was lost: %+v", name, res.Decision)
+		}
+		if !slices.Equal(seen, c.outcomes) {
+			t.Errorf("%s: verify outcomes %v, want %v", name, seen, c.outcomes)
+		}
+	}
+}
+
+// A result that went to review because verify never ran is stored like any
+// other: when the input is replayed after the outage, the stored hash and
+// A verifier that shares the main model's breaker gets ErrOpen while the
+// breaker is open. Only the consumer's gate probes and closes it, so a
+// verify retry would be refused again: the record is held like any other
+// call refused by the breaker, with no second try and no verify_error.
+func TestVerifyBreakerOpenHoldsRecord(t *testing.T) {
+	llm := goodLLM(0.9, "P2")
+	verifier := &fakeLLM{errs: map[string]error{"verify": fmt.Errorf("model call: %w", llmpkg.ErrOpen)}}
+	var outcomes []string
+	s := setup{llm: llm, verifier: verifier, verify: retry.Policy{Attempts: 3, Base: time.Millisecond, Max: time.Millisecond},
+		observe: func(c Call) {
+			if c.Step == "verify" {
+				outcomes = append(outcomes, c.Outcome)
+			}
+		}}
+	_, _, err := s.pipeline(t).Run(context.Background(), acme)
+	if !errors.Is(err, llmpkg.ErrOpen) || retry.IsPermanent(err) {
+		t.Fatalf("err = %v, want ErrOpen, not permanent (a permanent error is dead-lettered)", err)
+	}
+	if verifier.calls["verify"] != 1 || len(outcomes) != 0 {
+		t.Errorf("verify calls %d, outcomes %v; want 1 call and no verify outcome", verifier.calls["verify"], outcomes)
+	}
+}
+
+// prompt version make the worker skip it, so the sink sees no second write.
+// (The sink keeps one row per CVE and adds history only when the priority or
+// status changes: TestSinkUpsertVersionGuard in internal/store.)
+func TestVerifyErrorReplayIsSkipped(t *testing.T) {
+	verifier := &fakeLLM{errs: map[string]error{"verify": errors.New("connection refused")}}
+	policy := retry.Policy{Attempts: 2, Base: time.Millisecond, Max: time.Millisecond}
+	res := run(t, setup{llm: goodLLM(0.9, "P2"), verifier: verifier, verify: policy}, acme)
+	if !strings.HasPrefix(res.ReviewReason, VerifyError+":") {
+		t.Fatalf("review reason %q, want %s", res.ReviewReason, VerifyError)
+	}
+	llm, healthy := goodLLM(0.9, "P2"), &fakeLLM{}
+	seen := fakeSeen{hash: res.InputHash, prompt: res.PromptVersion, priority: string(res.Decision.Priority)}
+	_, skip, err := setup{llm: llm, verifier: healthy, verify: policy, seen: seen}.pipeline(t).Run(context.Background(), acme)
+	if err != nil || !skip || llm.total()+healthy.total() != 0 {
+		t.Errorf("replay: skip=%v err=%v after %d model calls; want a skip with none", skip, err, llm.total()+healthy.total())
+	}
+	// The next re-triage (here a changed record) verifies it again.
+	changed := acme
+	changed.Description += " Updated."
+	agrees := &fakeLLM{answers: map[string][]string{"verify": {extractionJSON("Acme Server", 0.9, "5.3.50")}}}
+	res, skip, err = setup{llm: goodLLM(0.9, "P2"), verifier: agrees, verify: policy, seen: seen}.pipeline(t).Run(context.Background(), changed)
+	if err != nil || skip || agrees.calls["verify"] != 1 || res.Status != cve.StatusPublished {
+		t.Errorf("re-triage: skip=%v err=%v verify calls %d status %s; want one verify and published", skip, err, agrees.calls["verify"], res.Status)
+	}
+}
+
+// A range no accepted quote holds is dropped after every repair. The stored
+// result names it by field and index among its failed checks, so the drop
+// is not silent, and a second extraction runs.
+func TestDroppedVersionIsAFailedCheck(t *testing.T) {
+	var e cve.Extraction
+	if err := json.Unmarshal([]byte(extractionJSON("Acme Server", 0.9, "5.3.50")), &e); err != nil {
+		t.Fatal(err)
+	}
+	e.AffectedRanges = append(e.AffectedRanges, cve.Range{From: "5.3.50", ToExcl: "6.1.0"}) // 6.1.0 is in no quote
+	answer, _ := json.Marshal(e)
+	llm := goodLLM(0.9, "P2")
+	llm.answers["extract"] = []string{string(answer)}
+	llm.answers["verify"] = []string{string(answer)}
+	page := slices.Clone(advisory) // the advisory with one more version in its text
+	page[0].Text += " Version 6.1.0 added LDAP login."
+	res := run(t, setup{llm: llm, docs: page}, acme)
+	if !slices.ContainsFunc(res.FailedChecks, func(r string) bool { return strings.HasSuffix(r, ": affected_ranges[1]") }) || llm.calls["verify"] == 0 {
+		t.Errorf("failed checks %q, verify calls %d; want affected_ranges[1] named and a second extraction", res.FailedChecks, llm.calls["verify"])
+	}
+	if len(res.Extraction.AffectedRanges) != 1 {
+		t.Errorf("ranges %+v, want the quoted one only", res.Extraction.AffectedRanges)
+	}
+}
+
+// A version no source holds is dropped by the older source check; it too is
+// a failed check that asks for a second extraction, once per value.
+func TestSourceCheckDropIsAFailedCheck(t *testing.T) {
+	var e cve.Extraction
+	if err := json.Unmarshal([]byte(extractionJSON("Acme Server", 0.9, "5.3.50")), &e); err != nil {
+		t.Fatal(err)
+	}
+	e.FixedVersions = append(e.FixedVersions, "9.9.9")                                     // in no source
+	e.AffectedRanges = append(e.AffectedRanges, cve.Range{From: "7.0.0", ToExcl: "7.9.9"}) // both bounds in no source
+	answer, _ := json.Marshal(e)
+	llm := goodLLM(0.9, "P2")
+	llm.answers["extract"] = []string{string(answer)}
+	llm.answers["verify"] = []string{string(answer)}
+	res := run(t, setup{llm: llm, docs: advisory}, acme)
+	var drops []string
+	for _, r := range res.FailedChecks {
+		if strings.HasPrefix(r, reasonDropped) {
+			drops = append(drops, strings.TrimPrefix(r, reasonDropped))
+		}
+	}
+	if !slices.Equal(drops, []string{"fixed_versions[1]", "affected_ranges[1]"}) || llm.calls["verify"] == 0 {
+		t.Errorf("failed checks %q, verify calls %d; want fixed_versions[1] and affected_ranges[1] once each and a second extraction", res.FailedChecks, llm.calls["verify"])
+	}
+	if !slices.Equal(res.Extraction.FixedVersions, []string{"5.3.50"}) || len(res.Extraction.AffectedRanges) != 1 {
+		t.Errorf("extraction %+v, want the sourced values only", res.Extraction)
 	}
 }
 
@@ -364,7 +563,6 @@ func TestHardRulesBoundTheModel(t *testing.T) {
 
 func TestDecideFallsBackToRules(t *testing.T) {
 	for name, llm := range map[string]*fakeLLM{
-		"model call fails":     {errs: map[string]error{"decide": errors.New("timeout")}},
 		"answer is not JSON":   {answers: map[string][]string{"decide": {"Patch it soon."}}},
 		"priority is not ours": {answers: map[string][]string{"decide": {`{"priority":"critical","rationale":"x","confidence":1}`}}},
 	} {
@@ -433,16 +631,115 @@ func TestExtractedNameDoesNotOverridePublisherMatch(t *testing.T) {
 	}
 }
 
+// openRange is a CVE whose text gives product a range with no upper bound,
+// so judgeHit asks the release notes of the asset's repository, which name
+// the fix in 5.3.8 (TestOpenEndedRange).
+func openRange(rec cve.Record, product string) (cve.Record, *fakeLLM, releasesPage) {
+	said := product + " 5.0.0 and later is affected"
+	rec.Description += " " + said + "."
+	ext := cve.Extraction{Product: product, AttackVector: "network", Confidence: 0.9, AffectedRanges: []cve.Range{{From: "5.0.0"}},
+		Evidence: []cve.Evidence{{Field: "affected_ranges", Quote: said, Source: "nvd"}}}
+	b, _ := json.Marshal(ext)
+	fixed := "Security fix for " + rec.ID + " in the parser"
+	l := &fakeLLM{answers: map[string][]string{"route": {routeVendor}, "extract": {string(b)}, "decide": {decideJSON("P3")},
+		"notes": {notesJSON("fixed", fixed, "5.3.8")}, "fixline": {`{"fixes_itself":"yes"}`}}}
+	return rec, l, releasesPage("Releases github-actions released this 02 Oct 10:12 v5.3.8 Bug fixes " + fixed + ". ")
+}
+
+var goMod = match.Asset{Name: "billing/go.mod:github.com/acme/server@5.3.10", Vendor: "Acme", Product: "Acme Server", Version: "5.3.10",
+	Ecosystem: "go", Package: "github.com/acme/server", Source: "go.mod", Repo: "billing"}
+
+// goNext is a close name of Next.js the model links on quoteGoNext, which
+// linkedAdvisory holds.
+var goNext = match.Asset{Name: "shop/go.mod:github.com/vercel/next@5.3.10", Product: "github.com/vercel/next", Version: "5.3.10",
+	Ecosystem: "go", Package: "github.com/vercel/next", Source: "go.mod", Repo: "shop"}
+
+const quoteGoNext = "The Go module github.com/vercel/next is affected"
+
+func linkedAdvisory() cve.Record {
+	rec := advisoryFor("Next.js")
+	rec.Description += " " + quoteGoNext + "."
+	return rec
+}
+
+// A failed call anywhere in the record is an error, so the worker holds it:
+// a result stored without that answer would be skipped on every replay. An
+// unusable answer is not: the record is stored with the rules' fallback.
 func TestDependencyFailureIsAnError(t *testing.T) {
 	down := errors.New("connection refused")
-	for name, s := range map[string]setup{
-		"kev lookup":   {llm: goodLLM(0.9, "P2"), kev: fakeKEV{err: down}},
-		"route call":   {llm: &fakeLLM{errs: map[string]error{"route": down}}},
-		"extract call": {llm: &fakeLLM{answers: map[string][]string{"route": {routeVendor}}, errs: map[string]error{"extract": down}}},
-	} {
-		if _, _, err := s.pipeline(t).Run(context.Background(), acme); !errors.Is(err, down) {
-			t.Errorf("%s: err = %v, want the dependency's error so the record is retried", name, err)
+	failing := func(l *fakeLLM, step string) *fakeLLM {
+		l.errs = map[string]error{step: down}
+		return l
+	}
+	jinja, ix := lib("pypi", "0.3.5", "0.4.0")
+	notExtracted := goodLLM(0.9, "P2")
+	notExtracted.answers["extract"] = []string{"Sorry, I could not find a product."}
+	unreadable := goodLLM(0.9, "P2")
+	unreadable.answers["decide"] = []string{"Patch it soon."}
+	// A failed release-notes call on an open range, reached from the name
+	// match (judge) and from a close name the model links (linkNames).
+	openFail := func(step string, rec cve.Record, product string, a match.Asset, link string) (setup, cve.Record) {
+		rec, l, page := openRange(rec, product)
+		if link != "" {
+			l.answers["link"] = []string{yes(link)}
 		}
+		return setup{llm: failing(l, step), assets: []match.Asset{a}, notes: page}, rec
+	}
+	notesDown, notesRec := openFail("notes", acme, "Acme Server", goMod, "")
+	lineDown, lineRec := openFail("fixline", acme, "Acme Server", goMod, "")
+	const named = "The Go module github.com/vercel/next is affected"
+	linked := advisoryFor("Next.js")
+	linked.Description += " " + named + "."
+	linkedDown, linkedRec := openFail("notes", linked, "Next.js", match.Asset{Name: "shop/go.mod:github.com/vercel/next@5.3.10",
+		Product: "github.com/vercel/next", Version: "5.3.10", Ecosystem: "go", Package: "github.com/vercel/next", Source: "go.mod", Repo: "shop"}, named)
+	for _, c := range []struct {
+		name string
+		s    setup
+		rec  cve.Record
+		want error
+	}{
+		{"kev lookup", setup{llm: goodLLM(0.9, "P2"), kev: fakeKEV{err: down}}, acme, down},
+		{"route call", setup{llm: &fakeLLM{errs: map[string]error{"route": down}}}, acme, down},
+		{"extract call", setup{llm: &fakeLLM{answers: map[string][]string{"route": {routeVendor}}, errs: map[string]error{"extract": down}}}, acme, down},
+		{"link call", setup{llm: failing(linkLLM("Next.js", ""), "link"), assets: []match.Asset{pkg("npm", "next", "5.3.10")}}, advisoryFor("Next.js"), down},
+		{"release-notes call", setup{llm: failing(goodLLM(0.9, "P2"), "breaking"), assets: []match.Asset{jinja}, vulns: ix, notes: recorded(t, "jinja2_3.1.3")}, other, down},
+		{"release-notes call after a failed extraction", setup{llm: failing(notExtracted, "breaking"), assets: []match.Asset{jinja}, vulns: ix, notes: recorded(t, "jinja2_3.1.3")}, other, down},
+		{"release-notes call on an open range", notesDown, notesRec, down},
+		{"release-notes line check on an open range", lineDown, lineRec, down},
+		{"release-notes call on a linked name's open range", linkedDown, linkedRec, down},
+		{"decide call", setup{llm: failing(goodLLM(0.9, "P2"), "decide")}, acme, down},
+		{"unreadable decide answer", setup{llm: unreadable}, acme, nil},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			res, _, err := c.s.pipeline(t).Run(context.Background(), c.rec)
+			if !errors.Is(err, c.want) {
+				t.Fatalf("err = %v, want %v", err, c.want)
+			}
+			if c.want == nil && res.Decision.DecidedBy != "rules" {
+				t.Errorf("decision %+v, want the rules' fallback", res.Decision)
+			}
+		})
+	}
+}
+
+// A failed release-notes call is not kept: once the model is back, the next
+// run asks again and finds the fix. The asset is a close name the model
+// links, so this also shows linkNames reaches the release notes.
+func TestFailedNotesCallIsNotCached(t *testing.T) {
+	rec, l, page := openRange(linkedAdvisory(), "Next.js")
+	l.answers["link"] = []string{yes(quoteGoNext)}
+	l.errs = map[string]error{"fixline": errors.New("connection refused")}
+	p := setup{llm: l, assets: []match.Asset{goNext}, notes: page}.pipeline(t)
+	if _, _, err := p.Run(context.Background(), rec); err == nil {
+		t.Fatal("Run with the line check down: no error")
+	}
+	l.errs = nil
+	res, _, err := p.Run(context.Background(), rec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a := res.Match.Assets; len(a) != 1 || a[0].LinkedBy != "model" || a[0].NotesFix != "5.3.8" || l.calls["notes"] != 2 || l.calls["fixline"] != 2 {
+		t.Errorf("assets %+v after %d notes and %d line-check calls; want the linked asset fixed in 5.3.8 after 2 of each", a, l.calls["notes"], l.calls["fixline"])
 	}
 }
 
@@ -463,6 +760,14 @@ func TestMergeKeepsPublisherAssets(t *testing.T) {
 	}
 	if got := merge(cleared, cve.Match{}); len(got.Assets) != 1 || got.Affected != cve.No {
 		t.Errorf("merging nothing changed the match: %+v", got)
+	}
+	// The link step merges each copy of a package: a dev copy merged first
+	// must not hide the product copy, or the CVE would be capped as dev.
+	dev := cve.AssetHit{Name: "vite", Version: "5.0.0", Repo: "console", Source: "frontend/package-lock.json", Dev: true, Affected: cve.Yes}
+	prod := cve.AssetHit{Name: "vite", Version: "5.0.0", Repo: "console", Source: "package-lock.json", Affected: cve.Yes}
+	both := merge(merge(cve.Match{}, cve.Match{Assets: []cve.AssetHit{dev}}), cve.Match{Assets: []cve.AssetHit{prod}})
+	if len(both.Assets) != 2 || classOf(both.Assets) != Product {
+		t.Errorf("merge of two copies: %+v, class %q, want both kept and product", both.Assets, classOf(both.Assets))
 	}
 }
 
@@ -505,12 +810,12 @@ func TestNotReachableGoesToReviewWithoutLowering(t *testing.T) {
 			t.Errorf("%s: status %s, review reason %q, want reviewed = %v", name, res.Status, res.ReviewReason, c.reviewed)
 		}
 		if c.reach == nil {
-			if res.Match.Reachable != "" || res.InputHash != acme.InputHash(c.kev) {
+			if res.Match.Reachable != "" || strings.Contains(res.InputHash, "+reach:") {
 				t.Errorf("%s: with no scan the result must be unchanged: %+v", name, res.Match)
 			}
 			continue
 		}
-		if res.Match.Reachable == "" || res.Match.ReachRepo != "billing" || res.Match.Assets[0].Reachable == "" || res.InputHash == acme.InputHash(c.kev) {
+		if res.Match.Reachable == "" || res.Match.ReachRepo != "billing" || res.Match.Assets[0].Reachable == "" || !strings.Contains(res.InputHash, "+reach:") {
 			t.Errorf("%s: the verdict must be on the asset, the match and in the input hash: %+v %s", name, res.Match, res.InputHash)
 		}
 	}
@@ -680,7 +985,7 @@ func TestOSVConfirmationReplacesTheNameOnlyRule(t *testing.T) {
 	if a.Reachable != cve.Unknown || !strings.Contains(a.ReachNote, "pypi") || res.Match.Reachable != cve.Unknown || res.Decision.Priority != cve.P2 {
 		t.Errorf("reachability: %+v, match %q, priority %s", a, res.Match.Reachable, res.Decision.Priority)
 	}
-	if res.InputHash == acme.InputHash(false) {
+	if !strings.Contains(res.InputHash, "+osv:") {
 		t.Error("the OSV entry must be part of the input hash")
 	}
 	for name, ix := range map[string]*osv.Index{
@@ -781,10 +1086,10 @@ func TestNameOnlyMatchGoesToReview(t *testing.T) {
 			if res.Decision.Priority != c.priority {
 				t.Errorf("%s (%s): priority %s, want %s: a name-only match must not move it", name, mode, res.Decision.Priority, c.priority)
 			}
-			if c.review && (res.Status != cve.StatusReview || res.ReviewReason != nameOnlyReason) {
+			if c.review && (res.Status != cve.StatusReview || !strings.Contains(res.ReviewReason, nameOnlyReason)) {
 				t.Errorf("%s (%s): status %s, reason %q; want review as a name-only match", name, mode, res.Status, res.ReviewReason)
 			}
-			if !c.review && res.ReviewReason == nameOnlyReason {
+			if !c.review && strings.Contains(res.ReviewReason, nameOnlyReason) {
 				t.Errorf("%s (%s): sent to review as name-only although the vendor agrees", name, mode)
 			}
 		}
@@ -806,7 +1111,7 @@ func TestScanLiftsTheVendorNameCheck(t *testing.T) {
 			llm.answers["single"] = []string{singleJSON("Acme Server", "P2", 0.9)}
 			res := run(t, setup{llm: llm, docs: advisory, mode: mode, reach: r, assets: []match.Asset{scanned}}, rec)
 			lifted := r != nil
-			if got := res.Match.Assets[0].MatchedBy == ""; got != lifted || (res.ReviewReason == nameOnlyReason) == lifted {
+			if got := res.Match.Assets[0].MatchedBy == ""; got != lifted || strings.Contains(res.ReviewReason, nameOnlyReason) == lifted {
 				t.Errorf("%s, scanned %v: matched_by %q, status %s (%s)", mode, lifted, res.Match.Assets[0].MatchedBy, res.Status, res.ReviewReason)
 			}
 		}
@@ -874,5 +1179,288 @@ func TestPublisherRangesReachThePrompt(t *testing.T) {
 	run(t, setup{llm: llm, docs: advisory}, withRanges)
 	if llm.calls["decide"] != 1 || strings.Contains(strings.Join(llm.users, ""), block) {
 		t.Errorf("multi: %d decide calls, want 1 and no publisher ranges block in any prompt", llm.calls["decide"])
+	}
+}
+
+// The text names no fix, so Remediate says mitigate; the publisher's range
+// holding 5.3.10 ends at 5.3.50, which becomes an upgrade, never a bump, and
+// is not added to the extraction's fixed versions.
+func TestFixFromPublisherRange(t *testing.T) {
+	rec := acme
+	rec.Description = "A flaw in Acme Server allows remote code execution."
+	rec.Affected = []cve.Affected{{Vendor: "Acme", Product: "Acme Server", Ranges: []cve.Range{{From: "5.0.0", ToExcl: "5.3.50"}}}}
+	b, _ := json.Marshal(cve.Extraction{Product: "Acme Server", AttackVector: "network", Mitigation: "disable the plugin"})
+	llm := &fakeLLM{answers: map[string][]string{"route": {routeVendor}, "extract": {string(b)}, "decide": {decideJSON("P3")}}}
+	res := run(t, setup{llm: llm}, rec)
+	if r := res.Remediation; r == nil || r.Action != cve.ActionUpgrade || r.From != "5.3.10" || r.To != "5.3.50" {
+		t.Errorf("remediation: %+v", r)
+	}
+	if len(res.Extraction.FixedVersions) != 0 {
+		t.Errorf("fixed versions %q, want none", res.Extraction.FixedVersions)
+	}
+}
+
+// The text says nothing about versions; the publisher's range ends below the
+// version we run, so the asset is not affected. Before, a publisher range
+// could only confirm an asset.
+func TestPublisherRangeCanClear(t *testing.T) {
+	rec := acme
+	rec.Description = "A flaw in Acme Server allows remote code execution."
+	rec.Affected = []cve.Affected{{Vendor: "Acme", Product: "Acme Server", Ranges: []cve.Range{{From: "5.0.0", ToExcl: "5.3.5"}}}}
+	b, _ := json.Marshal(cve.Extraction{Product: "Acme Server", AttackVector: "network", Mitigation: "disable the plugin"})
+	llm := &fakeLLM{answers: map[string][]string{"route": {routeVendor}, "extract": {string(b)}, "decide": {decideJSON("P3")}}}
+	if res := run(t, setup{llm: llm}, rec); res.Match.Affected != cve.No || res.Remediation != nil {
+		t.Errorf("affected %s, remediation %+v; want no and none", res.Match.Affected, res.Remediation)
+	}
+}
+
+// releasesPage serves a GitHub releases page for a "/releases" URL and
+// nothing else.
+type releasesPage string
+
+func (r releasesPage) Advisories(_ context.Context, refs []cve.Reference, _ string) []cve.Document {
+	if len(refs) == 1 && strings.HasSuffix(refs[0].URL, "/releases") && r != "" {
+		return []cve.Document{{URL: refs[0].URL, Text: string(r)}}
+	}
+	return nil
+}
+
+// notesJSON is a release-notes answer: each release fixed, with one quote.
+func notesJSON(verdict, quote string, releases ...string) string {
+	ans := notesAnswer{Verdict: verdict}
+	for _, r := range releases {
+		ans.Fixes = append(ans.Fixes, notesFix{Release: r, Quote: quote})
+	}
+	b, _ := json.Marshal(ans)
+	return string(b)
+}
+
+// "5.0.0 and later" has no upper bound. The release notes, read by the
+// model, may name the fixes that close it, one per release line; the asset
+// is judged against the fix on its own line. Otherwise the result goes to
+// review with the reason why.
+func TestOpenEndedRange(t *testing.T) {
+	const said = "Acme Server 5.0.0 and later is affected"
+	const fixed = "Security fix for CVE-2026-10001 in the parser"
+	const yes = `{"fixes_itself":"yes"}`
+	page := func(tags ...string) releasesPage {
+		s := "Releases · acme/server github-actions released this 11 Oct 00:56 v5.4.0 Features Faster parsing. "
+		for _, tag := range tags {
+			s += "github-actions released this 02 Oct 10:12 v" + tag + " Bug fixes " + fixed + ". "
+		}
+		return releasesPage(s)
+	}
+	for name, c := range map[string]struct {
+		asset    match.Asset
+		notes    Fetcher
+		answer   string // the model's; "" means it must not be asked
+		line     string // the line check's answer
+		want     cve.Tri
+		notesFix string // the fix stored on the asset
+		why      string // in the review reason; "" means no review
+	}{
+		"no repository known":       {handWritten, page("5.3.12"), "", yes, cve.Yes, "", "no GitHub repository"},
+		"the page does not name it": {goMod, page("5.3.12")[:60], "", yes, cve.Yes, "", "no release on the first releases page"},
+		"fixed in 5.3.12":           {goMod, page("5.3.12"), notesJSON("fixed", fixed, "v5.3.12"), yes, cve.Yes, "5.3.12", ""},
+		"fixed in 5.3.8":            {goMod, page("5.3.8"), notesJSON("fixed", fixed, "5.3.8"), yes, cve.No, "5.3.8", ""},
+		"a backport to 5.2.9 only":  {goMod, page("5.2.9"), notesJSON("fixed", fixed, "5.2.9"), yes, cve.Yes, "", "none on the line of 5.3.10"},
+		"backport on the asset's line, newer line fixed too -> not affected": {goMod, page("5.4.1", "5.3.8"),
+			notesJSON("fixed", fixed, "5.4.1", "5.3.8"), yes, cve.No, "5.3.8", ""},
+		"the asset's line has no fix -> affected": {goMod, page("5.4.1", "5.2.9"),
+			notesJSON("fixed", fixed, "5.4.1", "5.2.9"), yes, cve.Yes, "5.4.1", ""},
+		"only a newer line fixed -> affected": {goMod, page("5.4.1"), notesJSON("fixed", fixed, "5.4.1"), yes, cve.Yes, "5.4.1", ""},
+		"quote not on the page":               {goMod, page("5.3.8"), notesJSON("fixed", "Fixed CVE-2026-10001 in all versions", "5.3.8"), yes, cve.Yes, "", "quote is not in that release"},
+		"unclear":                             {goMod, page("5.3.8"), notesJSON("unclear", ""), yes, cve.Yes, "", "could not tell"},
+		"the line check says no":              {goMod, page("5.3.8"), notesJSON("fixed", fixed, "5.3.8"), `{"fixes_itself":"no"}`, cve.Yes, "", "second reading"},
+	} {
+		rec := acme
+		rec.Description = said + "."
+		ext := cve.Extraction{Vendor: "Acme", Product: "Acme Server", AttackVector: "network", AffectedRanges: []cve.Range{{From: "5.0.0"}},
+			Evidence: []cve.Evidence{{Field: "affected_ranges", Quote: said, Source: "nvd"}}}
+		b, _ := json.Marshal(ext)
+		llm := &fakeLLM{answers: map[string][]string{"route": {routeVendor}, "extract": {string(b)}, "decide": {decideJSON("P3")}, "notes": {c.answer}, "fixline": {c.line}}}
+		res := run(t, setup{llm: llm, assets: []match.Asset{c.asset}, notes: c.notes}, rec)
+		review := strings.Contains(res.ReviewReason, "no upper bound")
+		if res.Match.Affected != c.want || review != (c.why != "") || !strings.Contains(res.ReviewReason, c.why) || res.Match.Assets[0].NotesFix != c.notesFix {
+			t.Errorf("%s: affected %s, fix %q, review reason %q; want %s, %q, %q", name, res.Match.Affected, res.Match.Assets[0].NotesFix, res.ReviewReason, c.want, c.notesFix, c.why)
+		}
+		if res.Match.Affected == cve.No && res.Match.PreconditionMet != cve.No {
+			t.Errorf("%s: precondition %s counted for an asset that is not affected", name, res.Match.PreconditionMet)
+		}
+		if asked := llm.calls["notes"]; asked != map[bool]int{true: 0, false: 1}[c.answer == ""] {
+			t.Errorf("%s: %d release-notes calls", name, asked)
+		}
+	}
+}
+
+// A known-exploited package pinned only in template code or as a dev
+// dependency is capped at P2, and in a test folder at P3, in both modes, and
+// the result says which class applied and where.
+func TestTemplateCodeIsCappedBelowProductCode(t *testing.T) {
+	inTemplate := scanned
+	inTemplate.Name, inTemplate.Source, inTemplate.Ecosystem = "connect/internal/agent/template/uv.lock:acme-server@5.3.10", "internal/agent/template/uv.lock", "pypi"
+	devDep := scanned
+	devDep.Name, devDep.Source, devDep.Ecosystem, devDep.Dev = "console/frontend/package-lock.json:acme-server@5.3.10", "frontend/package-lock.json", "npm", true
+	inTests := scanned
+	inTests.Name, inTests.Source = "billing/tests/e2e/go.mod:acme.example/server@5.3.10", "tests/e2e/go.mod"
+	for _, c := range []struct {
+		asset match.Asset
+		want  cve.Priority
+		note  string
+	}{
+		{inTemplate, cve.P2, "Pinned only in template code (billing/internal/agent/template/uv.lock)"},
+		{devDep, cve.P2, "Dev dependency (billing/frontend/package-lock.json): not in the runtime, runs in CI and the frontend build"},
+		{inTests, cve.P3, "Test folder (billing/tests/e2e/go.mod): runs only in the test suite, so the rules allow at most P3."},
+	} {
+		for _, mode := range []string{ModeMulti, ModeSingle} {
+			s := setup{llm: goodLLM(0.9, "P1"), kev: fakeKEV{listed: true}, assets: []match.Asset{c.asset}, mode: mode}
+			if mode == ModeSingle {
+				_, s = single(singleJSON("Acme Server", "P1", 0.9))
+				s.kev, s.assets = fakeKEV{listed: true}, []match.Asset{c.asset}
+			}
+			res := run(t, s, acme)
+			if res.Decision.Priority != c.want || res.Decision.DecidedBy != "rules" || !strings.Contains(res.Decision.Rationale, c.note) {
+				t.Errorf("%s %s: %+v, want %s decided by rules with %q", mode, c.asset.Source, res.Decision, c.want, c.note)
+			}
+		}
+	}
+}
+
+// The repair loop keeps the attempt that backs the most fields, not the one
+// that cleared the fewest: an answer whose only claim was cleared holds less
+// than one that backs two fields and loses two.
+func TestExtractKeepsTheMostBackedAttempt(t *testing.T) {
+	unbacked := `{"product":"Acme Server","attack_vector":"network","mitigation":"Block port 80","evidence":[{"field":"mitigation","quote":"block the port at the firewall","source":"nvd"}]}`
+	e := cve.Extraction{
+		Product: "Acme Server", AttackVector: "network",
+		AffectedRanges: []cve.Range{{ToExcl: "5.3.50"}}, FixedVersions: []string{"5.3.50"},
+		Preconditions: []string{"admin login"}, Mitigation: "Block port 80",
+		Evidence: []cve.Evidence{
+			{Field: "affected_ranges", Quote: quoteAffected, Source: "nvd"},
+			{Field: "fixed_versions", Quote: quoteFixed, Source: "nvd"},
+		},
+	}
+	b, _ := json.Marshal(e)
+	llm := &fakeLLM{answers: map[string][]string{"extract": {unbacked, string(b)}}}
+	got, err := setup{llm: llm}.pipeline(t).extract(context.Background(), llm, acme, []Source{{Name: "nvd", Text: acme.Description}}, false)
+	if err != nil || !got.ok {
+		t.Fatalf("extract: ok=%v err=%v", got.ok, err)
+	}
+	if got.backed != 2 || len(got.ext.FixedVersions) != 1 {
+		t.Errorf("kept claimed %d backed %d, fixed %v; want the attempt that backs 2", got.claimed, got.backed, got.ext.FixedVersions)
+	}
+}
+
+// The publisher's product list stops at the first 10 entries; it used to
+// skip only the 11th and list every one after it.
+func TestPublisherProductsStopsAtTen(t *testing.T) {
+	var rec cve.Record
+	for i := range 12 {
+		rec.Affected = append(rec.Affected, cve.Affected{Vendor: "acme", Product: fmt.Sprintf("p%d", i)})
+	}
+	got := publisherProducts(rec)
+	if n := strings.Count(got, "\n") + 1; n != 10 || strings.Contains(got, "p11") {
+		t.Errorf("listed %d products:\n%s\nwant p0 to p9", n, got)
+	}
+}
+
+// The NVD description goes through the same Sanitize as fetched advisories:
+// a zero-width or bidirectional control can hide text from a reviewer that
+// the model still reads.
+func TestDescriptionIsSanitized(t *testing.T) {
+	rec := acme
+	rec.Description = "A flaw in Acme Server\u200b allows\u202e remote code execution."
+	llm := &fakeLLM{answers: map[string][]string{"route": {routeVendor}, "extract": {"Sorry, I could not find a product."}}}
+	run(t, setup{llm: llm}, rec)
+	for _, u := range llm.users {
+		if strings.ContainsAny(u, "\u200b\u202e") {
+			t.Fatalf("a prompt kept an invisible character: %q", u)
+		}
+	}
+	if len(llm.users) == 0 || !strings.Contains(llm.users[0], "A flaw in Acme Server allows remote code execution.") {
+		t.Errorf("first prompt lost the description: %q", llm.users)
+	}
+}
+
+// A name-only match adds its reason to the others; it used to replace them,
+// so a reviewer saw one reason where there were several.
+func TestNameOnlyKeepsTheOtherReasons(t *testing.T) {
+	rec := acme
+	rec.Affected = []cve.Affected{{Vendor: "Initech", Product: "Acme Server"}}
+	for _, mode := range []string{ModeMulti, ModeSingle} {
+		llm := goodLLM(0.9, "P2")
+		llm.answers["single"] = []string{singleJSON("Acme Server", "P2", 0.9)}
+		res := run(t, setup{llm: llm, mode: mode}, rec) // no advisory: a reason of its own
+		if res.Status != cve.StatusReview || !strings.HasPrefix(res.ReviewReason, nameOnlyReason+"; ") || !strings.Contains(res.ReviewReason, reasonNoAdvisory) {
+			t.Errorf("%s: status %s, reason %q; want the name-only reason and the missing advisory", mode, res.Status, res.ReviewReason)
+		}
+	}
+}
+
+// A failed extraction still caps an exploited CVE by the class of the code
+// the scan found it in: product code reaches P1, a template P2, a test
+// folder P3. TestExtractionFailure covers KEV with no scan hit.
+func TestExtractionFailureCapsByClass(t *testing.T) {
+	for source, want := range map[string]cve.Priority{"go.mod": cve.P1, "templates/starter/go.mod": cve.P2, "tests/e2e/go.mod": cve.P3} {
+		asset := scanned
+		asset.Source = source
+		index := reach.NewIndex([]reach.Finding{{CVE: acme.ID, Module: "acme.example/server", FoundVersion: "v5.3.10", FixedVersion: "v5.3.50",
+			Reachable: cve.Yes, Symbols: []string{"Parse"}, Repo: "billing", Source: source}})
+		for _, mode := range []string{ModeMulti, ModeSingle} {
+			llm := &fakeLLM{answers: map[string][]string{"route": {routeVendor}, "extract": {"not JSON"}, "single": {"not JSON"}}}
+			res := run(t, setup{llm: llm, kev: fakeKEV{listed: true}, mode: mode, assets: []match.Asset{asset}, reach: index}, acme)
+			if res.Status != cve.StatusExtractionFailed || len(res.Match.Assets) == 0 || res.Decision.Priority != want {
+				t.Errorf("%s (%s): status %s, %d assets, priority %s; want %s", source, mode, res.Status, len(res.Match.Assets), res.Decision.Priority, want)
+			}
+		}
+	}
+}
+
+func TestMarkRepoOrg(t *testing.T) {
+	docs := []cve.Document{
+		{URL: "https://github.com/qax-os/excelize/commit/abc"},
+		{URL: "https://github.com/qax-os-fork/excelize/pull/1"}, // org only starts with the owner
+		{URL: "https://github.com/other/excelize/issues/2"},
+		{URL: "https://github.com/qax-os/excelize/security/advisories/x", VendorEvidence: cve.EvidenceNVDTag},
+		{URL: "https://qax-os.example/github.com/qax-os/"},
+		{URL: "https://github.com/samename/excelize/commit/def"},
+		{URL: "https://github.com/othervendor/excelize/commit/123"},
+	}
+	markRepoOrg(docs, []cve.AssetHit{
+		{Name: "excelize", Package: "github.com/Qax-OS/excelize/v2"},
+		{Name: "left-pad", Package: "left-pad"}, // npm: no repository owner
+		// Matched on a name alone: a same-named module of another org.
+		{Name: "excelize", Package: "github.com/samename/excelize", NameOnly: true},
+		{Name: "excelize", Package: "github.com/othervendor/excelize", MatchedBy: cve.MatchedByNameOnly},
+	})
+	var got []string
+	for _, d := range docs {
+		got = append(got, d.VendorEvidence)
+	}
+	if want := []string{cve.EvidenceRepoOrg, "", "", cve.EvidenceNVDTag, "", "", ""}; !slices.Equal(got, want) {
+		t.Errorf("evidence %q, want %q", got, want)
+	}
+}
+
+// An answer cache never holds more than maxMemo answers, however many
+// distinct questions a long-running worker is asked, and a stored answer
+// for a key already held replaces it without dropping another.
+func TestMemoIsBounded(t *testing.T) {
+	var c memo
+	for i := range 2 * maxMemo {
+		c.Store(strconv.Itoa(i), i)
+	}
+	if n := len(c.m); n != maxMemo {
+		t.Fatalf("memo holds %d answers, want %d", n, maxMemo)
+	}
+	if _, ok := c.Load(strconv.Itoa(2*maxMemo - 1)); !ok {
+		t.Error("the newest answer was dropped")
+	}
+	for k := range c.m {
+		c.Store(k, "again")
+		break
+	}
+	if n := len(c.m); n != maxMemo {
+		t.Errorf("replacing a held key changed the size to %d", n)
 	}
 }

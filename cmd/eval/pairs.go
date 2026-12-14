@@ -25,6 +25,7 @@ type namePair struct {
 	Package   string `json:"package"`
 	Expect    string `json:"expect"`
 	Text      string `json:"text"`
+	FirstWord bool   `json:"first_word"` // the worker finds this package only by its first word (see match.Inventory.Candidates)
 }
 
 func runPairs(ctx context.Context, args []string, out io.Writer) error {
@@ -63,9 +64,9 @@ func runPairs(ctx context.Context, args []string, out io.Writer) error {
 			took += c.Duration
 		}
 	}
-	right, wrongYes := scorePairs(ctx, triage.New(triage.Deps{LLM: client}, triage.Options{Observe: count}), file.Pairs, out)
-	fmt.Fprintf(out, "%s on %d pairs (%s): %d right; %d wrong \"yes\" (the answer that can link a package that is not ours)\n",
-		*model, len(file.Pairs), file.Status, right, wrongYes)
+	right, wrongYes, rejected, onRecheck := scorePairs(ctx, triage.New(triage.Deps{LLM: client}, triage.Options{Observe: count}), file.Pairs, out)
+	fmt.Fprintf(out, "%s on %d pairs (%s): %d right; %d wrong \"yes\" (the answer that can link a package that is not ours); %d review from a rejected first \"yes\", %d linked on recheck\n",
+		*model, len(file.Pairs), file.Status, right, wrongYes, rejected, onRecheck)
 	if n := len(file.Pairs); n > 0 {
 		fmt.Fprintf(out, "%d calls (%.2f a row), %d tokens in, %d out, %.1f s of model time\n", calls, float64(calls)/float64(n), in, outTok, took.Seconds())
 	}
@@ -73,12 +74,14 @@ func runPairs(ctx context.Context, args []string, out io.Writer) error {
 }
 
 // scorePairs asks about every pair and prints one line each. wrongYes
-// counts a "yes" where "no" or "unclear" was expected.
-func scorePairs(ctx context.Context, p *triage.Pipeline, pairs []namePair, out io.Writer) (right, wrongYes int) {
+// counts a "yes" where "no" or "unclear" was expected; rejected counts the
+// first "yes" answers the package-context check sent to review, and
+// onRecheck those it rejected that a clean recheck "yes" linked.
+func scorePairs(ctx context.Context, p *triage.Pipeline, pairs []namePair, out io.Writer) (right, wrongYes, rejected, onRecheck int) {
 	tw := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
 	fmt.Fprintln(tw, "product\tpackage\texpected\tgot\tnote")
 	for _, row := range pairs {
-		c := []cve.NameCheck{{Product: row.Product, Ecosystem: row.Ecosystem, Package: row.Package}}
+		c := []cve.NameCheck{{Product: row.Product, Ecosystem: row.Ecosystem, Package: row.Package, FirstWord: row.FirstWord}}
 		p.SamePackages(ctx, c, []triage.Source{{Name: "advisory", Text: row.Text}})
 		got, note := c[0].Verdict, c[0].Note
 		if got == row.Expect {
@@ -86,8 +89,14 @@ func scorePairs(ctx context.Context, p *triage.Pipeline, pairs []namePair, out i
 		} else if got == "yes" {
 			wrongYes++
 		}
+		if triage.RejectedFirstYes(c[0]) {
+			rejected++
+		}
+		if got == "yes" && c[0].By == triage.LinkedOnRecheck {
+			onRecheck++
+		}
 		fmt.Fprintf(tw, "%s\t%s (%s)\t%s\t%s\t%s\n", row.Product, row.Package, row.Ecosystem, row.Expect, got, note)
 	}
 	tw.Flush()
-	return right, wrongYes
+	return right, wrongYes, rejected, onRecheck
 }

@@ -4,7 +4,6 @@ package triage
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -51,8 +50,11 @@ func answers(list ...string) string { return `{"answers":[` + strings.Join(list,
 
 func yes(quote string) string { return answers(answer(1, "yes", quote)) }
 
+// quoteNo is in every advisoryFor text: a "no" must quote the sources too.
+const quoteNo = "allows remote code execution"
+
 var (
-	no      = answers(answer(1, "no", ""))
+	no      = answers(answer(1, "no", quoteNo))
 	unclear = answers(answer(1, "unclear", ""))
 )
 
@@ -80,6 +82,74 @@ func TestModelLinksACloseName(t *testing.T) {
 	}
 }
 
+// A product named for its project ("Apache Tomcat", "Spring Framework")
+// shares no stem with the Maven package that ships it, so before the
+// first-word candidates the model was never asked and the CVE came out as
+// "not in inventory" (dev rows CVE-2026-101296 and CVE-2026-41840). The
+// record's vendor must own the package (match.Inventory.Candidates).
+func TestModelIsAskedAboutAPackageOfTheProject(t *testing.T) {
+	for product, coord := range map[string]string{
+		"Apache Tomcat":    "org.apache.tomcat.embed:tomcat-embed-core",
+		"Spring Framework": "org.springframework:spring-core",
+	} {
+		quote := "Maven users should upgrade the package " + coord
+		asset := pkg("maven", coord, "5.3.10")
+		asset.Product = coord[strings.LastIndex(coord, ":")+1:]
+		rec := advisoryFor(product)
+		other := run(t, setup{llm: linkLLM(product, yes(quote)), assets: []match.Asset{asset}}, rec)
+		if len(other.Match.NameChecks) != 0 {
+			t.Errorf("%s under vendor vercel: checks %+v", product, other.Match.NameChecks)
+		}
+		rec.Affected[0].Vendor = strings.Fields(product)[0]
+		rec.Description += " " + quote + "."
+		llm := linkLLM(product, yes(quote))
+		res := run(t, setup{llm: llm, assets: []match.Asset{asset}}, rec)
+		if llm.calls["link"] != 1 || len(res.Match.NameChecks) != 1 || res.Match.NameChecks[0].Package != coord {
+			t.Fatalf("%s: %d questions, checks %+v", product, llm.calls["link"], res.Match.NameChecks)
+		}
+		if a := res.Match.Assets; len(a) != 1 || a[0].LinkedBy != "model" || a[0].Affected != cve.Yes {
+			t.Errorf("%s: assets %+v", product, a)
+		}
+	}
+}
+
+// A "no" for a package found only by its first word stands only when the
+// sources name the package; otherwise a person decides, and the demoted
+// answer is not reused for the next CVE.
+func TestFirstWordNoGoesToReview(t *testing.T) {
+	for product, coord := range map[string]string{
+		"Apache Tomcat":    "org.apache.tomcat.embed:tomcat-embed-core",
+		"Spring Framework": "org.springframework:spring-core",
+	} {
+		asset := pkg("maven", coord, "5.3.10")
+		asset.Product = coord[strings.LastIndex(coord, ":")+1:]
+		llm := linkLLM(product, no)
+		p := setup{llm: llm, assets: []match.Asset{asset}}.pipeline(t)
+		for n, named := range []bool{true, false, false} {
+			rec := advisoryFor(product)
+			rec.ID = fmt.Sprintf("CVE-2026-1000%d", n)
+			rec.Affected[0].Vendor = strings.Fields(product)[0]
+			if named {
+				rec.Description += " Maven users should upgrade " + coord + "."
+			}
+			res, _, err := p.Run(context.Background(), rec)
+			if err != nil {
+				t.Fatal(err)
+			}
+			c := res.Match.NameChecks
+			if len(c) != 1 || !c[0].FirstWord || llm.calls["link"] != n+1 {
+				t.Fatalf("%s, CVE %d: %d questions, checks %+v", product, n, llm.calls["link"], c)
+			}
+			if named && (c[0].Verdict != "no" || strings.Contains(res.ReviewReason, "possible match")) {
+				t.Errorf("%s, package named: verdict %s, status %s, reason %q", product, c[0].Verdict, res.Status, res.ReviewReason)
+			}
+			if !named && (c[0].Verdict != "unclear" || res.Status != cve.StatusReview || !strings.Contains(res.ReviewReason, "possible match not confirmed: "+coord)) {
+				t.Errorf("%s, package not named: verdict %s, status %s, reason %q", product, c[0].Verdict, res.Status, res.ReviewReason)
+			}
+		}
+	}
+}
+
 // "yes" links the package and nothing more: a version outside the affected
 // range is still not affected.
 func TestModelYesDoesNotDecideAffected(t *testing.T) {
@@ -96,8 +166,10 @@ func TestModelRejectsALookAlike(t *testing.T) {
 		if res.Match.InInventory || len(res.Match.Assets) != 0 || llm.calls["link"] != 1 || res.Decision.Priority != cve.P4 {
 			t.Errorf("%s: match %+v, %d questions, priority %s", product, res.Match, llm.calls["link"], res.Decision.Priority)
 		}
-		// Rejected, and on record.
-		if len(res.Match.NameChecks) != 1 || res.Match.NameChecks[0].Verdict != "no" || res.Match.NameChecks[0].Package != name {
+		// Rejected, and on record. A stem match keeps a "no" even when the
+		// sources never name the package (request, color): only a first-word
+		// candidate is demoted.
+		if c := res.Match.NameChecks; len(c) != 1 || c[0].Verdict != "no" || c[0].Package != name || c[0].FirstWord {
 			t.Errorf("%s: checks %+v", product, res.Match.NameChecks)
 		}
 		if strings.Contains(res.ReviewReason, "possible match") {
@@ -109,17 +181,14 @@ func TestModelRejectsALookAlike(t *testing.T) {
 // Anything short of a supported yes or a no is a possible match: listed,
 // sent to review, never linked.
 func TestUnsettledNameGoesToReview(t *testing.T) {
-	failing := linkLLM("Next.js", "")
-	failing.errs = map[string]error{"link": errors.New("connection refused")}
 	for name, llm := range map[string]*fakeLLM{
 		"unclear":                   linkLLM("Next.js", unclear),
 		"quote not in the sources":  linkLLM("Next.js", yes("the next package on npm is the affected one")),
 		"quote without our package": linkLLM("Next.js", yes("Versions before 5.3.50 are affected")),
-		"quote too short":           linkLLM("Next.js", yes("next")),
+		"quote is only the name":    linkLLM("Next.js", yes("next")),
 		"not JSON":                  linkLLM("Next.js", "yes, same thing"),
 		"a value outside the list":  linkLLM("Next.js", answers(answer(1, "probably", quoteNext))),
 		"no answer for the name":    linkLLM("Next.js", answers(answer(2, "yes", quoteNext))),
-		"the call failed":           failing,
 	} {
 		res := run(t, setup{llm: llm, assets: []match.Asset{pkg("npm", "next", "5.3.10")}}, advisoryFor("Next.js"))
 		if res.Status != cve.StatusReview || !strings.Contains(res.ReviewReason, "possible match not confirmed: next (npm) for Next.js") {
@@ -147,20 +216,90 @@ func TestUnsettledNameGoesToReview(t *testing.T) {
 
 // A yes must name the package as a package: "YAML files" uses the name of
 // the pypi package yaml as a word (the wrong yes in the link-v3 pairs eval).
+// A PyPI package in pypiImports is also named by the module it installs.
 func TestYesNeedsThePackageNamedAsAPackage(t *testing.T) {
 	sources := []Source{{Name: "advisory", Text: "A vulnerability in the full_load method allows arbitrary code execution when processing untrusted YAML files. " +
-		"Upgrade with pip install yaml. Fixed in yaml 5.4.1, see pkg:pypi/yaml@5.4.1. The yaml 5 branch is affected."}}
-	for quote, want := range map[string]string{
-		"processing untrusted YAML files": "unclear",
-		"The yaml 5 branch is affected":   "unclear", // a bare number is not a version
-		"Upgrade with pip install yaml":   "yes",
-		"Fixed in yaml 5.4.1":             "yes",
-		"see pkg:pypi/yaml@5.4.1":         "yes",
+		"Upgrade with pip install yaml. Fixed in yaml 5.4.1, see pkg:pypi/yaml@5.4.1. The yaml 5 branch is affected. " +
+		"Code that runs import yaml and calls full_load is exposed. Upgrade with pip install PyYAML. Code that runs import PIL is exposed."}}
+	for _, c := range []struct{ eco, pkg, quote, want string }{
+		{"pypi", "yaml", "processing untrusted YAML files", "unclear"},
+		{"pypi", "yaml", "The yaml 5 branch is affected", "unclear"}, // a bare number is not a version
+		{"pypi", "yaml", "Upgrade with pip install yaml", "yes"},
+		{"pypi", "yaml", "Fixed in yaml 5.4.1", "yes"},
+		{"pypi", "yaml", "see pkg:pypi/yaml@5.4.1", "yes"},
+		{"pypi", "PyYAML", "Code that runs import yaml and calls full_load", "yes"}, // the module, through pypiImports
+		{"pypi", "PyYAML", "processing untrusted YAML files", "unclear"},            // the module, but only as a word
+		{"pypi", "PyYAML", "Upgrade with pip install PyYAML", "yes"},
+		{"pypi", "Pillow", "Code that runs import PIL is exposed", "yes"},
+		{"npm", "pillow", "Code that runs import PIL is exposed", "unclear"}, // the table is for PyPI only
 	} {
-		got, _, note := judgeLink(linkAnswer{ID: 1, SamePackage: "yes", Quote: quote}, "yaml", sources)
-		if got != want {
-			t.Errorf("%q: %s (%s), want %s", quote, got, note, want)
+		got, _, note := judgeLink(linkAnswer{ID: 1, SamePackage: "yes", Quote: c.quote}, c.eco, c.pkg, sources)
+		if got != c.want {
+			t.Errorf("%s %q: %s (%s), want %s", c.pkg, c.quote, got, note, c.want)
 		}
+	}
+}
+
+// A first yes the package-context check rejects goes to review with the
+// package, what the check found and the recheck's answer, unless the
+// recheck gives a yes that passes the guards: never linked, never dropped.
+// "A flaw in Next.js" names next only as a word.
+func TestRejectedFirstYesGoesToReview(t *testing.T) {
+	for name, c := range map[string]struct {
+		product, recheck, said string
+		kev, kept              bool // kept: an exact name stays in the match, name-only
+	}{
+		"recheck no":                 {"Next.js", no, "no", false, false},
+		"recheck yes, word only too": {"Next.js", yes("A flaw in Next.js allows remote code execution"), "unclear (" + wordOnly("next") + ")", false, false},
+		"recheck unclear":            {"Next.js", unclear, "unclear (the model said unclear)", false, false},
+		"exact name, recheck no":     {"Next", no, "no", false, true},
+		"exact name, exploited, no":  {"Next", no, "no", true, true},
+	} {
+		llm := linkLLM(c.product, "")
+		llm.answers["link"] = []string{yes("A flaw in " + c.product + " allows remote code execution"), c.recheck}
+		res := run(t, setup{llm: llm, docs: advisory, kev: fakeKEV{listed: c.kev}, assets: []match.Asset{pkg("npm", "next", "5.3.10")}}, advisoryFor(c.product))
+		want := reasonRejectedYes + "model linked next (npm) to " + c.product + "; check found 'next' only as a word; recheck said " + c.said
+		if res.Status != cve.StatusReview || !strings.Contains(res.ReviewReason, want) {
+			t.Errorf("%s: status %s reason %q, want %q", name, res.Status, res.ReviewReason, want)
+		}
+		if ch := res.Match.NameChecks[0]; llm.calls["link"] != 2 || !RejectedFirstYes(ch) || strings.Contains(res.ReviewReason, reasonUnclearName) {
+			t.Errorf("%s: %d questions, check %+v", name, llm.calls["link"], ch)
+		}
+		if (len(res.Match.Assets) == 1) != c.kept || c.kept && res.Match.Assets[0].LinkedBy != "name_only" {
+			t.Errorf("%s: assets %+v", name, res.Match.Assets)
+		}
+	}
+}
+
+// A recheck yes that passes every guard after a word-only first yes links
+// the package, marked model_recheck on the check and the asset, and the
+// cached answer keeps the mark.
+func TestCleanRecheckYesLinksOnRecheck(t *testing.T) {
+	first := yes("A flaw in Next.js allows remote code execution")
+	llm := linkLLM("Next.js", "")
+	llm.answers["link"] = []string{first, yes(quoteNext)}
+	res := run(t, setup{llm: llm, docs: advisory, assets: []match.Asset{pkg("npm", "next", "5.3.10")}}, advisoryFor("Next.js"))
+	c := res.Match.NameChecks[0]
+	if llm.calls["link"] != 2 || c.Verdict != "yes" || c.By != LinkedOnRecheck || c.Note != "first answer: "+wordOnly("next")+"; recheck: yes" {
+		t.Errorf("%d questions, check %+v", llm.calls["link"], c)
+	}
+	if len(res.Match.Assets) != 1 || res.Match.Assets[0].LinkedBy != LinkedOnRecheck || res.Status != cve.StatusPublished || res.Remediation == nil {
+		t.Errorf("assets %+v, status %s (%s), remediation %+v", res.Match.Assets, res.Status, res.ReviewReason, res.Remediation)
+	}
+
+	l := linkLLM("Next.js", "")
+	l.answers["link"] = []string{first, yes(quoteNext)}
+	p := New(Deps{LLM: l}, Options{})
+	src := []Source{{Name: "advisory", Text: advisoryFor("Next.js").Description}}
+	for range 2 {
+		checks := []cve.NameCheck{{Product: "Next.js", Ecosystem: "npm", Package: "next"}}
+		p.SamePackages(context.Background(), checks, src)
+		if checks[0].Verdict != "yes" || checks[0].By != LinkedOnRecheck {
+			t.Errorf("check %+v", checks[0])
+		}
+	}
+	if l.calls["link"] != 2 {
+		t.Errorf("%d questions, want the second ask answered from the cache", l.calls["link"])
 	}
 }
 
@@ -186,6 +325,12 @@ func TestExactNameWithoutVendorIsAsked(t *testing.T) {
 		res = run(t, setup{llm: linkLLM("Next", no), docs: advisory, assets: []match.Asset{asset}}, c.rec)
 		if len(res.Match.Assets) != 0 || res.Status == cve.StatusReview {
 			t.Errorf("%s rejected: assets %+v, status %s (%s)", name, res.Match.Assets, res.Status, res.ReviewReason)
+		}
+		// A "no" with no quote from the sources takes nothing out: the
+		// match stays and a person decides.
+		res = run(t, setup{llm: linkLLM("Next", answers(answer(1, "no", ""))), docs: advisory, assets: []match.Asset{asset}}, c.rec)
+		if len(res.Match.Assets) != 1 || res.Status != cve.StatusReview || !strings.Contains(res.ReviewReason, "possible match not confirmed: next") {
+			t.Errorf("%s, unquoted no: assets %+v, status %s (%s)", name, res.Match.Assets, res.Status, res.ReviewReason)
 		}
 	}
 }
@@ -228,7 +373,7 @@ func TestRecheckSettlesAnUnclearAnswer(t *testing.T) {
 	if llm.calls["link"] != 2 || c.Verdict != "yes" || c.Note != "first answer: the model said unclear; recheck: yes" || res.Status != cve.StatusPublished {
 		t.Errorf("%d questions, check %+v, status %s (%s)", llm.calls["link"], c, res.Status, res.ReviewReason)
 	}
-	if q := llm.users[len(llm.users)-2]; !strings.Contains(q, "Your previous answer was:\n"+unclear) {
+	if q := llm.users[len(llm.users)-2]; !strings.Contains(q, "<<<SOURCE your previous answer>>>\n"+unclear) {
 		t.Errorf("recheck prompt: %q", q[max(0, len(q)-300):])
 	}
 }
@@ -290,6 +435,25 @@ func TestSamePairIsAskedOnce(t *testing.T) {
 	}
 }
 
+// A cached yes is reused only where its quote would pass the guards again:
+// a later advisory that names the package only as a word is asked anew.
+func TestCachedYesNeedsItsQuoteHere(t *testing.T) {
+	llm := linkLLM("Next.js", yes(quoteNext))
+	p := New(Deps{LLM: llm}, Options{})
+	for _, text := range []string{
+		advisoryFor("Next.js").Description,
+		"A flaw in Next.js lets the next request read another user's session.",
+	} {
+		checks := []cve.NameCheck{{Product: "Next.js", Ecosystem: "npm", Package: "next"}}
+		if err := p.SamePackages(context.Background(), checks, []Source{{Name: "advisory", Text: text}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if llm.calls["link"] < 2 {
+		t.Errorf("%d questions: the yes was reused where its quote is not in the text", llm.calls["link"])
+	}
+}
+
 func TestOSVOutranksTheModel(t *testing.T) {
 	next := pkg("npm", "next", "5.3.10")
 	entry := func(name string) *osv.Index {
@@ -324,7 +488,7 @@ func TestNamesPastTheCapAreDropped(t *testing.T) {
 	var list []string
 	for i := range maxNameChecks + 2 {
 		assets = append(assets, pkg(fmt.Sprintf("eco%d", i), "next", "5.3.10"))
-		list = append(list, answer(i+1, "no", ""))
+		list = append(list, answer(i+1, "no", quoteNo))
 	}
 	llm := linkLLM("Next.js", answers(list...))
 	res := run(t, setup{llm: llm, assets: assets}, advisoryFor("Next.js"))
@@ -344,8 +508,8 @@ func TestNamesAreAskedInOneCall(t *testing.T) {
 	}
 	llm := linkLLM("Next.js", "")
 	llm.answers["link"] = []string{
-		answers(answer(1, "yes", quoteNext), answer(2, "no", ""), answer(3, "unclear", ""), answer(4, "unclear", "")),
-		answers(answer(3, "no", ""), answer(4, "unclear", "")),
+		answers(answer(1, "yes", quoteNext), answer(2, "no", quoteNo), answer(3, "unclear", ""), answer(4, "unclear", "")),
+		answers(answer(3, "no", quoteNo), answer(4, "unclear", "")),
 	}
 	res := run(t, setup{llm: llm, docs: advisory, assets: assets}, advisoryFor("Next.js"))
 	if llm.calls["link"] != 2 || len(res.Match.NameChecks) != 4 {
@@ -369,7 +533,7 @@ func TestNamesAreAskedInOneCall(t *testing.T) {
 	// The recheck lists only the two unclear names, under their first ids.
 	var recheck string
 	for _, u := range llm.users {
-		if strings.Contains(u, "Your previous answer was:") {
+		if strings.Contains(u, "<<<SOURCE your previous answer>>>") {
 			recheck = u
 		}
 	}

@@ -5,15 +5,19 @@
 CONNECT_IMAGE ?= docker.redpanda.com/redpandadata/connect:4.122.0
 COMPOSE ?= docker-compose
 # Lint and test only parse the configs; the DSN and webhook URL are placeholders.
-CONNECT = docker run --rm -v "$(CURDIR)/connect:/c:ro" -v "$(CURDIR)/seed:/seed:ro" \
-	-e CONNECT_DSN=postgres://x:y@pg/db -e ALERT_WEBHOOK_URL=http://stub/ $(CONNECT_IMAGE)
+# The fixed hostname is the run mark connect/tests/resend_test.yaml expects.
+CONNECT = docker run --rm --hostname connect-test -v "$(CURDIR)/connect:/c:ro" -v "$(CURDIR)/seed:/seed:ro" \
+	-e CONNECT_DSN=postgres://x:y@pg/db -e ALERT_WEBHOOK_URL=http://stub/ -e REPLAY_START_MS=0 $(CONNECT_IMAGE)
 
 SAMPLE_REPO ?= seed/sample-repo
+# Your own inventory (README, Use it on your own software): the declared assets merged in, and the repository's SBOM (empty for none).
+ASSETS ?= seed/infrastructure.json
+SBOM ?= $(SAMPLE_REPO)/billing/bom.cdx.json
 SCAN = go run ./cmd/scan
 # The image `make repo-check` scans. It must already be in the local Docker daemon; nothing is pulled for you.
 IMAGE ?= alpine:3.14.0
 
-.PHONY: demo up up-offline down clean logs ps migrate migrate-status test test-go test-connect lint replay-dlq inventory repo-check repo-graph
+.PHONY: demo up up-offline down clean logs ps migrate migrate-status test test-go test-connect lint replay-dlq reroute retriage-all inventory repo-check repo-graph model-text
 
 # The whole demo from a clean clone, with nothing but Docker and make: the three-repository graph scan
 # (`make repo-graph`, run in the Go image the Dockerfile builds with, as your user so seed/graph/ stays yours),
@@ -26,19 +30,22 @@ demo:
 	@echo "==> 1/2 scanning the repositories in seed/repos.json into seed/graph/ (in $(GO_IMAGE))"
 	docker run --rm -u "$$(id -u):$$(id -g)" -e HOME=/tmp -e GOCACHE=/tmp/gocache -e GOPATH=/tmp/go \
 		-v "$(CURDIR):/src" -w /src $(GO_IMAGE) make repo-graph
-	@echo "==> 2/2 starting the stack offline with the graph loaded (first start downloads the model, about 3.3 GB)"
+	@echo "==> 2/2 starting the stack offline with the graph loaded (first start downloads the model, about 6.6 GB)"
 	$(GRAPH_ENV) $(MAKE) up-offline
 	@echo "==> running. The workers are triaging the recorded CVEs; on the bundled CPU model that takes several minutes."
 	@echo "    board:    http://127.0.0.1:$${API_PORT:-8080}/"
 	@echo "    console:  http://127.0.0.1:$${CONSOLE_PORT:-8081}/  (Redpanda Console: topics, records, consumer lag)"
 	@echo "    progress: make drill-status    logs: make logs    stop: make down"
 
-# Builds the image and starts everything. The first start downloads the model (about 3.3 GB).
+# Builds the image and starts everything. The first start downloads the model (about 6.6 GB).
+# It first stops if Docker has less memory than the services' caps add up to (scripts/preflight.sh).
 up:
+	scripts/preflight.sh
 	$(COMPOSE) up -d --build
 
 # Same, but replays the recorded NVD sample instead of polling NVD.
 up-offline:
+	scripts/preflight.sh
 	NVD_OFFLINE=1 $(COMPOSE) up -d --build
 
 down:
@@ -65,7 +72,7 @@ migrate-status:
 # Writes seed/inventory.json (and seed/keys.json, the lookup keys the Connect tests answer from): packages from the repository's lockfiles, its SBOM and any image scanned so far (seed/images/), plus the declared infrastructure.
 # Compose builds the repository part of this file for itself at start; this copy is for reading, for lint, for the eval commands and for a stack that should also know the images.
 inventory:
-	$(SCAN) inventory -repo $(SAMPLE_REPO) -sbom $(SAMPLE_REPO)/billing/bom.cdx.json $(foreach f,$(wildcard seed/images/*.cdx.json),-sbom $(f)) -merge seed/infrastructure.json -out seed/inventory.json
+	$(SCAN) inventory -repo $(SAMPLE_REPO) $(foreach f,$(SBOM) $(wildcard seed/images/*.cdx.json),-sbom $(f)) -merge $(ASSETS) -out seed/inventory.json
 	$(SCAN) keys -inventory seed/inventory.json -out seed/keys.json
 
 # The whole check, on the sample repository and one image that is already in the local Docker daemon:
@@ -91,16 +98,33 @@ test-go:
 	go test -race -count=1 ./...
 
 test-connect: inventory
-	$(CONNECT) test /c/tests/enrich_route_test.yaml /c/tests/sink_results_test.yaml
+	$(CONNECT) test /c/tests/enrich_route_test.yaml /c/tests/sink_results_test.yaml /c/tests/retriage_test.yaml /c/tests/replay_dlq_test.yaml /c/tests/resend_test.yaml
 
 lint: inventory
 	@test -z "$$(gofmt -l .)" || (gofmt -l . && exit 1)
 	go vet ./...
-	$(CONNECT) lint --deprecated -r /c/resources.yaml '/c/streams/*.yaml' /c/offline/ingest_nvd.yaml /c/tools/replay_dlq.yaml
+	$(CONNECT) lint --deprecated -r /c/resources.yaml '/c/streams/*.yaml' /c/offline/ingest_nvd.yaml /c/tools/replay_dlq.yaml /c/tools/resend.yaml
+
+# Builds the text-only model in the host Ollama (no download beyond the published tag): the same weights without the
+# image/audio projector and the draft model. The compose stack builds it in the bundled Ollama as its default LLM_MODEL.
+# On the Mac (13 December 2026, 44 dev rows) it scored as the published tag did (priority acceptable
+# 41 of 44, exact 31; one vendor answer and one publish decision differed) but took 24.4 s per CVE against 14.2 s:
+# without the draft model there is no speculative decoding.
+model-text:
+	LLM_MODEL=gemma4:e4b-it-q4_K_M-text sh scripts/model-pull.sh
 
 # Copies every record in triage.dlq back to the topic it came from. Run it once the cause is fixed.
 replay-dlq:
-	$(COMPOSE) run --rm --no-deps --entrypoint /redpanda-connect connect run /connect/tools/replay_dlq.yaml
+	$(COMPOSE) run --rm --no-deps -e REPLAY_START_MS=$$(date +%s)000 $(if $(REPLAY_IDLE_TIMEOUT),-e REPLAY_IDLE_TIMEOUT=$(REPLAY_IDLE_TIMEOUT)) --entrypoint /redpanda-connect connect run /connect/tools/replay_dlq.yaml
+
+# After an inventory change (a new scan loaded, an asset added or upgraded): sends every stored CVE back as it was triaged, and every
+# other CVE in cve.raw back through enrich_route. The worker re-runs the model only where the inventory matches changed; see connect/tools/resend.yaml.
+reroute:
+	$(COMPOSE) run --rm --no-deps -e RESEND=all --entrypoint /redpanda-connect connect run /connect/tools/resend.yaml
+
+# After a prompt-version bump: sends every stored CVE back as it was triaged. The worker re-runs the model only where the stored prompt version differs.
+retriage-all:
+	$(COMPOSE) run --rm --no-deps -e RESEND=stored --entrypoint /redpanda-connect connect run /connect/tools/resend.yaml
 
 # Failure drills against the running stack, e.g. `make drill-status` or `make drill-poison`. See scripts/drills.sh.
 drill-%:

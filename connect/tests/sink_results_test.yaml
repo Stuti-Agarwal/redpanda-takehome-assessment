@@ -2,11 +2,13 @@
 # Cases: a valid result passes untouched, also when its text holds the literal characters \u0000 (an escaped
 # backslash, which jsonb accepts); a result holding a NUL escape is errored, so it goes to triage.dlq instead of
 # failing the jsonb insert (Postgres rejects \u0000) and being retried forever.
-# Run with `connect test` (see `make test-connect`); no database is used.
+# A version bigint refuses (1.5, 2.0, 1e18, 2^63) is dead-lettered while a valid result in the same batch is written.
+# A skipped result is logged (the third test). A constraint or data error leaves the retry and is dead-lettered,
+# a connection error is retried; a dead letter carries dlq-topic for replay_dlq and is logged. Run with `connect test` (see `make test-connect`); no database is used.
 
 tests:
   - name: a valid result passes the schema check
-    target_processors: '../streams/sink_results.yaml#/pipeline/processors'
+    target_processors: '../streams/sink_results.yaml#/pipeline/processors/0'
     input_batch:
       - content: '{"cve_id":"CVE-2026-10001","version":3,"decision":{"priority":"P2"},"status":"published","signals":{"kev":false},"input_hash":"h","prompt_version":"v5","triaged_at":"2026-12-12T10:00:00Z","reason":"a flaw"}'
       - content: '{"cve_id":"CVE-2026-10001","version":3,"decision":{"priority":"P2"},"status":"published","signals":{"kev":false},"input_hash":"h","prompt_version":"v5","triaged_at":"2026-12-12T10:00:00Z","reason":"a null byte (\\u0000) in a path"}'
@@ -15,10 +17,85 @@ tests:
         - bloblang: '!errored() && this.reason.contains("u0000")'
 
   - name: a NUL escape is dead-lettered, not retried
-    target_processors: '../streams/sink_results.yaml#/pipeline/processors'
+    target_processors: '../streams/sink_results.yaml#/pipeline/processors/0'
     input_batch:
       - content: '{"cve_id":"CVE-2026-10001","version":3,"decision":{"priority":"P2"},"status":"published","signals":{"kev":false},"input_hash":"h","prompt_version":"v5","triaged_at":"2026-12-12T10:00:00Z","reason":"a\u0000flaw"}'
       - content: '{"cve_id":"CVE-2026-10001","version":3,"decision":{"priority":"P2"},"status":"published","signals":{"kev":false},"input_hash":"h","prompt_version":"v5","triaged_at":"2026-12-12T10:00:00Z","reason":"\\\u0000"}'
     output_batches:
       - - bloblang: 'errored()'
         - bloblang: 'errored()'
+
+  # The write itself needs Postgres (see internal/store TestSinkUpsertVersionGuard). Here sql_raw is
+  # answered as Postgres would answer it, and the WARN log is swapped for a marker, so the test shows
+  # which results take the skip branch.
+  - name: a result the version guard skips is logged, a written one is not
+    target_processors: '../streams/sink_results.yaml#/pipeline/processors/1'
+    mocks:
+      /pipeline/processors/1/switch/0/processors/0/retry/processors/0/branch/processors/0:
+        mapping: 'root = [{"written": this.version >= 1765533600123, "stored": 1765533600123}]'
+      /pipeline/processors/1/switch/0/processors/1/switch/1/processors/0:
+        mapping: |
+          root = this
+          meta skipped = true
+    input_batch:
+      - content: '{"cve_id":"CVE-2026-10001","version":1765533600000}'
+      - content: '{"cve_id":"CVE-2026-10001","version":1765533600123}'
+    output_batches:
+      - - bloblang: '@skipped == true && @stored == 1765533600123'
+        - bloblang: '@skipped == null && @written == true'
+
+  # Each bad version passed the old check, then failed the insert on every retry and blocked the partition.
+  # The whole pipeline runs, with sql_raw answered as Postgres would: only a record that reaches it is written.
+  - name: a version bigint refuses is dead-lettered and a valid result is still written
+    target_processors: '../streams/sink_results.yaml#/pipeline/processors'
+    mocks:
+      /pipeline/processors/1/switch/0/processors/0/retry/processors/0/branch/processors/0:
+        mapping: 'root = [{"written": true, "stored": this.version}]'
+    input_batch:
+      - content: '{"cve_id":"CVE-2026-10001","version":1.5,"decision":{"priority":"P2"},"status":"published","signals":{"kev":false},"input_hash":"h","prompt_version":"v5","triaged_at":"2026-12-12T10:00:00Z"}'
+      - content: '{"cve_id":"CVE-2026-10001","version":2.0,"decision":{"priority":"P2"},"status":"published","signals":{"kev":false},"input_hash":"h","prompt_version":"v5","triaged_at":"2026-12-12T10:00:00Z"}'
+      - content: '{"cve_id":"CVE-2026-10001","version":1e18,"decision":{"priority":"P2"},"status":"published","signals":{"kev":false},"input_hash":"h","prompt_version":"v5","triaged_at":"2026-12-12T10:00:00Z"}'
+      - content: '{"cve_id":"CVE-2026-10001","version":9223372036854775808,"decision":{"priority":"P2"},"status":"published","signals":{"kev":false},"input_hash":"h","prompt_version":"v5","triaged_at":"2026-12-12T10:00:00Z"}'
+      - content: '{"cve_id":"CVE-2026-10001","version":1765533600123,"decision":{"priority":"P2"},"status":"published","signals":{"kev":false},"input_hash":"h","prompt_version":"v5","triaged_at":"2026-12-12T10:00:00Z"}'
+        metadata:
+          sink_error: "pq: a header, not a database error (23514)"
+    output_batches:
+      - - bloblang: 'errored() && @written == null'
+        - bloblang: 'errored() && @written == null'
+        - bloblang: 'errored() && @written == null'
+        - bloblang: 'errored() && @written == null'
+        - bloblang: '!errored() && @written == true && this.version == 1765533600123'
+
+  # sql_raw fails the first try and answers the second, as Postgres would. lib/pq ends its error text with the
+  # SQLSTATE in brackets. A constraint error (class 23) fails the same way on every try, so it must leave the
+  # retry at once and be dead-lettered; a connection error must still be retried until the write lands.
+  - name: a constraint error is dead-lettered at once, a connection error is retried
+    target_processors: '../streams/sink_results.yaml#/pipeline/processors/1'
+    mocks:
+      /pipeline/processors/1/switch/0/processors/0/retry/processors/0/branch/processors/0:
+        mapping: |
+          root = if count(this.cve_id) == 1 { throw(this.fail) } else { [{"written": true, "stored": this.version}] }
+    input_batch:
+      - content: '{"cve_id":"CVE-2026-20001","version":5,"fail":"pq: new row for relation \"triage\" violates check constraint \"triage_priority_check\" (23514)"}'
+      - content: '{"cve_id":"CVE-2026-20002","version":5,"fail":"pq: invalid input syntax for type timestamp with time zone: \"soon\" at position 3:45 (22007)"}'
+      - content: '{"cve_id":"CVE-2026-20003","version":5,"fail":"dial tcp 172.18.0.3:5432: connect: connection refused"}'
+      - content: '{"cve_id":"CVE-2026-20004","version":5,"fail":"pq: the database system is shutting down (57P03)"}'
+    output_batches:
+      - - bloblang: 'errored() && error().contains("(23514)") && @written == null && @retry_count == 0'
+        - bloblang: 'errored() && error().contains("(22007)") && @written == null && @retry_count == 0'
+        - bloblang: '!errored() && @written == true && @retry_count == 1'
+        - bloblang: '!errored() && @written == true && @retry_count == 1'
+
+  # The DLQ case's processors: the record keeps its content, says where replay_dlq should send it, and is
+  # logged (the WARN is swapped for a marker, as above).
+  - name: a dead letter names its source topic and is logged
+    target_processors: '../streams/sink_results.yaml#/output/switch/cases/0/output/processors'
+    mocks:
+      /output/switch/cases/0/output/processors/1:
+        mapping: |
+          root = this
+          meta warned = true
+    input_batch:
+      - content: '{"cve_id":"CVE-2026-20001","version":5}'
+    output_batches:
+      - - bloblang: 'meta("dlq-topic") == "triage.results" && @warned == true && this.cve_id == "CVE-2026-20001" && this.version == 5'

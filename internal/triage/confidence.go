@@ -32,12 +32,14 @@ const (
 	reasonNoPublisher   = "the CVE's publisher lists no product to compare the extracted product with"
 	reasonUnclassified  = "the router could not classify the CVE"
 	reasonNoAdvisory    = "no advisory page was read, only the NVD description"
+	reasonDropped       = "a version no source or no accepted evidence quote contains was dropped: "
 )
 
 // check runs every check on one validated extraction and returns the action
 // and the reasons of the checks that failed. claimed and backed are the
-// quote counts from ValidateExtraction; docs are the advisory pages read.
-func check(rec cve.Record, class cve.AssetClass, ext cve.Extraction, claimed, backed int, docs []cve.Document) (Action, []string) {
+// quote counts from ValidateExtraction; dropped names the values it dropped
+// one by one, as field[index]; docs are the advisory pages read.
+func check(rec cve.Record, class cve.AssetClass, ext cve.Extraction, claimed, backed int, dropped []string, docs []cve.Document) (Action, []string) {
 	var review, verify []string
 	switch {
 	case claimed > 0 && backed == 0:
@@ -46,6 +48,9 @@ func check(rec cve.Record, class cve.AssetClass, ext cve.Extraction, claimed, ba
 		verify = append(verify, reasonSomeQuotes)
 	case claimed == 0:
 		verify = append(verify, reasonNothingStated)
+	}
+	for _, d := range dropped {
+		verify = append(verify, reasonDropped+d)
 	}
 	switch publisherLists(rec, ext.Product) {
 	case cve.No:
@@ -76,6 +81,8 @@ const (
 	reasonKeptOnKEV       = "the CVE is known exploited, so a match the model said is not the same software was kept; confirm it: "
 	reasonNameOnlyPackage = "matched only on a package name with no publisher; confirm it is the same software"
 	reasonUnclearName     = "possible match not confirmed: "
+	reasonOpenEnded       = "affected only through a range with no upper bound that release notes did not close; confirm whether a fix exists: "
+	reasonRejectedYes     = "the package-context check rejected the model's yes; confirm it: "
 )
 
 // withMatchChecks adds the checks of what the match established to those
@@ -88,8 +95,16 @@ const (
 //     the CVE by name, with no publisher to confirm it.
 //   - unclear close name: a package whose name is close to the advisory's
 //     was neither confirmed nor rejected (see linkNames).
+//   - open-ended: an affected asset is held only by a range with no upper
+//     bound, and release notes did not close it (see judgeHit, FixFromNotes).
+//   - rejected yes: the context check overruled the model's yes on a name
+//     (see RejectedFirstYes); the note names the package, what the check
+//     found and what the recheck said.
 func withMatchChecks(action Action, failed []string, f Facts, m cve.Match) (Action, []string) {
 	var review []string
+	if nameOnly(m) {
+		review = append(review, nameOnlyReason)
+	}
 	if kept := keptNames(m); kept != "" {
 		review = append(review, reasonKeptOnKEV+truncate(kept, 200))
 	}
@@ -101,6 +116,14 @@ func withMatchChecks(action Action, failed []string, f Facts, m cve.Match) (Acti
 	}
 	if open := unclearNames(m); open != "" {
 		review = append(review, reasonUnclearName+truncate(open, 200))
+	}
+	if open := openEndedAssets(m); open != "" {
+		review = append(review, reasonOpenEnded+truncate(open, 200))
+	}
+	for _, c := range m.NameChecks {
+		if RejectedFirstYes(c) {
+			review = append(review, reasonRejectedYes+truncate(c.Note, 200))
+		}
 	}
 	if len(review) == 0 {
 		return action, failed
@@ -156,4 +179,44 @@ const nameOnlyReason = "an asset was matched by product name only: the vendor na
 // the match may be another vendor's product. Its priority is not touched.
 func nameOnly(m cve.Match) bool {
 	return slices.ContainsFunc(m.Assets, func(h cve.AssetHit) bool { return h.MatchedBy == cve.MatchedByNameOnly })
+}
+
+// openEndedAssets lists the affected assets no upper bound and no release
+// notes close, leaving out those a scanner confirmed: it names the fix.
+func openEndedAssets(m cve.Match) string {
+	var out []string
+	for _, h := range m.Assets {
+		if h.OpenEnded != "" && h.Affected == cve.Yes && h.ConfirmedBy == "" {
+			out = append(out, h.Name+" "+h.Version+" ("+h.OpenEnded+")")
+		}
+	}
+	return strings.Join(out, ", ")
+}
+
+// markRepoOrg sets repo_org evidence on each github.com/<org>/ page with no
+// other evidence whose org is, exactly, the owner in a matched asset's Go
+// module path (github.com/<owner>/<repo>). Only Go modules name their
+// repository: npm, PyPI, Composer and Maven names do not, and the inventory
+// and SBOMs carry no SCM URL, so their pages never get this evidence. An
+// asset matched on a name alone is left out: it may be a same-named module
+// of another org, whose pages say nothing about the CVE's vendor.
+func markRepoOrg(docs []cve.Document, assets []cve.AssetHit) {
+	owners := map[string]bool{}
+	for _, a := range assets {
+		if a.NameOnly || a.MatchedBy == cve.MatchedByNameOnly {
+			continue
+		}
+		if rest, ok := strings.CutPrefix(a.Package, "github.com/"); ok {
+			if owner, _, ok := strings.Cut(rest, "/"); ok && owner != "" {
+				owners[strings.ToLower(owner)] = true
+			}
+		}
+	}
+	for i, d := range docs {
+		rest, ok := strings.CutPrefix(d.URL, "https://github.com/")
+		org, _, _ := strings.Cut(rest, "/")
+		if ok && d.VendorEvidence == "" && owners[strings.ToLower(org)] {
+			docs[i].VendorEvidence = cve.EvidenceRepoOrg
+		}
+	}
 }

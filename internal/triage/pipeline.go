@@ -6,7 +6,10 @@ package triage
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -14,10 +17,13 @@ import (
 	"time"
 
 	"cvetriage/internal/cve"
+	"cvetriage/internal/fetch"
 	"cvetriage/internal/graph"
+	"cvetriage/internal/llm"
 	"cvetriage/internal/match"
 	"cvetriage/internal/osv"
 	"cvetriage/internal/reach"
+	"cvetriage/internal/retry"
 )
 
 // Deps are the outside systems the pipeline talks to, as interfaces.
@@ -40,8 +46,45 @@ type Deps struct {
 	Cache *Cache
 }
 
-// Cache holds the same-package and breaking-change answers.
-type Cache struct{ links, breaks sync.Map }
+// Cache holds the same-package, breaking-change and release-notes fix answers.
+type Cache struct{ links, breaks, notes memo }
+
+// maxMemo caps each answer cache. An answer is at most one model reply,
+// LLM_MAX_TOKENS (1,024) tokens at about 4 bytes each, so 4 KiB. A full cache
+// holds 1,024 x 4 KiB = 4 MiB and the three about 12 MiB, under 5% of the
+// worker's 256 MiB mem_limit (docker-compose.yml; the worker sets no GOMEMLIMIT).
+// shortcut: past the cap an arbitrary answer is dropped and its question is
+// asked again; move the caches to Postgres before a second replica.
+const maxMemo = 1024
+
+// memo is a map safe for concurrent use that drops an arbitrary entry when a
+// new key would pass maxMemo. A dropped answer only costs a model call.
+type memo struct {
+	mu sync.Mutex
+	m  map[string]any
+}
+
+func (c *memo) Load(key string) (any, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	v, ok := c.m[key]
+	return v, ok
+}
+
+func (c *memo) Store(key string, v any) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.m == nil {
+		c.m = map[string]any{}
+	}
+	if _, ok := c.m[key]; !ok && len(c.m) >= maxMemo {
+		for k := range c.m { // map order is unspecified: an arbitrary entry goes
+			delete(c.m, k)
+			break
+		}
+	}
+	c.m[key] = v
+}
 
 // Options are the tunable parts of the pipeline.
 type Options struct {
@@ -59,6 +102,10 @@ type Options struct {
 	// bounds. The rationale is then written from the facts by code. It is
 	// how a classifier or the rules alone can stand in for the model.
 	Decide func(ctx context.Context, factsJSON string, f Facts) (cve.Priority, error)
+	// VerifyRetry is how often the second extraction is tried when its call
+	// fails, and how long to wait between tries. Only that step runs again;
+	// the first result is kept. The zero value tries once.
+	VerifyRetry retry.Policy
 	// Observe, when set, is told about every model call and every rejected
 	// answer. Metrics and the benchmark both hang off this one hook, so
 	// this package needs no metrics library.
@@ -67,11 +114,17 @@ type Options struct {
 	Now func() time.Time
 }
 
+// VerifyError starts the review reason of a result whose second extraction
+// never ran.
+const VerifyError = "verify_error"
+
 // Outcomes reported through Options.Observe.
 const (
-	OutcomeCalled        = "called"         // a model call finished (see Err)
-	OutcomeInvalidJSON   = "invalid_json"   // the answer could not be parsed
-	OutcomeInvalidFields = "invalid_fields" // parsed, but failed validation
+	OutcomeCalled          = "called"           // a model call finished (see Err)
+	OutcomeInvalidJSON     = "invalid_json"     // the answer could not be parsed
+	OutcomeInvalidFields   = "invalid_fields"   // parsed, but failed validation
+	OutcomeVerifyFailed    = "verify_failed"    // a try of the second extraction failed (see Err)
+	OutcomeVerifyExhausted = "verify_exhausted" // verify gave up: the result goes to review
 )
 
 // Call describes one model call or one rejected answer.
@@ -83,6 +136,10 @@ type Call struct {
 	// Problems says why an answer was rejected, for the evaluation's
 	// failure report. It can quote the answer, so it is never stored.
 	Problems []string
+	// CVE and Attempt are set on the verify outcomes, so the warning names
+	// the record and the try.
+	CVE     string
+	Attempt int
 }
 
 // Pipeline triages one CVE at a time. It holds no per-record state, so one
@@ -91,9 +148,11 @@ type Pipeline struct {
 	d Deps
 	o Options
 	// links caches same-package answers; see SamePackages.
-	links *sync.Map
+	links *memo
 	// breaks caches breaking-change answers; see Breaking.
-	breaks *sync.Map
+	breaks *memo
+	// notes caches release-notes fix answers; see FixFromNotes.
+	notes *memo
 }
 
 // New returns a Pipeline.
@@ -107,7 +166,7 @@ func New(d Deps, o Options) *Pipeline {
 	if d.Cache == nil {
 		d.Cache = &Cache{}
 	}
-	return &Pipeline{d: d, o: o, links: &d.Cache.links, breaks: &d.Cache.breaks}
+	return &Pipeline{d: d, o: o, links: &d.Cache.links, breaks: &d.Cache.breaks, notes: &d.Cache.notes}
 }
 
 // promptVersion is stored on every result and compared by the unchanged
@@ -124,8 +183,11 @@ func (p *Pipeline) promptVersion() string {
 // triaged with the current prompts, in which case there is no result.
 //
 // An error means a dependency failed (the store or the model endpoint) and
-// the record should be retried. Bad model output is never an error: it
-// produces a result with status extraction_failed or review.
+// the record should be retried. That includes a model call in the middle of
+// the record (link, breaking, decide): a result stored without its answer
+// would be skipped as already triaged on every replay. Bad model output is
+// never an error: it produces a result with status extraction_failed or
+// review.
 func (p *Pipeline) Run(ctx context.Context, rec cve.Record) (res cve.Result, skip bool, err error) {
 	// One record is handled by one goroutine, so the tally needs no lock.
 	cost := &tally{}
@@ -159,6 +221,9 @@ func (p *Pipeline) Run(ctx context.Context, rec cve.Record) (res cve.Result, ski
 		}
 		hash += holdersHash(holders)
 	}
+	var sc scanResult
+	sc.hits, sc.fix, sc.ordered = p.scanHits(rec.ID)
+	hash += p.inventoryHash(rec, sc.hits)
 	priorHash, priorPrompt, priorPriority, err := p.d.Seen.Prior(ctx, rec.ID)
 	if err != nil {
 		return cve.Result{}, false, fmt.Errorf("prior lookup: %w", err)
@@ -169,7 +234,9 @@ func (p *Pipeline) Run(ctx context.Context, rec cve.Record) (res cve.Result, ski
 
 	// Enrich: the advisory text is what the feed does not include.
 	docs := p.d.Fetcher.Advisories(ctx, rec.References, firstVendor(rec))
-	sources := []Source{{Name: "nvd", Text: rec.Description}}
+	// Cleaned like a fetched advisory; the length cap is the text's own, so
+	// nothing is cut.
+	sources := []Source{{Name: "nvd", Text: fetch.Sanitize(rec.Description, len(rec.Description))}}
 	if listed := publisherProducts(rec); listed != "" {
 		sources = append(sources, Source{Name: "publisher product list", Text: listed})
 	}
@@ -191,6 +258,7 @@ func (p *Pipeline) Run(ctx context.Context, rec cve.Record) (res cve.Result, ski
 		InputHash:        hash,
 		TriagedAt:        p.o.Now().UTC(),
 		Version:          rec.Version,
+		Input:            rec,
 	}
 	res.Signals.KEV = kev
 	// Until extraction says otherwise, "do we run it?" is answered from the
@@ -198,13 +266,14 @@ func (p *Pipeline) Run(ctx context.Context, rec cve.Record) (res cve.Result, ski
 	// keeps its P1 even if extraction fails.
 	// A code scan that found this CVE in a module we build is the same
 	// answer from better evidence: the module path and version, not a name.
-	var sc scanResult
-	sc.hits, sc.fix, sc.ordered = p.scanHits(rec.ID)
 	known := p.publisherProductInInventory(rec) || len(sc.hits) > 0
 	facts := Facts{KEV: kev, InInventory: known, EPSS: rec.Signals.EPSS, CVSS: rec.Signals.CVSSScore,
 		Affected: cve.Unknown, Precondition: cve.Unknown}
 	// A package with a close name is reason enough to read the advisory.
-	candidate := slices.ContainsFunc(rec.Affected, func(a cve.Affected) bool { return len(p.d.Inventory.Candidates(a.Product)) > 0 })
+	candidate := slices.ContainsFunc(rec.Affected, func(a cve.Affected) bool {
+		c, _ := p.d.Inventory.Candidates([]string{a.Vendor}, a.Product)
+		return len(c) > 0
+	})
 
 	if p.o.Mode == ModeSingle {
 		return p.runSingle(ctx, rec, sources, known || candidate, facts, res, sc, holders)
@@ -229,7 +298,9 @@ func (p *Pipeline) Run(ctx context.Context, rec cve.Record) (res cve.Result, ski
 		return cve.Result{}, false, err
 	}
 	if !got.ok {
-		p.extractionFailed(ctx, &res, sc, holders, facts, "The affected product could not be extracted reliably; needs a human look.")
+		if err := p.extractionFailed(ctx, &res, sc, holders, facts, "The affected product could not be extracted reliably; needs a human look."); err != nil {
+			return cve.Result{}, false, err
+		}
 		return res, false, nil
 	}
 	res.Extraction = got.ext
@@ -239,35 +310,60 @@ func (p *Pipeline) Run(ctx context.Context, rec cve.Record) (res cve.Result, ski
 	if err != nil {
 		return cve.Result{}, false, err
 	}
+	markRepoOrg(res.Sources, res.Match.Assets)
 
 	// Step 5: decide inside the rule bounds.
-	res.Decision = p.decide(ctx, rec, got.ext, res.Match, res.Remediation, facts)
+	if res.Decision, err = p.decide(ctx, rec, got.ext, res.Match, res.Remediation, facts); err != nil {
+		return cve.Result{}, false, err
+	}
 	res.Match.BlastRadius = blastRadius(holders, res.Match.Assets)
-	res.Decision.Rationale += holdersNote(res.Match.BlastRadius)
+	res.Decision.Rationale += holdersNote(res.Match.BlastRadius) + classNote(facts, res.Match)
 
 	// Step 6: check and branch.
-	action, failed := check(rec, class, got.ext, got.claimed, got.backed, docs)
+	action, failed := check(rec, class, got.ext, got.claimed, got.backed, got.dropped, docs)
 	action, failed = withMatchChecks(action, failed, facts, res.Match)
 	res.FailedChecks = failed
 	switch {
-	case nameOnly(res.Match):
-		res.Status = cve.StatusReview
-		res.ReviewReason = nameOnlyReason
 	case action == Publish:
 		res.Status = cve.StatusPublished
 	case action == Review:
 		res.Status = cve.StatusReview
 		res.ReviewReason = strings.Join(failed, "; ")
 	case action == Verify:
-		// A failed second opinion is no reason to lose the first: the
-		// result goes to review, unless the worker is shutting down.
-		agreed, err := p.verify(ctx, rec, sources, got.ext)
+		// A failed second opinion is no reason to lose the first: only this
+		// step is tried again (VerifyRetry), and if it never runs the result
+		// goes to review, unless the worker is shutting down. A 4xx the
+		// request itself causes (retry.Permanent) goes to review at once.
+		// A verifier on the main model's breaker gets ErrOpen while it is
+		// open, and only the consumer's gate probes and closes it, so a
+		// retry here would be refused again: the record is held instead,
+		// like any other call the breaker refuses.
+		var agreed bool
+		var refused error
+		tries := 0
+		err := retry.Do(ctx, p.o.VerifyRetry, func(ctx context.Context) error {
+			tries++
+			var err error
+			agreed, err = p.verify(ctx, rec, sources, got.ext)
+			switch {
+			case errors.Is(err, llm.ErrOpen):
+				refused = err
+				return retry.Permanent(err)
+			case err != nil && ctx.Err() == nil:
+				p.observe(Call{Step: "verify", Outcome: OutcomeVerifyFailed, Err: err, CVE: rec.ID, Attempt: tries})
+			}
+			return err
+		})
 		switch {
+		case refused != nil:
+			// Not wrapped in Permanent: the consumer dead-letters those.
+			return cve.Result{}, false, refused
 		case err != nil && ctx.Err() != nil:
 			return cve.Result{}, false, err
 		case err != nil:
+			p.observe(Call{Step: "verify", Outcome: OutcomeVerifyExhausted, Err: err, CVE: rec.ID, Attempt: tries})
 			res.Status = cve.StatusReview
-			res.ReviewReason = "the second extraction did not run: " + truncate(err.Error(), 200)
+			res.ReviewReason = fmt.Sprintf("%s: the second extraction did not run (tries: %d): %s", VerifyError, tries, truncate(err.Error(), 200))
 		case !agreed:
 			res.Status = cve.StatusReview
 			res.ReviewReason = "the second extraction disagreed with the first"
@@ -287,75 +383,88 @@ type scanResult struct {
 
 // extractionFailed fills in a result whose extraction failed in either
 // mode. What the scan found does not depend on the model; the rules decide.
-func (p *Pipeline) extractionFailed(ctx context.Context, res *cve.Result, sc scanResult, holders []graph.Affected, facts Facts, rationale string) {
+// The error is a failed breaking-change call.
+func (p *Pipeline) extractionFailed(ctx context.Context, res *cve.Result, sc scanResult, holders []graph.Affected, facts Facts, rationale string) error {
 	res.Status = cve.StatusExtractionFailed
 	if len(sc.hits) > 0 {
 		res.Match = withScan(cve.Match{}, sc.hits)
 		res.Remediation = scanRemediation(sc.hits, sc.fix, sc.ordered)
 		facts.Affected, facts.Reachable = cve.Yes, res.Match.Reachable
+		facts.Class = classOf(res.Match.Assets)
 		labelLinks(&res.Match)
-		p.fixVerdicts(ctx, res)
+		if err := p.fixVerdicts(ctx, res); err != nil {
+			return err
+		}
+		markRepoOrg(res.Sources, res.Match.Assets)
 	}
 	res.Decision = cve.Decision{Priority: FallbackPriority(facts), DecidedBy: "rules", Rationale: rationale}
 	res.Match.BlastRadius = blastRadius(holders, res.Match.Assets)
-	res.Decision.Rationale += holdersNote(res.Match.BlastRadius)
+	res.Decision.Rationale += holdersNote(res.Match.BlastRadius) + classNote(facts, res.Match)
+	return nil
 }
 
 // matchInventory fills in res.Match and res.Remediation from a validated
 // extraction, the publisher's product data and the scans, and returns the
 // facts with what the match established. Both modes use it. The only model
 // calls are the narrow same-package and breaking-change questions.
-// The error is only ever the context's.
+// The error is a failed model call or the context's.
 func (p *Pipeline) matchInventory(ctx context.Context, rec cve.Record, ext cve.Extraction, class cve.AssetClass, sources []Source, sc scanResult, res *cve.Result, facts Facts) (Facts, error) {
-	res.Match = match.Match(p.d.Inventory, ext)
-	// The publisher's structured ranges can confirm that a version we run
-	// is affected when the advisory text gave no range. They are never used
-	// to clear one: publishers fill these fields too loosely for a "not
-	// affected" to be trusted over the advisory.
-	if res.Match.Affected == cve.Unknown && len(ext.AffectedRanges) == 0 {
-		byPublisher := ext
-		byPublisher.AffectedRanges = p.publisherRanges(rec, res.Match.Assets)
-		if m := match.Match(p.d.Inventory, byPublisher); m.Affected == cve.Yes {
-			res.Match = m
-		}
+	// Each asset is judged on the text's ranges and the publisher's for its
+	// product together (match.Affected): either may say yes or no, a range
+	// bounded at both ends outweighs one that is not, and a range with no
+	// upper bound counts only when nothing says where the flaw ends.
+	var err error
+	if res.Match, err = p.judge(ctx, rec, ext.AffectedRanges, match.Match(p.d.Inventory, ext)); err != nil {
+		return facts, err
 	}
 	// The model may name a component (WebKitGTK) where the publisher names
 	// the product we run (RHEL 9), or one product of several. Its answer
 	// can add to the match, never remove the publisher's: every publisher
-	// product we run stays in, as "affected unknown" unless the publisher's
-	// own ranges confirm it. The model's versions are not applied to these
-	// assets; they belong to the name the model gave.
+	// product we run stays in, judged on the publisher's ranges alone
+	// ("affected unknown" when it lists none). The model's versions are not
+	// applied to these assets; they belong to the name the model gave.
 	byModel := res.Match.InInventory && res.Match.Affected != cve.No
 	other := cve.Extraction{Preconditions: ext.Preconditions, Mitigation: ext.Mitigation}
 	for _, a := range rec.Affected {
-		other.Vendor, other.Product, other.AffectedRanges = a.Vendor, a.Product, nil
-		m := match.Match(p.d.Inventory, other)
-		other.AffectedRanges = p.publisherRanges(rec, m.Assets)
-		if c := match.Match(p.d.Inventory, other); c.Affected == cve.Yes {
-			m = c
+		other.Vendor, other.Product = a.Vendor, a.Product
+		judged, err := p.judge(ctx, rec, nil, match.Match(p.d.Inventory, other))
+		if err != nil {
+			return facts, err
 		}
-		res.Match = merge(res.Match, m)
+		res.Match = merge(res.Match, judged)
 	}
 	// Packages whose name is only close to the advisory's: the model says
 	// whether they are the same software, code decides the rest.
-	res.Match = p.linkNames(ctx, rec, ext, sources, res.Match, sc.hits, facts.KEV)
-	if ctx.Err() != nil {
-		return facts, ctx.Err()
+	if res.Match, err = p.linkNames(ctx, rec, ext, sources, res.Match, sc.hits, facts.KEV); err != nil {
+		return facts, err
 	}
 	byModel = res.Match.InInventory && res.Match.Affected != cve.No && (byModel ||
-		slices.ContainsFunc(res.Match.Assets, func(a cve.AssetHit) bool { return a.LinkedBy == "model" }))
+		slices.ContainsFunc(res.Match.Assets, func(a cve.AssetHit) bool { return a.LinkedBy == "model" || a.LinkedBy == LinkedOnRecheck }))
 	// The model's fixed versions fit only an asset the model's name matched.
 	if byModel {
 		res.Remediation = match.Remediate(res.Match, ext, class)
 	} else {
 		res.Remediation = match.Remediate(res.Match, cve.Extraction{Mitigation: ext.Mitigation}, class)
 	}
+	// No usable fix in the text: the publisher's range for the asset Remediate
+	// chose may still name one. Upgrade, never bump: the fixer opens pull
+	// requests only for a bump, and a publisher bound need not be a release.
+	if r := res.Remediation; r != nil && r.Action == cve.ActionMitigate {
+		if i := slices.IndexFunc(res.Match.Assets, func(a cve.AssetHit) bool { return a.Affected != cve.No }); i >= 0 {
+			if to := match.FixFromRanges(r.From, p.publisherRanges(rec, res.Match.Assets[i:i+1])); to != "" {
+				r.Action, r.To = cve.ActionUpgrade, to
+			}
+		}
+	}
 	res.Match = withScan(res.Match, sc.hits)
 	labelLinks(&res.Match)
 	if fix := scanRemediation(sc.hits, sc.fix, sc.ordered); fix != nil && (res.Remediation == nil || res.Remediation.Action != cve.ActionBump) {
 		res.Remediation = fix
 	}
-	p.fixVerdicts(ctx, res)
+	if err := p.fixVerdicts(ctx, res); err != nil {
+		return facts, err
+	}
+	// A fetch cut short by shutdown is not an error, but its result is partial.
 	if ctx.Err() != nil {
 		return facts, ctx.Err()
 	}
@@ -364,6 +473,7 @@ func (p *Pipeline) matchInventory(ctx context.Context, rec cve.Record, ext cve.E
 		facts.Affected = res.Match.Affected
 		facts.Precondition = res.Match.PreconditionMet
 		facts.Reachable = res.Match.Reachable
+		facts.Class = classOf(res.Match.Assets)
 		if len(sc.hits) > 0 {
 			// The repository whose code calls the vulnerable function, if any does.
 			worst := sc.hits[max(0, slices.IndexFunc(sc.hits, func(h cve.AssetHit) bool { return h.Reachable == cve.Yes }))]
@@ -409,9 +519,13 @@ func (p *Pipeline) observe(c Call) {
 
 // merge adds to m the assets of add that m does not hold yet. An asset both
 // hold keeps m's answer, but is marked name-only if add found it that way.
+// An asset is one version in one manifest: copies in other manifests stay
+// apart, so each keeps its class (classOf).
 func merge(m, add cve.Match) cve.Match {
 	for _, h := range add.Assets {
-		if i := slices.IndexFunc(m.Assets, func(have cve.AssetHit) bool { return have.Name == h.Name }); i >= 0 {
+		if i := slices.IndexFunc(m.Assets, func(have cve.AssetHit) bool {
+			return have.Name == h.Name && have.Version == h.Version && have.Repo == h.Repo && have.Source == h.Source
+		}); i >= 0 {
 			// A vendor compared under another name settles the name-only doubt.
 			if nameOnly := m.Assets[i].NameOnly && h.NameOnly; h.MatchedBy != "" || nameOnly != m.Assets[i].NameOnly {
 				m.Assets = slices.Clone(m.Assets)
@@ -436,6 +550,61 @@ func merge(m, add cve.Match) cve.Match {
 	return m
 }
 
+// judge judges each asset of m again with judgeHit and sums up m. The
+// error is judgeHit's.
+func (p *Pipeline) judge(ctx context.Context, rec cve.Record, text []cve.Range, m cve.Match) (cve.Match, error) {
+	if !m.InInventory {
+		return m, nil
+	}
+	m.Assets = slices.Clone(m.Assets)
+	m.Affected, m.PreconditionMet = cve.No, cve.No
+	for i := range m.Assets {
+		h := &m.Assets[i]
+		if err := p.judgeHit(ctx, rec, text, h); err != nil {
+			return m, err
+		}
+		if h.Affected == cve.Yes || h.Affected == cve.Unknown && m.Affected == cve.No {
+			m.Affected = h.Affected
+		}
+		if h.Affected != cve.No && (h.Precondition == cve.Yes || h.Precondition == cve.Unknown && m.PreconditionMet == cve.No) {
+			m.PreconditionMet = h.Precondition
+		}
+	}
+	return m, nil
+}
+
+// judgeHit sets whether h is affected from the text's ranges and the
+// publisher's for its product. When only a range with no upper bound holds
+// h's version, the package's release notes may name the fix that closes it;
+// if they do not, h.OpenEnded says why and the result goes to review. The
+// error is a failed release-notes model call (FixFromNotes).
+func (p *Pipeline) judgeHit(ctx context.Context, rec cve.Record, text []cve.Range, h *cve.AssetHit) error {
+	pub := p.publisherRanges(rec, []cve.AssetHit{*h})
+	h.OpenEnded, h.NotesFix = "", ""
+	affected, open := match.Affected(h.Version, text, pub, "")
+	h.Affected = affected
+	if !open {
+		return nil
+	}
+	fixes, why, err := p.FixFromNotes(ctx, rec.ID, *h)
+	if err != nil {
+		return err
+	}
+	if len(fixes) > 0 {
+		fix := match.FixFor(h.Version, fixes)
+		h.Affected, open = match.Affected(h.Version, text, pub, fix)
+		if !open {
+			h.NotesFix = fix
+		}
+		// Still open: every fix is below h's version on another line (a backport), or does not compare.
+		why = "the release notes name the fix in " + strings.Join(fixes, ", ") + ", none on the line of " + h.Version + " or above it"
+	}
+	if open {
+		h.OpenEnded = why
+	}
+	return nil
+}
+
 // publisherProductInInventory reports whether any product named by the
 // CVE's publisher is something we run. It is the only inventory signal
 // available before extraction.
@@ -446,6 +615,45 @@ func (p *Pipeline) publisherProductInInventory(rec cve.Record) bool {
 		}
 	}
 	return false
+}
+
+// inventoryHash puts the inventory entries the triage reads before any model
+// call into the input hash: the publisher's products we run, every asset of
+// those product names whatever its vendor (sameName), the packages with a
+// close name, and the scan hits. A new match or a new version is then
+// a new input. Sorted, so the order of the inventory file does not matter.
+// "" when nothing matches, so the hash of a CVE we do not run is unchanged.
+// shortcut: an asset that matches only a name the model extracts, not one the
+// record lists, is not covered (that name is known only after the model
+// runs); hash match.Match on it too if such assets turn out to be common.
+func (p *Pipeline) inventoryHash(rec cve.Record, hits []cve.AssetHit) string {
+	var facts []string
+	add := func(v any) {
+		b, _ := json.Marshal(v) // plain structs and string maps: cannot fail
+		facts = append(facts, string(b))
+	}
+	for _, a := range rec.Affected {
+		for _, x := range p.d.Inventory.Lookup(a.Vendor, a.Product) {
+			add(x)
+		}
+		for _, x := range p.sameName(a.Product) {
+			add(x)
+		}
+		// The same call as the candidate check in Run, so the hash covers what it reads.
+		c, _ := p.d.Inventory.Candidates([]string{a.Vendor}, a.Product)
+		for _, x := range c {
+			add(x)
+		}
+	}
+	for _, h := range hits {
+		add(h)
+	}
+	if len(facts) == 0 {
+		return ""
+	}
+	slices.Sort(facts)
+	sum := sha256.Sum256([]byte(strings.Join(slices.Compact(facts), "\n")))
+	return "+inventory:" + hex.EncodeToString(sum[:])
 }
 
 // publisherRanges returns the affected ranges the publisher lists for the
@@ -514,7 +722,12 @@ func (p *Pipeline) lookupHits(rec cve.Record) []cve.AssetHit {
 func publisherProducts(rec cve.Record) string {
 	var b strings.Builder
 	for i, a := range rec.Affected {
-		if i == 10 || a.Product == "" || a.Product == "n/a" {
+		// shortcut: only the first 10 entries are listed, to keep a long
+		// affected list from crowding the advisory text; measure before raising it.
+		if i == 10 {
+			break
+		}
+		if a.Product == "" || a.Product == "n/a" {
 			continue
 		}
 		fmt.Fprintf(&b, "vendor: %s; product: %s\n", a.Vendor, a.Product)

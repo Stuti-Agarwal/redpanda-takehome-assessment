@@ -24,7 +24,12 @@ const (
 // SinglePromptVersion is the prompt version of single-call mode. Bump it
 // whenever singleSystem, prompts/single.json or Bounds changes.
 // single-v5.1: the single-v5 prompt text; a P1 now needs KEV or a call path.
-const SinglePromptVersion = "single-v5.1"
+// single-v5.2: the same text; a CVE pinned only in template code is at most P2.
+// single-v5.4: the prompt states that P1 rule; DEPLOYMENT shows a call path
+// (after single-v5.3 on fix/path-classes).
+// single-v5.5: repair problems name a value by field and index, never by
+// its text, and a version no accepted quote contains is dropped on its own.
+const SinglePromptVersion = "single-v5.5"
 
 // maxSourceChars caps each source text in the one prompt. Advisory pages
 // are already cut by the fetcher; this also bounds the feed's description.
@@ -60,7 +65,7 @@ asset_class, one of:
 Extraction rules:
 ` + extractRules + `
 Priority, decided last and only from the facts you extracted, the DEPLOYMENT block and the publisher version ranges block:
-- P1 patch now: actively exploited, or trivially exploitable on an exposed system we run. P2 patch in the current cycle. P3 schedule. P4 no action needed (including anything we do not run).
+- P1 patch now: only when known_exploited is true or code_scan_found_a_call_path is true in the DEPLOYMENT block; otherwise P2 at most. P2 patch in the current cycle. P3 schedule. P4 no action needed (including anything we do not run).
 - rationale: one or two sentences a busy engineer can act on, naming the affected asset.
 - confidence: your certainty from 0 to 1 that the whole answer is complete and correct.
 ` + publisherRangesRule
@@ -84,7 +89,8 @@ type singleAnswer struct {
 type checked struct {
 	class           cve.AssetClass
 	ext             cve.Extraction
-	claimed, backed int // quote counts from ValidateExtraction
+	claimed, backed int      // quote counts from ValidateExtraction
+	dropped         []string // values dropped one by one, as field[index]
 	priority        cve.Priority
 	rationale       string
 }
@@ -178,27 +184,21 @@ func (p *Pipeline) deployment(rec cve.Record, f Facts) string {
 	assets := []asset{}
 	for _, a := range rec.Affected {
 		for _, hit := range p.d.Inventory.Lookup(a.Vendor, a.Product) {
+			// shortcut: the same cap of 10 as the publisher product list, not
+			// measured; the decision rests on the match, not on this list.
 			if len(assets) < 10 {
 				assets = append(assets, asset{hit.Name, hit.Product, hit.Version, hit.Notes})
 			}
 		}
 	}
 	b, _ := json.MarshalIndent(struct {
-		Assets []asset `json:"assets_we_run_matching_the_publisher_product"`
-		KEV    bool    `json:"known_exploited"`
-		EPSS   float64 `json:"epss"`
-		CVSS   float64 `json:"cvss_score"`
-	}{assets, f.KEV, f.EPSS, f.CVSS}, "", " ")
+		Assets   []asset `json:"assets_we_run_matching_the_publisher_product"`
+		KEV      bool    `json:"known_exploited"`
+		EPSS     float64 `json:"epss"`
+		CVSS     float64 `json:"cvss_score"`
+		CallPath bool    `json:"code_scan_found_a_call_path,omitempty"`
+	}{assets, f.KEV, f.EPSS, f.CVSS, f.Reachable == cve.Yes}, "", " ")
 	return string(b)
-}
-
-// singleRepairMessage sends a rejected answer back with the reasons. The
-// answer was written by a model that had just read untrusted text, so it is
-// wrapped as data like any other source, and cut to a bounded length.
-func singleRepairMessage(previous string, problems []string) string {
-	return wrapUntrusted("your previous answer", truncate(previous, 2000)) +
-		"\n\nThat answer failed these checks:\n- " + strings.Join(problems, "\n- ") +
-		"\n\nReturn the corrected JSON object only. Remove anything you cannot support with an exact quote from the sources."
 }
 
 // ask makes the one call, and one repair call if the first answer fails the
@@ -219,7 +219,7 @@ func (p *Pipeline) ask(ctx context.Context, rec cve.Record, sources []Source, f 
 		var kept checked // the cleaned answer, when the product survived the checks
 		if len(problems) == 0 {
 			clean, claimed, backed, errs := ValidateExtraction(ans.Extraction, sources)
-			kept = checked{class, clean, claimed, backed, priority, truncate(strings.TrimSpace(ans.Rationale), maxRationale)}
+			kept = checked{class, clean, claimed, backed, dropped(errs), priority, truncate(strings.TrimSpace(ans.Rationale), maxRationale)}
 			if len(errs) == 0 {
 				guard(res, GuardSchema, "pass", "")
 				guard(res, GuardEvidence, "pass", "")
@@ -249,7 +249,7 @@ func (p *Pipeline) ask(ctx context.Context, rec cve.Record, sources []Source, f 
 			guard(res, failed, "fail", detail)
 			return checked{}, false, nil
 		}
-		prompt, step = user+"\n\n"+singleRepairMessage(raw, problems), "repair"
+		prompt, step = user+"\n\n"+repairMessage(raw, problems), "repair"
 	}
 	return checked{}, false, nil // not reached
 }
@@ -260,7 +260,10 @@ func (p *Pipeline) runSingle(ctx context.Context, rec cve.Record, sources []Sour
 	sources, cut := capSources(sources, maxSourceChars)
 	guard(&res, GuardInput, map[bool]string{false: "pass", true: "truncated"}[cut], "")
 
-	got, ok, err := p.ask(ctx, rec, sources, facts, &res)
+	// The model is shown the code scan's call path, the other P1 signal (Bounds).
+	ask := facts
+	ask.Reachable = withScan(cve.Match{}, sc.hits).Reachable
+	got, ok, err := p.ask(ctx, rec, sources, ask, &res)
 	if err != nil {
 		return cve.Result{}, false, err
 	}
@@ -269,7 +272,9 @@ func (p *Pipeline) runSingle(ctx context.Context, rec cve.Record, sources []Sour
 		// rationale. The priority comes from the rules and the publisher's
 		// own product data.
 		res.AssetClass = cve.ClassUnknown
-		p.extractionFailed(ctx, &res, sc, holders, facts, "The model's answer failed validation twice; decided by rules and needs a human look.")
+		if err := p.extractionFailed(ctx, &res, sc, holders, facts, "The model's answer failed validation twice; decided by rules and needs a human look."); err != nil {
+			return cve.Result{}, false, err
+		}
 		return res, false, nil
 	}
 	res.AssetClass = got.class
@@ -285,6 +290,7 @@ func (p *Pipeline) runSingle(ctx context.Context, rec cve.Record, sources []Sour
 	if err != nil {
 		return cve.Result{}, false, err
 	}
+	markRepoOrg(res.Sources, res.Match.Assets)
 	guard(&res, GuardInventory, map[bool]string{false: "not_in_inventory", true: "in_inventory"}[facts.InInventory], "")
 
 	bounded, outcome := boundPriority(got.priority, facts)
@@ -302,19 +308,16 @@ func (p *Pipeline) runSingle(ctx context.Context, rec cve.Record, sources []Sour
 	}
 	guard(&res, GuardCompare, outcome, fmt.Sprintf("model %s, rules %s", got.priority, FallbackPriority(facts)))
 	res.Match.BlastRadius = blastRadius(holders, res.Match.Assets)
-	res.Decision.Rationale += holdersNote(res.Match.BlastRadius)
+	res.Decision.Rationale += holdersNote(res.Match.BlastRadius) + classNote(facts, res.Match)
 
-	action, failed := check(rec, got.class, got.ext, got.claimed, got.backed, res.Sources)
+	action, failed := check(rec, got.class, got.ext, got.claimed, got.backed, got.dropped, res.Sources)
 	action, failed = withMatchChecks(action, failed, facts, res.Match)
 	res.FailedChecks = failed
 	guard(&res, GuardConfidence, string(action), "")
 	switch {
 	case outcome == "disagree":
 		res.Status = cve.StatusReview
-		res.ReviewReason = fmt.Sprintf("the model's priority (%s) is more than one level from the rule-based priority (%s)", got.priority, final)
-	case nameOnly(res.Match):
-		res.Status = cve.StatusReview
-		res.ReviewReason = nameOnlyReason
+		res.ReviewReason = strings.Join(append([]string{fmt.Sprintf("the model's priority (%s) is more than one level from the rule-based priority (%s)", got.priority, final)}, failed...), "; ")
 	case action == Publish:
 		res.Status = cve.StatusPublished
 	case action == Review:

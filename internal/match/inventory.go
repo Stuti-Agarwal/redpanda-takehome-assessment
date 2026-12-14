@@ -1,6 +1,6 @@
 // Inventory and Asset; Load reads and validates the inventory file once at startup.
-// Lookup(vendor, product) over normalised names; ByPackage(repo, package) for assets that came from a scanned manifest.
-// normalize: lowercase, strip punctuation, apply the vendor alias table.
+// Lookup(vendor, product) over normalised names, or over the leading words of a product name under the same vendor; ByPackage(repo, package) for assets that came from a scanned manifest.
+// Normalize: lowercase, strip punctuation, apply the vendor alias table.
 
 package match
 
@@ -27,6 +27,11 @@ type Asset struct {
 	Package string `json:"package,omitempty"`
 	Source  string `json:"source,omitempty"`
 	Repo    string `json:"repo,omitempty"`
+	// Dev: the manifest lists the package for development only (an npm
+	// "dev": true entry, Composer packages-dev, Pipfile develop, a Poetry
+	// group other than main), so it is not in the runtime. Set only by a
+	// scan, and only where the manifest says.
+	Dev bool `json:"dev,omitempty"`
 	// Notes are deployment facts used to test preconditions, for example
 	// {"active_directory_auth_enabled": "yes", "internet_facing": "no"}.
 	Notes map[string]string `json:"notes,omitempty"`
@@ -39,6 +44,8 @@ type Inventory struct {
 	byProduct map[string][]Asset
 	byPackage map[string][]Asset
 	byStem    map[string][]Asset // scanned packages by Stem of the package name
+	byWord    map[string][]Asset // scanned packages by FirstWord of the package name
+	byPrefix  map[string][]Asset // hand-written assets by each run of leading words of the product, shorter than the whole name
 	aliases   map[string]string
 }
 
@@ -66,6 +73,8 @@ func New(assets []Asset, aliases map[string]string) (*Inventory, error) {
 		byProduct: map[string][]Asset{},
 		byPackage: map[string][]Asset{},
 		byStem:    map[string][]Asset{},
+		byWord:    map[string][]Asset{},
+		byPrefix:  map[string][]Asset{},
 		aliases:   map[string]string{},
 	}
 	for from, to := range aliases {
@@ -77,13 +86,20 @@ func New(assets []Asset, aliases map[string]string) (*Inventory, error) {
 			errs = append(errs, fmt.Errorf("asset %d: name and product are required", i))
 			continue
 		}
-		key := inv.normalize(a.Product)
+		key := inv.Normalize(a.Product)
 		inv.byProduct[key] = append(inv.byProduct[key], a)
 		if a.Package != "" {
 			inv.byPackage[packageKey(a.Repo, a.Package)] = append(inv.byPackage[packageKey(a.Repo, a.Package)], a)
 			if stem := Stem(a.Package); stem != "" {
 				inv.byStem[stem] = append(inv.byStem[stem], a)
 			}
+			if w := FirstWord(a.Package); w != "" {
+				inv.byWord[w] = append(inv.byWord[w], a)
+			}
+			continue
+		}
+		for _, p := range LeadingWords(a.Product) {
+			inv.byPrefix[p] = append(inv.byPrefix[p], a)
 		}
 	}
 	return inv, errors.Join(errs...)
@@ -95,25 +111,39 @@ func New(assets []Asset, aliases map[string]string) (*Inventory, error) {
 // product name alone decides: publishers file one product under several
 // vendor names (Spring Framework under "Spring" and "VMware", Debian's
 // redis), and a wrong extra match is seen by a person while a miss is silent.
+// With no product of that name, a hand-written asset whose product starts
+// with product's words ("vCenter" for "vCenter Server") is returned when the
+// vendor is named on both sides and the same: leading words alone ("Red
+// Hat") name too many products.
 //
 // shortcut: a generic product name ("Server") can match another vendor's
 // product; key assets by CPE or purl when the inventory carries them.
 func (inv *Inventory) Lookup(vendor, product string) []Asset {
+	key := inv.Normalize(product)
 	var out []Asset
-	for _, a := range inv.byProduct[inv.normalize(product)] {
+	for _, a := range inv.byProduct[key] {
 		if inv.vendorAgrees(vendor, a) {
 			out = append(out, a)
 		}
 	}
-	if len(out) == 0 {
-		return inv.byProduct[inv.normalize(product)]
+	if len(out) > 0 {
+		return out
+	}
+	if all := inv.byProduct[key]; len(all) > 0 {
+		return all
+	}
+	want := inv.Normalize(vendor)
+	for _, a := range inv.byPrefix[key] {
+		if want != "" && want != "na" && want == inv.Normalize(a.Vendor) {
+			out = append(out, a)
+		}
 	}
 	return out
 }
 
 // vendorAgrees reports whether vendor does not contradict the asset's.
 func (inv *Inventory) vendorAgrees(vendor string, a Asset) bool {
-	want, have := inv.normalize(vendor), inv.normalize(a.Vendor)
+	want, have := inv.Normalize(vendor), inv.Normalize(a.Vendor)
 	return want == "" || want == "na" || have == "" || want == have
 }
 
@@ -126,15 +156,50 @@ func (inv *Inventory) ByPackage(repo, pkg string) []Asset {
 
 func packageKey(repo, pkg string) string { return repo + "\x00" + strings.ToLower(pkg) }
 
-// normalize makes names comparable and applies the alias table, so
+// Normalize makes names comparable and applies the alias table, so
 // "Octopus Deploy, Inc." and "octopus" can be configured to match. Product
 // names go through the same table ("Grafana OSS" for Grafana).
-func (inv *Inventory) normalize(name string) string {
+func (inv *Inventory) Normalize(name string) string {
 	c := clean(name)
 	if to, ok := inv.aliases[c]; ok {
 		return to
 	}
 	return c
+}
+
+// Spellings returns every name, lowercase letters and digits, that Normalize
+// turns into key: each alias that leads to key, and key itself unless the
+// alias table sends it elsewhere. graph.Keys emits them as the router's keys,
+// so the router reads an alias as the worker does.
+func (inv *Inventory) Spellings(key string) []string {
+	var out []string
+	if to, ok := inv.aliases[key]; !ok || to == key {
+		out = append(out, key)
+	}
+	for from, to := range inv.aliases {
+		if to == key && from != key {
+			out = append(out, from)
+		}
+	}
+	return out
+}
+
+// LeadingWords returns each run of product's leading words shorter than the
+// whole name, joined as Normalize joins them: "vCenter Server" gives
+// [vcenter], "Red Hat OpenShift" gives [red redhat].
+func LeadingWords(product string) []string {
+	w := words(product)
+	var out []string
+	for k := 1; k < len(w); k++ {
+		out = append(out, strings.Join(w[:k], ""))
+	}
+	return out
+}
+
+// words splits name at every character that is not a letter or digit and
+// lowercases each part: "vCenter Server" is [vcenter server].
+func words(name string) []string {
+	return strings.FieldsFunc(strings.ToLower(name), func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) })
 }
 
 // clean lowercases and keeps only letters and digits.

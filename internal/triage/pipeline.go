@@ -509,13 +509,14 @@ func (p *Pipeline) publisherProductInInventory(rec cve.Record) bool {
 }
 
 // inventoryHash puts the inventory entries the triage reads before any model
-// call into the input hash: the publisher's products we run, the packages
-// with a close name, and the scan hits. A new match or a new version is then
+// call into the input hash: the publisher's products we run, every asset of
+// those product names whatever its vendor (sameName), the packages with a
+// close name, and the scan hits. A new match or a new version is then
 // a new input. Sorted, so the order of the inventory file does not matter.
 // "" when nothing matches, so the hash of a CVE we do not run is unchanged.
-// shortcut: an asset that matches only the name the model extracts is not
-// covered (it is known only after the model runs); hash match.Match on that
-// name too if such assets turn out to be common.
+// shortcut: an asset that matches only a name the model extracts, not one the
+// record lists, is not covered (that name is known only after the model
+// runs); hash match.Match on it too if such assets turn out to be common.
 func (p *Pipeline) inventoryHash(rec cve.Record, hits []cve.AssetHit) string {
 	var facts []string
 	add := func(v any) {
@@ -524,6 +525,9 @@ func (p *Pipeline) inventoryHash(rec cve.Record, hits []cve.AssetHit) string {
 	}
 	for _, a := range rec.Affected {
 		for _, x := range p.d.Inventory.Lookup(a.Vendor, a.Product) {
+			add(x)
+		}
+		for _, x := range p.sameName(a.Product) {
 			add(x)
 		}
 		// The same call as the candidate check in Run, so the hash covers what it reads.

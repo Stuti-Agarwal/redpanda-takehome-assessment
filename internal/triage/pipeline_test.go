@@ -302,13 +302,19 @@ func TestInventoryChangeRetriages(t *testing.T) {
 	first := run(t, setup{llm: goodLLM(0.9, "P2"), assets: []match.Asset{unrelated}}, acme)
 	moved := handWritten
 	moved.Version = "5.3.50"
-	for name, before := range map[string][]match.Asset{
-		"match added":     {unrelated},
-		"version changed": {unrelated, moved},
+	// otherVendor is a scanned package of the same product name under another
+	// vendor. Only an extraction with no vendor matches it, on the name alone
+	// (see linkNames), so the record's vendor-narrowed lookup never sees it.
+	otherVendor := scanned
+	otherVendor.Vendor, otherVendor.Name = "Other", "billing/go.mod:other.example/server@5.3.10"
+	for name, c := range map[string]struct{ before, now []match.Asset }{
+		"match added":           {[]match.Asset{unrelated}, []match.Asset{unrelated, handWritten}},
+		"version changed":       {[]match.Asset{unrelated, moved}, []match.Asset{unrelated, handWritten}},
+		"name-only match added": {[]match.Asset{unrelated, handWritten}, []match.Asset{unrelated, handWritten, otherVendor}},
 	} {
-		seen := fakeSeen{hash: run(t, setup{llm: goodLLM(0.9, "P2"), assets: before}, acme).InputHash, prompt: Prompts}
+		seen := fakeSeen{hash: run(t, setup{llm: goodLLM(0.9, "P2"), assets: c.before}, acme).InputHash, prompt: Prompts}
 		llm := goodLLM(0.9, "P2")
-		_, skip, err := setup{llm: llm, seen: seen, assets: []match.Asset{unrelated, handWritten}}.pipeline(t).Run(context.Background(), acme)
+		_, skip, err := setup{llm: llm, seen: seen, assets: c.now}.pipeline(t).Run(context.Background(), acme)
 		if err != nil || skip || llm.total() == 0 {
 			t.Errorf("%s: skip=%v err=%v calls=%d; want a fresh triage", name, skip, err, llm.total())
 		}

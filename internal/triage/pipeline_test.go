@@ -446,7 +446,8 @@ func TestDroppedVersionIsAFailedCheck(t *testing.T) {
 	llm := goodLLM(0.9, "P2")
 	llm.answers["extract"] = []string{string(answer)}
 	llm.answers["verify"] = []string{string(answer)}
-	page := fakeFetcher{{URL: advisory[0].URL, Text: advisory[0].Text + " Version 6.1.0 added LDAP login.", VendorDomain: true}}
+	page := slices.Clone(advisory) // the advisory with one more version in its text
+	page[0].Text += " Version 6.1.0 added LDAP login."
 	res := run(t, setup{llm: llm, docs: page}, acme)
 	if !slices.ContainsFunc(res.FailedChecks, func(r string) bool { return strings.HasSuffix(r, ": affected_ranges[1]") }) || llm.calls["verify"] == 0 {
 		t.Errorf("failed checks %q, verify calls %d; want affected_ranges[1] named and a second extraction", res.FailedChecks, llm.calls["verify"])

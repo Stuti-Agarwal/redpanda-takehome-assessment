@@ -146,6 +146,8 @@ func TestWithMatchChecks(t *testing.T) {
 		"verify becomes review":             {Verify, []string{reasonNoAdvisory}, notRan, noCallPath, Review, unreached},
 		"after an existing review":          {Review, []string{reasonNoQuote}, ran, nameOnlyPkg, Review, reasonNameOnlyPackage},
 		"other vendor's name, after verify": {Verify, []string{reasonNoAdvisory}, ran, otherVendor, Review, nameOnlyReason},
+		"unsettled bound":                   {Publish, nil, Facts{InInventory: true, Affected: cve.Unknown, Unsettled: []string{"affected_ranges[0]"}}, exact, Review, reasonUnsettledBound + "affected_ranges[0]"},
+		"unsettled bound, not ours":         {Publish, nil, Facts{Unsettled: []string{"affected_ranges[0]"}}, cve.Match{}, Publish, ""},
 	} {
 		got, reasons := withMatchChecks(c.action, c.failed, c.f, c.m)
 		if got != c.want {

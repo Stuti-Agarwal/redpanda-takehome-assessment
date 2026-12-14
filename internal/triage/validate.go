@@ -82,7 +82,9 @@ func atWordBounds(text, sub string) bool {
 		start, end := from+i, from+i+len(sub)
 		before, _ := utf8.DecodeLastRuneInString(text[:start])
 		after, _ := utf8.DecodeRuneInString(text[end:])
-		if !(start > 0 && word(before) && word(first)) && !(end < len(text) && word(after) && word(last)) {
+		joinedBefore := start > 0 && word(before) && word(first)
+		joinedAfter := end < len(text) && word(after) && word(last)
+		if !joinedBefore && !joinedAfter {
 			return true
 		}
 		from = start + 1

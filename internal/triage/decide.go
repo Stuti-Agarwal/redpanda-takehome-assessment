@@ -32,7 +32,7 @@ type Facts struct {
 	CVSS  float64
 	// Unsettled names the ranges dropped because the model did not settle
 	// which bound their own quote states (settleBounds). It sends the result
-	// to review.
+	// to review when we hold the product.
 	Unsettled []string
 }
 

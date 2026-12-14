@@ -117,7 +117,7 @@ func withMatchChecks(action Action, failed []string, f Facts, m cve.Match) (Acti
 	if f.KEV && f.InInventory && f.Affected == cve.No {
 		review = append(review, reasonKEVNotAffected)
 	}
-	if len(f.Unsettled) > 0 {
+	if len(f.Unsettled) > 0 && f.InInventory {
 		review = append(review, reasonUnsettledBound+strings.Join(f.Unsettled, ", "))
 	}
 	if r := notReached(f, m); r != "" {

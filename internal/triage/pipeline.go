@@ -122,6 +122,18 @@ func (p *Pipeline) promptVersion() string {
 	return Prompts
 }
 
+// keepsEPSS reports whether rec differs from the stored result only in that
+// EPSS was unavailable this time: its hash with the stored EPSS put back
+// matches the stored hash, which also proves the stored result had EPSS.
+// Re-triaging it would replace a decision made with EPSS by one made without.
+func (p *Pipeline) keepsEPSS(rec cve.Record, kev bool, priorEPSS float64, priorHash, rest string) bool {
+	if !rec.Signals.EPSSUnavailable {
+		return false
+	}
+	rec.Signals.EPSS, rec.Signals.EPSSUnavailable = priorEPSS, false
+	return rec.InputHash(kev)+rest == priorHash
+}
+
 // Run triages one record. skip is true when the same input was already
 // triaged with the current prompts, in which case there is no result.
 //
@@ -143,7 +155,8 @@ func (p *Pipeline) Run(ctx context.Context, rec cve.Record) (res cve.Result, ski
 	}
 	kev = kev || rec.Signals.KEV
 
-	hash := rec.InputHash(kev)
+	base := rec.InputHash(kev)
+	hash := base
 	// A scan verdict is part of the input: when it changes, the stored
 	// result no longer counts as "already triaged".
 	// Every repository's verdict counts, not only the strongest: a second
@@ -161,11 +174,11 @@ func (p *Pipeline) Run(ctx context.Context, rec cve.Record) (res cve.Result, ski
 		}
 		hash += holdersHash(holders)
 	}
-	priorHash, priorPrompt, priorPriority, err := p.d.Seen.Prior(ctx, rec.ID)
+	priorHash, priorPrompt, priorPriority, priorEPSS, err := p.d.Seen.Prior(ctx, rec.ID)
 	if err != nil {
 		return cve.Result{}, false, fmt.Errorf("prior lookup: %w", err)
 	}
-	if priorHash == hash && priorPrompt == p.promptVersion() {
+	if priorPrompt == p.promptVersion() && (priorHash == hash || p.keepsEPSS(rec, kev, priorEPSS, priorHash, hash[len(base):])) {
 		return cve.Result{}, true, nil
 	}
 

@@ -241,12 +241,16 @@ func TestReads(t *testing.T) {
 		t.Errorf("History of a missing CVE: %v, %v", h, err)
 	}
 
-	hash, prompt, priority, err := s.Prior(ctx, "CVE-2026-10002")
-	if err != nil || hash != "hash-1" || prompt != "v2" || priority != "P1" {
-		t.Errorf("Prior = %q %q %q, %v", hash, prompt, priority, err)
+	// The stored EPSS comes from the result's signals; 0 when it has none.
+	if _, err := s.pool.Exec(ctx, `UPDATE triage SET payload = payload || '{"signals":{"epss":0.6}}' WHERE cve_id = 'CVE-2026-10002'`); err != nil {
+		t.Fatal(err)
 	}
-	if hash, prompt, priority, err := s.Prior(ctx, "CVE-2026-99999"); err != nil || hash+prompt+priority != "" {
-		t.Errorf("Prior of a missing CVE = %q %q %q, %v", hash, prompt, priority, err)
+	hash, prompt, priority, epss, err := s.Prior(ctx, "CVE-2026-10002")
+	if err != nil || hash != "hash-1" || prompt != "v2" || priority != "P1" || epss != 0.6 {
+		t.Errorf("Prior = %q %q %q %v, %v", hash, prompt, priority, epss, err)
+	}
+	if hash, prompt, priority, epss, err := s.Prior(ctx, "CVE-2026-99999"); err != nil || hash+prompt+priority != "" || epss != 0 {
+		t.Errorf("Prior of a missing CVE = %q %q %q %v, %v", hash, prompt, priority, epss, err)
 	}
 
 	if _, err := s.pool.Exec(ctx, `INSERT INTO kev (cve_id, entry) VALUES ('CVE-2026-10001', '{}')`); err != nil {

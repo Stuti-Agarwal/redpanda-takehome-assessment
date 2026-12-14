@@ -143,16 +143,16 @@ func (s *Store) Listed(ctx context.Context, id string) (bool, error) {
 
 // Prior returns what is stored for a CVE from its last triage, or empty
 // strings when there is none.
-func (s *Store) Prior(ctx context.Context, id string) (inputHash, promptVersion, priority string, err error) {
+func (s *Store) Prior(ctx context.Context, id string) (inputHash, promptVersion, priority string, epss float64, err error) {
 	ctx, cancel := context.WithTimeout(ctx, queryTimeout)
 	defer cancel()
-	err = s.pool.QueryRow(ctx, `SELECT input_hash, prompt_version, priority FROM triage WHERE cve_id = $1`, id).
-		Scan(&inputHash, &promptVersion, &priority)
+	err = s.pool.QueryRow(ctx, `SELECT input_hash, prompt_version, priority, coalesce((payload -> 'signals' ->> 'epss')::float8, 0)
+		FROM triage WHERE cve_id = $1`, id).Scan(&inputHash, &promptVersion, &priority, &epss)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return "", "", "", nil
+		return "", "", "", 0, nil
 	}
 	if err != nil {
-		return "", "", "", fmt.Errorf("prior lookup %s: %w", id, err)
+		return "", "", "", 0, fmt.Errorf("prior lookup %s: %w", id, err)
 	}
-	return inputHash, promptVersion, priority, nil
+	return inputHash, promptVersion, priority, epss, nil
 }

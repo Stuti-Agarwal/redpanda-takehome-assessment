@@ -57,7 +57,9 @@ type Signals struct {
 	CVSSScore   float64 `json:"cvss_score,omitempty"`
 	// EPSSUnavailable: the EPSS lookup failed when the record was routed,
 	// so EPSS is unknown and its 0 is not a score. In InputHash, so a result
-	// decided while EPSS was unknown is triaged again once EPSS is back.
+	// decided while EPSS was unknown is triaged again once EPSS is back. A
+	// record whose only change is this flag keeps a stored result that had
+	// EPSS (triage.Pipeline.keepsEPSS).
 	EPSSUnavailable bool `json:"epss_unavailable,omitempty"`
 }
 

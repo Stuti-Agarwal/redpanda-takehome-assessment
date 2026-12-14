@@ -65,10 +65,13 @@ type fakeKEV struct {
 
 func (f fakeKEV) Listed(context.Context, string) (bool, error) { return f.listed, f.err }
 
-type fakeSeen struct{ hash, prompt, priority string }
+type fakeSeen struct {
+	hash, prompt, priority string
+	epss                   float64
+}
 
-func (f fakeSeen) Prior(context.Context, string) (string, string, string, error) {
-	return f.hash, f.prompt, f.priority, nil
+func (f fakeSeen) Prior(context.Context, string) (string, string, string, float64, error) {
+	return f.hash, f.prompt, f.priority, f.epss, nil
 }
 
 const (
@@ -288,6 +291,36 @@ func TestUnchangedSkip(t *testing.T) {
 		_, skip, err := setup{llm: llm, seen: c.seen, kev: fakeKEV{listed: c.kev}}.pipeline(t).Run(context.Background(), c.rec)
 		if err != nil || skip || llm.total() == 0 {
 			t.Errorf("%s: skip=%v err=%v calls=%d; want a fresh triage", name, skip, err, llm.total())
+		}
+	}
+}
+
+// An EPSS outage alone does not re-triage: the stored result was decided
+// with EPSS, and one decided without it must not replace it. CVSS 6.9 with
+// EPSS 0.6 puts the scores in a higher band than CVSS alone.
+func TestEPSSOutageKeepsTheStoredResult(t *testing.T) {
+	scored := acme
+	scored.Signals = cve.Signals{CVSSScore: 6.9, EPSS: 0.6}
+	stored := fakeSeen{hash: run(t, setup{llm: goodLLM(0.9, "P2")}, scored).InputHash, prompt: Prompts, priority: "P2", epss: 0.6}
+	outage := scored
+	outage.Signals = cve.Signals{CVSSScore: 6.9, EPSSUnavailable: true}
+	changed := outage
+	changed.Description += " More detail."
+	noEPSS := stored
+	noEPSS.hash = run(t, setup{llm: goodLLM(0.9, "P2")}, outage).InputHash
+	for name, c := range map[string]struct {
+		seen fakeSeen
+		rec  cve.Record
+		skip bool
+	}{
+		"only EPSS unavailable":           {stored, outage, true},
+		"EPSS unavailable, input changed": {stored, changed, false},
+		"stored without EPSS, EPSS back":  {noEPSS, scored, false},
+	} {
+		llm := goodLLM(0.9, "P2")
+		_, skip, err := setup{llm: llm, seen: c.seen}.pipeline(t).Run(context.Background(), c.rec)
+		if err != nil || skip != c.skip {
+			t.Errorf("%s: skip=%v err=%v, want skip=%v", name, skip, err, c.skip)
 		}
 	}
 }

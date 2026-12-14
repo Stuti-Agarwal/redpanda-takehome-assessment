@@ -252,6 +252,8 @@ services:
       LLM_MODEL: ${LLM_MODEL:-gemma4:e4b-it-q4_K_M-text}
       LLM_FALLBACK_URL: ${LLM_FALLBACK_URL:-}
       LLM_FALLBACK_MODEL: ${LLM_FALLBACK_MODEL:-}
+      VERIFY_MODEL: ${VERIFY_MODEL:-}
+      VERIFY_BASE_URL: ${VERIFY_BASE_URL:-}
     volumes:
       # Read-only: a -text build reads the downloaded model file the server names; the server does the writing.
       - ollama-models:/root/.ollama:ro

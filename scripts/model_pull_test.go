@@ -114,6 +114,7 @@ func TestModelPullFailureNamesTheSetting(t *testing.T) {
 		"plain name":    {[]string{"LLM_MODEL=typo", "BAD=typo"}, "could not pull typo for LLM_MODEL=typo: check LLM_MODEL"},
 		"text build":    {[]string{"LLM_MODEL=typo-text", "BAD=typo"}, "could not pull typo for LLM_MODEL=typo-text: check LLM_MODEL"},
 		"fallback name": {[]string{"LLM_BASE_URL=" + host + "/v1", "LLM_MODEL=m", "LLM_FALLBACK_URL=" + bundled + "/v1", "LLM_FALLBACK_MODEL=typo", "BAD=typo"}, "could not pull typo for LLM_FALLBACK_MODEL=typo: check LLM_FALLBACK_MODEL"},
+		"verify name":   {[]string{"LLM_MODEL=m", "VERIFY_MODEL=typo", "BAD=typo"}, "could not pull typo for VERIFY_MODEL=typo: check VERIFY_MODEL"},
 	} {
 		out, dir, err := pullScript(t, c.env...)
 		if err == nil || !strings.Contains(out, c.want) || !strings.Contains(out, "file does not exist") {
@@ -121,6 +122,30 @@ func TestModelPullFailureNamesTheSetting(t *testing.T) {
 		}
 		if _, statErr := os.Stat(filepath.Join(dir, "created")); statErr == nil {
 			t.Errorf("%s: built a model after a failed pull", name)
+		}
+	}
+}
+
+// VERIFY_MODEL is stocked here when the verifier can run here: VERIFY_BASE_URL is this server, or it is empty (the
+// endpoint the worker chose) and a main model is stocked here. Unset, nothing more is pulled.
+func TestModelPullVerify(t *testing.T) {
+	const host = "http://host.docker.internal:11434"
+	b := bundled + " "
+	main, verify := b+"show m\n"+b+"pull m\n", b+"show v\n"+b+"pull v\n"
+	for name, c := range map[string]struct {
+		env  []string
+		want string
+	}{
+		"unset: the main model only":                       {[]string{"LLM_MODEL=m"}, main},
+		"no URL, main model here: both":                    {[]string{"LLM_MODEL=m", "VERIFY_MODEL=v"}, main + verify},
+		"no URL, fallback here: both":                      {[]string{"LLM_BASE_URL=" + host + "/v1", "LLM_MODEL=x", "LLM_FALLBACK_URL=" + bundled + "/v1", "LLM_FALLBACK_MODEL=m", "VERIFY_MODEL=v"}, main + verify},
+		"no URL, no main model here: nothing":              {[]string{"LLM_BASE_URL=" + host + "/v1", "LLM_MODEL=m", "VERIFY_MODEL=v"}, ""},
+		"URL is this server, main model elsewhere: verify": {[]string{"LLM_BASE_URL=" + host + "/v1", "LLM_MODEL=m", "VERIFY_MODEL=v", "VERIFY_BASE_URL=" + bundled + "/v1"}, verify},
+		"URL is another server: the main model only":       {[]string{"LLM_MODEL=m", "VERIFY_MODEL=v", "VERIFY_BASE_URL=" + host + "/v1"}, main},
+		"same model, already here":                         {[]string{"LLM_MODEL=m", "VERIFY_MODEL=m", "HAVE=m"}, b + "show m\n" + b + "show m\n"},
+	} {
+		if calls, _ := runPull(t, c.env...); calls != c.want {
+			t.Errorf("%s: calls %q, want %q", name, calls, c.want)
 		}
 	}
 }

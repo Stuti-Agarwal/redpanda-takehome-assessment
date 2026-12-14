@@ -326,7 +326,7 @@ func scanSource(ctx context.Context, s Source, o options) (graph.Snapshot, error
 		default:
 			snap.Findings, snap.ReachScanned = report.Findings, true
 		}
-		snap.Assets = append(snap.Assets, stdlibAssets(s.Name, snap.Findings)...)
+		snap.Assets = append(snap.Assets, stdlibAssets(dir, s.Name, snap.Findings)...)
 	}
 	return snap, nil
 }
@@ -499,25 +499,48 @@ func replaceFile(path string, b []byte) error {
 }
 
 // stdlibAssets gives each go.mod with a govulncheck finding on the standard
-// library one asset, the Go toolchain at the version govulncheck saw, so the
-// finding ties to an asset (reach.Finding.Pins) instead of to nothing.
-// shortcut: the version is the scanning host's toolchain, not the one the
-// service is built with, and a module with no stdlib finding gets no asset;
-// read govulncheck's config go_version for every module when Go CVEs must be
-// matched by version too.
-func stdlibAssets(repo string, findings []reach.Finding) []scan.Asset {
+// library one asset, the Go toolchain that go.mod builds with, so the
+// finding ties to an asset (reach.Finding.Pins) instead of to nothing. The
+// version is the toolchain line's; with only a go line it is the least Go
+// the build may use, marked VersionFloor, so no version range clears it.
+// shortcut: a toolchain line is read as the Go the service is built with,
+// though a newer local Go builds it too, and the stdlib finding of a host
+// whose Go is not that toolchain pins nothing; read the Go version of the
+// built binary or image when Go CVEs must be matched exactly.
+func stdlibAssets(dir, repo string, findings []reach.Finding) []scan.Asset {
 	var out []scan.Asset
 	for _, f := range findings {
-		v := strings.TrimPrefix(f.FoundVersion, "v")
-		name := repo + "/" + f.Source + ":stdlib@" + v
-		if f.Module != "stdlib" || v == "" || slices.ContainsFunc(out, func(a scan.Asset) bool { return a.Name == name }) {
+		if f.Module != "stdlib" || slices.ContainsFunc(out, func(a scan.Asset) bool { return a.Source == f.Source }) {
 			continue
 		}
+		b, err := os.ReadFile(filepath.Join(dir, f.Source))
+		v, floor := goVersion(b)
+		if err != nil || v == "" {
+			continue // no Go version to name the asset by: the finding stays unpinned and is reported so
+		}
 		out = append(out, scan.Asset{
-			Asset: match.Asset{Name: name, Vendor: "golang", Product: "go", Version: v, Ecosystem: "go",
-				Package: "stdlib", Source: f.Source, Repo: repo},
+			Asset: match.Asset{Name: repo + "/" + f.Source + ":stdlib@" + v, Vendor: "golang", Product: "go", Version: v,
+				Ecosystem: "go", Package: "stdlib", Source: f.Source, Repo: repo, VersionFloor: floor},
 			OSVEcosystem: "Go", OSVName: "stdlib",
 		})
 	}
 	return out
+}
+
+// goVersion returns the Go version a go.mod builds with: its toolchain
+// line's ("toolchain go1.27.5"), else its go line's as a floor.
+func goVersion(gomod []byte) (v string, floor bool) {
+	for line := range strings.Lines(string(gomod)) {
+		f := strings.Fields(line)
+		if len(f) < 2 {
+			continue
+		}
+		if t, ok := strings.CutPrefix(f[1], "go"); ok && f[0] == "toolchain" {
+			return t, false // "toolchain default" has no version
+		}
+		if f[0] == "go" && v == "" {
+			v, floor = f[1], true
+		}
+	}
+	return v, floor
 }

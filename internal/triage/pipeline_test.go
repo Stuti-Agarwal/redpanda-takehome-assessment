@@ -1739,3 +1739,19 @@ func TestKEVNotAffectedByVersionGoesToReview(t *testing.T) {
 		}
 	}
 }
+
+// An asset known only by a floor (a go.mod go line) above the fix is not
+// cleared: the build may run a later version on another line, so the match
+// says unknown and the result goes to review. The same asset with an exact
+// version is not affected.
+func TestVersionFloorIsNeverNotAffected(t *testing.T) {
+	for _, floor := range []bool{false, true} {
+		a := handWritten
+		a.Version, a.VersionFloor = "5.3.60", floor
+		res := run(t, setup{llm: goodLLM(0.9, "P2"), docs: advisory, assets: []match.Asset{a}}, acme)
+		review := strings.Contains(res.ReviewReason, reasonVersionFloor)
+		if want := map[bool]cve.Tri{false: cve.No, true: cve.Unknown}[floor]; res.Match.Affected != want || review != floor {
+			t.Errorf("floor %v: affected %s, review reason %q; want %s, floor reason %v", floor, res.Match.Affected, res.ReviewReason, want, floor)
+		}
+	}
+}

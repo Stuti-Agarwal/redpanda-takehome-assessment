@@ -147,3 +147,25 @@ func TestUnpinnedNamesFindingsWithNoAsset(t *testing.T) {
 		t.Error("a nil Index has no findings")
 	}
 }
+
+// A stdlib finding is the scanning host's Go. It pins the toolchain asset
+// only when that is the Go the go.mod builds with: the toolchain line's
+// version, or any version at or above a floor (a go line alone).
+func TestPinsStdlibByToolchainOrFloor(t *testing.T) {
+	f := Finding{Module: "stdlib", FoundVersion: "v1.27.5", Source: "go.mod"}
+	for _, tc := range []struct {
+		version string
+		floor   bool
+		want    bool
+	}{
+		{"1.27.5", false, true},
+		{"1.27.8", false, false}, // built with another Go than the scan saw
+		{"1.27", true, true},
+		{"1.27.6", true, false}, // the host is below the floor
+	} {
+		a := match.Asset{Package: "stdlib", Source: "go.mod", Version: tc.version, VersionFloor: tc.floor}
+		if got := f.Pins(a); got != tc.want {
+			t.Errorf("version %s floor %v: Pins = %v, want %v", tc.version, tc.floor, got, tc.want)
+		}
+	}
+}

@@ -35,6 +35,10 @@ type Asset struct {
 	// group other than main), so it is not in the runtime. Set only by a
 	// scan, and only where the manifest says.
 	Dev bool `json:"dev,omitempty"`
+	// VersionFloor: Version is only the least the build may use (a go.mod
+	// go line with no toolchain line), not the version it runs. Set only by
+	// `scan all` on a Go toolchain asset.
+	VersionFloor bool `json:"version_floor,omitempty"`
 	// Notes are deployment facts used to test preconditions, for example
 	// {"active_directory_auth_enabled": "yes", "internet_facing": "no"}.
 	Notes map[string]string `json:"notes,omitempty"`

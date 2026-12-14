@@ -614,6 +614,7 @@ func (p *Pipeline) judge(ctx context.Context, rec cve.Record, text []cve.Range, 
 // if they do not, h.OpenEnded says why and the result goes to review. The
 // error is a failed release-notes model call (FixFromNotes).
 func (p *Pipeline) judgeHit(ctx context.Context, rec cve.Record, text []cve.Range, h *cve.AssetHit) error {
+	defer match.NotBelowFloor(h) // every return below
 	pub := p.publisherRanges(rec, []cve.AssetHit{*h})
 	h.OpenEnded, h.NotesFix = "", ""
 	// The publisher marks this very version not affected: nothing to weigh.
@@ -767,7 +768,7 @@ func (p *Pipeline) lookupHits(rec cve.Record) []cve.AssetHit {
 	for _, a := range rec.Affected {
 		for _, asset := range p.d.Inventory.Lookup(a.Vendor, a.Product) {
 			if !slices.ContainsFunc(hits, func(h cve.AssetHit) bool { return h.Name == asset.Name }) {
-				hits = append(hits, cve.AssetHit{Name: asset.Name, Version: asset.Version})
+				hits = append(hits, cve.AssetHit{Name: asset.Name, Version: asset.Version, VersionFloor: asset.VersionFloor})
 			}
 		}
 	}

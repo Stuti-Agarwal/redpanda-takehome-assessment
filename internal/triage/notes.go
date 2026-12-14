@@ -103,7 +103,7 @@ func releases(page string) []release {
 // why not. It reads the package's GitHub releases page, the source the
 // breaking-change step reads, through the same fetcher. A failed model call
 // is returned as the error and is not cached, so the worker holds the
-// record and asks again.
+// record and asks again; an answer with no fix is not cached either.
 //
 // shortcut: reads the first releases page only, cut to FETCH_MAX_CHARS; a fix
 // in an older release is not found and the result goes to review. Page back
@@ -155,8 +155,13 @@ func (p *Pipeline) FixFromNotes(ctx context.Context, cveID string, a cve.AssetHi
 			}
 		}
 	}
+	// An answer with no fix is not kept: the page may predate the fixing
+	// release, or the answer may not have parsed. Asking again refetches
+	// nothing within FETCH_CACHE_TTL, but repeats the model calls.
 	// shortcut: kept in this process and never emptied, like the breaking answers.
-	p.notes.Store(key, r)
+	if len(r.fixes) > 0 {
+		p.notes.Store(key, r)
+	}
 	return r.fixes, r.why, nil
 }
 

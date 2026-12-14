@@ -169,7 +169,7 @@ func run(ctx context.Context, getenv func(string) string) error {
 			},
 		}), nil
 	}
-	pipeline, err := worker.NewReloading(ctx, graphStore.Version, build, log)
+	pipeline, err := worker.NewReloading(ctx, graphStore.Version, build, log, metrics)
 	if err != nil {
 		return err
 	}

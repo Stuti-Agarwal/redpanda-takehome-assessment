@@ -1,5 +1,5 @@
 // Metrics struct and NewMetrics: Prometheus counters and histograms on an injected registry.
-// Covers records by outcome, LLM latency and errors, repair attempts, results by status, fetch failures, breaker state, canaries after a model 5xx.
+// Covers records by outcome, LLM latency and errors, repair attempts, results by status, fetch failures, breaker state, canaries after a model 5xx, inventory reload failures and the time the served inventory was built.
 // Passed into adapters and glue; pure logic packages take none.
 
 package ops
@@ -20,6 +20,8 @@ type Metrics struct {
 	FetchFailures  prometheus.Counter       // advisory fetches that failed
 	BreakerOpen    prometheus.Gauge         // 1 while the model is considered down
 	Canaries       *prometheus.CounterVec   // canaries sent after a model 5xx, by answered: true (the record is suspect), false (held)
+	ReloadFailures prometheus.Counter       // inventory rebuilds after a graph load that failed; the worker kept the inventory it had
+	InventoryAt    prometheus.Gauge         // unix time the inventory the worker serves was built
 }
 
 // NewMetrics creates the metrics and registers them on reg.
@@ -50,8 +52,12 @@ func NewMetrics(reg prometheus.Registerer) *Metrics {
 			Name: "triage_breaker_open", Help: "1 while the model is considered down."}),
 		Canaries: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "triage_model_canaries_total", Help: "Canary calls sent after a model server error, by whether the server answered."}, []string{"answered"}),
+		ReloadFailures: prometheus.NewCounter(prometheus.CounterOpts{
+			Name: "triage_inventory_reload_failures_total", Help: "Inventory rebuilds after a graph load that failed; the worker kept serving the inventory it had."}),
+		InventoryAt: prometheus.NewGauge(prometheus.GaugeOpts{
+			Name: "triage_inventory_loaded_timestamp_seconds", Help: "Unix time the inventory the worker serves was built."}),
 	}
 	reg.MustRegister(m.Records, m.HandlerSeconds, m.LLMSeconds, m.LLMWait, m.LLMErrors, m.LLMTokens, m.Repairs,
-		m.Results, m.FetchFailures, m.BreakerOpen, m.Canaries)
+		m.Results, m.FetchFailures, m.BreakerOpen, m.Canaries, m.ReloadFailures, m.InventoryAt)
 	return m
 }

@@ -83,7 +83,8 @@ func TestModelLinksACloseName(t *testing.T) {
 // A product named for its project ("Apache Tomcat", "Spring Framework")
 // shares no stem with the Maven package that ships it, so before the
 // first-word candidates the model was never asked and the CVE came out as
-// "not in inventory" (dev rows CVE-2026-101296 and CVE-2026-41840).
+// "not in inventory" (dev rows CVE-2026-101296 and CVE-2026-41840). The
+// record's vendor must own the package (match.Inventory.Candidates).
 func TestModelIsAskedAboutAPackageOfTheProject(t *testing.T) {
 	for product, coord := range map[string]string{
 		"Apache Tomcat":    "org.apache.tomcat.embed:tomcat-embed-core",
@@ -93,6 +94,11 @@ func TestModelIsAskedAboutAPackageOfTheProject(t *testing.T) {
 		asset := pkg("maven", coord, "5.3.10")
 		asset.Product = coord[strings.LastIndex(coord, ":")+1:]
 		rec := advisoryFor(product)
+		other := run(t, setup{llm: linkLLM(product, yes(quote)), assets: []match.Asset{asset}}, rec)
+		if len(other.Match.NameChecks) != 0 {
+			t.Errorf("%s under vendor vercel: checks %+v", product, other.Match.NameChecks)
+		}
+		rec.Affected[0].Vendor = strings.Fields(product)[0]
 		rec.Description += " " + quote + "."
 		llm := linkLLM(product, yes(quote))
 		res := run(t, setup{llm: llm, assets: []match.Asset{asset}}, rec)
@@ -120,6 +126,7 @@ func TestFirstWordNoGoesToReview(t *testing.T) {
 		for n, named := range []bool{true, false, false} {
 			rec := advisoryFor(product)
 			rec.ID = fmt.Sprintf("CVE-2026-1000%d", n)
+			rec.Affected[0].Vendor = strings.Fields(product)[0]
 			if named {
 				rec.Description += " Maven users should upgrade " + coord + "."
 			}

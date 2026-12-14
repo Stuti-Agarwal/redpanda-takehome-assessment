@@ -48,6 +48,8 @@ func TestCandidates(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The vendor a CVE record names with each product; the others have none.
+	vendors := map[string]string{"Spring Framework": "Spring", "Apache Tomcat": "Apache"}
 	for product, want := range map[string]string{
 		"protobuf.js": "protobufjs google.golang.org/protobuf",
 		"Next.js":     "next", // the hand-written asset has no package and is never a candidate
@@ -61,7 +63,7 @@ func TestCandidates(t *testing.T) {
 		"Django":           "", // a name match already, so django-cms is not asked
 	} {
 		got := ""
-		cands, byWord := inv.Candidates(product)
+		cands, byWord := inv.Candidates([]string{vendors[product]}, product)
 		if wantWord := product == "Spring Framework" || product == "Apache Tomcat"; byWord != wantWord {
 			t.Errorf("Candidates(%q): byWord %v", product, byWord)
 		}

@@ -208,7 +208,7 @@ func (p *Pipeline) Run(ctx context.Context, rec cve.Record) (res cve.Result, ski
 		Affected: cve.Unknown, Precondition: cve.Unknown}
 	// A package with a close name is reason enough to read the advisory.
 	candidate := slices.ContainsFunc(rec.Affected, func(a cve.Affected) bool {
-		c, _ := p.d.Inventory.Candidates(a.Product)
+		c, _ := p.d.Inventory.Candidates([]string{a.Vendor}, a.Product)
 		return len(c) > 0
 	})
 

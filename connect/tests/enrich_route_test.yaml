@@ -215,7 +215,8 @@ tests:
           json_contains: {signals: {epss: 0.1}}
 
   # The worker's candidates reach these too (match.Inventory.Candidates and
-  # Lookup): spring-core and tomcat-embed-core by their first word, the
+  # Lookup): spring-core and tomcat-embed-core by their first word under a
+  # vendor that owns them (Spring, and Apache through the inventory's alias), the
   # hand-written vCenter Server by its leading word under the same vendor.
   # CVSS is low and EPSS is 0, so only product_hit can route them.
   - name: lane priority - a product named by a package's first word or a product's leading words
@@ -231,6 +232,9 @@ tests:
       # The leading-word key needs the same vendor.
       - metadata: {kafka_timestamp_ms: 4, kafka_key: d}
         json_content: {id: CVE-2026-10063, published: "2099-01-01T00:00:00.000", descriptions: [{lang: en, value: "A flaw."}], affected: [{affectedData: [{vendor: Initech, product: vCenter}]}], metrics: {cvssMetricV31: [{type: Primary, cvssData: {version: "3.1", baseScore: 4.3}}]}}
+      # The first-word key needs a vendor that owns the package (match.Inventory.Owners).
+      - metadata: {kafka_timestamp_ms: 5, kafka_key: e}
+        json_content: {id: CVE-2026-10064, published: "2099-01-01T00:00:00.000", descriptions: [{lang: en, value: "A flaw."}], affected: [{affectedData: [{vendor: Initech, product: Spring Framework}]}], metrics: {cvssMetricV31: [{type: Primary, cvssData: {version: "3.1", baseScore: 5.9}}]}}
     output_batches:
       - - metadata_equals: {lane: priority}
           json_contains: {signals: {epss: 0, vendor_hit: false, product_hit: true}}
@@ -238,6 +242,8 @@ tests:
           json_contains: {signals: {epss: 0, vendor_hit: false, product_hit: true}}
         - metadata_equals: {lane: priority}
           json_contains: {signals: {epss: 0, vendor_hit: true, product_hit: true}}
+        - metadata_equals: {lane: ignored}
+          json_contains: {signals: {product_hit: false}}
         - metadata_equals: {lane: ignored}
           json_contains: {signals: {product_hit: false}}
 

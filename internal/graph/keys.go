@@ -14,8 +14,10 @@ var notKey = regexp.MustCompile(`[^a-z0-9]`)
 
 // Keys returns the (kind, key) rows for the inventory: every vendor and
 // product name as enrich_route normalises them (lower case, letters and
-// digits only), the stem and the first word of every scanned package
-// (match.Stem, match.FirstWord), each run of leading words of a
+// digits only), the stem of every scanned package (match.Stem), its first
+// word under each vendor spelling that owns it, with the inventory's vendor
+// aliases ("spring/spring" for org.springframework:spring-core; see
+// match.FirstWord and match.Inventory.Owners), each run of leading words of a
 // hand-written product under its vendor ("vmware/vcenter" for VMware
 // vCenter Server, see match.Inventory.Lookup), and the CVE ids a scan tied
 // to a package we hold. The ("meta", "loaded") row tells an empty
@@ -25,7 +27,8 @@ var notKey = regexp.MustCompile(`[^a-z0-9]`)
 // vendor aliases (as the vendor key does); a publisher spelling the vendor
 // another way reaches the worker only by another key. Pass the aliases in
 // if such a CVE is ever missed.
-func Keys(assets []match.Asset, cves []string) [][2]string {
+func Keys(assets []match.Asset, aliases map[string]string, cves []string) [][2]string {
+	owners, _ := match.New(nil, aliases) // only its alias table is read; with no assets New cannot fail
 	set := map[[2]string]bool{{"meta", "loaded"}: true}
 	for _, a := range assets {
 		v := notKey.ReplaceAllString(strings.ToLower(a.Vendor), "")
@@ -38,7 +41,9 @@ func Keys(assets []match.Asset, cves []string) [][2]string {
 				set[[2]string{"stem", s}] = true
 			}
 			if w := match.FirstWord(a.Package); w != "" {
-				set[[2]string{"word", w}] = true
+				for _, o := range owners.Owners(a.Package) {
+					set[[2]string{"word", o + "/" + w}] = true
+				}
 			}
 		} else if v != "" && v != "na" {
 			for _, p := range match.LeadingWords(a.Product) {

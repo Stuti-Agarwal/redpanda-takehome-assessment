@@ -75,9 +75,13 @@ pipeline:
           # asks the model whether it is the same software.
           root.stems = this.affected.map_each(a -> a.product.apply("stem")).filter(s -> s != "").unique()
           # A scanned package whose first word is a word of the product
-          # (spring-core for Spring Framework) is a candidate too; the "word"
-          # keys hold those first words (match.FirstWord).
-          root.words = this.affected.map_each(a -> a.product.lowercase().re_find_all("[a-z0-9]+")).flatten().unique()
+          # (spring-core for Spring Framework) is a candidate too, when the
+          # vendor named with the product owns the package: equals a whole
+          # segment of its group or owner path. The "word" keys are
+          # owner/first word, one per vendor spelling that owns the package,
+          # aliases included (match.Inventory.Owners), so the vendor here is
+          # only normalised. Unscoped npm and PyPI packages have no owner.
+          root.words = this.affected.map_each(a -> a.product.lowercase().re_find_all("[a-z0-9]+").map_each(w -> a.vendor.lowercase().re_replace_all("[^a-z0-9]", "") + "/" + w)).flatten().unique()
           # A hand-written product whose leading words are the whole product
           # name, under the same vendor (vCenter for VMware vCenter Server,
           # see match.Inventory.Lookup); the "prefix" keys are vendor/words.

@@ -296,16 +296,18 @@ func judgeLink(ans linkAnswer, eco, pkg string, sources []Source) (verdict, quot
 // model in one call (SamePackages).
 func (p *Pipeline) linkNames(ctx context.Context, rec cve.Record, ext cve.Extraction, sources []Source, m cve.Match, hits []cve.AssetHit, kev bool) cve.Match {
 	names := []string{ext.Product}
+	vendors := map[string][]string{ext.Product: {ext.Vendor}} // the vendors named with each product
 	for _, a := range rec.Affected {
 		if !slices.Contains(names, a.Product) {
 			names = append(names, a.Product)
 		}
+		vendors[a.Product] = append(vendors[a.Product], a.Vendor)
 	}
 	type pair struct{ eco, pkg string }
 	var checks []cve.NameCheck
 	groups := map[pair][]match.Asset{}
 	for _, name := range names {
-		asks, byWord := p.d.Inventory.Candidates(name)
+		asks, byWord := p.d.Inventory.Candidates(vendors[name], name)
 		found := len(asks) // asks past this index are exact-name matches
 		// The same name with no vendor to compare on one side is asked too:
 		// a bare name alone does not show it is the same software.

@@ -5,6 +5,7 @@
 package match
 
 import (
+	"maps"
 	"regexp"
 	"slices"
 	"strings"
@@ -49,9 +50,11 @@ func Stem(name string) string {
 // case) is not a candidate: that is a name match already. A product name
 // that reaches no asset and no stem may still be the project a package
 // belongs to, named by the package's first word (tomcat-embed-core for
-// "Apache Tomcat", spring-core for "Spring Framework"); those packages are
-// candidates too, and byWord reports that they were found that way.
-func (inv *Inventory) Candidates(product string) (out []Asset, byWord bool) {
+// "Apache Tomcat", spring-core for "Spring Framework"); such a package is a
+// candidate too when one of vendors, the vendors the CVE record names with
+// product, owns it (see owns), and byWord reports that they were found that
+// way.
+func (inv *Inventory) Candidates(vendors []string, product string) (out []Asset, byWord bool) {
 	if stem := Stem(product); stem != "" {
 		for _, a := range inv.byStem[stem] {
 			if !strings.EqualFold(product, a.Package) {
@@ -65,7 +68,11 @@ func (inv *Inventory) Candidates(product string) (out []Asset, byWord bool) {
 	w := words(product)
 	slices.Sort(w)
 	for _, word := range slices.Compact(w) {
-		out = append(out, inv.byWord[word]...)
+		for _, a := range inv.byWord[word] {
+			if inv.owns(vendors, a) {
+				out = append(out, a)
+			}
+		}
 	}
 	return out, len(out) > 0
 }
@@ -82,4 +89,85 @@ func FirstWord(pkg string) string {
 		return ""
 	}
 	return w[0]
+}
+
+// ownerAliases spells a package owner the way CVE records spell its vendor.
+// It is kept apart from the inventory's alias table because normalize also
+// renames product names, and "springframework" there would rename the
+// product "Spring Framework". Each entry needs a real measured miss:
+// springframework is the Maven group of spring-core, whose CVEs name the
+// vendor "Spring" (CVE-2026-41840 in eval/nvd_eval.json).
+var ownerAliases = map[string]string{"springframework": "spring"}
+
+// owner normalises a vendor or an owner segment for owns: normalize, then
+// ownerAliases.
+func (inv *Inventory) owner(name string) string {
+	c := inv.normalize(name)
+	if to, ok := ownerAliases[c]; ok {
+		return to
+	}
+	return c
+}
+
+// ownerSegments returns the segments of pkg's group or owner path (the part
+// before its last "/" or ":", registry host dropped), split at "/" and ".",
+// each through owner: org, apachesoftwarefoundation, tomcat, embed for
+// org.apache.tomcat.embed:tomcat-embed-core; spf13 for
+// github.com/spf13/cobra; angular for @angular/core. An unscoped npm package
+// or a PyPI package has none.
+func (inv *Inventory) ownerSegments(pkg string) []string {
+	i := strings.LastIndexAny(pkg, "/:")
+	if i < 0 {
+		return nil
+	}
+	parts := strings.Split(pkg[:i], "/")
+	if len(parts) > 1 && strings.Contains(parts[0], ".") {
+		parts = parts[1:] // the registry host: github.com, golang.org
+	}
+	var out []string
+	for _, s := range strings.FieldsFunc(strings.Join(parts, "/"), func(r rune) bool { return r == '/' || r == '.' }) {
+		if s = inv.owner(s); s != "" {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// owns reports whether one of vendors, through owner, equals one whole owner
+// segment of a's package: "Spring" owns org.springframework:spring-core,
+// "Docker" does not own com.github.docker-java:docker-java. An empty vendor
+// or "n/a" owns nothing. A first word alone ("linux", "windows", "spring")
+// names too many unrelated packages; the owner ties the word to the record.
+// An unscoped npm or PyPI package has no owner, so it is never a first-word
+// candidate: in the measured week every such hit (django, flask, express,
+// next, mongoose, pydantic) named a different package.
+//
+// shortcut: a vendor spelled as a GitHub organisation that differs from the
+// group (micronaut-projects for io.micronaut.grpc) is a known miss; widen the
+// rule, or add an ownerAliases entry, when such misses are measured to matter.
+func (inv *Inventory) owns(vendors []string, a Asset) bool {
+	segs := inv.ownerSegments(a.Package)
+	return slices.ContainsFunc(vendors, func(v string) bool {
+		v = inv.owner(v)
+		return v != "" && v != "na" && slices.Contains(segs, v)
+	})
+}
+
+// Owners returns every vendor spelling, lowercase letters and digits as
+// enrich_route writes it, that owns pkg (see owns): its owner segments and
+// each alias that leads to one. graph.Keys makes the router's word keys
+// from them, so the router and Candidates apply one rule.
+func (inv *Inventory) Owners(pkg string) []string {
+	segs := inv.ownerSegments(pkg)
+	if len(segs) == 0 {
+		return nil
+	}
+	var out []string
+	for _, x := range slices.Concat(segs, slices.Collect(maps.Keys(inv.aliases)), slices.Collect(maps.Keys(ownerAliases))) {
+		if !slices.Contains(out, x) && inv.owns([]string{x}, Asset{Package: pkg}) {
+			out = append(out, x)
+		}
+	}
+	slices.Sort(out)
+	return out
 }

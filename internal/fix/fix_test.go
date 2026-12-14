@@ -184,7 +184,7 @@ func (g *github) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	reply := func(status int, v any) {
 		w.WriteHeader(status)
-		_ = json.NewEncoder(w).Encode(v)
+		json.NewEncoder(w).Encode(v)
 	}
 	if r.Method == http.MethodGet && r.URL.Path == "/repos/acme/web-app/pulls" {
 		q := r.URL.Query()
@@ -290,10 +290,8 @@ func TestFixerOpensAPullRequestOnlyForANonBreakingFix(t *testing.T) {
 	for verdict, wantPR := range map[cve.Breaking]bool{cve.BreakNo: true, cve.BreakLikely: false, cve.BreakUnknown: false, "": false} {
 		g := &github{}
 		gh, _ := newGitHub(t, g)
-		res := cve.Result{
-			CVEID: "CVE-2026-10001", Extraction: cve.Extraction{Vendor: "fb55", Product: "css-what"},
-			Remediation: &cve.Remediation{Action: cve.ActionBump, From: "6.1.0", To: "6.2.2", Breaking: verdict},
-		}
+		res := cve.Result{CVEID: "CVE-2026-10001", Extraction: cve.Extraction{Vendor: "fb55", Product: "css-what"},
+			Remediation: &cve.Remediation{Action: cve.ActionBump, From: "6.1.0", To: "6.2.2", Breaking: verdict}}
 		got := Fixer{Dir: dir, GitHub: gh, Log: slog.New(slog.NewTextHandler(io.Discard, nil))}.For(context.Background(), res)
 		if got == nil || got.Diff == "" || (got.PullRequest != "") != wantPR || (len(g.calls) > 0) != wantPR {
 			t.Errorf("verdict %q: %+v, %d requests", verdict, got, len(g.calls))
@@ -462,17 +460,13 @@ func TestFixerUsesTheScannedAssetsPackageAndManifest(t *testing.T) {
 		t.Fatal(err)
 	}
 	f := Fixer{Dir: dir, Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
-	res := cve.Result{
-		CVEID: "CVE-2026-10001", Extraction: cve.Extraction{Vendor: "protobufjs", Product: "protobuf.js"},
-		Remediation: &cve.Remediation{Action: cve.ActionBump, From: "7.2.4", To: "7.6.6"},
-	}
+	res := cve.Result{CVEID: "CVE-2026-10001", Extraction: cve.Extraction{Vendor: "protobufjs", Product: "protobuf.js"},
+		Remediation: &cve.Remediation{Action: cve.ActionBump, From: "7.2.4", To: "7.6.6"}}
 	if got := f.For(context.Background(), res); got != nil {
 		t.Fatalf("proposal from the advisory's name alone: %+v", got)
 	}
-	hit := cve.AssetHit{
-		Name: "shop/web/package-lock.json:protobufjs@7.2.4", Version: "7.2.4", Affected: cve.Yes,
-		Package: "protobufjs", Source: "web/package-lock.json", Repo: "shop",
-	}
+	hit := cve.AssetHit{Name: "shop/web/package-lock.json:protobufjs@7.2.4", Version: "7.2.4", Affected: cve.Yes,
+		Package: "protobufjs", Source: "web/package-lock.json", Repo: "shop"}
 	res.Match.Assets = []cve.AssetHit{hit}
 	got := f.For(context.Background(), res)
 	if got == nil || got.File != "web/package.json" || got.Package != "protobufjs" ||
@@ -529,9 +523,7 @@ func TestDiffAppliesWithGit(t *testing.T) {
 func TestFixerGivesEachRepositoryItsOwnDiff(t *testing.T) {
 	dir := t.TempDir()
 	for repo, version := range map[string]string{"payments": "0.3.5", "search": "0.3.6", "legacy": "0.3.1"} {
-		if err := os.Mkdir(filepath.Join(dir, repo), 0o700); err != nil {
-			t.Fatal(err)
-		}
+		os.Mkdir(filepath.Join(dir, repo), 0o700)
 		mod := "module example.com/" + repo + "\n\ngo 1.27\n\nrequire golang.org/x/text v" + version + "\n"
 		if err := os.WriteFile(filepath.Join(dir, repo, "go.mod"), []byte(mod), 0o600); err != nil {
 			t.Fatal(err)
@@ -543,14 +535,11 @@ func TestFixerGivesEachRepositoryItsOwnDiff(t *testing.T) {
 	fixOf := func(repo, version string, b cve.Breaking) cve.AssetFix {
 		return cve.AssetFix{Asset: asset(repo, version).Name, Package: "golang.org/x/text", From: version, To: "0.3.7", Breaking: b}
 	}
-	res := cve.Result{
-		CVEID: "CVE-2021-38561",
+	res := cve.Result{CVEID: "CVE-2021-38561",
 		Match: cve.Match{Assets: []cve.AssetHit{asset("payments", "0.3.5"), asset("search", "0.3.6"), asset("legacy", "0.3.1"), asset("../escape", "0.3.5"), asset("gone", "0.3.5")}},
 		Remediation: &cve.Remediation{Action: cve.ActionBump, From: "0.3.5", To: "0.3.7", Breaking: cve.BreakNo, Assets: []cve.AssetFix{
 			fixOf("payments", "0.3.5", cve.BreakNo), fixOf("search", "0.3.6", cve.BreakLikely), fixOf("legacy", "0.3.1", cve.BreakYes),
-			fixOf("../escape", "0.3.5", cve.BreakNo), fixOf("gone", "0.3.5", cve.BreakNo),
-		}},
-	}
+			fixOf("../escape", "0.3.5", cve.BreakNo), fixOf("gone", "0.3.5", cve.BreakNo)}}}
 	first := Fixer{Dir: dir, Log: slog.New(slog.NewTextHandler(io.Discard, nil))}.For(context.Background(), res)
 	if first == nil || !strings.Contains(first.Diff, "-require golang.org/x/text v0.3.5") {
 		t.Fatalf("first proposal: %+v", first)
@@ -586,7 +575,7 @@ func (g *repos) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	g.calls = append(g.calls, call)
 	reply := func(status int, v any) {
 		w.WriteHeader(status)
-		_ = json.NewEncoder(w).Encode(v)
+		json.NewEncoder(w).Encode(v)
 	}
 	rest, _ := strings.CutPrefix(r.URL.Path, "/repos/acme/")
 	name, rest, _ := strings.Cut(rest, "/")
@@ -623,29 +612,21 @@ func TestFixerOpensOnePullRequestPerRepository(t *testing.T) {
 	}
 	versions := map[string]string{"payments": "0.3.5", "search": "0.3.6", "web": "0.3.6", "reports": "0.3.5"}
 	for repo, version := range versions {
-		if err := os.Mkdir(filepath.Join(dir, repo), 0o700); err != nil {
-			t.Fatal(err)
-		}
+		os.Mkdir(filepath.Join(dir, repo), 0o700)
 		if err := os.WriteFile(filepath.Join(dir, repo, "go.mod"), []byte(mod(repo, version)), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if err := os.Mkdir(filepath.Join(dir, "payments", "tool"), 0o700); err != nil {
-		t.Fatal(err)
-	}
+	os.Mkdir(filepath.Join(dir, "payments", "tool"), 0o700)
 	if err := os.WriteFile(filepath.Join(dir, "payments", "tool", "go.mod"), []byte(mod("tool", "0.3.5")), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	result := func() cve.Result {
-		res := cve.Result{
-			CVEID:       "CVE-2021-38561",
-			Remediation: &cve.Remediation{Action: cve.ActionBump, From: "0.3.5", To: "0.3.7", Breaking: cve.BreakNo},
-		}
+		res := cve.Result{CVEID: "CVE-2021-38561",
+			Remediation: &cve.Remediation{Action: cve.ActionBump, From: "0.3.5", To: "0.3.7", Breaking: cve.BreakNo}}
 		for _, repo := range []string{"payments", "search", "web", "reports"} {
-			a := cve.AssetHit{
-				Name: repo + "/go.mod:golang.org/x/text@" + versions[repo], Version: versions[repo], Affected: cve.Yes,
-				Package: "golang.org/x/text", Source: "go.mod", Repo: repo,
-			}
+			a := cve.AssetHit{Name: repo + "/go.mod:golang.org/x/text@" + versions[repo], Version: versions[repo], Affected: cve.Yes,
+				Package: "golang.org/x/text", Source: "go.mod", Repo: repo}
 			b := cve.BreakNo
 			if repo == "reports" {
 				b = cve.BreakLikely

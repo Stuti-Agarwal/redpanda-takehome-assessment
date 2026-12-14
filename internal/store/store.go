@@ -6,7 +6,6 @@ package store
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"time"
 
@@ -27,7 +26,7 @@ func New(ctx context.Context, dsn string) (*Store, error) {
 	pool, err := pgxpool.New(ctx, dsn)
 	if err != nil {
 		// pgx can echo parts of the DSN; the caller logs only this message.
-		return nil, errors.New("open database pool: invalid DATABASE_URL")
+		return nil, fmt.Errorf("open database pool: invalid DATABASE_URL")
 	}
 	if err := pool.Ping(ctx); err != nil {
 		pool.Close()

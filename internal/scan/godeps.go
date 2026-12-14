@@ -83,7 +83,7 @@ func goGraph(ctx context.Context, dir string, graph func(context.Context, string
 // what go.mod itself says, already in the graph as DECLARES.
 func goGraphDeps(source string, out []byte, pinned map[string]string) []Dep {
 	var deps []Dep
-	for line := range strings.SplitSeq(string(out), "\n") {
+	for _, line := range strings.Split(string(out), "\n") {
 		f := strings.Fields(line)
 		if len(f) != 2 {
 			continue

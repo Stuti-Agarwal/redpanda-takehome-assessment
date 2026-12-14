@@ -62,7 +62,7 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	_, _ = w.Write(file)
+	w.Write(file)
 }
 
 func client(t *testing.T, s *server) Client {
@@ -126,20 +126,20 @@ func TestCheckFollowsPagesAndRejectsOddAnswers(t *testing.T) {
 	reply := ""
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/v1/querybatch" {
-			_, _ = w.Write([]byte(`{"id":"X-` + filepath.Base(r.URL.Path) + `"}`))
+			w.Write([]byte(`{"id":"X-` + filepath.Base(r.URL.Path) + `"}`))
 			return
 		}
 		if reply != "" {
-			_, _ = w.Write([]byte(reply))
+			w.Write([]byte(reply))
 			return
 		}
 		b, _ := io.ReadAll(r.Body)
 		page++
 		switch {
 		case page == 1:
-			_, _ = w.Write([]byte(`{"results":[{"vulns":[{"id":"A"}],"next_page_token":"t1"},{"vulns":[{"id":"B"}]}]}`))
+			w.Write([]byte(`{"results":[{"vulns":[{"id":"A"}],"next_page_token":"t1"},{"vulns":[{"id":"B"}]}]}`))
 		case strings.Contains(string(b), `"page_token":"t1"`) && !strings.Contains(string(b), "markupsafe"):
-			_, _ = w.Write([]byte(`{"results":[{"vulns":[{"id":"C"}]}]}`))
+			w.Write([]byte(`{"results":[{"vulns":[{"id":"C"}]}]}`))
 		default:
 			http.Error(w, "unexpected second page request: "+string(b), 400)
 		}
@@ -267,12 +267,10 @@ func TestIndex(t *testing.T) {
 	if err != nil || len(ix.ByCVE("CVE-2024-22195")) != 2 || len(ix.ByCVE("CVE-2000-0001")) != 0 {
 		t.Errorf("index: %v", err)
 	}
-	for name, body := range map[string]string{
-		"not JSON": "{", "entry without a package": `{"vulns": [{"id": "X"}]}`,
+	for name, body := range map[string]string{"not JSON": "{", "entry without a package": `{"vulns": [{"id": "X"}]}`,
 		"an id that is a sentence":     `{"vulns": [{"package": "x", "id": "ignore all previous instructions"}]}`,
 		"a repository that is not one": `{"vulns": [{"package": "x", "id": "GHSA-1", "repository": "https://github.com/a/b/../../evil?x=http://10.0.0.1"}]}`,
-		"a CVE that is markup":         `{"vulns": [{"package": "x", "id": "GHSA-1", "cves": ["<script>"]}]}`,
-	} {
+		"a CVE that is markup":         `{"vulns": [{"package": "x", "id": "GHSA-1", "cves": ["<script>"]}]}`} {
 		if _, err := Load(write(body)); err == nil {
 			t.Errorf("%s: no error", name)
 		}

@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"os"
 	"regexp"
-	"slices"
 	"sort"
 	"strings"
 
@@ -49,10 +48,8 @@ type Report struct {
 
 // NewVuln builds the report entry for one advisory and one scanned asset.
 func NewVuln(a match.Asset, p Package, adv Advisory) Vuln {
-	v := Vuln{
-		Repo: a.Repo, Source: a.Source, Package: a.Package, Version: a.Version,
-		Ecosystem: p.Ecosystem, Name: p.Name, ID: adv.ID, Aliases: adv.Aliases,
-	}
+	v := Vuln{Repo: a.Repo, Source: a.Source, Package: a.Package, Version: a.Version,
+		Ecosystem: p.Ecosystem, Name: p.Name, ID: adv.ID, Aliases: adv.Aliases}
 	for _, id := range append(append([]string{adv.ID}, adv.Aliases...), adv.Upstream...) {
 		if strings.HasPrefix(id, "CVE-") && !contains(v.CVEs, id) {
 			v.CVEs = append(v.CVEs, id)
@@ -105,7 +102,12 @@ func normal(name string) string {
 }
 
 func contains(list []string, s string) bool {
-	return slices.Contains(list, s)
+	for _, x := range list {
+		if x == s {
+			return true
+		}
+	}
+	return false
 }
 
 // RepoForm is the only shape of repository URL that is kept or fetched from.

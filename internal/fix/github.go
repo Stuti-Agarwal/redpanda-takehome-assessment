@@ -48,7 +48,7 @@ func (g GitHub) In(scanned string) GitHub {
 		return g
 	}
 	repo := ""
-	for kv := range strings.SplitSeq(g.Repo, ",") {
+	for _, kv := range strings.Split(g.Repo, ",") {
 		if k, v, _ := strings.Cut(kv, "="); strings.TrimSpace(k) == scanned && scanned != "" {
 			repo = strings.TrimSpace(v)
 		}
@@ -191,6 +191,6 @@ func (g GitHub) call(ctx context.Context, method, url string, body, out any) (st
 			return resp.StatusCode, fmt.Errorf("fix: %s %s: unreadable answer", method, strings.TrimPrefix(url, g.API))
 		}
 	}
-	_, _ = io.Copy(io.Discard, limited) // drain so the connection is reused; a failed drain costs only that
+	io.Copy(io.Discard, limited)
 	return resp.StatusCode, nil
 }

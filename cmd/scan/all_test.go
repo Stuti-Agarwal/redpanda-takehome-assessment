@@ -20,12 +20,12 @@ import (
 )
 
 func TestLoadConfig(t *testing.T) {
-	configFile := func(body string) string {
+	write := func(body string) string {
 		p := filepath.Join(t.TempDir(), "repos.json")
-		write(t, p, body)
+		os.WriteFile(p, []byte(body), 0o600)
 		return p
 	}
-	p := configFile(`{"sources": [
+	p := write(`{"sources": [
 		{"name": "web", "git": "git@github.com:example/web.git", "ref": "release/1.x", "reach": true},
 		{"name": "api", "path": "code/api", "owner": "team-a", "service": "api", "sboms": ["api.cdx.json"]},
 		{"name": "lib", "git": "https://example.com/org/lib.git"}]}`)
@@ -56,7 +56,7 @@ func TestLoadConfig(t *testing.T) {
 		"password over ssh": `{"sources": [{"name": "a", "git": "ssh://git:` + secret + `@github.com/o/r.git"}]}`,
 		"misspelt field":    `{"sources": [{"name": "a", "path": "x", "reech": false}]}`,
 	} {
-		_, err := loadConfig(configFile(body))
+		_, err := loadConfig(write(body))
 		if err == nil {
 			t.Errorf("%s: accepted", name)
 		} else if strings.Contains(err.Error(), secret) {
@@ -73,22 +73,12 @@ func git(t *testing.T, dir string, args ...string) {
 	}
 }
 
-func write(t *testing.T, path, content string) {
-	t.Helper()
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
-		t.Fatal(err)
-	}
-}
-
 // A repository made on disk for the test; nothing is fetched from anywhere.
 func TestCloneRunsNothingFromTheRepository(t *testing.T) {
 	origin := t.TempDir()
 	git(t, origin, "init", "-q", "-b", "main")
-	write(t, filepath.Join(origin, "go.mod"), "module example.com/x\n")
-	write(t, filepath.Join(origin, ".gitmodules"), "[submodule \"sub\"]\n\tpath = sub\n\turl = https://example.invalid/sub.git\n")
+	os.WriteFile(filepath.Join(origin, "go.mod"), []byte("module example.com/x\n"), 0o600)
+	os.WriteFile(filepath.Join(origin, ".gitmodules"), []byte("[submodule \"sub\"]\n\tpath = sub\n\turl = https://example.invalid/sub.git\n"), 0o600)
 	git(t, origin, "add", ".")
 	git(t, origin, "commit", "-q", "-m", "one")
 
@@ -100,7 +90,8 @@ func TestCloneRunsNothingFromTheRepository(t *testing.T) {
 	defer func(old string) { gitProtocols = old }(gitProtocols)
 	gitProtocols = "file"
 	// A stale file from an earlier clone must not survive.
-	write(t, filepath.Join(cache, "x", "old.txt"), "")
+	os.MkdirAll(filepath.Join(cache, "x"), 0o700)
+	os.WriteFile(filepath.Join(cache, "x", "old.txt"), nil, 0o600)
 
 	dir, commit, err := clone(context.Background(), cache, src)
 	if err != nil {
@@ -124,11 +115,11 @@ func TestCloneRunsNothingFromTheRepository(t *testing.T) {
 
 	// The next run fetches into the kept copy instead of cloning again, and
 	// leaves nothing of what the run before left.
-	write(t, filepath.Join(origin, "go.mod"), "module example.com/y\n")
+	os.WriteFile(filepath.Join(origin, "go.mod"), []byte("module example.com/y\n"), 0o600)
 	git(t, origin, "commit", "-q", "-am", "two")
-	write(t, filepath.Join(dir, ".git", "kept"), "") // gone if cloned again
-	write(t, filepath.Join(dir, "untracked.txt"), "")
-	write(t, filepath.Join(dir, ".gitmodules"), "edited")
+	os.WriteFile(filepath.Join(dir, ".git", "kept"), nil, 0o600) // gone if cloned again
+	os.WriteFile(filepath.Join(dir, "untracked.txt"), nil, 0o600)
+	os.WriteFile(filepath.Join(dir, ".gitmodules"), []byte("edited"), 0o600)
 	dir, second, err := clone(context.Background(), cache, src)
 	if err != nil {
 		t.Fatal(err)
@@ -153,7 +144,7 @@ func TestCloneRunsNothingFromTheRepository(t *testing.T) {
 	}
 
 	// A copy that cannot be fetched into is replaced by a fresh clone.
-	write(t, filepath.Join(dir, ".git", "HEAD"), "broken")
+	os.WriteFile(filepath.Join(dir, ".git", "HEAD"), []byte("broken"), 0o600)
 	if _, third, err := clone(context.Background(), cache, src); err != nil || third != second {
 		t.Errorf("after a broken copy: %q %v", third, err)
 	}
@@ -162,8 +153,8 @@ func TestCloneRunsNothingFromTheRepository(t *testing.T) {
 // stubGo stands in for the two go commands a scan runs: govulncheck and
 // go mod graph.
 func stubGo(t *testing.T) {
-	realScan, realGraph := scanModule, goModGraph
-	t.Cleanup(func() { scanModule, goModGraph = realScan, realGraph })
+	real, realGraph := scanModule, goModGraph
+	t.Cleanup(func() { scanModule, goModGraph = real, realGraph })
 	goModGraph = func(context.Context, string) ([]byte, error) {
 		return []byte("golang.org/x/text@v0.3.5 golang.org/x/tools@v0.0.0-20180917221912-90fa682c2a6e\n"), nil
 	}
@@ -200,7 +191,7 @@ func TestScanAllKeepsTheLastSnapshotOfAFailedSource(t *testing.T) {
 	}
 
 	// Next run: search cannot be scanned.
-	defer func(saved func(context.Context, Source, options) (graph.Snapshot, error)) { scanOne = saved }(scanOne)
+	defer func(real func(context.Context, Source, options) (graph.Snapshot, error)) { scanOne = real }(scanOne)
 	scanOne = func(ctx context.Context, s Source, o options) (graph.Snapshot, error) {
 		if s.Name == "search" {
 			return graph.Snapshot{}, errors.New("git clone: exit status 128")
@@ -234,7 +225,7 @@ func TestAllWritesTheWorkersFilesFromTheGraph(t *testing.T) {
 	stubGo(t)
 	out := t.TempDir()
 	// Left by an earlier run that did ask OSV.
-	write(t, filepath.Join(out, "vulns.json"), `{"vulns": []}`)
+	os.WriteFile(filepath.Join(out, "vulns.json"), []byte(`{"vulns": []}`), 0o600)
 	if err := all([]string{"-config", "../../seed/repos.json", "-out", out, "-offline", "-merge", "../../seed/infrastructure.json"}); err != nil {
 		t.Fatal(err)
 	}
@@ -343,7 +334,7 @@ func TestCarriedSnapshotsTakeOwnerAndServiceFromTheConfig(t *testing.T) {
 		s.Owner, s.Service = "old-team", "old-service"
 		previous[s.Name] = s
 	}
-	defer func(saved func(context.Context, Source, options) (graph.Snapshot, error)) { scanOne = saved }(scanOne)
+	defer func(real func(context.Context, Source, options) (graph.Snapshot, error)) { scanOne = real }(scanOne)
 	scanOne = func(context.Context, Source, options) (graph.Snapshot, error) {
 		return graph.Snapshot{}, errors.New("git clone: exit status 128")
 	}

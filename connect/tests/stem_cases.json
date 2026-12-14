@@ -1,0 +1,32 @@
+{
+  "id": "CVE-0000-00000",
+  "why": "The stem table both copies of the rule are tested against: match.TestStem (Go) and the enrich_route request_map test (Connect). One row per rule.",
+  "affected": [
+    {"vendor": "", "product": "protobuf.js", "want": "protobuf", "why": "punctuation, suffix js"},
+    {"vendor": "", "product": "protobufjs", "want": "protobuf"},
+    {"vendor": "", "product": "Next.js", "want": "next"},
+    {"vendor": "", "product": "next", "want": "next"},
+    {"vendor": "", "product": "requests", "want": "request", "why": "suffix s"},
+    {"vendor": "", "product": "node-fetch", "want": "fetch", "why": "prefix node"},
+    {"vendor": "", "product": "python-dateutil", "want": "dateutil"},
+    {"vendor": "", "product": "pyyaml", "want": "yaml"},
+    {"vendor": "", "product": "go-redis", "want": "redi", "why": "prefix go, then suffix s: a stem is a key, not a name"},
+    {"vendor": "", "product": "libxml2", "want": "xml2"},
+    {"vendor": "", "product": "@angular/compiler", "want": "compiler", "why": "scope dropped"},
+    {"vendor": "", "product": "guzzlehttp/guzzle", "want": "guzzle", "why": "owner dropped"},
+    {"vendor": "", "product": "org.apache.commons:commons", "want": "", "why": "Maven group dropped; what is left is a common word"},
+    {"vendor": "", "product": "Lodash_Template", "want": "lodashtemplate"},
+    {"vendor": "", "product": "Zürich-Suite", "want": "zürichsuite", "why": "letters outside ASCII are kept"},
+    {"vendor": "", "product": "äöü", "want": "äöü", "why": "the four-character floor counts bytes in both copies"},
+    {"vendor": "", "product": "vuejs", "want": "vuej", "why": "at least four characters must remain after an affix: vue would be too short, so only the s goes"},
+    {"vendor": "", "product": "pyjwt", "want": "pyjwt"},
+    {"vendor": "", "product": "glass", "want": "glas"},
+    {"vendor": "", "product": "vue", "want": "", "why": "no candidates from short names or common words"},
+    {"vendor": "", "product": "S3", "want": ""},
+    {"vendor": "", "product": "server", "want": ""},
+    {"vendor": "", "product": "@babel/core", "want": ""},
+    {"vendor": "", "product": "utils", "want": ""},
+    {"vendor": "", "product": "clients", "want": ""},
+    {"vendor": "", "product": "golang.org/x/v2", "want": ""}
+  ]
+}

@@ -49,6 +49,7 @@ func TestJudgeNotes(t *testing.T) {
 		"not a release on the page":           {fixed(notesFix{"3.13.4", main, ""}), "", "not a release on the page"},
 		"quote from another release":          {fixed(notesFix{"3.12.16", main, ""}), "", "quote is not in that release"},
 		"quote without the CVE":               {fixed(notesFix{"3.13.3", "Security fixes Fixed", ""}), "", "does not name"},
+		"quote that is only the CVE":          {fixed(notesFix{"3.13.3", "CVE-2025-69223", ""}), "", "does not name"},
 		"one bad entry sends all to review":   {fixed(notesFix{"3.13.3", main, ""}, notesFix{"3.12.16", main, ""}), "", "quote is not in that release"},
 		"fixed but no release listed":         {fixed(), "", "could not tell"},
 		"not fixed":                           {notesAnswer{Verdict: "not_fixed"}, "", "no release fixes it"},
@@ -116,5 +117,57 @@ func TestSection(t *testing.T) {
 		if got := section(text, notesFix{"26.8.2", quote, h}); got != want {
 			t.Errorf("heading %q: got %q, want %q", h, got, want)
 		}
+	}
+}
+
+// An answer with no fix is not kept: the page may be read before the fixing
+// release is published, and a model answer may not parse. The next call
+// reads the page and asks again.
+func TestNoFixIsNotCached(t *testing.T) {
+	const id, line = "CVE-2026-96460", "[CVE-2026-96460 ] Token from token exchange can have unlimited expiration"
+	before := releasesPage("Releases github-actions released this 01 Oct 10:12 26.8.1 Bug fixes #1 ")
+	after := releasesPage("Releases github-actions released this 02 Oct 10:12 26.8.2 Security fixes " + line + " #2 ")
+	for name, c := range map[string]struct {
+		first releasesPage
+		notes []string
+	}{
+		"page read before the release": {before, []string{notesJSON("fixed", line, "26.8.2")}},
+		"answer that did not parse":    {after, []string{"not JSON", notesJSON("fixed", line, "26.8.2")}},
+	} {
+		page := c.first
+		llm := &fakeLLM{answers: map[string][]string{"notes": c.notes, "fixline": {`{"fixes_itself":"yes"}`}}}
+		p := New(Deps{LLM: llm, Fetcher: &page, Vulns: osv.NewIndex([]osv.Vuln{{Repo: "r", Source: "s", Package: "keycloak", CVEs: []string{id}, Repository: "https://github.com/keycloak/keycloak"}})},
+			Options{ReleaseNotes: true})
+		hit := cve.AssetHit{Package: "keycloak", Ecosystem: "maven", Repo: "r", Source: "s"}
+		if got, why, err := p.FixFromNotes(context.Background(), id, hit); err != nil || len(got) != 0 || why == "" {
+			t.Fatalf("%s, first read: %q, %q, %v", name, got, why, err)
+		}
+		page = after
+		if got, why, err := p.FixFromNotes(context.Background(), id, hit); err != nil || strings.Join(got, ",") != "26.8.2" {
+			t.Errorf("%s, second read: %q, %q, %v; want the fix in 26.8.2", name, got, why, err)
+		}
+	}
+}
+
+// A no-fix answer is kept for the release text it was given: the same
+// releases do not ask again, a new release that names the CVE does.
+func TestNoFixIsCachedPerReleaseText(t *testing.T) {
+	const id, line = "CVE-2026-96460", "[CVE-2026-96460 ] Token from token exchange can have unlimited expiration"
+	page := releasesPage("Releases github-actions released this 01 Oct 10:12 26.8.1 Known issues " + line + " #1 ")
+	llm := &fakeLLM{answers: map[string][]string{"notes": {`{"verdict":"not_fixed","fixes":[]}`, notesJSON("fixed", line, "26.8.2")}, "fixline": {`{"fixes_itself":"yes"}`}}}
+	p := New(Deps{LLM: llm, Fetcher: &page, Vulns: osv.NewIndex([]osv.Vuln{{Repo: "r", Source: "s", Package: "keycloak", CVEs: []string{id}, Repository: "https://github.com/keycloak/keycloak"}})},
+		Options{ReleaseNotes: true})
+	hit := cve.AssetHit{Package: "keycloak", Ecosystem: "maven", Repo: "r", Source: "s"}
+	for range 2 {
+		if got, _, err := p.FixFromNotes(context.Background(), id, hit); err != nil || len(got) != 0 {
+			t.Fatalf("same releases: %q, %v", got, err)
+		}
+	}
+	if llm.calls["notes"] != 1 {
+		t.Errorf("same releases asked %d times, want 1", llm.calls["notes"])
+	}
+	page = releasesPage("Releases github-actions released this 02 Oct 10:12 26.8.2 Security fixes " + line + " #2 " + string(page))
+	if got, why, err := p.FixFromNotes(context.Background(), id, hit); err != nil || strings.Join(got, ",") != "26.8.2" {
+		t.Errorf("new release: %q, %q, %v; want the fix in 26.8.2", got, why, err)
 	}
 }

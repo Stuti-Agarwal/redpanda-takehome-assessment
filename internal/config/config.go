@@ -190,9 +190,12 @@ func LoadWorker(getenv func(string) string) (Worker, error) {
 	}
 	// The verify retry defaults come from settings the worker already has:
 	// as many tries as any record gets per round (RETRY_ATTEMPTS), and a
-	// first delay of one breaker cooldown (BREAKER_COOLDOWN), the time the
-	// worker already gives a failed model before asking it again. Each delay
-	// doubles up to RETRY_MAX, with full jitter as every retry here.
+	// first delay of up to one breaker cooldown (BREAKER_COOLDOWN), the time
+	// the worker already gives a failed model before asking it again. Each
+	// delay doubles up to RETRY_MAX, with full jitter as every retry here.
+	// They apply only to calls that reached the model: a call the breaker
+	// refuses holds the record (triage.Run), and the breaker's gate decides
+	// when the model is asked again.
 	w.VerifyRetry = Retry{
 		Attempts: e.integer("VERIFY_RETRY_MAX", w.Retry.Attempts),
 		Base:     e.duration("VERIFY_RETRY_BACKOFF", w.BreakerCooldown),

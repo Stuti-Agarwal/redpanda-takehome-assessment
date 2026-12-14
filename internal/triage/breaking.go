@@ -118,13 +118,12 @@ func (p *Pipeline) Breaking(ctx context.Context, cveID string, a cve.AssetHit, t
 		// Every quote must be in the notes, and there must be one.
 		quoted := err == nil && len(ans.Quotes) > 0 && !slices.ContainsFunc(ans.Quotes, func(q string) bool {
 			n := normalizeText(q)
-			return len(n) < minQuoteLen || !slices.ContainsFunc(notes, func(s Source) bool { return strings.Contains(normalizeText(s.Text), n) })
+			return !quoteSaysMore(q, a.Package) || !slices.ContainsFunc(notes, func(s Source) bool { return strings.Contains(normalizeText(s.Text), n) })
 		})
 		if !quoted || (ans.Breaking != "yes" && ans.Breaking != "no") {
 			fix.BreakingReasons = append(fix.BreakingReasons, "release notes of "+to+" read; the model's answer was unclear or its quotes are not in them")
 			return fix, nil
 		}
-		// shortcut: kept in this process and never emptied, like the name answers; move both to Postgres together.
 		p.breaks.Store(key, ans)
 	}
 	verdict, byModel := combineBreaking(fix.Breaking, ans.Breaking)

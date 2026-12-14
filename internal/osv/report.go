@@ -90,7 +90,7 @@ func NewVuln(a match.Asset, p Package, adv Advisory) Vuln {
 		if c, ok := match.Compare(f, a.Version); !ok || c <= 0 {
 			continue
 		}
-		if c, ok := match.Compare(f, v.Fixed); v.Fixed == "" || ok && c < 0 {
+		if v.Fixed == "" || match.FixBefore(f, v.Fixed) {
 			v.Fixed = f
 		}
 	}

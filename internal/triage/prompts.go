@@ -122,8 +122,10 @@ func extractPrompt(rec cve.Record, sources []Source, verify bool) (system, user 
 }
 
 // decidePrompt gives the model structured facts only. The advisory text is
-// not repeated here: by this step everything taken from it has passed
-// validation, which keeps untrusted text away from the decision.
+// not repeated here, which keeps untrusted text away from the decision.
+// Product, vendor, attack vector, versions and the evidenced fields have
+// passed validation by this step; not_affected and auth_required are the
+// model's answer, unchecked.
 func decidePrompt(rec cve.Record, ext cve.Extraction, m cve.Match, rem *cve.Remediation, f Facts) (system, user string, schema []byte) {
 	// Whether the fix is breaking informs the action, never the priority,
 	// so the decision is not shown it.

@@ -1,0 +1,59 @@
+# promtool unit tests for the two rules whose logic an edit could break with nothing else noticing:
+# TriageLaneBacklog's `> 0` arm (without it every idle lane pages) and ConnectDown's absent() arm (without it a lost
+# scrape target never pages). CI runs `promtool test rules` on this file in the promtool step of .github/workflows/ci.yml.
+# promtool starts each test at time 0, so time() at eval_time 24h1m is 86,460 s: past the one-day threshold.
+
+rule_files:
+  - alerts.yml
+
+evaluation_interval: 1m
+
+tests:
+  - name: lane backlog fires on a record older than a day, not on an empty lane
+    interval: 1m
+    input_series:
+      # Nothing waits: the worker reports 0, and time() - 0 is over a day.
+      - series: 'triage_lane_oldest_record_timestamp_seconds{job="triage", instance="worker-priority:9100", lane="cve.priority"}'
+        values: '0+0x1500'
+      # The oldest unfinished record was written at 1 s, 86,459 s before the eval.
+      - series: 'triage_lane_oldest_record_timestamp_seconds{job="triage", instance="worker-standard:9100", lane="cve.standard"}'
+        values: '1+0x1500'
+    alert_rule_test:
+      - eval_time: 24h1m
+        alertname: TriageLaneBacklog
+        exp_alerts:
+          - exp_labels:
+              job: triage
+              instance: "worker-standard:9100"
+              lane: cve.standard
+            exp_annotations:
+              summary: "cve.standard: the oldest unfinished record was written to the lane more than a day ago"
+              runbook: "README.md#operating-it (row: Lane backlog)"
+
+  - name: Connect down fires when its up series is missing
+    interval: 1m
+    input_series:
+      # A worker is scraped; Connect's target is gone from the scrape config.
+      - series: 'up{job="triage", instance="worker-priority:9100"}'
+        values: '1+0x5'
+    alert_rule_test:
+      # for: 2m, so it is firing from the 2m evaluation on.
+      - eval_time: 3m
+        alertname: ConnectDown
+        exp_alerts:
+          - exp_labels:
+              job: triage
+              instance: "connect:4195"
+            exp_annotations:
+              summary: "Connect is down or not scraped: no Connect alert can fire, P1AlertsHeld included"
+              runbook: "README.md#operating-it (row: Connect down)"
+
+  - name: Connect down stays quiet while Connect is up
+    interval: 1m
+    input_series:
+      - series: 'up{job="triage", instance="connect:4195"}'
+        values: '1+0x5'
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: ConnectDown
+        exp_alerts: []

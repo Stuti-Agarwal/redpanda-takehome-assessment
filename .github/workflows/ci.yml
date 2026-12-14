@@ -63,13 +63,15 @@ jobs:
       # IMAGE is v3.17.0 pinned by its index digest (the docker-content-digest registry-1.docker.io returns for the tag).
       # shortcut: ops/alerts.yml comes with the silent-failure-metrics branch; until it is in the tree the step only checks that the
       # image runs promtool. Once ops/alerts.yml is on the base, drop the --version run and the if line.
-      - name: promtool check rules
+      # test rules evaluates TriageLaneBacklog and ConnectDown on the series in ops/alerts_test.yml.
+      - name: promtool check and test rules
         env:
           IMAGE: prom/prometheus:v3.17.0@sha256:a6f2ddb4d32d78318cb4b13444db5bc15121785be19b74599ae1067a9a20761c
         run: |
           docker run --rm --entrypoint promtool "$IMAGE" --version
           if [ ! -f ops/alerts.yml ]; then echo "::warning::no ops/alerts.yml in this tree: promtool checked no rules"; exit 0; fi
           docker run --rm -v "$PWD/ops:/o" --entrypoint promtool "$IMAGE" check rules /o/alerts.yml
+          docker run --rm -v "$PWD/ops:/o" --entrypoint promtool "$IMAGE" test rules /o/alerts_test.yml
 
   # Every open PR into feature/merge-reach-confidence merged onto it in PR-number order, then gofmt, go vet, go test -race and the Connect tests on the result.
   # A conflict fails it and names the PR pair and the files. Branch protection does not require it: it goes red for a conflict between two PRs, which neither PR alone can fix.

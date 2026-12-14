@@ -66,9 +66,10 @@ func TestModelPullTextBuild(t *testing.T) {
 	}
 }
 
-// With a fallback set (compose), the bundled server always holds the fallback model: the worker switches to it
+// With a fallback set (the host opt-in), the bundled server always holds the fallback model: the worker switches to it
 // without checking, and the preferred server can go away between model-pull and a worker's start. The preferred
-// server is never asked, so a hosted one that needs an API key changes nothing.
+// server is never asked, so a hosted one that needs an API key changes nothing. With no fallback, the bundled
+// server gets a model only when it is LLM_BASE_URL (the compose default).
 func TestModelPullFallback(t *testing.T) {
 	const host = "http://host.docker.internal:11434"
 	env := func(base, fallback string) []string {
@@ -79,10 +80,12 @@ func TestModelPullFallback(t *testing.T) {
 		env  []string
 		want string
 	}{
-		"preferred is another server: the fallback model": {env(host, bundled), b + "show m-fb\n" + b + "pull m-fb\n"},
-		"preferred serves the model: the fallback still":  {append(env(host, bundled), "HAVE=m"), b + "show m-fb\n" + b + "pull m-fb\n"},
-		"preferred is the bundled one: its own":           {env(bundled, bundled), b + "show m\n" + b + "pull m\n"},
-		"neither is the bundled one: nothing":             {env(host, "http://elsewhere:1"), ""},
+		"preferred is another server: the fallback model":        {env(host, bundled), b + "show m-fb\n" + b + "pull m-fb\n"},
+		"preferred serves the model: the fallback still":         {append(env(host, bundled), "HAVE=m"), b + "show m-fb\n" + b + "pull m-fb\n"},
+		"preferred is the bundled one: its own":                  {env(bundled, bundled), b + "show m\n" + b + "pull m\n"},
+		"neither is the bundled one: nothing":                    {env(host, "http://elsewhere:1"), ""},
+		"preferred is another server, no fallback: nothing":      {[]string{"LLM_BASE_URL=" + host + "/v1", "LLM_MODEL=m"}, ""},
+		"the compose default, bundled with no fallback: its own": {[]string{"LLM_BASE_URL=" + bundled + "/v1", "LLM_MODEL=m"}, b + "show m\n" + b + "pull m\n"},
 	} {
 		if calls, _ := runPull(t, c.env...); calls != c.want {
 			t.Errorf("%s: calls %q, want %q", name, calls, c.want)

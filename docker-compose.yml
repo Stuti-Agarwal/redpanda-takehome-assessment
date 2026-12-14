@@ -29,12 +29,17 @@ x-worker-env: &worker-env
   # Real pull requests need both of these and FIX_MANIFEST_DIR; either one alone does nothing.
   FIX_REPO: ${FIX_REPO:-}
   GITHUB_TOKEN: ${GITHUB_TOKEN:-}
-  # Chosen once at start (cmd/worker/endpoint.go, logged as "model endpoint chosen"): the host's Ollama (the GPU on a Mac)
-  # if it lists LLM_MODEL, else the bundled one with LLM_FALLBACK_MODEL, the text-only build that fits its memory limit.
-  LLM_BASE_URL: ${LLM_BASE_URL:-http://host.docker.internal:11434/v1}
-  LLM_MODEL: ${LLM_MODEL:-gemma4:e4b-it-q4_K_M}
-  LLM_FALLBACK_URL: ${LLM_FALLBACK_URL:-http://ollama:11434/v1}
-  LLM_FALLBACK_MODEL: ${LLM_FALLBACK_MODEL:-gemma4:e4b-it-q4_K_M-text}
+  # The bundled Ollama with the text-only build that fits its memory limit. The host's Ollama (the GPU on a Mac) is an
+  # opt-in (README, "Which model server"): set LLM_BASE_URL and LLM_MODEL to it, and the two fallback settings to these
+  # defaults; each worker then uses the host if it lists LLM_MODEL at start (cmd/worker/endpoint.go), else the fallback.
+  LLM_BASE_URL: ${LLM_BASE_URL:-http://ollama:11434/v1}
+  LLM_MODEL: ${LLM_MODEL:-gemma4:e4b-it-q4_K_M-text}
+  LLM_FALLBACK_URL: ${LLM_FALLBACK_URL:-}
+  LLM_FALLBACK_MODEL: ${LLM_FALLBACK_MODEL:-}
+  # The prompts are sized for the bundled Ollama's context (FETCH_MAX_CHARS): the worker refuses to start on an Ollama
+  # that runs its model with less (#19's host run at Ollama's 4096 default dead-lettered 3 of 5). 0 turns the check off,
+  # for an endpoint that is not Ollama.
+  LLM_MIN_CONTEXT: ${LLM_MIN_CONTEXT:-${OLLAMA_CONTEXT_LENGTH:-8192}}
   LLM_API_KEY: ${LLM_API_KEY:-}
   LLM_REASONING_EFFORT: ${LLM_REASONING_EFFORT:-none}
   LLM_MAX_TOKENS_FIELD: ${LLM_MAX_TOKENS_FIELD:-max_tokens}
@@ -214,7 +219,7 @@ services:
     # gemma4:e4b-it-q4_K_M as published does not load under this limit on CPU: Ollama turns off mmap there and loads the
     # model (5.6 GiB of buffers), its image/audio projector (0.9 GiB) and draft model, and the cgroup killed every load
     # (13 December 2026, colima, 6 CPUs, 8k context).
-    # LLM_FALLBACK_MODEL=gemma4:e4b-it-q4_K_M-text (built by model-pull from the same download, without the projector and
+    # gemma4:e4b-it-q4_K_M-text, the default LLM_MODEL (built by model-pull from the same download, without the projector and
     # draft model) loads at 6.3 GB. On the five demo CVEs the cgroup still killed llama-server twice while it answered; the
     # workers' retries covered both, so nothing was dead-lettered, at 141 s per CVE (wall clock, both workers sharing the one server).
     mem_limit: 7g
@@ -226,18 +231,19 @@ services:
       retries: 20
 
   # Downloads the model once (about 6.6 GB) into the ollama-models volume, then exits; later starts find it and download
-  # nothing. It puts LLM_FALLBACK_MODEL here even when LLM_BASE_URL serves LLM_MODEL now: a worker that starts or restarts
-  # after that server goes away falls back to this one unchecked (scripts/model-pull.sh). Not re-run when a worker restarts.
+  # nothing. It stocks the model this server serves: LLM_MODEL by default, or with the host opt-in LLM_FALLBACK_MODEL even
+  # when the host serves LLM_MODEL now, since a worker that starts or restarts after the host goes away falls back to this
+  # one unchecked (scripts/model-pull.sh). Not re-run when a worker restarts.
   model-pull:
     image: ollama/ollama:0.40.21
     depends_on:
       ollama: { condition: service_healthy }
     environment:
       OLLAMA_HOST: http://ollama:11434
-      LLM_BASE_URL: ${LLM_BASE_URL:-http://host.docker.internal:11434/v1}
-      LLM_MODEL: ${LLM_MODEL:-gemma4:e4b-it-q4_K_M}
-      LLM_FALLBACK_URL: ${LLM_FALLBACK_URL:-http://ollama:11434/v1}
-      LLM_FALLBACK_MODEL: ${LLM_FALLBACK_MODEL:-gemma4:e4b-it-q4_K_M-text}
+      LLM_BASE_URL: ${LLM_BASE_URL:-http://ollama:11434/v1}
+      LLM_MODEL: ${LLM_MODEL:-gemma4:e4b-it-q4_K_M-text}
+      LLM_FALLBACK_URL: ${LLM_FALLBACK_URL:-}
+      LLM_FALLBACK_MODEL: ${LLM_FALLBACK_MODEL:-}
     volumes:
       # Read-only: a -text build reads the downloaded model file the server names; the server does the writing.
       - ollama-models:/root/.ollama:ro

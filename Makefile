@@ -81,7 +81,7 @@ lint: inventory
 	$(CONNECT) lint --deprecated -r /c/resources.yaml '/c/streams/*.yaml' /c/offline/ingest_nvd.yaml /c/tools/replay_dlq.yaml
 
 # Builds the text-only model in the host Ollama (no download beyond the published tag): the same weights without the
-# image/audio projector and the draft model. The compose stack builds it in the bundled Ollama as LLM_FALLBACK_MODEL.
+# image/audio projector and the draft model. The compose stack builds it in the bundled Ollama as its default LLM_MODEL.
 # On the Mac (13 December 2026, 44 dev rows) it scored as the published tag did (priority acceptable
 # 41 of 44, exact 31; one vendor answer and one publish decision differed) but took 24.4 s per CVE against 14.2 s:
 # without the draft model there is no speculative decoding.

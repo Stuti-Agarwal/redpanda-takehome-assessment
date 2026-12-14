@@ -75,6 +75,10 @@ type Worker struct {
 	// Empty FallbackURL: LLM is used as is.
 	FallbackURL   string
 	FallbackModel string
+	// MinContext, when above 0, is the fewest context tokens the chosen Ollama
+	// endpoint must run its model with, or the worker refuses to start
+	// (cmd/worker/endpoint.go, checkContext).
+	MinContext    int
 	Fetch         Fetch
 	Retry         Retry
 	Mode          string // "multi" (route, extract, decide) or "single" (one call)
@@ -133,8 +137,9 @@ func LoadWorker(getenv func(string) string) (Worker, error) {
 			BaseURL: e.str("LLM_BASE_URL", "http://ollama:11434/v1"),
 			// The defaults are the chosen model and setting, so a bare `docker compose up`
 			// needs neither. The tag is the exact GGUF build: a bare gemma4:e4b is a
-			// different file (MLX) on a Mac than in the Linux container.
-			Model:           e.str("LLM_MODEL", "gemma4:e4b-it-q4_K_M"),
+			// different file (MLX) on a Mac than in the Linux container. -text is the build the
+			// bundled Ollama loads under its memory limit (docker-compose.yml).
+			Model:           e.str("LLM_MODEL", "gemma4:e4b-it-q4_K_M-text"),
 			APIKey:          e.str("LLM_API_KEY", ""),
 			Timeout:         e.duration("LLM_TIMEOUT", 330*time.Second),
 			MaxTokens:       e.integer("LLM_MAX_TOKENS", 1024),
@@ -143,9 +148,11 @@ func LoadWorker(getenv func(string) string) (Worker, error) {
 			MaxTokensField:  e.str("LLM_MAX_TOKENS_FIELD", "max_tokens"),
 			OmitTemperature: e.boolean("LLM_OMIT_TEMPERATURE", false),
 		},
-		// Off unless set: compose sets both to the bundled Ollama.
+		// Off unless set: the host opt-in sets both to the bundled Ollama (README).
 		FallbackURL:   e.str("LLM_FALLBACK_URL", ""),
 		FallbackModel: e.str("LLM_FALLBACK_MODEL", ""),
+		// Off unless set: compose sets it to the bundled Ollama's OLLAMA_CONTEXT_LENGTH.
+		MinContext: e.integer("LLM_MIN_CONTEXT", 0),
 		Verify: LLM{
 			BaseURL:         e.str("VERIFY_BASE_URL", ""),
 			Model:           e.str("VERIFY_MODEL", ""),

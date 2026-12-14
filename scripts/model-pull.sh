@@ -4,11 +4,12 @@
 # tag also carries an image/audio projector and a draft model, which UC1's text-only prompts never use but which cost memory.
 
 set -eu
-# Compose sets LLM_FALLBACK_URL: each worker uses LLM_BASE_URL if it lists LLM_MODEL at start, else the fallback with
-# LLM_FALLBACK_MODEL, unchecked (cmd/worker/endpoint.go). So when this server (OLLAMA_HOST) is the fallback it gets
-# LLM_FALLBACK_MODEL whatever LLM_BASE_URL serves now: that server can go away before a worker starts or restarts.
-if [ -n "${LLM_FALLBACK_URL:-}" ] && [ "${LLM_BASE_URL%/v1}" != "$OLLAMA_HOST" ]; then
-  [ "${LLM_FALLBACK_URL%/v1}" = "$OLLAMA_HOST" ] || { echo "no model endpoint is $OLLAMA_HOST, nothing to pull"; exit 0; }
+# This server (OLLAMA_HOST) gets the model it serves: LLM_MODEL when it is LLM_BASE_URL (the compose default), else
+# LLM_FALLBACK_MODEL when it is LLM_FALLBACK_URL (the host opt-in, README). A worker uses LLM_BASE_URL if it lists
+# LLM_MODEL at start, else the fallback unchecked (cmd/worker/endpoint.go), so the fallback is stocked whatever
+# LLM_BASE_URL serves now: that server can go away before a worker starts or restarts. Neither: nothing to pull.
+if [ -n "${LLM_BASE_URL:-}" ] && [ "${LLM_BASE_URL%/v1}" != "${OLLAMA_HOST:-}" ]; then
+  [ -n "${LLM_FALLBACK_URL:-}" ] && [ "${LLM_FALLBACK_URL%/v1}" = "${OLLAMA_HOST:-}" ] || { echo "no model endpoint is ${OLLAMA_HOST:-}, nothing to pull"; exit 0; }
   LLM_MODEL=$LLM_FALLBACK_MODEL
 fi
 # `ollama pull` fetches the registry manifest even for a model already here, which fails a start with no network.

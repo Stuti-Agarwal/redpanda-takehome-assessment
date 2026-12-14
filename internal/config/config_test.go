@@ -20,7 +20,7 @@ func TestWorkerDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if w.LLM.Model != "gemma4:e4b-it-q4_K_M" || w.LLM.ReasoningEffort != "none" || w.LLM.MaxConcurrency != 1 {
+	if w.LLM.Model != "gemma4:e4b-it-q4_K_M-text" || w.LLM.ReasoningEffort != "none" || w.LLM.MaxConcurrency != 1 {
 		t.Errorf("model defaults: %q, %q", w.LLM.Model, w.LLM.ReasoningEffort)
 	}
 	if w.MaxRepairs != 2 || w.Kafka.InputTopic != "cve.priority" || w.Kafka.DLQTopic != "triage.dlq" ||

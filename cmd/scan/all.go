@@ -11,11 +11,13 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"maps"
 	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -214,18 +216,17 @@ type options struct {
 //
 // It runs no code from the repository: there is no source file to build or
 // run, and the command only reads module requirements (go.mod files from
-// the module proxy, or the local module cache). GOTOOLCHAIN=local: a
-// "toolchain" or newer "go" line fails instead of downloading another Go and
-// running it. GOVCS=*:off: no git or hg is started for a module the proxy
-// does not serve; that go.mod then gets no pairs. GOWORK=off: no go.work
-// is read. GOAUTH=off, NETRC=/dev/null, GIT_TERMINAL_PROMPT=0: no
-// credential is sent or asked for. GOFLAGS=-mod=mod: an untidy go.mod is
-// completed in the copy instead of failing. The run's -timeout bounds it.
+// the module proxy, or the local module cache). It gets the untrusted
+// environment; GOFLAGS=-mod=mod: an untidy go.mod is completed in the copy
+// instead of failing. The run's -timeout bounds it.
 var goModGraph = func(ctx context.Context, dir string) ([]byte, error) {
+	env, err := untrusted()
+	if err != nil {
+		return nil, err
+	}
 	cmd := exec.CommandContext(ctx, "go", "mod", "graph")
 	cmd.Dir = dir
-	cmd.Env = append(os.Environ(), "GOTOOLCHAIN=local", "GOFLAGS=-mod=mod", "GOWORK=off", "GOVCS=*:off",
-		"GOAUTH=off", "NETRC=/dev/null", "GIT_TERMINAL_PROMPT=0")
+	cmd.Env = append(append(os.Environ(), env...), "GOFLAGS=-mod=mod")
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
@@ -233,6 +234,31 @@ var goModGraph = func(ctx context.Context, dir string) ([]byte, error) {
 		return nil, fmt.Errorf("go mod graph: %w: %s", err, lastLine(stderr.String()))
 	}
 	return out, nil
+}
+
+// graphable leaves out of go mod graph each go.mod that lists a module on
+// the -osv-skip list, matched as check matches it: the command would ask
+// the module proxy for that module by name. That go.mod gets no pairs.
+// shortcut: only the modules a go.mod lists are checked; a module reached
+// only through an older (pre go 1.17, unpruned) requirement is still asked
+// for, match the graph's own lines too if a skipped module arrives that way.
+func graphable(name string, assets []scan.Asset, skip osv.Skip) []scan.Asset {
+	held := map[string]bool{}
+	for _, a := range assets {
+		if a.Ecosystem == "go" && skip.Match(a.OSVName) {
+			held[a.Source] = true
+		}
+	}
+	var out []scan.Asset
+	for _, a := range assets {
+		if !held[a.Source] {
+			out = append(out, a)
+		}
+	}
+	for _, source := range slices.Sorted(maps.Keys(held)) {
+		fmt.Fprintf(os.Stderr, "scan: %s/%s: go mod graph not run, it lists a module on the -osv-skip list\n", name, source)
+	}
+	return out
 }
 
 // scanSource scans one source. An error means nothing usable was produced;
@@ -246,7 +272,9 @@ func scanSource(ctx context.Context, s Source, o options) (graph.Snapshot, error
 		if dir, snap.Commit, err = clone(ctx, o.cache, s); err != nil {
 			return snap, err
 		}
-		env = untrusted
+		if env, err = untrusted(); err != nil {
+			return snap, err
+		}
 	}
 	assets, deps, err := scan.ScanWithDeps(dir, s.Name)
 	if err != nil {
@@ -258,7 +286,7 @@ func scanSource(ctx context.Context, s Source, o options) (graph.Snapshot, error
 	// Without the module graph the Go packages only lack DEPENDS_ON edges;
 	// the inventory is complete, so the source is not marked stale.
 	if !o.offline {
-		goDeps, err := scan.GoDeps(ctx, dir, assets, goModGraph)
+		goDeps, err := scan.GoDeps(ctx, dir, graphable(s.Name, assets, o.skip), goModGraph)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "scan: %s: no Go dependency pairs: %v\n", s.Name, err)
 		}
@@ -272,12 +300,7 @@ func scanSource(ctx context.Context, s Source, o options) (graph.Snapshot, error
 		snap.Assets = append(snap.Assets, found...)
 	}
 	for _, file := range s.SBOMs {
-		b, err := os.ReadFile(file)
-		if err != nil {
-			return snap, err
-		}
-		name := filepath.Base(file)
-		found, err := scan.CycloneDX(b, strings.TrimSuffix(name, filepath.Ext(name)), name)
+		found, err := scan.CycloneDXFile(file)
 		if err != nil {
 			return snap, err
 		}
@@ -443,11 +466,11 @@ func all(args []string) error {
 		if err != nil {
 			return err
 		}
-		if err := os.WriteFile(filepath.Join(*out, name), append(b, '\n'), 0o644); err != nil {
+		if err := replaceFile(filepath.Join(*out, name), append(b, '\n')); err != nil {
 			return err
 		}
 	}
-	if err := os.WriteFile(filepath.Join(*out, "inventory.json"), inventory, 0o644); err != nil {
+	if err := replaceFile(filepath.Join(*out, "inventory.json"), inventory); err != nil {
 		return err
 	}
 	fmt.Fprintf(os.Stderr, "scan: %d sources (%d stale), %d assets, %d findings, %d OSV entries written to %s\n",
@@ -456,4 +479,17 @@ func all(args []string) error {
 		return errors.New("every source failed")
 	}
 	return nil
+}
+
+// replaceFile writes path whole or not at all: a run killed mid-write
+// leaves the last scan.json, not a truncated one every later run fails to
+// read, and the worker never reads a half-written inventory.
+// shortcut: no fsync, so a power cut can still leave an empty file; sync
+// before the rename if the output must survive one.
+func replaceFile(path string, b []byte) error {
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, b, 0o644); err != nil {
+		return err
+	}
+	return os.Rename(tmp, path)
 }

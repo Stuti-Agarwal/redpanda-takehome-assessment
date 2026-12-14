@@ -38,10 +38,14 @@ Useful commands:
 | `docker-compose logs webhook` | The P1 alerts that were sent (the default webhook is a stand-in that prints them) |
 | `curl -s http://127.0.0.1:8080/api/cves` | Results as JSON |
 | `make test` / `make lint` | Go and Connect unit tests; gofmt, vet and Connect lint. Need Go on the host: both build `seed/inventory.json` first, which Connect reads |
-| `make drill-status` | Record counts per topic, backlog per lane, rows by status, and any CVE a lane handed over that has no row |
+| `make drill-status` | Record counts per topic, backlog per lane, rows by status, any CVE a lane handed over that has no row, and KEV reruns that never landed (list only; `make retriage-all` re-runs them) |
 | `make replay-dlq` | Copy every record in `triage.dlq` back to the topic it came from, once the cause is fixed |
+| `make reroute` | After an inventory change (a new scan or graph load, an asset added or upgraded) has been loaded: send every stored CVE back as it was triaged, and every other CVE in `cve.raw` back through routing. The worker calls the model only where the inventory matches (or the KEV flag, or the prompt version) changed |
+| `make retriage-all` | After a prompt-version bump: send every stored CVE back as it was triaged. The worker calls the model only for rows stored under another prompt version (or whose inventory matches or KEV flag changed) |
 | `make migrate` / `make migrate-status` | Apply pending schema migrations (every start already does); list each migration as applied or pending |
 | `make down` / `make clean` | Stop; stop and delete the data and the downloaded model |
+
+Both tools are manual: nothing runs them on a schedule or at start. Without them, a CVE is re-triaged only when it arrives again, and then once, at full model cost: after a prompt-version bump every stored CVE is triaged again on its next arrival, and the hash change that added the CVSS/EPSS band and the inventory matches does the same once. On the bundled CPU model that is minutes per CVE, so on a demo database expect the first arrivals after an upgrade to be slow, or run `make retriage-all` when the stack is otherwise idle. Both send stored CVEs to `cve.standard`, so live priority work is never queued behind them; a stored CVE no longer in `cve.raw`, or a row from before results kept their input, is not sent.
 
 ## Hosted model, one call
 
@@ -486,7 +490,7 @@ _(placeholder)_
 | `connect/` | Redpanda Connect configuration. `resources.yaml` holds shared caches and rate limits. |
 | `connect/streams/` | One file per pipeline: two ingest pipelines, enrich-and-route, re-triage and two sinks. Run together in streams mode. |
 | `connect/offline/` | Replacement ingest pipeline that replays the recorded NVD sample when NVD is unreachable. |
-| `connect/tools/` | One-shot Connect configs that are not streams: `replay_dlq.yaml`, behind `make replay-dlq`. |
+| `connect/tools/` | One-shot Connect configs that are not streams: `replay_dlq.yaml`, behind `make replay-dlq`; `resend.yaml`, behind `make reroute` and `make retriage-all`. |
 | `scripts/` | `drills.sh`, the failure drills; `lib.sh`, its helpers; `fixtures/`, two made-up CVE records the drills send. |
 | `connect/tests/` | Unit tests for the Bloblang mappings. |
 | `db/` | `migrations/`: the versioned Postgres schema (tables, history trigger, grants), applied by goose on every start. `roles.sh`: the four database roles and their passwords. |

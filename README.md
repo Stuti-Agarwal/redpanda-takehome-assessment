@@ -12,20 +12,29 @@ NVD, CISA KEV ──> Redpanda Connect ──> cve.raw ──> Connect: enrich +
 
 ## Run it
 
-Needs Docker with about 8 GB of memory for the VM (the model alone uses 5.5 GB), and `docker-compose` (or `docker compose`).
+Needs Docker with at least 11 GiB of memory for the VM, and `docker-compose` (or `docker compose`). The memory caps of the services that keep running add up to 10,588 MiB (ollama 7g, redpanda 1500m, postgres and connect 512m each, the two workers and the API 256m each, the webhook stand-in 128m), and the VM keeps some for itself (colima set to 10 GiB reports 9.69 GiB to Docker): 10.34 + 0.31 = 10.65 GiB, rounded up to 11 (`colima start --memory 11`, or Resources > Memory in Docker Desktop). The caps are ceilings, not use; in a smaller VM the stack can start, but a busy model and a busy broker together can run the VM out of memory, and its kernel then kills a process. `make up` and `make up-offline` stop before starting anything when Docker reports less than the 10,588 MiB of caps, and print the command to raise it.
 
 ```sh
-git clone git@github.com:Stuti-Agarwal/redpanda-takehome-assessment.git && cd redpanda-takehome-assessment
+git clone https://github.com/Stuti-Agarwal/redpanda-takehome-assessment.git && cd redpanda-takehome-assessment
 make up-offline        # or: NVD_OFFLINE=1 docker-compose up -d --build
 open http://127.0.0.1:8080/
 ```
 
+Without the steps in [Use it on your own software](#use-it-on-your-own-software), `make up` triages against a sample company's inventory.
+
 What to expect:
 
-- **First start:** the model download (about 3.3 GB) decides it. Measured here: every service healthy 4 min 36 s after a clean start, 4 min 30 s of which was the download at 12 MB/s. Later starts take under a minute.
-- **Offline mode** replays 8 recorded CVEs (`seed/nvd_demo.json`, one per routing path; see `seed/README.md`), so the run does not depend on NVD. Five of them reach the model; three are ignored by rule and never appear on the board. Offline mode also skips the catch-up that fetches recently exploited CVEs from NVD (`KEV_RECENT_DAYS`); the known-exploited list itself is still downloaded from CISA. `NVD_SAMPLE_PATH=/seed/nvd_sample.json make up-offline` replays the full 60-record recording instead. `make up` polls the live NVD API, starting two hours back.
-- **Speed:** the bundled model runs on CPU inside the Docker VM. That is slow: measured on a 6-CPU VM, a model call took 40 to 165 s and a CVE took 4 to 9 minutes. The first result appears about three and a half minutes after the workers start. The board fills one CVE at a time. Measured for the demo set on 10 December 2026 with the model already downloaded: first result 2 min 51 s after the workers started, four of the five triaged CVEs on the board after 7 min 3 s. The fifth was refused by the model (prompt longer than the 8k context) and dead-lettered; with advisory text capped at `FETCH_MAX_CHARS=6000`, the compose default then (now 7300, derived in `docker-compose.yml`), it was replayed and stored 93 s later. The full set was not timed again in one clean run after that fix.
-- **Faster:** on a Mac, Docker cannot use the GPU. Run Ollama on the host (`OLLAMA_HOST=0.0.0.0 ollama serve`, `ollama pull qwen3.5:4b`) and start with `LLM_BASE_URL=http://host.docker.internal:11434/v1 make up-offline`. Leave `LLM_MAX_CONCURRENCY` at its default of 1: Ollama serves one call at a time, and the two workers already fill it. The bundled Ollama still starts; it is simply not used. Measured with the host's Ollama on 9 December 2026, then with `LLM_MAX_CONCURRENCY=2`: five CVEs in about two and a half minutes; not timed again at 1.
+- **First start:** the model download (about 6.6 GB) decides it. Measured with the earlier 3.3 GB model: every service healthy 4 min 36 s after a clean start, 4 min 30 s of which was the download at 12 MB/s. Later starts take under a minute.
+- **The board stays empty at first:** a CVE appears only when its triage finishes, which takes minutes per CVE on the bundled CPU model (Speed, below). Until then `make drill-status` shows the lane backlog.
+- **Offline mode** replays 11 recorded CVEs (`seed/nvd_demo.json`, one per routing path; see `seed/README.md`), so the run does not depend on NVD. Five of them reach the model; six are ignored by rule and never appear on the board. Three of the six, the code-scan and OSV cases, reach the standard lane when `REACH_PATH` or `VULNS_PATH` names their report. Offline mode also skips the catch-up that fetches recently exploited CVEs from NVD (`KEV_RECENT_DAYS`); the known-exploited list itself is still downloaded from CISA. `NVD_SAMPLE_PATH=/seed/nvd_sample.json make up-offline` replays the full 60-record recording instead. `make up` polls the live NVD API, starting two hours back.
+- **Which model server:** the bundled Ollama (`LLM_BASE_URL=http://ollama:11434/v1`) with `LLM_MODEL=gemma4:e4b-it-q4_K_M-text`: the published tag's weights without the image/audio projector and draft model, which do not fit the bundled server's 7 GB limit. `model-pull` builds it on the first start. It runs on CPU inside the Docker VM (see Speed below). Leave `LLM_MAX_CONCURRENCY` at its default of 1: Ollama serves one call at a time, and the two workers already fill it.
+- **The host's Ollama, opt-in (the GPU on a Mac, where Docker cannot use it):** `ollama pull gemma4:e4b-it-q4_K_M`, run Ollama with at least the bundled server's context, `OLLAMA_CONTEXT_LENGTH=8192 ollama serve` or the context slider in the Ollama app ([Ollama context length](https://docs.ollama.com/context-length)), and set four lines in `.env`: `LLM_BASE_URL=http://host.docker.internal:11434/v1`, `LLM_MODEL=gemma4:e4b-it-q4_K_M`, `LLM_FALLBACK_URL=http://ollama:11434/v1` and `LLM_FALLBACK_MODEL=gemma4:e4b-it-q4_K_M-text`. Each worker then asks the host whether it lists `LLM_MODEL`. If it does not answer within 5 s or lacks the model, the worker uses the bundled Ollama with the fallback model, which `model-pull` stocks on the first start even when the host serves the model. Each worker logs its choice and the reason (`model endpoint chosen`). It chooses once, at start: if that server goes away later, records wait until it is back (the circuit breaker), and `docker-compose restart worker-priority worker-standard` chooses again.
+  - **Context:** the worker sizes its prompts for the bundled server's 8k (`FETCH_MAX_CHARS`). Ollama's default below 24 GiB of VRAM is 4k, which refuses the longer prompts with status 400 and dead-letters those records (3 of 5 in the run under Speed). So at start each worker loads its model through Ollama's own API and reads the context the server runs it with (`/api/ps`). Below `LLM_MIN_CONTEXT` (default: the bundled server's `OLLAMA_CONTEXT_LENGTH`), the worker refuses to start and names the setting to raise; no record is read. Set `LLM_MIN_CONTEXT=0` for an endpoint that is not Ollama.
+  - **colima:** nothing to set. Ollama listens on 127.0.0.1:11434 by default ([Ollama FAQ](https://docs.ollama.com/faq)), and colima forwards `host.docker.internal:11434` from the VM to it: measured from the VM with the Mac's Ollama on 127.0.0.1, listing the models took 75 to 140 ms.
+  - **Docker Desktop:** `host.docker.internal` resolves to the host ([Docker Desktop networking](https://docs.docker.com/desktop/features/networking/networking-how-tos/)). Whether it reaches an Ollama listening only on 127.0.0.1 was not tested here; if the workers log the fallback with a connection error, start Ollama with `OLLAMA_HOST=0.0.0.0` (Ollama FAQ), which also opens it to your network.
+  - **Linux (Docker Engine):** `host.docker.internal` is not defined unless you add it: `extra_hosts: ["host.docker.internal:host-gateway"]` on both workers in a compose override (`host-gateway` is the host's internal IP; [docker run --add-host](https://docs.docker.com/reference/cli/docker/container/run/)). Ollama must also listen on that address, not only 127.0.0.1. Without both, the workers use the bundled Ollama.
+- **Speed with the host's Ollama:** measured 13 December 2026 on an Apple-silicon Mac (Ollama on the GPU, default 4k context), offline demo: both workers chose the host; the two CVEs whose prompts fit took 34 s (3 model calls) and 40 s (6 calls) of model time, and all five were settled 85 s after `up`. The other three were refused at 4k and dead-lettered, which is why the 8k setting above is needed; a worker now refuses to start on that host instead (Context, above). Not re-measured at 8k.
+- **Speed with the bundled Ollama:** CPU only, inside the Docker VM. Measured 13 December 2026 (colima, 6 CPUs, the host endpoint made unreachable on purpose): both workers chose the bundled Ollama with the -text build; all five demo CVEs were published and none dead-lettered, 23.6 minutes from worker start to the last result (283 s per CVE, both workers sharing the one server; one model call took 17 s to 3 min). An earlier run of the same build and limit (commit `19dd1ba`) published the five at 141 s per CVE, also with two kills. The memory limit killed `llama-server` mid-answer twice; the workers' retries covered both. With `qwen3.5:4b`, the default before, a model call took 40 to 165 s on a 6-CPU VM and a CVE 4 to 9 minutes.
 - **Container health:** a worker is `healthy` while its process is alive (`/healthz`), including while it is holding records through a model or database outage; the API is `healthy` only when it can serve (`/readyz`: database and its own listener). Dependency state for a worker is on `/readyz` on its ops port.
 - **No `.env` is needed.** Every setting and its default is listed in `.env.example`.
 
@@ -43,17 +52,46 @@ Useful commands:
 | `make migrate` / `make migrate-status` | Apply pending schema migrations (every start already does); list each migration as applied or pending |
 | `make down` / `make clean` | Stop; stop and delete the data and the downloaded model |
 
+## Use it on your own software
+
+Out of the box the stack triages for a sample company: the assets declared in `seed/infrastructure.json` and the manifests in `seed/sample-repo/`. To make it yours, put two things under `seed/` (the one folder the containers mount) and point the one-shot `inventory` service at them. Leave `seed/infrastructure.json` as it is: `make test`, `make lint` and the eval labels read it.
+
+1. **Your declared assets** (appliances, platforms and servers no lockfile lists), in a file of your own such as `seed/my-assets.json`, in the same format (`notes` and `aliases` are explained in `seed/README.md`):
+
+   ```json
+   {
+     "assets": [
+       { "name": "edge-fw-01", "vendor": "Palo Alto Networks", "product": "PAN-OS", "version": "11.1.2",
+         "notes": { "internet_facing": "yes" } }
+     ]
+   }
+   ```
+
+2. **Your code:** a checkout under `seed/`, such as `seed/my-repo/`.
+3. **An override.** Compose reads `docker-compose.override.yml` beside `docker-compose.yml` by itself, as in [Proposed fixes](#proposed-fixes-optional-off-by-default). Add `"-sbom", "/seed/<file>.cdx.json"` for an SBOM ([Where the inventory comes from](#where-the-inventory-comes-from)).
+
+   ```yaml
+   # docker-compose.override.yml
+   services:
+     inventory:
+       command: ["inventory", "-repo", "/seed/my-repo", "-merge", "/seed/my-assets.json", "-out", "/gen/inventory.json"]
+   ```
+
+4. `make up` (not `make up-offline`: its recorded CVEs were chosen for the sample). No Go is needed on the host. `docker-compose config inventory` shows the command the stack will run.
+
+With Go on the host, [the repository check](#the-repository-check) also adds reachability and OSV: `make repo-check SAMPLE_REPO=seed/my-repo ASSETS=seed/my-assets.json SBOM= IMAGE=<an image in the local daemon>` (`SBOM=` names your SBOM, or none), then start with the line it prints, using `make up`. It includes every SBOM already in `seed/images/`, so delete the sample's first. It sends each package name and version to api.osv.dev: put patterns for private names in `seed/osv_skip.json` first, or set `OSV_OFFLINE=1` (what leaves the machine is listed under the repository check). `make test` and `make lint` rewrite `seed/inventory.json` for the sample, so rerun `make repo-check` before a restart; the override above writes elsewhere and is not affected.
+
 ## Hosted model, one call
 
 Off by default. `TRIAGE_MODE=single` replaces the route, extract and decide calls with one call that returns the class, the facts with their quotes, a priority and a rationale. It is meant for a model large enough to hold the whole task, which in practice means a hosted one. Any OpenAI-compatible endpoint works; there is no second client.
 
 ```sh
 TRIAGE_MODE=single LLM_BASE_URL=https://<endpoint>/v1 LLM_API_KEY=<key> LLM_MODEL=<model> \
-  LLM_REASONING_EFFORT=omit LLM_MAX_CONCURRENCY=4 make up-offline
+  LLM_REASONING_EFFORT=omit LLM_MAX_CONCURRENCY=4 LLM_MIN_CONTEXT=0 make up-offline
 ```
 
 - **No model is named here on purpose.** `LLM_MODEL` has no hosted default.
-- **Request differences are switches, not code:** `LLM_MAX_TOKENS_FIELD=max_completion_tokens` and `LLM_OMIT_TEMPERATURE=true` for models that refuse `max_tokens` or a temperature; `LLM_REASONING_EFFORT=omit` sends no `reasoning_effort`. The key is sent as a bearer token and is replaced by `[redacted]` in the start-up log.
+- **Request differences are switches, not code:** `LLM_MIN_CONTEXT=0` turns off the start-up context check, which asks Ollama's own API and so fails on any other server; `LLM_MAX_TOKENS_FIELD=max_completion_tokens` and `LLM_OMIT_TEMPERATURE=true` for models that refuse `max_tokens` or a temperature; `LLM_REASONING_EFFORT=omit` sends no `reasoning_effort`. The key is sent as a bearer token and is replaced by `[redacted]` in the start-up log.
 - **What the code checks after the call, in order** (each is recorded on the result as `guards`):
   1. `input`: every source is cut to a fixed length and wrapped in markers it cannot close.
   2. `schema`: one JSON object, a known class, a known priority, a rationale.
@@ -73,7 +111,7 @@ make inventory && go run ./cmd/eval score -mode single -model <model> -base-url 
 
 Measured with the local 4B model on the draft labels (43 dev rows, prompts v4; not re-run after the v5 wording change): single mode took 9.0 s and 1.4 calls per CVE against 12.0 s and 4.1 calls for multi, with the same extraction accuracy and a weaker priority (46% exact against 58%). The tables are in `docs/tradeoffs.md`. These figures were measured against an older generated inventory, older labels and the dev/test split drawn on 10 December 2026, not comparable with a run on the current ones.
 
-Multi mode on the current labels and inventory (12 December 2026, `qwen3.5:4b`, reasoning off, prompts v5.1 + `link-v3` + `breaking-v2`, the 44 dev rows of the redrawn split): 4.9 calls and 20.7 s per CVE; 29 published and 15 sent to review; acceptable priority on 90% of all rows and 93% of the published ones (27 of 29), exact priority 54%, affected assets right 84%. These are draft labels and dev rows that differ from every earlier run's, so this is a first reading, not a before and after.
+Multi mode on the labels and split of commit `961f186` (12 December 2026, `qwen3.5:4b`, reasoning off, prompts v5.1 + `link-v3` + `breaking-v2`, the 44 dev rows of the redrawn split): 4.9 calls and 20.7 s per CVE; 29 published and 15 sent to review; acceptable priority on 90% of all rows and 93% of the published ones (27 of 29), exact priority 54%, affected assets right 84%. These are draft labels and dev rows that differ from every earlier run's, so this is a first reading, not a before and after. The labels (from `5a2f0d1`) and the prompts have changed since, so a re-run today gives different numbers.
 
 Cost per CVE = (tokens in x price in + tokens out x price out) / 1,000,000. The same command with `-mode multi` gives the figure for the several-step loop. Not run against a hosted endpoint here: no key was available.
 
@@ -108,7 +146,7 @@ Seventeen rows in `eval/labels.json` were checked against vendor sources on 12 D
 
 | Drill | Command | Expected | Observed |
 |---|---|---|---|
-| Happy path, full recorded sample (run before offline mode defaulted to the 8-record demo set and stopped fetching recent known-exploited CVEs) | `NVD_SAMPLE_PATH=/seed/nvd_sample.json make up-offline`, then `make drill-status` | Every CVE a lane hands to a worker ends as a row; board and API answer | 70 records in `cve.raw` (60 sample, 10 re-queued from the KEV list), 32 priority, 3 standard, 35 ignored. All 35 lane CVEs stored, eight of them after `make replay-dlq` (the two defects below had dead-lettered them); board 200, API 200 |
+| Happy path, full recorded sample (run before offline mode defaulted to the demo set and stopped fetching recent known-exploited CVEs) | `NVD_SAMPLE_PATH=/seed/nvd_sample.json make up-offline`, then `make drill-status` | Every CVE a lane hands to a worker ends as a row; board and API answer | 70 records in `cve.raw` (60 sample, 10 re-queued from the KEV list), 32 priority, 3 standard, 35 ignored. All 35 lane CVEs stored, eight of them after `make replay-dlq` (the two defects below had dead-lettered them); board 200, API 200 |
 | Live NVD poll | `make up` | One poll writes what NVD lists for the window, then moves the cursor | Cursor `00:04:53Z` to `02:34:06Z`; `cve.raw` +91; NVD's own count for that window: 91; missing: 0 |
 | Connect killed between the write and the cursor save | `make drill-connect-kill` (kills at once); the run here stopped Postgres during the page fetch so the save could not happen, then `kill -9` | Cursor unchanged after the crash; the window is polled again; no CVE missing; duplicates are fine | 2,601 records written (six pages of 500), cursor still `05:36:20Z` after the crash; restart wrote the 2,601 again and moved the cursor; 2,601 ids listed by NVD, 0 missing |
 | Worker killed mid-record | `make drill-worker-kill` | The unfinished records are processed again; no dead letters; one row per CVE | Killed with 3 records unfinished; after restart results 49 to 52, rows 44 to 47, dead letters unchanged |
@@ -123,7 +161,7 @@ Seventeen rows in `eval/labels.json` were checked against vendor sources on 12 D
 | Standard lane | part of the happy path | `worker-standard` consumes `cve.standard` | It triaged all its records, e.g. `CVE-2026-125160 P4 published`, 4 model calls, 71 s |
 | Profiler | `PPROF_ENABLED=true`, then `make drill-pprof` | Profiles on the ops port inside the network only | Heap profile 10,418 bytes from `worker-priority:9100`; published API port answers 404 for `/debug/pprof/`; port 9100 unreachable from the host |
 
-The model drill stops the bundled Ollama by default. To take away another endpoint, pass the two commands: `MODEL_STOP="docker stop my-proxy" MODEL_START="docker start my-proxy" make drill-model-down`.
+The model drill stops the bundled Ollama by default, the workers' default endpoint (with the host opt-in, only a worker that fell back uses it). To take away another endpoint, pass the two commands: `MODEL_STOP="docker stop my-proxy" MODEL_START="docker start my-proxy" make drill-model-down`.
 
 ## The repository check
 
@@ -427,8 +465,8 @@ Limits:
 
 Capacity:
 
-- The model runs once per routed CVE, not per repository. On CPU at `LLM_MAX_CONCURRENCY=1` (its default), 4 to 9 minutes per CVE (see Speed, under Run it) gives 1,440 / 9 to 1,440 / 4 = 160 to 360 CVEs a day. Multi mode makes about 4.1 calls per CVE (see Hosted model, one call); a faster endpoint moves the per-CVE time, not the shape of this sum.
-- Routed CVEs a day = ρ(R) x NVD records modified a day + KEV adds. ρ(R) is the share of NVD records that match the inventory of R repositories and so reach a lane (`enrich_route.yaml`); the rest are ignored by rule at no model cost. Counted on 12 December 2026: about 1,382 NVD records modified a day; KEV adds averaged 1.3 a day over the last 90 days. So capacity holds while ρ(R) stays under 160 / 1,382 = 12% (slow end) to 360 / 1,382 = 26% (fast end). ρ(R) is not measured here.
+- The model runs once per routed CVE, not per repository. On the bundled CPU server at `LLM_MAX_CONCURRENCY=1` (its default), the two measured runs of the five demo CVEs took 141 and 283 s per CVE, wall clock, with both workers sharing the one server (see Speed, under Run it): 86,400 / 283 to 86,400 / 141 = 305 to 612 CVEs a day. Five CVEs a run is a small sample. Multi mode made 4.9 calls per CVE in the 12 December dev run (see Hosted model, one call); a faster endpoint moves the per-CVE time, not the shape of this sum.
+- Routed CVEs a day = ρ(R) x NVD records modified a day + KEV adds. ρ(R) is the share of NVD records that match the inventory of R repositories and so reach a lane (`enrich_route.yaml`); the rest are ignored by rule at no model cost. Counted on 12 December 2026: about 1,382 NVD records modified a day; KEV adds averaged 1.3 a day over the last 90 days. So capacity holds while ρ(R) stays under 305 / 1,382 = 22% (slow end) to 612 / 1,382 = 44% (fast end). ρ(R) is not measured here.
 - The number of repositories matters only through ρ: a repository that adds no new package names adds no model work. Past capacity, the lanes queue in Redpanda and nothing is lost; raise `LLM_MAX_CONCURRENCY` only when the endpoint serves calls in parallel.
 - KEV adds cost no NVD call when the CVE was triaged before: the stored record is re-triaged with `kev=true`. A KEV add with no stored record is fetched from NVD on a backoff (1, 2, 4, 8, 12 hours, then 1 hour again) for 14 days (into a 15th, as KEV dates are days): at most 64 calls for each such CVE in 14 days, 69 in 15, against 336 to 360 at one call an hour.
 

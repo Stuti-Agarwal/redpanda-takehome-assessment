@@ -9,18 +9,24 @@ CONNECT = docker run --rm -v "$(CURDIR)/connect:/c:ro" -v "$(CURDIR)/seed:/seed:
 	-e CONNECT_DSN=postgres://x:y@pg/db -e ALERT_WEBHOOK_URL=http://stub/ -e REPLAY_START_MS=0 $(CONNECT_IMAGE)
 
 SAMPLE_REPO ?= seed/sample-repo
+# Your own inventory (README, Use it on your own software): the declared assets merged in, and the repository's SBOM (empty for none).
+ASSETS ?= seed/infrastructure.json
+SBOM ?= $(SAMPLE_REPO)/billing/bom.cdx.json
 SCAN = go run ./cmd/scan
 # The image `make repo-check` scans. It must already be in the local Docker daemon; nothing is pulled for you.
 IMAGE ?= alpine:3.14.0
 
-.PHONY: up up-offline down clean logs ps migrate migrate-status test test-go test-connect lint replay-dlq inventory repo-check repo-graph
+.PHONY: up up-offline down clean logs ps migrate migrate-status test test-go test-connect lint replay-dlq inventory repo-check repo-graph model-text
 
-# Builds the image and starts everything. The first start downloads the model (about 3.3 GB).
+# Builds the image and starts everything. The first start downloads the model (about 6.6 GB).
+# It first stops if Docker has less memory than the services' caps add up to (scripts/preflight.sh).
 up:
+	scripts/preflight.sh
 	$(COMPOSE) up -d --build
 
 # Same, but replays the recorded NVD sample instead of polling NVD.
 up-offline:
+	scripts/preflight.sh
 	NVD_OFFLINE=1 $(COMPOSE) up -d --build
 
 down:
@@ -47,7 +53,7 @@ migrate-status:
 # Writes seed/inventory.json (and seed/keys.json, the lookup keys the Connect tests answer from): packages from the repository's lockfiles, its SBOM and any image scanned so far (seed/images/), plus the declared infrastructure.
 # Compose builds the repository part of this file for itself at start; this copy is for reading, for lint, for the eval commands and for a stack that should also know the images.
 inventory:
-	$(SCAN) inventory -repo $(SAMPLE_REPO) -sbom $(SAMPLE_REPO)/billing/bom.cdx.json $(foreach f,$(wildcard seed/images/*.cdx.json),-sbom $(f)) -merge seed/infrastructure.json -out seed/inventory.json
+	$(SCAN) inventory -repo $(SAMPLE_REPO) $(foreach f,$(SBOM) $(wildcard seed/images/*.cdx.json),-sbom $(f)) -merge $(ASSETS) -out seed/inventory.json
 	$(SCAN) keys -inventory seed/inventory.json -out seed/keys.json
 
 # The whole check, on the sample repository and one image that is already in the local Docker daemon:
@@ -79,6 +85,14 @@ lint: inventory
 	@test -z "$$(gofmt -l .)" || (gofmt -l . && exit 1)
 	go vet ./...
 	$(CONNECT) lint --deprecated -r /c/resources.yaml '/c/streams/*.yaml' /c/offline/ingest_nvd.yaml /c/tools/replay_dlq.yaml
+
+# Builds the text-only model in the host Ollama (no download beyond the published tag): the same weights without the
+# image/audio projector and the draft model. The compose stack builds it in the bundled Ollama as its default LLM_MODEL.
+# On the Mac (13 December 2026, 44 dev rows) it scored as the published tag did (priority acceptable
+# 41 of 44, exact 31; one vendor answer and one publish decision differed) but took 24.4 s per CVE against 14.2 s:
+# without the draft model there is no speculative decoding.
+model-text:
+	LLM_MODEL=gemma4:e4b-it-q4_K_M-text sh scripts/model-pull.sh
 
 # Copies every record in triage.dlq back to the topic it came from. Run it once the cause is fixed.
 replay-dlq:

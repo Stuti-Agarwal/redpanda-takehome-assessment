@@ -1,6 +1,6 @@
 // Inventory and Asset; Load reads and validates the inventory file once at startup.
 // Lookup(vendor, product) over normalised names, or over the leading words of a product name under the same vendor; ByPackage(repo, package) for assets that came from a scanned manifest.
-// normalize: lowercase, strip punctuation, apply the vendor alias table.
+// Normalize: lowercase, strip punctuation, apply the vendor alias table.
 
 package match
 
@@ -86,7 +86,7 @@ func New(assets []Asset, aliases map[string]string) (*Inventory, error) {
 			errs = append(errs, fmt.Errorf("asset %d: name and product are required", i))
 			continue
 		}
-		key := inv.normalize(a.Product)
+		key := inv.Normalize(a.Product)
 		inv.byProduct[key] = append(inv.byProduct[key], a)
 		if a.Package != "" {
 			inv.byPackage[packageKey(a.Repo, a.Package)] = append(inv.byPackage[packageKey(a.Repo, a.Package)], a)
@@ -119,7 +119,7 @@ func New(assets []Asset, aliases map[string]string) (*Inventory, error) {
 // shortcut: a generic product name ("Server") can match another vendor's
 // product; key assets by CPE or purl when the inventory carries them.
 func (inv *Inventory) Lookup(vendor, product string) []Asset {
-	key := inv.normalize(product)
+	key := inv.Normalize(product)
 	var out []Asset
 	for _, a := range inv.byProduct[key] {
 		if inv.vendorAgrees(vendor, a) {
@@ -132,9 +132,9 @@ func (inv *Inventory) Lookup(vendor, product string) []Asset {
 	if all := inv.byProduct[key]; len(all) > 0 {
 		return all
 	}
-	want := inv.normalize(vendor)
+	want := inv.Normalize(vendor)
 	for _, a := range inv.byPrefix[key] {
-		if want != "" && want != "na" && want == inv.normalize(a.Vendor) {
+		if want != "" && want != "na" && want == inv.Normalize(a.Vendor) {
 			out = append(out, a)
 		}
 	}
@@ -143,7 +143,7 @@ func (inv *Inventory) Lookup(vendor, product string) []Asset {
 
 // vendorAgrees reports whether vendor does not contradict the asset's.
 func (inv *Inventory) vendorAgrees(vendor string, a Asset) bool {
-	want, have := inv.normalize(vendor), inv.normalize(a.Vendor)
+	want, have := inv.Normalize(vendor), inv.Normalize(a.Vendor)
 	return want == "" || want == "na" || have == "" || want == have
 }
 
@@ -156,10 +156,10 @@ func (inv *Inventory) ByPackage(repo, pkg string) []Asset {
 
 func packageKey(repo, pkg string) string { return repo + "\x00" + strings.ToLower(pkg) }
 
-// normalize makes names comparable and applies the alias table, so
+// Normalize makes names comparable and applies the alias table, so
 // "Octopus Deploy, Inc." and "octopus" can be configured to match. Product
 // names go through the same table ("Grafana OSS" for Grafana).
-func (inv *Inventory) normalize(name string) string {
+func (inv *Inventory) Normalize(name string) string {
 	c := clean(name)
 	if to, ok := inv.aliases[c]; ok {
 		return to
@@ -167,8 +167,25 @@ func (inv *Inventory) normalize(name string) string {
 	return c
 }
 
+// Spellings returns every name, lowercase letters and digits, that Normalize
+// turns into key: each alias that leads to key, and key itself unless the
+// alias table sends it elsewhere. graph.Keys emits them as the router's keys,
+// so the router reads an alias as the worker does.
+func (inv *Inventory) Spellings(key string) []string {
+	var out []string
+	if to, ok := inv.aliases[key]; !ok || to == key {
+		out = append(out, key)
+	}
+	for from, to := range inv.aliases {
+		if to == key && from != key {
+			out = append(out, from)
+		}
+	}
+	return out
+}
+
 // LeadingWords returns each run of product's leading words shorter than the
-// whole name, joined as normalize joins them: "vCenter Server" gives
+// whole name, joined as Normalize joins them: "vCenter Server" gives
 // [vcenter], "Red Hat OpenShift" gives [red redhat].
 func LeadingWords(product string) []string {
 	w := words(product)

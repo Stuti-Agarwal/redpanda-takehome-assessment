@@ -247,7 +247,9 @@ func (s *Store) BlastRadius(ctx context.Context, cveID string) ([]Affected, erro
 				return nil, fmt.Errorf("blast radius %s: edge to %s: %w", cveID, st.Path[len(st.Path)-1], err)
 			}
 			var fix struct{ Fixed string }
-			json.Unmarshal(linked[st.Path[1]].EdgeAttrs, &fix)
+			if err := json.Unmarshal(linked[st.Path[1]].EdgeAttrs, &fix); err != nil {
+				return nil, fmt.Errorf("blast radius %s: edge to %s: %w", cveID, st.Path[1], err)
+			}
 			a := &Affected{Asset: asset.Name, Package: asset.Package, Version: asset.Version, Direct: asset.Direct,
 				LinkedBy: linked[st.Path[1]].By, Fixed: fix.Fixed, Path: st.Path}
 			if st.ScannedAt != nil {
@@ -269,7 +271,9 @@ func (s *Store) BlastRadius(ctx context.Context, cveID string) ([]Affected, erro
 						Owner string
 						Stale bool
 					}
-					json.Unmarshal(st.NodeAttrs, &repo)
+					if err := json.Unmarshal(st.NodeAttrs, &repo); err != nil {
+						return nil, fmt.Errorf("blast radius %s: node %s: %w", cveID, st.Path[len(st.Path)-1], err)
+					}
 					if a.Repo == "" {
 						a.Repo, a.Owner, a.Stale, a.Path = st.Name, repo.Owner, repo.Stale, st.Path
 					}
@@ -332,7 +336,9 @@ func (s *Store) OpenCVEs(ctx context.Context, repo string) ([]OpenCVE, error) {
 		}
 		seen[st.Name+"\x00"+pkg] = true
 		var fix struct{ Fixed string }
-		json.Unmarshal(st.EdgeAttrs, &fix)
+		if err := json.Unmarshal(st.EdgeAttrs, &fix); err != nil {
+			return nil, fmt.Errorf("open CVEs of %s: edge to %s: %w", repo, st.Path[len(st.Path)-1], err)
+		}
 		// "pkg:<ecosystem>/<name>@<version>"; an npm name can hold "/" and "@".
 		_, rest, _ := strings.Cut(pkg, "/")
 		at := strings.LastIndex(rest, "@")

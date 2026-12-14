@@ -13,7 +13,7 @@ SCAN = go run ./cmd/scan
 # The image `make repo-check` scans. It must already be in the local Docker daemon; nothing is pulled for you.
 IMAGE ?= alpine:3.14.0
 
-.PHONY: up up-offline down clean logs ps migrate migrate-status test test-go test-connect lint replay-dlq inventory repo-check repo-graph
+.PHONY: up up-offline down clean logs ps migrate migrate-status test test-go test-connect lint golangci-version hooks replay-dlq inventory repo-check repo-graph
 
 # Builds the image and starts everything. The first start downloads the model (about 3.3 GB).
 up:
@@ -76,10 +76,12 @@ test-go:
 test-connect: inventory
 	$(CONNECT) test /c/tests/...
 
-# .golangci.yml reports only findings new since the phase branch. The version matches the one ci.yml installs.
+# The one place the golangci-lint version is set for local runs; ci.yml installs the same version by checksum.
 GOLANGCI_LINT_VERSION = 2.16.0
-lint: inventory
+golangci-version:
 	@golangci-lint version 2>/dev/null | grep -q "has version $(GOLANGCI_LINT_VERSION) " || { echo "make lint needs golangci-lint v$(GOLANGCI_LINT_VERSION) on PATH (the version CI pins); install it with: go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v$(GOLANGCI_LINT_VERSION)"; exit 1; }
+
+lint: inventory golangci-version
 	@test -z "$$(gofmt -l .)" || (gofmt -l . && exit 1)
 	go vet ./...
 	golangci-lint run ./...
@@ -100,3 +102,11 @@ repo-graph:
 	$(SCAN) all -config seed/repos.json -out seed/graph -merge seed/infrastructure.json -osv-skip seed/osv_skip.json
 	@echo "start the stack with the results:"
 	@echo "  INVENTORY_PATH=/seed/graph/inventory.json REACH_PATH=/seed/graph/reach.json VULNS_PATH=/seed/graph/vulns.json GRAPH_PATH=/seed/graph/scan.json FIX_MANIFEST_DIR=/seed/repos make up-offline"
+
+# Opt-in: links .git/hooks/pre-commit to .githooks/pre-commit (gofmt and golangci-lint on the staged Go packages).
+# It does not set core.hooksPath: a repository value would replace a global hooks path, such as a secrets scanner's, and skip it.
+hooks:
+	@h="$$(git rev-parse --git-common-dir)/hooks/pre-commit"; \
+	if [ "$$(readlink "$$h")" = "$(CURDIR)/.githooks/pre-commit" ]; then echo "already linked: $$h"; exit 0; fi; \
+	if [ -e "$$h" ] || [ -L "$$h" ]; then echo "$$h already exists and was left alone; call .githooks/pre-commit from it by hand"; exit 1; fi; \
+	mkdir -p "$$(dirname "$$h")" && ln -s "$(CURDIR)/.githooks/pre-commit" "$$h" && echo "linked $$h"

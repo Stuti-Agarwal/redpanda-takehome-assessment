@@ -1,0 +1,18 @@
+#!/bin/sh
+# Pre-commit check, installed by `make hooks`: gofmt on the staged Go files, then golangci-lint on their packages.
+# Whole packages are linted, not only the changed lines: the code base has no findings, so any one there is to fix now.
+# shortcut: it checks the files on disk, not the staged copy, so a partly staged file is checked whole; check a copy of the index if partial staging becomes common.
+set -eu
+cd "$(git rev-parse --show-toplevel)"
+files=$(git diff --cached --name-only --diff-filter=ACMR -- '*.go')
+[ -n "$files" ] || exit 0
+make -s golangci-version
+bad=$(gofmt -l $files)
+if [ -n "$bad" ]; then
+	echo "gofmt: run gofmt -w on these files and stage them again:" >&2
+	echo "$bad" >&2
+	exit 1
+fi
+# seed/ and testdata/ hold separate example modules, which golangci-lint cannot load from this module.
+pkgs=$(echo "$files" | grep -v -E '^seed/|/testdata/' | while read -r f; do echo "./$(dirname "$f")"; done | sort -u)
+[ -z "$pkgs" ] || golangci-lint run $pkgs

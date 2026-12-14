@@ -542,7 +542,7 @@ Found by the demo on Redpanda's repositories: Connect's `internal/rpcplugin/test
 5. **Advisory fetching.** Pages behind JavaScript, logins or bot protection return nothing; the model then reads only the NVD description, and the "no advisory page was read" check sends the result to a second extraction (multi) or review (single).
 6. **The alert path.** Result and alert are two produces, not one transaction. If the alert write fails after the result was written and stored, the replay is skipped as unchanged and the alert is never sent.
 7. **Re-triage of ignored KEV entries.** A recent KEV entry whose record is rejected or has no description gets no triage row and is refetched from NVD every KEV run until it is 14 days old.
-8. **Prompt size.** Ollama's default context without a GPU is 4096 tokens and a longer prompt is cut silently. Compose sets `OLLAMA_CONTEXT_LENGTH=8192`. A different model server needs its own setting; nothing in the worker detects a cut prompt.
+8. **Prompt size.** Ollama's default context without a GPU is 4096 tokens and a longer prompt is cut silently. Compose sets `OLLAMA_CONTEXT_LENGTH=8192`. A different model server needs its own setting; nothing in the worker detects a cut prompt. On an Ollama endpoint, the worker refuses to start when the server runs the model with less context than `LLM_MIN_CONTEXT` (compose: the bundled server's `OLLAMA_CONTEXT_LENGTH`).
 
 ## Found by the failure drills (10 December 2026)
 

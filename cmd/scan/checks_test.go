@@ -236,18 +236,59 @@ func TestImageRejectsARefThatIsAFlag(t *testing.T) {
 	}
 }
 
+// syft's output is read under the manifest cap: more is refused, not held in
+// memory. docker is a stand-in on PATH that writes one byte over the cap
+// (maxBytes in internal/scan, 32 MiB).
+func TestImageRefusesOutputOverTheCap(t *testing.T) {
+	bin := t.TempDir()
+	if err := os.WriteFile(filepath.Join(bin, "docker"), []byte("#!/bin/sh\nexec head -c 33554433 /dev/zero\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	tarball := filepath.Join(t.TempDir(), "image.tar") // a file: no `docker image inspect`
+	if err := os.WriteFile(tarball, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := imageSBOM(t.Context(), tarball); err == nil || !strings.Contains(err.Error(), "larger than") {
+		t.Errorf("syft output over the cap: %v", err)
+	}
+}
+
+// An image in the daemon is saved to a file for the scanner; the scanner
+// never gets the socket, which accepts every API call even mounted read-only.
+// docker is a stand-in on PATH that records its arguments.
+func TestImageGivesTheScannerNoSocket(t *testing.T) {
+	bin, calls := t.TempDir(), filepath.Join(t.TempDir(), "calls")
+	script := "#!/bin/sh\necho \"$*\" >> '" + calls + "'\ncase \"$1 $2\" in\n" +
+		"'image inspect') echo sha256:ad ;;\n" +
+		"'image save') : > \"$4\" ;;\n" +
+		"run*) echo '{\"bomFormat\": \"CycloneDX\", \"components\": []}' ;;\nesac\n"
+	if err := os.WriteFile(filepath.Join(bin, "docker"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	if _, _, err := imageSBOM(t.Context(), "alpine:3.14.0"); err != nil {
+		t.Fatal(err)
+	}
+	b, _ := os.ReadFile(calls)
+	if strings.Contains(string(b), "docker.sock") || !strings.Contains(string(b), "image save -o ") {
+		t.Errorf("docker calls:\n%s", b)
+	}
+}
+
 func TestSyftArgs(t *testing.T) {
-	daemon := strings.Join(syftArgs("alpine:3.14.0", "sha256:ad", ""), " ")
-	tarball := strings.Join(syftArgs("x.tar", "", "/data/x.tar"), " ")
+	daemon := strings.Join(syftArgs("/cache/image.tar", "alpine:3.14.0", "sha256:ad"), " ")
+	tarball := strings.Join(syftArgs("/data/x.tar", "x.tar", ""), " ")
 	for name, cmd := range map[string]string{"daemon": daemon, "tarball": tarball} {
-		if !strings.Contains(cmd, "--network none") || !strings.Contains(cmd, "@sha256:") || strings.Contains(cmd, ":latest") || !strings.Contains(cmd, "-o cyclonedx-json") {
+		if !strings.Contains(cmd, "--network none") || !strings.Contains(cmd, "@sha256:") || strings.Contains(cmd, ":latest") || !strings.Contains(cmd, "-o cyclonedx-json") ||
+			!strings.Contains(cmd, "docker-archive:/in/image.tar") || strings.Contains(cmd, "docker.sock") {
 			t.Errorf("%s: %s", name, cmd)
 		}
 	}
-	if !strings.Contains(daemon, "docker:alpine:3.14.0") || !strings.Contains(daemon, "--source-version sha256:ad") || !strings.Contains(daemon, "docker.sock:ro") {
+	if !strings.Contains(daemon, "/cache/image.tar:/in/image.tar:ro") || !strings.Contains(daemon, "--source-name alpine:3.14.0 --source-version sha256:ad") {
 		t.Errorf("daemon: %s", daemon)
 	}
-	if !strings.Contains(tarball, "/data/x.tar:/in/image.tar:ro") || !strings.Contains(tarball, "docker-archive:/in/image.tar") || strings.Contains(tarball, "docker.sock") {
+	if !strings.Contains(tarball, "/data/x.tar:/in/image.tar:ro") || !strings.Contains(tarball, "--source-name x.tar") || strings.Contains(tarball, "--source-version") {
 		t.Errorf("tarball: %s", tarball)
 	}
 }

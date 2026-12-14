@@ -288,7 +288,13 @@ func readBounded(path string) ([]byte, error) {
 	} else if !info.Mode().IsRegular() {
 		return nil, fmt.Errorf("%s is not a regular file, not read", filepath.Base(path))
 	}
-	b, err := io.ReadAll(io.LimitReader(f, maxBytes+1))
+	return ReadCapped(f)
+}
+
+// ReadCapped reads r to the end, refusing more than maxBytes: the cap on a
+// manifest, and on an SBOM a scanner writes (scan image).
+func ReadCapped(r io.Reader) ([]byte, error) {
+	b, err := io.ReadAll(io.LimitReader(r, maxBytes+1))
 	if err != nil {
 		return nil, err
 	}

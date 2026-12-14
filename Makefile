@@ -80,7 +80,7 @@ lint: inventory
 	go vet ./...
 	$(CONNECT) lint --deprecated -r /c/resources.yaml '/c/streams/*.yaml' /c/offline/ingest_nvd.yaml /c/tools/replay_dlq.yaml
 
-# Copies every record in triage.dlq back to the topic it came from. Run it once the cause is fixed. Set REPLAY_IDLE_TIMEOUT (a duration, default 1m; see the tool) to exit sooner when no earlier replay was killed.
+# Copies every record in triage.dlq back to the topic it came from. Run it once the cause is fixed.
 replay-dlq:
 	$(COMPOSE) run --rm --no-deps $(if $(REPLAY_IDLE_TIMEOUT),-e REPLAY_IDLE_TIMEOUT=$(REPLAY_IDLE_TIMEOUT)) --entrypoint /redpanda-connect connect run /connect/tools/replay_dlq.yaml
 

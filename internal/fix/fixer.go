@@ -25,9 +25,11 @@ type Fixer struct {
 }
 
 // repoDir is where a repository's files are: Dir/<repo> when Dir holds one
-// directory per repository (several were scanned), else Dir itself.
+// directory per repository (several were scanned), else Dir itself. A Dir
+// named like the repository is that checkout, even if it has a subfolder of
+// the same name.
 func (f Fixer) repoDir(repo string) string {
-	if repo != "" && filepath.IsLocal(repo) {
+	if repo != "" && filepath.Base(f.Dir) != repo && filepath.IsLocal(repo) {
 		if info, err := os.Stat(filepath.Join(f.Dir, repo)); err == nil && info.IsDir() {
 			return filepath.Join(f.Dir, repo)
 		}

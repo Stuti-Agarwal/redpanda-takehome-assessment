@@ -602,6 +602,21 @@ func (g *repos) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// A single checkout named like the repository is the repository, even when
+// it holds a subfolder of the same name (Rails' app/, a Go repo's cmd/<repo>).
+func TestRepoDirPrefersTheCheckoutNamedLikeTheRepository(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "app")
+	if err := os.MkdirAll(filepath.Join(dir, "app"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if got := (Fixer{Dir: dir}).repoDir("app"); got != dir {
+		t.Errorf("repoDir(app) = %s, want the checkout %s", got, dir)
+	}
+	if got := (Fixer{Dir: filepath.Dir(dir)}).repoDir("app"); got != dir {
+		t.Errorf("side by side: repoDir(app) = %s, want %s", got, dir)
+	}
+}
+
 // With a GitHub repository per scanned one, each repository with a
 // non-breaking fix gets its own pull request; a repository not listed, or
 // whose fix may break, gets none.

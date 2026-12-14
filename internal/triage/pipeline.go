@@ -622,6 +622,12 @@ func (p *Pipeline) judgeHit(ctx context.Context, rec cve.Record, text []cve.Rang
 			h.Affected = cve.No
 			return nil
 		}
+		// An entry with defaultStatus affected that lists only unaffected
+		// ranges (as Red Hat publishes) marks every other version affected:
+		// a range holding exactly h's version says so to match.Affected.
+		if a.DefaultStatus == "affected" && len(a.Ranges) == 0 && match.OutsideUnaffected(h.Version, a.Unaffected) {
+			pub = append(pub, cve.Range{From: h.Version, ToIncl: h.Version})
+		}
 	}
 	affected, open := match.Affected(h.Version, text, pub, "")
 	h.Affected = affected

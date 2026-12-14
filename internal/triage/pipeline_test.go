@@ -1691,6 +1691,36 @@ func TestPublisherDefaultAffectedAndUnaffected(t *testing.T) {
 	}
 }
 
+// The Red Hat shape: defaultStatus affected and only unaffected ranges, each
+// the fixed build onward (lessThan "*"). A version below every one is
+// affected, as the default says. An RPM release that does not compare with
+// the version we run says nothing, so that asset stays unknown, never yes.
+func TestPublisherDefaultAffectedOnlyUnaffected(t *testing.T) {
+	entry := func(from string) cve.Record {
+		return cve.Record{ID: "CVE-2026-2001", Affected: []cve.Affected{{Vendor: "Red Hat", Product: "Red Hat Enterprise Linux 9",
+			DefaultStatus: "affected", Unaffected: []cve.Range{{From: from, ToExcl: "*"}}}}}
+	}
+	for _, c := range []struct {
+		fixed, run string
+		want       cve.Tri
+	}{
+		{"2.4.62", "2.4.57", cve.Yes},
+		{"2.4.62", "2.4.62", cve.No},
+		{"2.4.62", "2.4.70", cve.No},
+		{"0:2.4.62-1.el9", "2.4.57", cve.Unknown},
+	} {
+		httpd := match.Asset{Name: "web-httpd", Vendor: "Red Hat", Product: "Red Hat Enterprise Linux 9", Version: c.run}
+		p := setup{llm: &fakeLLM{}, assets: []match.Asset{httpd}}.pipeline(t)
+		h := cve.AssetHit{Name: httpd.Name, Version: c.run}
+		if err := p.judgeHit(context.Background(), entry(c.fixed), nil, &h); err != nil {
+			t.Fatal(err)
+		}
+		if h.Affected != c.want {
+			t.Errorf("fixed in %s, running %s: affected %s, want %s", c.fixed, c.run, h.Affected, c.want)
+		}
+	}
+}
+
 // The CVE-2026-46316 shape without its defaultStatus: the publisher lists a
 // lone version, read as exactly that version, so the asset we run reads as not affected. On a KEV
 // CVE that answer must not drop it to P4: it keeps the class ceiling and goes

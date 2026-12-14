@@ -77,17 +77,34 @@ func Affected(v string, text, publisher []cve.Range, fix string) (affected cve.T
 // only, as in publisherRanges.
 func Unaffected(v string, rs []cve.Range) bool {
 	return slices.ContainsFunc(rs, func(r cve.Range) bool {
-		if line, ok := strings.CutSuffix(r.ToIncl, "*"); ok && line != "" {
-			if !strings.HasPrefix(strings.TrimSpace(v), line) {
-				return false
-			}
-			r.ToIncl = ""
-		} else if r.ToExcl == "" && r.ToIncl == "" && !strings.ContainsAny(r.From, "<>=") {
-			r.ToIncl = r.From
-		}
-		in, known := InRange(v, r)
+		in, known := inUnaffected(v, r)
 		return in && known
 	})
+}
+
+// OutsideUnaffected reports whether v compares with every one of the
+// publisher's not-affected ranges and none holds it. Under defaultStatus
+// affected that makes v affected (CVE record format: the default covers
+// every version no range lists). A range that does not compare with v
+// (an RPM release against a plain version) leaves it false: unknown, not yes.
+func OutsideUnaffected(v string, rs []cve.Range) bool {
+	return len(rs) > 0 && !slices.ContainsFunc(rs, func(r cve.Range) bool {
+		in, known := inUnaffected(v, r)
+		return in || !known
+	})
+}
+
+// inUnaffected is InRange for one not-affected range, read as Unaffected says.
+func inUnaffected(v string, r cve.Range) (in, known bool) {
+	if line, ok := strings.CutSuffix(r.ToIncl, "*"); ok && line != "" {
+		if !strings.HasPrefix(strings.TrimSpace(v), line) {
+			return false, true
+		}
+		r.ToIncl = ""
+	} else if r.ToExcl == "" && r.ToIncl == "" && !strings.ContainsAny(r.From, "<>=") {
+		r.ToIncl = r.From
+	}
+	return InRange(v, r)
 }
 
 // prepare expands each range's expression, and returns nil when any range

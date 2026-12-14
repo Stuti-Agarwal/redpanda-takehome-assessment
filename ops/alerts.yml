@@ -1,0 +1,123 @@
+# Prometheus alert rules for the stack: load with `rule_files: [ops/alerts.yml]`.
+# Scrape the workers (worker-priority:9100, worker-standard:9100) and Connect (connect:4195) from inside the compose network.
+# Each rule's runbook is a row of the table under "Operating it" in README.md.
+# internal/ops/alerts_test.go checks every rule has expr, for, summary and runbook, and that every metric
+# named here is one the worker registers (ops.NewMetrics) or a Connect pipeline declares (connect/streams).
+#
+# Thresholds: a failure counter alerts on any increase (> 0); there is no count to derive, one failure is one
+# too many to miss. In increase(...[1h]) the range is not a threshold: any range spanning two scrapes sees
+# every increase, and the range only sets how long the alert stays up after the last one. 1h is the KEV poll
+# interval (KEV_POLL_INTERVAL), the slowest of the feeds (NVD_POLL_INTERVAL is 2m), so a feed that fails on
+# every poll keeps its alert up for the whole outage; the other counters use the same range so all clear on
+# one clock. Poll KEV less often, widen the range to match.
+#
+# for: 0m wherever the signal already carries its own wait (named on the rule) or is a counter that moved:
+# a second wait would only delay a failure that has happened.
+
+groups:
+  - name: cvetriage-worker
+    rules:
+      - alert: TriageModelDown
+        expr: triage_breaker_open == 1
+        # The breaker opens only after BREAKER_FAILURES (3) failed calls in a
+        # row, so the debounce is already in the worker.
+        for: 0m
+        annotations:
+          summary: "{{ $labels.instance }}: model circuit breaker open, records wait in the lane"
+          runbook: "README.md#operating-it (row: Model down)"
+
+      - alert: TriageLaneBacklog
+        # 86400 s is one day: capacity is counted per day, so a record that has
+        # waited a day means the lane did not clear a day's arrivals in a day
+        # (README "Capacity and limits", "When the lane-age alert fires").
+        # The value is 0 when nothing waits, hence the second clause.
+        expr: time() - triage_lane_oldest_record_timestamp_seconds > 86400 and triage_lane_oldest_record_timestamp_seconds > 0
+        # The threshold is itself a duration.
+        for: 0m
+        annotations:
+          summary: "{{ $labels.lane }}: the oldest unfinished record was written to the lane more than a day ago"
+          runbook: "README.md#operating-it (row: Lane backlog)"
+
+      - alert: TriageWorkerDown
+        # Each worker sets its lane's series at start, so a missing series is
+        # a dead or unscraped worker, not an idle one. Fires only when every
+        # replica of a lane is down.
+        expr: absent(triage_lane_oldest_record_timestamp_seconds{lane="cve.priority"}) or absent(triage_lane_oldest_record_timestamp_seconds{lane="cve.standard"})
+        # A failed scrape ends the series at once (a staleness marker), so the
+        # rule can fire one scrape after the worker dies. Two of Prometheus's
+        # default 1m scrape intervals: one missed scrape alone does not page.
+        # Scrape faster, shorten it to match.
+        for: 2m
+        annotations:
+          summary: "No worker is exporting its lane: a lane has no running worker"
+          runbook: "README.md#operating-it (row: Worker down)"
+
+      - alert: TriageDeadLetters
+        expr: increase(triage_records_total{outcome="dlq"}[1h]) > 0
+        for: 0m
+        annotations:
+          summary: "{{ $labels.instance }} dead-lettered a record: its CVE gets no row"
+          runbook: "README.md#operating-it (row: Dead letters)"
+
+      - alert: TriageInventoryReloadFailed
+        expr: increase(triage_inventory_reload_failures_total[1h]) > 0
+        for: 0m
+        annotations:
+          summary: "{{ $labels.instance }}: inventory reload failed at step {{ $labels.step }}, serving the inventory it had"
+          runbook: "README.md#operating-it (row: Stale inventory)"
+
+  - name: cvetriage-connect
+    rules:
+      - alert: ResultsDeadLettered
+        expr: increase(triage_results_dead_lettered[1h]) > 0
+        for: 0m
+        annotations:
+          summary: "The results sink dead-lettered a result: its CVE gets no row"
+          runbook: "README.md#operating-it (row: Dead letters)"
+
+      - alert: NVDPollFailing
+        expr: increase(nvd_poll_failures[1h]) > 0
+        for: 0m
+        annotations:
+          summary: "NVD poll failed: no new CVEs until it answers"
+          runbook: "README.md#operating-it (row: NVD outage)"
+
+      - alert: EPSSLookupFailing
+        expr: increase(enrich_epss_failures[1h]) > 0
+        for: 0m
+        annotations:
+          summary: "EPSS lookups failing: records route without EPSS"
+          runbook: "README.md#operating-it (row: EPSS outage)"
+
+      - alert: KEVFetchFailing
+        expr: increase(kev_fetch_failures[1h]) > 0
+        for: 0m
+        annotations:
+          summary: "KEV fetch failed: new KEV adds are not flagged"
+          runbook: "README.md#operating-it (row: KEV feed outage)"
+
+      - alert: KEVInvalidIDs
+        expr: increase(kev_invalid_ids[1h]) > 0
+        for: 0m
+        annotations:
+          summary: "The KEV snapshot has an entry with no valid CVE id: that CVE is not flagged as KEV"
+          runbook: "README.md#operating-it (row: KEV entry without a CVE id)"
+
+      - alert: EnrichRecordErrors
+        expr: increase(enrich_record_errors[1h]) > 0
+        for: 0m
+        annotations:
+          summary: "Routing could not process a record: it carries the error in its enrich-error header"
+          runbook: "README.md#operating-it (row: Record routing could not process)"
+
+      - alert: KEVRerunStopped
+        # stopped="true" is the point retriage refuses the next due send
+        # (connect/streams/kev_reruns.yaml): the round of 5 sends is used and
+        # nothing will heal it without a person, so any one is worth a page.
+        expr: kev_reruns_not_landed{stopped="true"} > 0
+        # The gauge already waits out the whole round (15 h of sends, then
+        # the next send's due time) before it counts a rerun as stopped.
+        for: 0m
+        annotations:
+          summary: "{{ $value }} KEV rerun(s) used their round of sends and never landed: the CVE keeps its pre-KEV priority"
+          runbook: "README.md#operating-it (row: Stuck KEV rerun)"

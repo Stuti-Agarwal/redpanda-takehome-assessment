@@ -27,14 +27,8 @@ type Metrics struct {
 	InventoryAt    prometheus.Gauge         // unix time the inventory the worker serves was built
 	// A dead worker exports nothing, so the lane-age alert goes silent with
 	// it. The worker sets its lane's series at start, so its absence means
-	// the worker is down or unscraped, not idle. Alert TriageWorkerDown:
-	//   expr: absent(triage_lane_oldest_record_timestamp_seconds{lane="cve.priority"})
-	//      or absent(triage_lane_oldest_record_timestamp_seconds{lane="cve.standard"})
-	//   for: 2m
-	// Why 2m: a failed scrape ends the series at once (a staleness marker),
-	// so the alert can fire one scrape interval after the worker dies. Two
-	// intervals at Prometheus's default scrape_interval of 1m means one
-	// missed scrape alone does not page. Scrape faster, shorten it to match.
+	// the worker is down or unscraped, not idle: TriageWorkerDown in
+	// ops/alerts.yml, where its for: 2m is derived.
 	LaneOldest *prometheus.GaugeVec // by lane: unix time the oldest fetched, unfinished record was written to the lane; 0 when none
 }
 
@@ -81,5 +75,11 @@ func NewMetrics(reg prometheus.Registerer) *Metrics {
 	}
 	reg.MustRegister(m.Records, m.HandlerSeconds, m.LLMSeconds, m.LLMWait, m.LLMErrors, m.LLMTokens, m.Repairs,
 		m.Results, m.SourceEvidence, m.FetchFailures, m.BreakerOpen, m.Canaries, m.VerifyFailures, m.Holds, m.ReloadFailures, m.InventoryAt, m.LaneOldest)
+	// increase() cannot see a series' first sample, so a labelled counter
+	// an alert reads (ops/alerts.yml) is exported at 0 from start; else the
+	// first dead letter or failed reload would not fire.
+	m.Records.WithLabelValues("dlq")
+	m.ReloadFailures.WithLabelValues("check")
+	m.ReloadFailures.WithLabelValues("build")
 	return m
 }

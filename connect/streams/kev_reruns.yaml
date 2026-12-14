@@ -1,0 +1,46 @@
+# Every KEV poll: count the KEV reruns retriage has claimed (a kev_refetch row) whose result has not landed (the stored result still says signals.kev false).
+# Exports the gauge kev_reruns_not_landed{stopped}: "false" while retriage will still send it again, "true" once it has used its round and will not.
+# Writes nothing; an alert on stopped="true" replaces reading "KEV reruns not landed" in `make drill-status` by hand.
+
+input:
+  generate:
+    # The claim state moves only when retriage handles a KEV event, once per
+    # KEV poll, so reading it more often sees nothing new.
+    interval: ${KEV_POLL_INTERVAL:1h}
+    mapping: root = {}
+
+pipeline:
+  processors:
+    - try:
+        # Stopped is the point retriage.yaml's claim refuses a due rerun:
+        # attempts < 5 is its rerun round, and next_at <= now() means the
+        # next send is due. Until then the last send may still land.
+        # internal/store/kev_reruns_test.go drives retriage's own claim to
+        # that point, so a change to the round there fails here.
+        - sql_raw:
+            driver: postgres
+            dsn: ${CONNECT_DSN}
+            query: |
+              SELECT count(*) FILTER (WHERE NOT stopped) AS retrying, count(*) FILTER (WHERE stopped) AS stopped
+              FROM (SELECT r.attempts >= 5 AND r.next_at <= now() AS stopped
+                    FROM kev_refetch r JOIN triage t ON t.cve_id = r.cve_id
+                    WHERE NOT coalesce((t.payload -> 'signals' ->> 'kev')::bool, false)) s
+        - mapping: root = this.index(0)
+        - metric:
+            type: gauge
+            name: kev_reruns_not_landed
+            labels: { stopped: "false" }
+            value: ${! this.retrying }
+        - metric:
+            type: gauge
+            name: kev_reruns_not_landed
+            labels: { stopped: "true" }
+            value: ${! this.stopped }
+    # A failed count keeps the last value; the next poll tries again.
+    - catch:
+        - log:
+            level: WARN
+            message: "KEV rerun count failed: ${! error() }"
+
+output:
+  drop: {}

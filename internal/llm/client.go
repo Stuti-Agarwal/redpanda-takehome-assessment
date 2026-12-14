@@ -41,6 +41,8 @@ type Client struct {
 	OnUsage func(prompt, completion int)
 	// OnCanary, when set, is told whether each canary Hold sent was answered.
 	OnCanary func(ok bool)
+	// main, set by For, is the client whose calls this one makes as its own.
+	main *Client
 }
 
 // New returns a Client. breaker may be shared between clients that talk to
@@ -52,6 +54,20 @@ func New(cfg config.LLM, breaker *Breaker) *Client {
 		c.slots = make(chan struct{}, cfg.MaxConcurrency)
 	}
 	return c
+}
+
+// For returns a client for cfg's model on c's endpoint. It shares c's slots,
+// breaker and hooks, so calls to both models together stay within the
+// endpoint's MaxConcurrency, one outage opens one breaker, and every token is
+// counted. Its calls read c at call time, so a hook set on c after For (say
+// one that makes calls wait for another lane) applies to them too.
+// Hooks set on the returned client itself are not used: set them on c.
+func (c *Client) For(cfg config.LLM) *Client {
+	d := *c
+	d.cfg = cfg
+	d.cfg.BaseURL = c.cfg.BaseURL
+	d.main = c
+	return &d
 }
 
 // Model returns the model name, recorded on every result.
@@ -101,6 +117,11 @@ type chatResponse struct {
 // The returned error is about the call (network, HTTP status), never about
 // the content of the answer.
 func (c *Client) Complete(ctx context.Context, system, user string, schema []byte) (string, error) {
+	if c.main != nil {
+		d := *c.main
+		d.cfg = c.cfg
+		return d.Complete(ctx, system, user, schema)
+	}
 	req := chatRequest{
 		Model:           c.cfg.Model,
 		Messages:        []chatMessage{{Role: "system", Content: system}, {Role: "user", Content: user}},

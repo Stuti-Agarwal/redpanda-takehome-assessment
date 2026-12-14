@@ -507,6 +507,18 @@ func TestUnsendableOutputGoesToDLQ(t *testing.T) {
 
 // When the dead-letter write is refused too, nothing is committed and the
 // run fails, as for any other failed write.
+// A refusal that is not about the record (here: the worker may not write
+// the output topic) would hit every record: the run fails and nothing is
+// committed or dead-lettered, so the backlog stays where it is.
+func TestUnauthorizedOutputFailsTheRun(t *testing.T) {
+	c, run := start(t, result, fetch(rec(0, 5), rec(0, 6)))
+	fake := c.Client.(*fakeClient)
+	fake.produceErr, fake.failTopic = kerr.TopicAuthorizationFailed, "triage.results"
+	if _, err := run(); !errors.Is(err, kerr.TopicAuthorizationFailed) || len(fake.events) != 0 {
+		t.Errorf("err %v, events %v: want the run failed with nothing produced or committed", err, fake.events)
+	}
+}
+
 func TestUnsendableDLQFailsTheRun(t *testing.T) {
 	c, run := start(t, result, fetch(rec(0, 5)))
 	c.Client.(*fakeClient).produceErr = kerr.TopicAuthorizationFailed

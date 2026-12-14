@@ -1,6 +1,6 @@
 // Consumer and Handler type: poll, process each partition in order (partitions in parallel); per record: produce outputs, wait for acks, then commit.
 // Gate blocks processing while a dependency is down, so the backlog waits in Redpanda instead of flooding the DLQ. BeforeBatch runs once per poll, before its records.
-// Transient handler errors are retried, then sent to the DLQ, as is a record whose output the broker refuses for good; knows nothing about CVEs.
+// Transient handler errors are retried, then sent to the DLQ, as is a record whose output the broker refuses as too large or invalid; knows nothing about CVEs.
 
 package kafka
 
@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"sync"
 	"time"
 
@@ -38,6 +39,11 @@ const maxPollRecords = 24
 // maxOutageRounds is how many times one record is retried across dependency
 // outages before it is dead-lettered after all.
 const maxOutageRounds = 5
+
+// recordRefusals are the produce errors a broker gives for the record itself
+// (too large, or malformed), which no replay can change. Only these send an
+// input to the dead-letter topic when its output is refused.
+var recordRefusals = []error{kerr.MessageTooLarge, kerr.RecordListTooLarge, kerr.InvalidRecord}
 
 // Consumer runs the consume, process, produce, commit loop.
 type Consumer struct {
@@ -73,8 +79,8 @@ type Consumer struct {
 // write fails (returns the error). On a write failure the process should
 // exit: nothing was committed for the failed record, so a restart resumes
 // from the last committed offset and replays it. A write the broker refuses
-// for good (too large, not authorized) sends the input to the dead-letter
-// topic instead, since a replay would fail the same way.
+// for the record itself (recordRefusals: too large, invalid) sends the input
+// to the dead-letter topic instead, since a replay would fail the same way.
 func (c *Consumer) Run(ctx context.Context) error {
 	for {
 		fetches := c.Client.PollRecords(ctx, maxPollRecords)
@@ -193,11 +199,12 @@ func (c *Consumer) processPartition(ctx context.Context, recs []*kgo.Record) err
 				return nil
 			}
 			perr = fmt.Errorf("produce for %s[%d]@%d to %s: %w", rec.Topic, rec.Partition, rec.Offset, r.Topic, perr)
-			// A broker refusal no retry can change (too large, not authorized)
-			// would fail every replay of this offset: dead-letter the input.
-			// Errors outside kerr (network, timeouts) may pass, so they still fail the run.
-			var kerror *kerr.Error
-			if herr != nil || !errors.As(perr, &kerror) || kerror.Retriable {
+			// A refusal of this record itself would fail every replay of this
+			// offset: dead-letter the input. Any other error, retriable or not
+			// (an unauthorized topic, the network), is a fault of the setup that
+			// every record would hit: fail the run, so nothing is committed and
+			// the backlog is not moved to the dead-letter topic.
+			if herr != nil || !slices.ContainsFunc(recordRefusals, func(e error) bool { return errors.Is(perr, e) }) {
 				return perr
 			}
 			c.Log.Error("output refused, sending record to dead-letter topic",

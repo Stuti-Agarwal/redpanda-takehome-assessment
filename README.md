@@ -64,7 +64,7 @@ Out of the box the stack triages for a sample company: the assets declared in `s
 
    Each asset needs `name`, `product` and the exact version you run (`11.1.2`; a range or `11.x` cannot be compared, so whether it is affected stays unknown); a worker refuses to start on an asset without `name` or `product`. `vendor` narrows the match. Use the vendor and product as NVD records name them (`affected` in the record): names are compared as lowercase letters and digits, so `palo_alto_networks` and "Palo Alto Networks" agree; another spelling needs an `aliases` entry.
 
-2. **Your code:** a checkout under `seed/`, such as `seed/my-repo/`. The `inventory` service scans one `-repo`; several repositories need `make repo-graph` ([Several repositories](docs/inventory.md#several-repositories-the-dependency-graph)).
+2. **Your code:** a checkout under `seed/`, such as `seed/my-repo/`. The `inventory` service scans one `-repo`; several repositories need `make repo-graph`, which runs Go on the host or in the Go image as `make demo` does ([Several repositories](docs/inventory.md#several-repositories-the-dependency-graph)).
 3. **An override.** Compose reads `docker-compose.override.yml` beside `docker-compose.yml` by itself. Add `"-sbom", "/seed/<file>.cdx.json"` for an SBOM ([Where the inventory comes from](docs/inventory.md#where-the-inventory-comes-from)).
 
    ```yaml

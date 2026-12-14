@@ -127,7 +127,7 @@ func runPages(ctx context.Context, args []string, out io.Writer) error {
 	}
 	f := fetch.New(cfg.Fetch, slog.New(slog.NewTextHandler(os.Stderr, nil)))
 	tw := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(tw, "cve\tpages\ttext bytes\tseconds\turls")
+	_, _ = fmt.Fprintln(tw, "cve\tpages\ttext bytes\tseconds\turls") // tw buffers; Flush below returns a write error
 	pages, size, seconds := 0, 0, 0.0
 	for _, l := range rows {
 		rec, ok := records[l.CVEID]
@@ -148,8 +148,8 @@ func runPages(ctx context.Context, args []string, out io.Writer) error {
 			n, urls[i] = n+len(d.Text), d.URL
 		}
 		pages, size, seconds = pages+len(docs), size+n, seconds+secs
-		fmt.Fprintf(tw, "%s\t%d\t%d\t%.1f\t%s\n", l.CVEID, len(docs), n, secs, strings.Join(urls, " "))
+		_, _ = fmt.Fprintf(tw, "%s\t%d\t%d\t%.1f\t%s\n", l.CVEID, len(docs), n, secs, strings.Join(urls, " "))
 	}
-	fmt.Fprintf(tw, "total: %d rows, %d pages, %d bytes of text, %.1f s fetching\n", len(rows), pages, size, seconds)
+	_, _ = fmt.Fprintf(tw, "total: %d rows, %d pages, %d bytes of text, %.1f s fetching\n", len(rows), pages, size, seconds)
 	return tw.Flush()
 }

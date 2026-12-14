@@ -74,7 +74,7 @@ func TestModelDownFailsWhenNoBreakerOpens(t *testing.T) {
 
 func TestModelDownRefusesAnotherEndpointWithoutMODEL_STOP(t *testing.T) {
 	calls, out, err := runDrill(t, "model-down", "BREAKER=1", "WORKER_LOG="+choseBundled+"\n"+choseHostLLM)
-	if err == nil || !strings.Contains(out, "set MODEL_STOP and MODEL_START") {
+	if err == nil || !strings.Contains(out, "set MODEL_STOP and MODEL_START") || !strings.Contains(out, "--force-recreate worker-priority worker-standard") {
 		t.Errorf("drill went on with a worker on the host's model (err %v): %s", err, out)
 	}
 	if strings.Contains(calls, "stop ollama") {

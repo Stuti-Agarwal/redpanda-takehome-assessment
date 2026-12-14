@@ -74,6 +74,8 @@ func run(ctx context.Context, getenv func(string) string) error {
 	log := ops.NewLogger(os.Stdout, cfg.LogLevel, "worker").With("lane", cfg.Kafka.InputTopic)
 	log.Info("starting", "config", cfg.Redacted())
 	metrics := ops.NewMetrics(prometheus.DefaultRegisterer)
+	// The series exists from start, so TriageWorkerDown's absent() means a dead worker, not an idle one.
+	metrics.LaneOldest.WithLabelValues(cfg.Kafka.InputTopic).Set(0)
 
 	db, err := store.New(ctx, cfg.DSN)
 	if err != nil {
@@ -165,7 +167,7 @@ func run(ctx context.Context, getenv func(string) string) error {
 			Observe:      observeCall(metrics, log, cfg.VerifyRetry.Attempts),
 		}), nil
 	}
-	pipeline, err := worker.NewReloading(ctx, graphStore.Version, build, log)
+	pipeline, err := worker.NewReloading(ctx, graphStore.Version, build, log, metrics)
 	if err != nil {
 		return err
 	}
@@ -230,6 +232,13 @@ func run(ctx context.Context, getenv func(string) string) error {
 			metrics.Records.WithLabelValues(outcome).Inc()
 			metrics.HandlerSeconds.Observe(took.Seconds())
 		},
+		Oldest: func(ts time.Time) {
+			at := 0.0
+			if !ts.IsZero() {
+				at = float64(ts.UnixMilli()) / 1000
+			}
+			metrics.LaneOldest.WithLabelValues(cfg.Kafka.InputTopic).Set(at)
+		},
 		Log: log,
 	}
 
@@ -241,6 +250,7 @@ func run(ctx context.Context, getenv func(string) string) error {
 	g.Go(func() error {
 		return ops.ListenAndServe(ctx, cfg.OpsAddr, ops.Handler(prometheus.DefaultGatherer, ready, cfg.Pprof))
 	})
+	g.Go(func() error { handler.LogSummary(ctx); return nil })
 	return g.Wait()
 }
 

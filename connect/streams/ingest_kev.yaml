@@ -1,5 +1,5 @@
 # Every hour: GET the CISA KEV snapshot and explode it into one message per entry.
-# Project to cve_id, date_added, due_date and ransomware use.
+# Project to cve_id, date_added, due_date and ransomware use; drop (WARN, `kev_invalid_ids`) an entry whose cveID is not a CVE id.
 # Upsert every entry into the `kev` table, then write it to compacted `kev.events`; no dedupe, so a missed run heals on the next.
 
 input:
@@ -27,8 +27,30 @@ pipeline:
             })
         - unarchive:
             format: json_array
-    - mapping: |
-        root = if errored() { deleted() }
+    # A failed fetch or an unreadable snapshot writes nothing; the next run
+    # heals it. Counted, so a run of failures can be alerted on.
+    - catch:
+        - log:
+            level: WARN
+            message: 'KEV fetch failed: ${! error() }'
+        - metric:
+            type: counter
+            name: kev_fetch_failures
+        - mapping: root = deleted()
+    # cve_id is the kev primary key and the kev.events key. A null one fails
+    # the NOT NULL upsert and is retried forever, holding its whole batch out
+    # of kev.events; a junk one is stored under a bad key. Drop either, same
+    # pattern as internal/cve ValidID.
+    - switch:
+        - check: '!this.cve_id.string().re_match("^CVE-[0-9]{4}-[0-9]{4,}$")'
+          processors:
+            - log:
+                level: WARN
+                message: 'KEV entry dropped, cveID is not a CVE id: ${! this.cve_id }'
+            - metric:
+                type: counter
+                name: kev_invalid_ids
+            - mapping: root = deleted()
 
 output:
   broker:

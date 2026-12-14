@@ -55,6 +55,7 @@ func TestFallbackPriority(t *testing.T) {
 		"high score":                   {with(ours, 7.0, 0), cve.P3},
 		"some exploitation chance":     {with(ours, 0, 0.1), cve.P3},
 		"just under both":              {with(ours, 6.9, 0.09), cve.P4},
+		"EPSS unknown":                 {func() Facts { f := with(ours, 6.9, 0); f.EPSSUnknown = true; return f }(), cve.P2},
 		"exploited: the rule decides":  {with(Facts{InInventory: true, KEV: true}, 0, 0), cve.P1},
 		"critical but not ours":        {with(Facts{}, 10, 1), cve.P4},
 		"critical, precondition unmet": {with(Facts{InInventory: true, Affected: cve.Yes, Precondition: cve.No}, 10, 1), cve.P3},

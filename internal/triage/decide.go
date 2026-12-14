@@ -30,6 +30,8 @@ type Facts struct {
 	Class Class
 	EPSS  float64
 	CVSS  float64
+	// EPSSUnknown: the EPSS lookup failed, so EPSS is 0 but unknown.
+	EPSSUnknown bool
 }
 
 // maxRationale bounds model-written text that is stored and shown on the page.
@@ -172,7 +174,12 @@ func classNote(f Facts, m cve.Match) string {
 // FallbackPriority decides without a model, from severity and exploitation
 // probability, inside the same bounds.
 func FallbackPriority(f Facts) cve.Priority {
-	return cve.ScoreBand(f.CVSS, f.EPSS).Clamp(Bounds(f))
+	// An unknown EPSS may be high, so it does not lower the priority.
+	epss := f.EPSS
+	if f.EPSSUnknown {
+		epss = 1
+	}
+	return cve.ScoreBand(f.CVSS, epss).Clamp(Bounds(f))
 }
 
 type decideAnswer struct {
@@ -258,7 +265,7 @@ func factsRationale(m cve.Match, rem *cve.Remediation, f Facts) string {
 // the worker does not. On a failed call it returns the rules' decision.
 func (p *Pipeline) Redecide(ctx context.Context, rec cve.Record, res cve.Result) cve.Decision {
 	f := Facts{KEV: res.Signals.KEV, InInventory: res.Match.InInventory, EPSS: rec.Signals.EPSS, CVSS: rec.Signals.CVSSScore,
-		Affected: cve.Unknown, Precondition: cve.Unknown}
+		Affected: cve.Unknown, Precondition: cve.Unknown, EPSSUnknown: rec.Signals.EPSSUnavailable}
 	if f.InInventory {
 		f.Affected, f.Precondition, f.Reachable = res.Match.Affected, res.Match.PreconditionMet, res.Match.Reachable
 		f.Class = classOf(res.Match.Assets)

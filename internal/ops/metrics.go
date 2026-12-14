@@ -1,5 +1,5 @@
 // Metrics struct and NewMetrics: Prometheus counters and histograms on an injected registry.
-// Covers records by outcome, LLM latency and errors, repair attempts, results by status, pages by vendor evidence, fetch failures, breaker state, canaries after a model 5xx, verify failures by reason, hold rounds.
+// Covers records by outcome, LLM latency and errors, repair attempts, results by status, pages by vendor evidence, fetch failures, breaker state, canaries after a model 5xx, verify failures by reason, hold rounds, inventory reload failures, the time the served inventory was built and the timestamp of the oldest unfinished lane record.
 // Passed into adapters and glue; pure logic packages take none.
 
 package ops
@@ -23,6 +23,13 @@ type Metrics struct {
 	Canaries       *prometheus.CounterVec   // canaries sent after a model 5xx, by answered: true (the record is suspect), false (held)
 	VerifyFailures *prometheus.CounterVec   // by reason: timeout, rate_limit, 5xx, other (each failed try), exhausted (verify gave up, result sent to review)
 	Holds          prometheus.Counter       // hold rounds: a record waiting for a dependency to come back
+	ReloadFailures *prometheus.CounterVec   // by step: check (load count unreadable), build (rebuild after a load failed); the worker kept the inventory it had
+	InventoryAt    prometheus.Gauge         // unix time the inventory the worker serves was built
+	// A dead worker exports nothing, so the lane-age alert goes silent with
+	// it. The worker sets its lane's series at start, so its absence means
+	// the worker is down or unscraped, not idle: TriageWorkerDown in
+	// ops/alerts.yml, where its for: 2m is derived.
+	LaneOldest *prometheus.GaugeVec // by lane: unix time the oldest fetched, unfinished record was written to the lane; 0 when none
 }
 
 // NewMetrics creates the metrics and registers them on reg.
@@ -59,8 +66,20 @@ func NewMetrics(reg prometheus.Registerer) *Metrics {
 			Name: "triage_verify_failures_total", Help: "Failed tries of the second extraction by reason, and verify steps that gave up (exhausted)."}, []string{"reason"}),
 		Holds: prometheus.NewCounter(prometheus.CounterOpts{
 			Name: "triage_record_holds_total", Help: "Hold rounds: a record failed because a dependency was down and waits to be tried again."}),
+		ReloadFailures: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "triage_inventory_reload_failures_total", Help: "Inventory reloads that failed, by step: check (the load count could not be read) or build (the rebuild after a load failed). The worker kept serving the inventory it had."}, []string{"step"}),
+		InventoryAt: prometheus.NewGauge(prometheus.GaugeOpts{
+			Name: "triage_inventory_loaded_timestamp_seconds", Help: "Unix time the inventory the worker serves was built."}),
+		LaneOldest: prometheus.NewGaugeVec(prometheus.GaugeOpts{
+			Name: "triage_lane_oldest_record_timestamp_seconds", Help: "Unix time the oldest record the worker fetched from its lane and has not finished was written to the lane; 0 when none is waiting. Alert on its age."}, []string{"lane"}),
 	}
 	reg.MustRegister(m.Records, m.HandlerSeconds, m.LLMSeconds, m.LLMWait, m.LLMErrors, m.LLMTokens, m.Repairs,
-		m.Results, m.SourceEvidence, m.FetchFailures, m.BreakerOpen, m.Canaries, m.VerifyFailures, m.Holds)
+		m.Results, m.SourceEvidence, m.FetchFailures, m.BreakerOpen, m.Canaries, m.VerifyFailures, m.Holds, m.ReloadFailures, m.InventoryAt, m.LaneOldest)
+	// increase() cannot see a series' first sample, so a labelled counter
+	// an alert reads (ops/alerts.yml) is exported at 0 from start; else the
+	// first dead letter or failed reload would not fire.
+	m.Records.WithLabelValues("dlq")
+	m.ReloadFailures.WithLabelValues("check")
+	m.ReloadFailures.WithLabelValues("build")
 	return m
 }

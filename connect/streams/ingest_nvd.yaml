@@ -144,10 +144,14 @@ pipeline:
         - mapping: |
             meta cursor = this.cursor
             root = this.cve
+    # Counted, so a run of failed polls can be alerted on.
     - catch:
         - log:
             level: WARN
             message: "NVD poll failed, the window will be retried: ${! error() }"
+        - metric:
+            type: counter
+            name: nvd_poll_failures
         - mapping: root = deleted()
 
 output:

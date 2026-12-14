@@ -74,10 +74,13 @@ type fakeKEV struct {
 
 func (f fakeKEV) Listed(context.Context, string) (bool, error) { return f.listed, f.err }
 
-type fakeSeen struct{ hash, prompt, priority string }
+type fakeSeen struct {
+	hash, prompt, priority string
+	epss                   float64
+}
 
-func (f fakeSeen) Prior(context.Context, string) (string, string, string, error) {
-	return f.hash, f.prompt, f.priority, nil
+func (f fakeSeen) Prior(context.Context, string) (string, string, string, float64, error) {
+	return f.hash, f.prompt, f.priority, f.epss, nil
 }
 
 const (
@@ -344,6 +347,51 @@ func TestInventoryChangeRetriages(t *testing.T) {
 	}
 }
 
+// An EPSS outage alone does not re-triage: the stored result was decided
+// with EPSS, and one decided without it must not replace it. CVSS 6.9 with
+// EPSS 0.6 puts the scores in a higher band than CVSS alone.
+func TestEPSSOutageKeepsTheStoredResult(t *testing.T) {
+	scored := acme
+	scored.Signals = cve.Signals{CVSSScore: 6.9, EPSS: 0.6}
+	stored := fakeSeen{hash: run(t, setup{llm: goodLLM(0.9, "P2")}, scored).InputHash, prompt: Prompts, priority: "P2", epss: 0.6}
+	outage := scored
+	outage.Signals = cve.Signals{CVSSScore: 6.9, EPSSUnavailable: true}
+	changed := outage
+	changed.Description += " More detail."
+	noEPSS := stored
+	noEPSS.hash = run(t, setup{llm: goodLLM(0.9, "P2")}, outage).InputHash
+	for name, c := range map[string]struct {
+		seen fakeSeen
+		rec  cve.Record
+		skip bool
+	}{
+		"only EPSS unavailable":           {stored, outage, true},
+		"EPSS unavailable, input changed": {stored, changed, false},
+		"stored without EPSS, EPSS back":  {noEPSS, scored, false},
+	} {
+		llm := goodLLM(0.9, "P2")
+		_, skip, err := setup{llm: llm, seen: c.seen}.pipeline(t).Run(context.Background(), c.rec)
+		if err != nil || skip != c.skip {
+			t.Errorf("%s: skip=%v err=%v, want skip=%v", name, skip, err, c.skip)
+		}
+	}
+}
+
+// #23 x #25: during an EPSS outage the stored EPSS stands in for the missing
+// one, but a CVSS that moved the record to a higher band still re-triages.
+// CVSS 6.9 with EPSS 0.05 is the lowest band; CVSS 9.8 is the highest.
+func TestEPSSOutageWithNewBandRetriages(t *testing.T) {
+	low := acme
+	low.Signals = cve.Signals{CVSSScore: 6.9, EPSS: 0.05}
+	seen := fakeSeen{hash: run(t, setup{llm: goodLLM(0.9, "P4")}, low).InputHash, prompt: Prompts, priority: "P4", epss: 0.05}
+	critical := low
+	critical.Signals = cve.Signals{CVSSScore: 9.8, EPSSUnavailable: true}
+	_, skip, err := setup{llm: goodLLM(0.9, "P2"), seen: seen}.pipeline(t).Run(context.Background(), critical)
+	if err != nil || skip {
+		t.Errorf("skip=%v err=%v; want a fresh triage", skip, err)
+	}
+}
+
 // Outcome verify: no advisory page was read, a softer check, so a second
 // extraction decides.
 func TestVerify(t *testing.T) {
@@ -591,6 +639,53 @@ func TestExtractionFailure(t *testing.T) {
 	}
 	if llm.calls["decide"] != 0 {
 		t.Error("no decide call is made without an extraction")
+	}
+}
+
+// EPSS was down when the record was routed: its 0 is not a score. The rules
+// do not lower the priority for it, the model is shown no score, and a
+// person is asked to check it.
+func TestUnknownEPSSDoesNotLowerThePriority(t *testing.T) {
+	rec := acme
+	rec.Signals = cve.Signals{CVSSScore: 6.9, EPSSUnavailable: true}
+	// A decide answer that is not JSON hands the priority to the rules. Not a
+	// failed call: a failed call holds the record (#12) instead.
+	llm := &fakeLLM{answers: map[string][]string{"decide": {"not json"},
+		"route": {routeVendor}, "extract": {extractionJSON("Acme Server", 0.9, "5.3.50")}}}
+	res := run(t, setup{llm: llm}, rec)
+	// CVSS 6.9 with a real EPSS of 0 is P4; an unknown EPSS may be 0.5 or
+	// more, which the rules make P2.
+	if res.Decision.DecidedBy != "rules" || res.Decision.Priority != cve.P2 {
+		t.Errorf("decision %+v, want P2 by rules", res.Decision)
+	}
+	if res.Status != cve.StatusReview || !strings.Contains(res.ReviewReason, reasonEPSSUnavailable) {
+		t.Errorf("status %s, review reason %q", res.Status, res.ReviewReason)
+	}
+	if all := strings.Join(llm.users, ""); !strings.Contains(all, `"epss": null`) || strings.Contains(all, `"epss": 0`) {
+		t.Error("the decide prompt must show EPSS as null, not 0")
+	}
+}
+
+// A KEV rerun can carry the flag from the stored input; KEV pins the
+// priority, so the unknown EPSS sends nothing to review.
+func TestUnknownEPSSDoesNotReviewAnExploitedCVE(t *testing.T) {
+	rec := acme
+	rec.Signals.EPSSUnavailable = true
+	res := run(t, setup{llm: goodLLM(0.9, "P1"), kev: fakeKEV{listed: true}}, rec)
+	if res.Decision.Priority != cve.P1 || strings.Contains(res.ReviewReason, reasonEPSSUnavailable) {
+		t.Errorf("priority %s, review reason %q", res.Decision.Priority, res.ReviewReason)
+	}
+}
+
+// The rules also decide when extraction fails; the page says why the
+// priority does not use EPSS.
+func TestUnknownEPSSIsNotedWhenExtractionFails(t *testing.T) {
+	rec := acme
+	rec.Signals = cve.Signals{CVSSScore: 6.9, EPSSUnavailable: true}
+	llm := &fakeLLM{answers: map[string][]string{"route": {routeVendor}, "extract": {"Sorry, I could not find a product."}}}
+	res := run(t, setup{llm: llm}, rec)
+	if res.Status != cve.StatusExtractionFailed || !slices.Contains(res.FailedChecks, reasonEPSSUnavailable) {
+		t.Errorf("status %s, failed checks %q", res.Status, res.FailedChecks)
 	}
 }
 

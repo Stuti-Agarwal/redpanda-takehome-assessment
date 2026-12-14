@@ -56,6 +56,12 @@ type Signals struct {
 	EPSS        float64 `json:"epss"`
 	CVSSVersion string  `json:"cvss_version,omitempty"`
 	CVSSScore   float64 `json:"cvss_score,omitempty"`
+	// EPSSUnavailable: the EPSS lookup failed when the record was routed,
+	// so EPSS is unknown and its 0 is not a score. In InputHash, so a result
+	// decided while EPSS was unknown is triaged again once EPSS is back. A
+	// record whose only change is this flag keeps a stored result that had
+	// EPSS (triage.Pipeline.keepsEPSS).
+	EPSSUnavailable bool `json:"epss_unavailable,omitempty"`
 }
 
 // Document is the text of a fetched advisory page.
@@ -154,7 +160,8 @@ func (r Record) InputHash(kev bool) string {
 		KEV      bool
 		Reason   string
 		Band     Priority
-	}{r.Description, urls, r.Affected, kev, r.Reason, ScoreBand(r.Signals.CVSSScore, r.Signals.EPSS)})
+		NoEPSS   bool `json:",omitempty"` // omitted when false, so hashes stored before it still match
+	}{r.Description, urls, r.Affected, kev, r.Reason, ScoreBand(r.Signals.CVSSScore, r.Signals.EPSS), r.Signals.EPSSUnavailable})
 	sum := sha256.Sum256(b)
 	return hex.EncodeToString(sum[:])
 }

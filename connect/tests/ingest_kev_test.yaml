@@ -1,0 +1,46 @@
+# Connect unit tests for ingest_kev. The http call is mocked; no network is used.
+# Success: one record per snapshot entry, projected to the fields downstream reads (cve_id is the
+# kev key and kev.events key, retriage reads date_added) plus the rest of the stored entry.
+# Failure: a failed fetch must write nothing, so no errored record reaches the kev table or kev.events.
+# Bad ids: an entry whose cveID is missing or not a CVE id is dropped, the rest still come out.
+# Run with `connect test` (see `make test-connect`).
+
+tests:
+  - name: a KEV snapshot becomes one projected record per entry
+    target_processors: '../streams/ingest_kev.yaml#/pipeline/processors'
+    mocks:
+      /pipeline/processors/0/try/0:
+        mapping: |
+          root = {"vulnerabilities": [
+            {"cveID": "CVE-2026-20001", "vendorProject": "Acme", "dateAdded": "2026-12-01", "dueDate": "2026-12-22", "knownRansomwareCampaignUse": "Known"},
+            {"cveID": "CVE-2026-20002", "vendorProject": "Acme", "dateAdded": "2026-12-02", "dueDate": "2026-12-23"}
+          ]}
+    input_batch:
+      - content: '{}'
+    output_batches:
+      - - json_equals: {cve_id: CVE-2026-20001, date_added: "2026-12-01", due_date: "2026-12-22", ransomware: Known}
+        - json_equals: {cve_id: CVE-2026-20002, date_added: "2026-12-02", due_date: "2026-12-23", ransomware: Unknown}
+
+  - name: a failed KEV fetch produces no output
+    target_processors: '../streams/ingest_kev.yaml#/pipeline/processors'
+    mocks:
+      /pipeline/processors/0/try/0:
+        mapping: 'root = throw("connection refused")'
+    input_batch:
+      - content: '{}'
+    output_batches: []
+
+  - name: KEV entries without a valid CVE id are dropped
+    target_processors: '../streams/ingest_kev.yaml#/pipeline/processors'
+    mocks:
+      /pipeline/processors/0/try/0:
+        mapping: |
+          root = {"vulnerabilities": [
+            {"vendorProject": "Acme", "dateAdded": "2026-12-01", "dueDate": "2026-12-22"},
+            {"cveID": "CVE-2026-20003", "vendorProject": "Acme", "dateAdded": "2026-12-03", "dueDate": "2026-12-24"},
+            {"cveID": "CVE-26-1", "vendorProject": "Acme", "dateAdded": "2026-12-04", "dueDate": "2026-12-25"}
+          ]}
+    input_batch:
+      - content: '{}'
+    output_batches:
+      - - json_equals: {cve_id: CVE-2026-20003, date_added: "2026-12-03", due_date: "2026-12-24", ransomware: Unknown}

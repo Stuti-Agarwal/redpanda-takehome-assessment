@@ -98,7 +98,7 @@ test-go:
 	go test -race -count=1 ./...
 
 test-connect: inventory
-	$(CONNECT) test /c/tests/enrich_route_test.yaml /c/tests/sink_results_test.yaml /c/tests/retriage_test.yaml /c/tests/replay_dlq_test.yaml /c/tests/resend_test.yaml
+	$(CONNECT) test /c/tests/enrich_route_test.yaml /c/tests/sink_results_test.yaml /c/tests/retriage_test.yaml /c/tests/replay_dlq_test.yaml /c/tests/ingest_kev_test.yaml /c/tests/ingest_nvd_test.yaml /c/tests/resend_test.yaml
 
 lint: inventory
 	@test -z "$$(gofmt -l .)" || (gofmt -l . && exit 1)

@@ -459,6 +459,8 @@ Capacity:
 | `triage.dlq` | 12 | 14 days | Records that failed, with the reason in headers |
 | `fix.proposals` | 3 | 14 days | Proposed version bumps; written only when `FIX_MANIFEST_DIR` is set |
 
+A worker group that stays empty for `group_offset_retention_sec` (7 days by default) loses its offsets and re-reads its lane from the start. That replay is cheap: before the pipeline runs, a worker skips every record older than the stored result for its CVE (logged at Debug, counted in `triage_records_total{outcome="skipped"}`), and a record equal to it makes no model call unless its inputs or the prompts changed.
+
 ## Write-up
 
 _These three sections are written by the author._

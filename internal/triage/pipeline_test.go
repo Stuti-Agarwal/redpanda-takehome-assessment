@@ -1,6 +1,7 @@
 // End-to-end runs over fakes for the happy path, fetch failure and extraction failure.
 // Router stop: hobby project with no inventory makes exactly one model call.
 // Unchanged-skip: same hash and prompt version makes zero model calls.
+// Inventory change: a new match or a new asset version between two arrivals re-triages; match order does not move the hash.
 
 package triage
 
@@ -197,7 +198,7 @@ func TestRunPublishes(t *testing.T) {
 		t.Errorf("remediation: %+v", res.Remediation)
 	}
 	if res.CVEID != acme.ID || res.Version != 42 || res.Model != "test-model" || res.PromptVersion != Prompts ||
-		res.InputHash != acme.InputHash(false) || res.PreviousPriority != cve.P3 || res.TriagedAt.IsZero() || res.Input.ID != acme.ID || res.Input.Description != acme.Description {
+		!strings.HasPrefix(res.InputHash, acme.InputHash(false)+"+inventory:") || res.PreviousPriority != cve.P3 || res.TriagedAt.IsZero() || res.Input.ID != acme.ID || res.Input.Description != acme.Description {
 		t.Errorf("bookkeeping fields: %+v", res)
 	}
 	if s.llm.total() != 3 || res.ModelCalls != 3 {
@@ -265,7 +266,7 @@ func TestUnusableRouteAnswerDoesNotStop(t *testing.T) {
 
 func TestUnchangedSkip(t *testing.T) {
 	llm := goodLLM(0.9, "P2")
-	seen := fakeSeen{hash: acme.InputHash(false), prompt: Prompts, priority: "P2"}
+	seen := fakeSeen{hash: run(t, setup{llm: goodLLM(0.9, "P2")}, acme).InputHash, prompt: Prompts, priority: "P2"}
 	_, skip, err := setup{llm: llm, seen: seen}.pipeline(t).Run(context.Background(), acme)
 	if err != nil || !skip || llm.total() != 0 {
 		t.Errorf("skip=%v err=%v model calls=%d; want a skip with zero calls", skip, err, llm.total())
@@ -289,6 +290,45 @@ func TestUnchangedSkip(t *testing.T) {
 		if err != nil || skip || llm.total() == 0 {
 			t.Errorf("%s: skip=%v err=%v calls=%d; want a fresh triage", name, skip, err, llm.total())
 		}
+	}
+}
+
+// Regression (M5): the inventory gains a match, or a matched asset moves
+// version, between two arrivals of one CVE. The second arrival must be a
+// fresh triage, not an "unchanged" skip. The order of the matches must not
+// change the hash.
+func TestInventoryChangeRetriages(t *testing.T) {
+	unrelated := match.Asset{Name: "wiki", Vendor: "Wiki", Product: "Wiki Server", Version: "1.0"}
+	first := run(t, setup{llm: goodLLM(0.9, "P2"), assets: []match.Asset{unrelated}}, acme)
+	moved := handWritten
+	moved.Version = "5.3.50"
+	// otherVendor is a scanned package of the same product name under another
+	// vendor. Only an extraction with no vendor matches it, on the name alone
+	// (see linkNames), so the record's vendor-narrowed lookup never sees it.
+	otherVendor := scanned
+	otherVendor.Vendor, otherVendor.Name = "Other", "billing/go.mod:other.example/server@5.3.10"
+	for name, c := range map[string]struct{ before, now []match.Asset }{
+		"match added":           {[]match.Asset{unrelated}, []match.Asset{unrelated, handWritten}},
+		"version changed":       {[]match.Asset{unrelated, moved}, []match.Asset{unrelated, handWritten}},
+		"name-only match added": {[]match.Asset{unrelated, handWritten}, []match.Asset{unrelated, handWritten, otherVendor}},
+	} {
+		seen := fakeSeen{hash: run(t, setup{llm: goodLLM(0.9, "P2"), assets: c.before}, acme).InputHash, prompt: Prompts}
+		llm := goodLLM(0.9, "P2")
+		_, skip, err := setup{llm: llm, seen: seen, assets: c.now}.pipeline(t).Run(context.Background(), acme)
+		if err != nil || skip || llm.total() == 0 {
+			t.Errorf("%s: skip=%v err=%v calls=%d; want a fresh triage", name, skip, err, llm.total())
+		}
+	}
+	if first.InputHash != acme.InputHash(false) {
+		t.Error("with no inventory match the hash must keep its old form, so stored hashes stay valid")
+	}
+
+	worker := handWritten
+	worker.Name = "billing-worker"
+	a := run(t, setup{llm: goodLLM(0.9, "P2"), assets: []match.Asset{handWritten, worker}}, acme)
+	b := run(t, setup{llm: goodLLM(0.9, "P2"), assets: []match.Asset{worker, handWritten}}, acme)
+	if a.InputHash != b.InputHash {
+		t.Errorf("the order of the inventory matches changed the hash: %s vs %s", a.InputHash, b.InputHash)
 	}
 }
 
@@ -513,12 +553,12 @@ func TestNotReachableGoesToReviewWithoutLowering(t *testing.T) {
 			t.Errorf("%s: status %s, review reason %q, want reviewed = %v", name, res.Status, res.ReviewReason, c.reviewed)
 		}
 		if c.reach == nil {
-			if res.Match.Reachable != "" || res.InputHash != acme.InputHash(c.kev) {
+			if res.Match.Reachable != "" || strings.Contains(res.InputHash, "+reach:") {
 				t.Errorf("%s: with no scan the result must be unchanged: %+v", name, res.Match)
 			}
 			continue
 		}
-		if res.Match.Reachable == "" || res.Match.ReachRepo != "billing" || res.Match.Assets[0].Reachable == "" || res.InputHash == acme.InputHash(c.kev) {
+		if res.Match.Reachable == "" || res.Match.ReachRepo != "billing" || res.Match.Assets[0].Reachable == "" || !strings.Contains(res.InputHash, "+reach:") {
 			t.Errorf("%s: the verdict must be on the asset, the match and in the input hash: %+v %s", name, res.Match, res.InputHash)
 		}
 	}
@@ -688,7 +728,7 @@ func TestOSVConfirmationReplacesTheNameOnlyRule(t *testing.T) {
 	if a.Reachable != cve.Unknown || !strings.Contains(a.ReachNote, "pypi") || res.Match.Reachable != cve.Unknown || res.Decision.Priority != cve.P2 {
 		t.Errorf("reachability: %+v, match %q, priority %s", a, res.Match.Reachable, res.Decision.Priority)
 	}
-	if res.InputHash == acme.InputHash(false) {
+	if !strings.Contains(res.InputHash, "+osv:") {
 		t.Error("the OSV entry must be part of the input hash")
 	}
 	for name, ix := range map[string]*osv.Index{

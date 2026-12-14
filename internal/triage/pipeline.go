@@ -304,7 +304,7 @@ func (p *Pipeline) Run(ctx context.Context, rec cve.Record) (res cve.Result, ski
 		case err != nil:
 			p.observe(Call{Step: "verify", Outcome: OutcomeVerifyExhausted, Err: err, CVE: rec.ID, Attempt: tries})
 			res.Status = cve.StatusReview
-			res.ReviewReason = fmt.Sprintf("%s: the second extraction did not run in %d tries: %s", VerifyError, tries, truncate(err.Error(), 200))
+			res.ReviewReason = fmt.Sprintf("%s: the second extraction did not run (tries: %d): %s", VerifyError, tries, truncate(err.Error(), 200))
 		case !agreed:
 			res.Status = cve.StatusReview
 			res.ReviewReason = "the second extraction disagreed with the first"

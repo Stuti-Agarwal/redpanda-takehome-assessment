@@ -270,6 +270,7 @@ func (p *Pipeline) Run(ctx context.Context, rec cve.Record) (res cve.Result, ski
 	if err != nil {
 		return cve.Result{}, false, err
 	}
+	markRepoOrg(res.Sources, res.Match.Assets)
 
 	// Step 5: decide inside the rule bounds.
 	if res.Decision, err = p.decide(ctx, rec, got.ext, res.Match, res.Remediation, facts); err != nil {
@@ -354,6 +355,7 @@ func (p *Pipeline) extractionFailed(ctx context.Context, res *cve.Result, sc sca
 		if err := p.fixVerdicts(ctx, res); err != nil {
 			return err
 		}
+		markRepoOrg(res.Sources, res.Match.Assets)
 	}
 	res.Decision = cve.Decision{Priority: FallbackPriority(facts), DecidedBy: "rules", Rationale: rationale}
 	res.Match.BlastRadius = blastRadius(holders, res.Match.Assets)

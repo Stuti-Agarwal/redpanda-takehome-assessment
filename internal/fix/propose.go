@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 
+	"cvetriage/internal/cve"
 	"cvetriage/internal/match"
 	"cvetriage/internal/scan"
 )
@@ -33,6 +34,11 @@ type Proposal struct {
 	To      string
 	Diff    string
 	After   []byte // the whole manifest with the one line changed
+	// The breaking verdict the bump is proposed under, what decided it and
+	// why: the pull request body states them.
+	Breaking  cve.Breaking
+	DecidedBy string
+	Reasons   []string
 }
 
 // Propose returns a unified diff that changes exactly one version line of

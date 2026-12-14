@@ -179,7 +179,7 @@ Needs Go on the host (the version in `go.mod`) and Docker for the Connect tests.
 | `make tools` | Builds the pinned golangci-lint (v2.16.0) into ./bin with go install, downloading it through the Go module proxy. make lint and the pre-commit hook use ./bin first, else golangci-lint on PATH |
 | `make hooks` | Opt-in pre-commit hook: gofmt and golangci-lint on the staged Go packages; links .git/hooks/pre-commit and leaves core.hooksPath alone, so the secrets hook still runs |
 
-CI (`.github/workflows/ci.yml`) runs `make lint`, `make test` (with the SQL tests against a Postgres 16 service container) and `govulncheck ./...` on every push and pull request. It installs the same golangci-lint, checked against its release checksum. It does not run the model, the evaluation or `make e2e`.
+CI (`.github/workflows/ci.yml`) runs `make lint`, `make test` (with the SQL tests against a Postgres 16 service container), `govulncheck ./...` and `promtool check rules` on `ops/alerts.yml` (the pinned `prom/prometheus` image) on every push and pull request. It installs the same golangci-lint, checked against its release checksum. It does not run the model, the evaluation or `make e2e`.
 
 ## Write-up
 

@@ -1,6 +1,6 @@
 // Integration test of the stuck-KEV query in scripts/drills.sh against real Postgres (skipped without TEST_DSN).
-// A row whose kev column retriage set while its stored result still says signals.kev false is listed;
-// a row whose rerun landed, or that never was on the KEV list, is not.
+// A CVE on the KEV list whose stored result still says signals.kev false is listed, including a row an older
+// retriage flagged at enqueue; a row whose rerun landed, or a CVE not on the KEV list, is not.
 
 package store
 
@@ -30,13 +30,18 @@ func TestStuckKEVQuery(t *testing.T) {
 		kev     bool
 		payload string
 	}{
-		{"CVE-2026-10001", true, `{"signals":{"kev":false}}`}, // rerun sent, result never stored
-		{"CVE-2026-10002", true, `{}`},                        // same, from a result with no signals
-		{"CVE-2026-10003", true, `{"signals":{"kev":true}}`},  // rerun landed
-		{"CVE-2026-10004", false, `{"signals":{"kev":false}}`},
+		{"CVE-2026-10001", false, `{"signals":{"kev":false}}`}, // rerun sent, result not stored yet
+		{"CVE-2026-10002", true, `{}`},                         // flagged at enqueue by an older retriage, result has no signals
+		{"CVE-2026-10003", true, `{"signals":{"kev":true}}`},   // rerun landed
+		{"CVE-2026-10004", false, `{"signals":{"kev":false}}`}, // not on the KEV list
 	} {
 		if _, err := s.pool.Exec(ctx, `INSERT INTO triage (cve_id, priority, status, kev, input_hash, prompt_version, version, payload)
 			VALUES ($1, 'P4', 'published', $2, 'h', 'v', 7, $3::jsonb)`, r.id, r.kev, r.payload); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, id := range []string{"CVE-2026-10001", "CVE-2026-10002", "CVE-2026-10003"} {
+		if _, err := s.pool.Exec(ctx, `INSERT INTO kev (cve_id, entry) VALUES ($1, '{}')`, id); err != nil {
 			t.Fatal(err)
 		}
 	}

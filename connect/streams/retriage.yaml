@@ -1,5 +1,5 @@
 # Consume `kev.events` and look the CVE up in Postgres; act only when the stored triage predates the KEV add.
-# A stored row with kev = false: send the record it was triaged from back to `cve.priority` with `reason: kev_added`, then set the row's kev flag. No NVD call.
+# A stored row with kev = false: send the record it was triaged from back to `cve.priority` with `reason: kev_added`. No NVD call. The results sink sets the row's kev flag when the re-triaged result is stored.
 # No stored record (the lanes ignored the CVE, NVD had not published it, or the row predates stored inputs): fetch it from NVD into `cve.raw` on a backoff, for KEV_RECENT_DAYS after the add.
 
 input:
@@ -95,24 +95,17 @@ pipeline:
 output:
   switch:
     cases:
-      # The record first, the flag second: if the flag write fails, the next
-      # KEV run sends the record again (a duplicate the worker skips), and
-      # a flag is never set for a record that was not sent.
+      # No flag is written here: the sink sets the row's kev column from the
+      # result the worker stores (signals.kev). Until that result lands, the
+      # row stays kev = false and each KEV run sends the record again (a
+      # duplicate the worker skips once a result is stored), so the flag can
+      # never say KEV while the stored priority was decided without it.
       - check: '@route == "rerun"'
         output:
-          broker:
-            pattern: fan_out_sequential
-            outputs:
-              - redpanda:
-                  seed_brokers: ["${REDPANDA_BROKERS:redpanda:9092}"]
-                  topic: cve.priority
-                  key: ${! this.id }
-              - sql_raw:
-                  driver: postgres
-                  dsn: ${CONNECT_DSN}
-                  query: |
-                    UPDATE triage SET kev = true WHERE cve_id = $1 AND NOT kev
-                  args_mapping: root = [ this.id ]
+          redpanda:
+            seed_brokers: ["${REDPANDA_BROKERS:redpanda:9092}"]
+            topic: cve.priority
+            key: ${! this.id }
       - output:
           redpanda:
             seed_brokers: ["${REDPANDA_BROKERS:redpanda:9092}"]

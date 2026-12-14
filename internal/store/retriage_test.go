@@ -1,5 +1,6 @@
 // Integration tests of retriage's SQL against real Postgres (skipped without TEST_DSN), read from connect/streams/retriage.yaml.
-// The lookup sends a stored row back from its stored record and asks NVD only for a CVE with none; the flag write ends the first.
+// The lookup sends a stored row back from its stored record and asks NVD only for a CVE with none; it keeps sending the row
+// until the results sink stores a result with signals.kev true, the only write that sets the row's kev flag.
 // The NVD fetch backoff: 1, 2, 4, 8, 12 hours, then 1 hour again, and nothing while a fetch is not due.
 
 package store
@@ -11,6 +12,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 )
 
 // retriageSQL returns the query in retriage.yaml that contains marker,
@@ -75,7 +77,11 @@ func TestKEVLookupAndFlag(t *testing.T) {
 	s := open(t)
 	ctx := context.Background()
 	lookup := retriageSQL(t, "AS refetch")
-	flag := retriageSQL(t, "UPDATE triage SET kev")
+	// The kev flag must come from a stored result, never from the send: a flag
+	// set at enqueue says KEV while the stored priority was decided without it.
+	if raw, err := os.ReadFile("../../connect/streams/retriage.yaml"); err != nil || strings.Contains(string(raw), "UPDATE triage") || strings.Contains(string(raw), "INSERT INTO triage") {
+		t.Fatalf("retriage.yaml writes to triage (read error %v); only the results sink may", err)
+	}
 	const input = `{"id":"CVE-2026-10001","description":"A flaw.","version":7}`
 	for _, r := range []struct {
 		id      string
@@ -118,16 +124,21 @@ func TestKEVLookupAndFlag(t *testing.T) {
 	if a.input == nil || json.Unmarshal([]byte(*a.input), &rec) != nil || rec.ID != "CVE-2026-10001" || rec.Version != 7 || (a.refetch != nil && *a.refetch) {
 		t.Errorf("stored row: input %v, refetch %v", a.input, a.refetch)
 	}
-	// The flag ends it: the next KEV run finds nothing to do.
-	if _, err := s.pool.Exec(ctx, flag, "CVE-2026-10001"); err != nil {
+	// Sent but no result stored yet: the next KEV run sends it again.
+	if a := ask("CVE-2026-10001", today); a.input == nil {
+		t.Errorf("rerun not stored yet was not sent again: %+v", a)
+	}
+	// The re-triaged result, written by the sink's own SQL, ends it.
+	q := sinkSQL(t)
+	args := []any{"CVE-2026-10001", "P1", "review", true, "h2", "v", int64(7), `{"signals":{"kev":true}}`}
+	if strings.Contains(q, "$9") { // a sink that still takes the worker's time
+		args = append(args, time.Now().UTC().Format(time.RFC3339))
+	}
+	if _, err := s.pool.Exec(ctx, q, args...); err != nil {
 		t.Fatal(err)
 	}
 	if a := ask("CVE-2026-10001", today); a.input != nil || (a.refetch != nil && *a.refetch) {
-		t.Errorf("after the flag: %+v", a)
-	}
-	var kev bool
-	if err := s.pool.QueryRow(ctx, `SELECT kev FROM triage WHERE cve_id = 'CVE-2026-10001'`).Scan(&kev); err != nil || !kev {
-		t.Errorf("flag not set: %v %v", kev, err)
+		t.Errorf("after the result was stored: %+v", a)
 	}
 
 	// No stored record: NVD, inside the window only.

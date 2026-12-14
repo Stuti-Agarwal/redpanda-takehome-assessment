@@ -38,7 +38,7 @@ Useful commands:
 | `docker-compose logs webhook` | The P1 alerts that were sent (the default webhook is a stand-in that prints them) |
 | `curl -s http://127.0.0.1:8080/api/cves` | Results as JSON |
 | `make test` / `make lint` | Go and Connect unit tests; gofmt, vet and Connect lint. Need Go on the host: both build `seed/inventory.json` first, which Connect reads |
-| `make drill-status` | Record counts per topic, backlog per lane, rows by status, any CVE a lane handed over that has no row, and KEV reruns that never landed (list only; `make retriage-all` re-runs them) |
+| `make drill-status` | Record counts per topic, backlog per lane, rows by status, any CVE a lane handed over that has no row, and KEV-listed CVEs whose stored result was decided without KEV (list only; `retriage` sends them again each KEV run, `make retriage-all` re-runs them now) |
 | `make replay-dlq` | Copy every record in `triage.dlq` back to the topic it came from, once the cause is fixed |
 | `make reroute` | After an inventory change (a new scan or graph load, an asset added or upgraded) has been loaded: send every stored CVE back as it was triaged, and every other CVE in `cve.raw` back through routing. The worker calls the model only where the inventory matches (or the KEV flag, or the prompt version) changed |
 | `make retriage-all` | After a prompt-version bump: send every stored CVE back as it was triaged. The worker calls the model only for rows stored under another prompt version (or whose inventory matches or KEV flag changed) |

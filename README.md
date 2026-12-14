@@ -128,7 +128,7 @@ These exist for one reason: reachability is what lets a CVE become P1 without be
 
 ## Evaluation
 
-The labelled rows, how they were labelled (its `note`) and the dev/test split (its `split` rule) are in [`eval/labels.json`](eval/labels.json). The labels are a draft until their status says reviewed.
+The labelled rows, how each label was decided and checked against vendor sources, and the dev/test split are in [`eval/README.md`](eval/README.md). The labels are a draft until their status says reviewed.
 
 Commands and the cost formula: [Running the evaluation](docs/operations.md#running-the-evaluation).
 
@@ -213,7 +213,7 @@ _(placeholder)_
 | `ops/` | `alerts.yml`: the Prometheus alert rules for the table under Operating it, checked by `internal/ops/alerts_test.go`. |
 | `docs/` | `operations.md`: running and operating detail (model servers, the detail page, dead letters, outages, drills, hosted mode, migrations, services, topics). `inventory.md`: the extras beyond the brief. `tradeoffs.md`: design choices, measurements and their sources. |
 | `db/` | `migrations/`: the versioned Postgres schema (tables, history trigger, grants), applied by goose on every start. `roles.sh`: the four database roles and their passwords. |
-| `eval/` | The labelled evaluation set (`labels.json`, a draft until its status says reviewed) and a second set (`labels.fable.json`), model-made on the 65 scored rows labelled before 13 December 2026 and carrying the same hand labels as `labels.json` on the 88 added that day; `labels.json` takes its primaries on 12 rows and keeps the vendor-checked ones on the rows settled from vendor advisories (see the `note` in `labels.json`). Scored with `go run ./cmd/eval score`. |
+| `eval/` | The labelled evaluation set (`labels.json`, a draft until its status says reviewed) and a second set (`labels.fable.json`), model-made on the 65 scored rows labelled before 13 December 2026 and carrying the same hand labels as `labels.json` on the 88 added that day; `labels.json` takes its primaries on 12 rows and keeps the vendor-checked ones on the rows settled from vendor advisories (see [`eval/README.md`](eval/README.md)). Scored with `go run ./cmd/eval score`. |
 | `seed/` | Data shipped with the repo: the software inventory, a recorded NVD sample for offline runs, the demo fixtures and `sample-repo/`, manifests for `scan inventory`. |
 | `.githooks/` | `pre-commit`, linked by `make hooks`. |
 | `.github/workflows/` | CI (`ci.yml`); see [Developer workflow](#developer-workflow). |

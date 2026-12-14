@@ -241,8 +241,10 @@ tests:
           json_contains: {reason: kev_added}
         - metadata_equals: {lane: standard}
           json_contains: {id: CVE-2020-10044, signals: {epss: 0, product_hit: true}}
+        # An EPSS failure is not a failed record.
         - metadata_equals: {lane: standard}
           json_contains: {id: CVE-2026-10043, signals: {epss: 0, vendor_hit: true}}
+          bloblang: 'meta("enrich-error") == null'
 
   - name: lane ignored - no product data and CVSS just under the threshold
     target_processors: '../streams/enrich_route.yaml#/pipeline/processors'
@@ -317,3 +319,14 @@ tests:
         - metadata_equals: {lane: priority}
         - metadata_equals: {lane: ignored}
           bloblang: '!this.exists("ignored_reason")'
+
+  # A record that cannot be processed is not an EPSS failure: it carries the
+  # error that stopped it, for the cve.ignored header.
+  - name: a record that is not JSON goes to cve.ignored with the error
+    target_processors: '../streams/enrich_route.yaml#/pipeline/processors'
+    mocks: *epss
+    input_batch:
+      - metadata: {kafka_timestamp_ms: 1, kafka_key: a, test_epss: "0.9"}
+        content: 'not json'
+    output_batches:
+      - - bloblang: 'meta("enrich-error").or("").contains("parse as json") && meta("lane").or("") == ""'

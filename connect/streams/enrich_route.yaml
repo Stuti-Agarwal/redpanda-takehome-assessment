@@ -152,15 +152,20 @@ pipeline:
               timeout: 15s
               retries: 3
               backoff_on: [429, 503]
+          # EPSS being down must not stop triage: record the failure and
+          # carry on with a score of 0. KEV and the inventory still route
+          # the record. Caught here, inside the branch, so only an EPSS
+          # failure is reported as one.
+          - catch:
+              - log:
+                  level: WARN
+                  message: "EPSS lookup failed for ${! meta(\"kafka_key\") }: ${! error() }"
+              - metric:
+                  type: counter
+                  name: enrich_epss_failures
+              - mapping: root = {}
         result_map: |
           root.signals.epss = this.data.index(0).epss.number().catch(0)
-    # EPSS being down must not stop triage: record the failure and carry on
-    # with a score of 0. KEV and the inventory still route the record.
-    - catch:
-        - log:
-            level: WARN
-            message: "EPSS lookup failed for ${! meta(\"kafka_key\") }: ${! error() }"
-        - mapping: root = this
 
     # 5. The remaining lanes.
     - mapping: |
@@ -185,6 +190,19 @@ pipeline:
         root.ignored_reason = if @lane == "" && $lane == "ignored" && this.signals.vendor_hit { "vendor_only_no_signal" } else { deleted() }
         meta lane = $lane
 
+    # 6. A record a step above could not process (a malformed NVD record)
+    #    still goes to the lane its metadata names, else to cve.ignored,
+    #    which keeps the error in the enrich-error header.
+    - catch:
+        - log:
+            level: WARN
+            message: "could not enrich ${! meta(\"kafka_key\") }: ${! error() }"
+        - metric:
+            type: counter
+            name: enrich_record_errors
+        - mapping: |
+            meta "enrich-error" = error()
+
 output:
   switch:
     cases:
@@ -200,10 +218,12 @@ output:
             seed_brokers: ["${REDPANDA_BROKERS:redpanda:9092}"]
             topic: cve.standard
             key: ${! this.id }
-      # Everything else, including records a mapping could not process, is
-      # kept for audit rather than dropped.
+      # Everything else, including records a step could not process (step
+      # 6), is kept for audit rather than dropped.
       - output:
           redpanda:
             seed_brokers: ["${REDPANDA_BROKERS:redpanda:9092}"]
             topic: cve.ignored
             key: ${! meta("kafka_key") }
+            metadata:
+              include_patterns: ["^enrich-error$"]

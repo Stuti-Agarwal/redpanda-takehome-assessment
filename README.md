@@ -455,7 +455,7 @@ Capacity:
 | `kev.events` | 12 | compacted | CISA known-exploited entries |
 | `triage.results` | 12 | compacted | Latest result per CVE |
 | `triage.alerts` | 12 | 3 days | A record each time a CVE becomes P1 |
-| `triage.dlq` | 12 | 14 days | Records that failed, with the reason in headers |
+| `triage.dlq` | 12 | 14 days | Records that failed, with the reason in headers. Results the sink refuses are also counted as `triage_results_dead_lettered` on Connect's `/metrics` |
 | `fix.proposals` | 3 | 14 days | Proposed version bumps; written only when `FIX_MANIFEST_DIR` is set |
 
 ## Write-up

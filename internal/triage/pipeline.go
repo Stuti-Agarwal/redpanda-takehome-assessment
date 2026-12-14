@@ -283,9 +283,6 @@ func (p *Pipeline) Run(ctx context.Context, rec cve.Record) (res cve.Result, ski
 	action, failed = withMatchChecks(action, failed, facts, res.Match)
 	res.FailedChecks = failed
 	switch {
-	case nameOnly(res.Match):
-		res.Status = cve.StatusReview
-		res.ReviewReason = nameOnlyReason
 	case action == Publish:
 		res.Status = cve.StatusPublished
 	case action == Review:

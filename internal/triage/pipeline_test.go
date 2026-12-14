@@ -1016,10 +1016,10 @@ func TestNameOnlyMatchGoesToReview(t *testing.T) {
 			if res.Decision.Priority != c.priority {
 				t.Errorf("%s (%s): priority %s, want %s: a name-only match must not move it", name, mode, res.Decision.Priority, c.priority)
 			}
-			if c.review && (res.Status != cve.StatusReview || res.ReviewReason != nameOnlyReason) {
+			if c.review && (res.Status != cve.StatusReview || !strings.Contains(res.ReviewReason, nameOnlyReason)) {
 				t.Errorf("%s (%s): status %s, reason %q; want review as a name-only match", name, mode, res.Status, res.ReviewReason)
 			}
-			if !c.review && res.ReviewReason == nameOnlyReason {
+			if !c.review && strings.Contains(res.ReviewReason, nameOnlyReason) {
 				t.Errorf("%s (%s): sent to review as name-only although the vendor agrees", name, mode)
 			}
 		}
@@ -1041,7 +1041,7 @@ func TestScanLiftsTheVendorNameCheck(t *testing.T) {
 			llm.answers["single"] = []string{singleJSON("Acme Server", "P2", 0.9)}
 			res := run(t, setup{llm: llm, docs: advisory, mode: mode, reach: r, assets: []match.Asset{scanned}}, rec)
 			lifted := r != nil
-			if got := res.Match.Assets[0].MatchedBy == ""; got != lifted || (res.ReviewReason == nameOnlyReason) == lifted {
+			if got := res.Match.Assets[0].MatchedBy == ""; got != lifted || strings.Contains(res.ReviewReason, nameOnlyReason) == lifted {
 				t.Errorf("%s, scanned %v: matched_by %q, status %s (%s)", mode, lifted, res.Match.Assets[0].MatchedBy, res.Status, res.ReviewReason)
 			}
 		}
@@ -1309,5 +1309,20 @@ func TestDescriptionIsSanitized(t *testing.T) {
 	}
 	if len(llm.users) == 0 || !strings.Contains(llm.users[0], "A flaw in Acme Server allows remote code execution.") {
 		t.Errorf("first prompt lost the description: %q", llm.users)
+	}
+}
+
+// A name-only match adds its reason to the others; it used to replace them,
+// so a reviewer saw one reason where there were several.
+func TestNameOnlyKeepsTheOtherReasons(t *testing.T) {
+	rec := acme
+	rec.Affected = []cve.Affected{{Vendor: "Initech", Product: "Acme Server"}}
+	for _, mode := range []string{ModeMulti, ModeSingle} {
+		llm := goodLLM(0.9, "P2")
+		llm.answers["single"] = []string{singleJSON("Acme Server", "P2", 0.9)}
+		res := run(t, setup{llm: llm, mode: mode}, rec) // no advisory: a reason of its own
+		if res.Status != cve.StatusReview || !strings.HasPrefix(res.ReviewReason, nameOnlyReason+"; ") || !strings.Contains(res.ReviewReason, reasonNoAdvisory) {
+			t.Errorf("%s: status %s, reason %q; want the name-only reason and the missing advisory", mode, res.Status, res.ReviewReason)
+		}
 	}
 }

@@ -102,6 +102,9 @@ const (
 //     found and what the recheck said.
 func withMatchChecks(action Action, failed []string, f Facts, m cve.Match) (Action, []string) {
 	var review []string
+	if nameOnly(m) {
+		review = append(review, nameOnlyReason)
+	}
 	if kept := keptNames(m); kept != "" {
 		review = append(review, reasonKeptOnKEV+truncate(kept, 200))
 	}

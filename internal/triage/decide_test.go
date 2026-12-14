@@ -122,6 +122,7 @@ func TestWithMatchChecks(t *testing.T) {
 	unclearPkg.NameChecks = []cve.NameCheck{{Product: "Next.js", Ecosystem: "npm", Package: "nextjs", Verdict: "unclear"}}
 	openEnded := cve.Match{Assets: []cve.AssetHit{{Name: "billing", Version: "5.3.10", Repo: "billing", Affected: cve.Yes, OpenEnded: "no GitHub repository is known for the package"}}}
 	confirmed := cve.Match{Assets: []cve.AssetHit{{Name: "billing", Version: "5.3.10", Repo: "billing", Affected: cve.Yes, OpenEnded: "no GitHub repository is known for the package", ConfirmedBy: "govulncheck"}}}
+	otherVendor := cve.Match{Assets: []cve.AssetHit{{Name: "billing", Repo: "billing", Affected: cve.Yes, MatchedBy: cve.MatchedByNameOnly}}}
 	unreached := "a scan of billing found no call path to the vulnerable code"
 	for name, c := range map[string]struct {
 		action Action
@@ -141,6 +142,7 @@ func TestWithMatchChecks(t *testing.T) {
 		"open-ended, scanner named the fix": {Publish, nil, ran, confirmed, Publish, ""},
 		"verify becomes review":             {Verify, []string{reasonNoAdvisory}, notRan, noCallPath, Review, unreached},
 		"after an existing review":          {Review, []string{reasonNoQuote}, ran, nameOnlyPkg, Review, reasonNameOnlyPackage},
+		"other vendor's name, after verify": {Verify, []string{reasonNoAdvisory}, ran, otherVendor, Review, nameOnlyReason},
 	} {
 		got, reasons := withMatchChecks(c.action, c.failed, c.f, c.m)
 		if got != c.want {

@@ -58,15 +58,19 @@ verify() {
 # whichever producer wrote the record.
 create cve.raw -p 12 -c cleanup.policy=compact -c message.timestamp.type=LogAppendTime
 create kev.events triage.results -p 12 -c cleanup.policy=compact
-# The lanes are compacted too: every producer (enrich_route, retriage,
-# resend) keys a lane record by its CVE id, and a newer record for the same
-# CVE supersedes the older one, so the worker needs only the latest. Nothing
-# expires a record a worker has not read yet: compaction drops an unread one
-# only once a newer record for the same CVE follows it, and the worker reads that.
 # The lanes feed the model, which is the bottleneck: three partitions are
 # three workers' worth of parallelism, and LLM_MAX_CONCURRENCY bounds the
 # calls below that. Partitions can be added later, never removed.
-create cve.priority cve.standard -p 3 -c cleanup.policy=compact
+# The lanes never expire (eval M1): at the design's CPU capacity the backlog
+# can outgrow any fixed window, and expiry would then delete untriaged CVEs
+# with no error. A record must never vanish before a worker reads it.
+# No byte cap either: that is expiry by size. retention.bytes=-1 is explicit
+# so a cluster-wide retention_bytes cannot add one. Cost: the lanes are
+# never trimmed, so broker disk grows by every routed CVE.
+# Not compacted: compaction keeps the last record written per CVE, and the KEV
+# rerun and make retriage-all write an older stored record, which could replace
+# a newer unread NVD record with no count of the loss.
+create cve.priority cve.standard -p 3 -c cleanup.policy=delete -c retention.ms=-1 -c retention.bytes=-1
 # Audit trails: kept for a fixed time.
 create cve.ignored -p 12 -c retention.ms=$((30 * day))
 create triage.alerts -p 12 -c retention.ms=$((3 * day))

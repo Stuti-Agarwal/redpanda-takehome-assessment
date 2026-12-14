@@ -144,7 +144,7 @@ groups:
         expr: increase(nvd_poll_failures[1h]) > 0
         for: 0m
         annotations:
-          summary: "NVD poll failed: no new CVEs until it answers"
+          summary: "NVD poll failed; no new CVEs until a poll succeeds. The Connect log says why: a fetch error, or a window that moved between pages, which heals on the next poll"
           runbook: "README.md#operating-it (row: NVD outage)"
 
       - alert: EPSSLookupFailing

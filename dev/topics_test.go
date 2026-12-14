@@ -48,7 +48,7 @@ func runTopics(t *testing.T, env ...string) (string, error) {
 		t.Fatal(err)
 	}
 	cmd := exec.Command("sh", "topics.sh")
-	cmd.Env = append(os.Environ(), append(env, "PATH="+bin+":"+os.Getenv("PATH"), "RPK_STATE="+state)...)
+	cmd.Env = append(append(os.Environ(), "PATH="+bin+":"+os.Getenv("PATH"), "RPK_STATE="+state), env...)
 	out, err := cmd.CombinedOutput()
 	return string(out), err
 }
@@ -100,5 +100,25 @@ func TestTopicsFailsOnAConfigNotReadBack(t *testing.T) {
 				t.Errorf("want a failure naming %s, got err %v:\n%s", key, err, out)
 			}
 		})
+	}
+}
+
+// The lanes are work queues: neither time, size nor compaction may drop a
+// record a worker has not read.
+func TestLanesNeverExpire(t *testing.T) {
+	state := t.TempDir()
+	if out, err := runTopics(t, "RPK_OUT=TOPIC  STATUS\nt  OK\n", "RPK_RC=0", "RPK_STATE="+state); err != nil {
+		t.Fatalf("topics.sh: %v\n%s", err, out)
+	}
+	for _, lane := range []string{"cve.priority", "cve.standard"} {
+		got, err := os.ReadFile(filepath.Join(state, lane))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, kv := range []string{"cleanup.policy  delete  ", "retention.ms  -1  ", "retention.bytes  -1  "} {
+			if !strings.Contains(string(got), kv) {
+				t.Errorf("%s: no %q in its configs:\n%s", lane, kv, got)
+			}
+		}
 	}
 }

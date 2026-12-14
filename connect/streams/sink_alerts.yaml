@@ -1,5 +1,5 @@
 # Consume `triage.alerts`: every result that became P1, whatever its status (published, review or extraction failed).
-# POST a short message (CVE, product, rationale, idempotency key) to ALERT_WEBHOOK_URL.
+# POST a short message (CVE, status, product, rationale, idempotency key) to ALERT_WEBHOOK_URL.
 # Separate from the results sink so a slow webhook never delays the database.
 # An outage (connection error, 5xx, 408, 429) is retried until the webhook answers; a request the webhook rejects
 # (any other 4xx) would get the same answer every time, so it goes to `triage.dlq` instead of blocking the partition.
@@ -32,8 +32,8 @@ pipeline:
                   # itself as the message, so a dead letter can be replayed.
                   - branch:
                       request_map: |
-                        root.text = "P1 %s: %s %s. %s".format(
-                          this.cve_id, this.extraction.vendor.or(""), this.extraction.product.or(""), this.decision.rationale.or("")
+                        root.text = "P1 (%s) %s: %s %s. %s".format(
+                          this.status.or("unknown"), this.cve_id, this.extraction.vendor.or(""), this.extraction.product.or(""), this.decision.rationale.or("")
                         )
                         root.cve_id = this.cve_id
                         # The worker writes an alert when a CVE becomes P1 at one

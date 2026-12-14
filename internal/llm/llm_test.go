@@ -291,15 +291,15 @@ func TestQuotaOutageWaitsForACompletion(t *testing.T) {
 	const refused = 3 // the record's call and the first two canaries
 	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/v1/models" {
-			io.WriteString(w, `{"data":[{"id":"qwen3.5:4b"}]}`)
+			_, _ = io.WriteString(w, `{"data":[{"id":"qwen3.5:4b"}]}`)
 			return
 		}
 		if completions.Add(1) <= refused {
 			w.WriteHeader(http.StatusTooManyRequests)
-			io.WriteString(w, `{"error":"quota exceeded"}`)
+			_, _ = io.WriteString(w, `{"error":"quota exceeded"}`)
 			return
 		}
-		io.WriteString(w, completion)
+		_, _ = io.WriteString(w, completion)
 	}))
 	t.Cleanup(s.Close)
 	cfg := config.LLM{BaseURL: s.URL + "/v1", Model: "qwen3.5:4b", Timeout: 5 * time.Second}

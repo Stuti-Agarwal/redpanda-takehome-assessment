@@ -1326,3 +1326,22 @@ func TestNameOnlyKeepsTheOtherReasons(t *testing.T) {
 		}
 	}
 }
+
+// A failed extraction still caps an exploited CVE by the class of the code
+// the scan found it in: product code reaches P1, a template P2, a test
+// folder P3. TestExtractionFailure covers KEV with no scan hit.
+func TestExtractionFailureCapsByClass(t *testing.T) {
+	for source, want := range map[string]cve.Priority{"go.mod": cve.P1, "templates/starter/go.mod": cve.P2, "tests/e2e/go.mod": cve.P3} {
+		asset := scanned
+		asset.Source = source
+		index := reach.NewIndex([]reach.Finding{{CVE: acme.ID, Module: "acme.example/server", FoundVersion: "v5.3.10", FixedVersion: "v5.3.50",
+			Reachable: cve.Yes, Symbols: []string{"Parse"}, Repo: "billing", Source: source}})
+		for _, mode := range []string{ModeMulti, ModeSingle} {
+			llm := &fakeLLM{answers: map[string][]string{"route": {routeVendor}, "extract": {"not JSON"}, "single": {"not JSON"}}}
+			res := run(t, setup{llm: llm, kev: fakeKEV{listed: true}, mode: mode, assets: []match.Asset{asset}, reach: index}, acme)
+			if res.Status != cve.StatusExtractionFailed || len(res.Match.Assets) == 0 || res.Decision.Priority != want {
+				t.Errorf("%s (%s): status %s, %d assets, priority %s; want %s", source, mode, res.Status, len(res.Match.Assets), res.Decision.Priority, want)
+			}
+		}
+	}
+}

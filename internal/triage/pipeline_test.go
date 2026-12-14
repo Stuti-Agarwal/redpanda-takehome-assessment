@@ -456,6 +456,34 @@ func TestDroppedVersionIsAFailedCheck(t *testing.T) {
 	}
 }
 
+// A version no source holds is dropped by the older source check; it too is
+// a failed check that asks for a second extraction, once per value.
+func TestSourceCheckDropIsAFailedCheck(t *testing.T) {
+	var e cve.Extraction
+	if err := json.Unmarshal([]byte(extractionJSON("Acme Server", 0.9, "5.3.50")), &e); err != nil {
+		t.Fatal(err)
+	}
+	e.FixedVersions = append(e.FixedVersions, "9.9.9")                                     // in no source
+	e.AffectedRanges = append(e.AffectedRanges, cve.Range{From: "7.0.0", ToExcl: "7.9.9"}) // both bounds in no source
+	answer, _ := json.Marshal(e)
+	llm := goodLLM(0.9, "P2")
+	llm.answers["extract"] = []string{string(answer)}
+	llm.answers["verify"] = []string{string(answer)}
+	res := run(t, setup{llm: llm, docs: advisory}, acme)
+	var drops []string
+	for _, r := range res.FailedChecks {
+		if strings.HasPrefix(r, reasonDropped) {
+			drops = append(drops, strings.TrimPrefix(r, reasonDropped))
+		}
+	}
+	if !slices.Equal(drops, []string{"fixed_versions[1]", "affected_ranges[1]"}) || llm.calls["verify"] == 0 {
+		t.Errorf("failed checks %q, verify calls %d; want fixed_versions[1] and affected_ranges[1] once each and a second extraction", res.FailedChecks, llm.calls["verify"])
+	}
+	if !slices.Equal(res.Extraction.FixedVersions, []string{"5.3.50"}) || len(res.Extraction.AffectedRanges) != 1 {
+		t.Errorf("extraction %+v, want the sourced values only", res.Extraction)
+	}
+}
+
 // Outcome review: no field the model filled in is backed by a quote, so a
 // person must look and no second extraction runs.
 func TestUnbackedAnswerGoesToReview(t *testing.T) {

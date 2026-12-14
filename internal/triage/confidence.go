@@ -32,7 +32,7 @@ const (
 	reasonNoPublisher   = "the CVE's publisher lists no product to compare the extracted product with"
 	reasonUnclassified  = "the router could not classify the CVE"
 	reasonNoAdvisory    = "no advisory page was read, only the NVD description"
-	reasonDropped       = "a version no accepted evidence quote contains was dropped: "
+	reasonDropped       = "a version no source or no accepted evidence quote contains was dropped: "
 )
 
 // check runs every check on one validated extraction and returns the action

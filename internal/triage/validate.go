@@ -19,8 +19,9 @@ import (
 type FieldError struct {
 	Field  string
 	Reason string
-	// Dropped names the value a per-value quote check dropped, as
-	// field[index] in the model's answer; empty for any other problem.
+	// Dropped names a version value the source check or the per-value
+	// quote check dropped, as field[index] in the model's answer; empty
+	// for any other problem.
 	Dropped string
 }
 
@@ -179,6 +180,14 @@ func ValidateExtraction(e cve.Extraction, sources []Source) (clean cve.Extractio
 		}
 	}
 
+	// drop records a version value removed on its own, by field[index] in
+	// the model's answer: a repair problem, and a failed check if the answer
+	// is kept (see dropped).
+	drop := func(field string, at int, reason string) {
+		ref := fmt.Sprintf("%s[%d]", field, at)
+		errs = append(errs, FieldError{Field: field, Reason: fmt.Sprintf(reason, ref), Dropped: ref})
+	}
+
 	// Versions must be copied from a source. This is the check that catches
 	// a model inventing a plausible-looking version number.
 	clean.FixedVersions = nil
@@ -187,19 +196,14 @@ func ValidateExtraction(e cve.Extraction, sources []Source) (clean cve.Extractio
 		if v = strings.TrimSpace(v); versionInSource(v) {
 			clean.FixedVersions, cleanFixedAt = append(clean.FixedVersions, v), append(cleanFixedAt, fixedAt[j])
 		} else {
-			reject("fixed_versions", "fixed_versions[%d] does not appear in the sources", fixedAt[j])
+			drop("fixed_versions", fixedAt[j], "%s does not appear in the sources")
 		}
 	}
 	clean.AffectedRanges = nil
 	for j, r := range e.AffectedRanges {
-		ok := r != cve.Range{}
-		for _, bound := range []string{r.From, r.ToExcl, r.ToIncl} {
-			if bound != "" && !versionInSource(bound) {
-				reject("affected_ranges", "a version in affected_ranges[%d] does not appear in the sources", rangeAt[j])
-				ok = false
-			}
-		}
-		if ok {
+		if slices.ContainsFunc([]string{r.From, r.ToExcl, r.ToIncl}, func(b string) bool { return b != "" && !versionInSource(b) }) {
+			drop("affected_ranges", rangeAt[j], "a version in %s does not appear in the sources")
+		} else {
 			clean.AffectedRanges, cleanRangeAt = append(clean.AffectedRanges, r), append(cleanRangeAt, rangeAt[j])
 		}
 	}
@@ -263,17 +267,13 @@ func ValidateExtraction(e cve.Extraction, sources []Source) (clean cve.Extractio
 		return v == "" || slices.ContainsFunc(versionQuotes, func(q string) bool { return containsVersion(q, v) })
 	}
 	allDropped := map[string]bool{}
-	drop := func(field, reason string, at int) {
-		ref := fmt.Sprintf("%s[%d]", field, at)
-		errs = append(errs, FieldError{Field: field, Reason: reason + ref, Dropped: ref})
-	}
 	if quoted["fixed_versions"] {
 		var kept []string
 		for j, v := range clean.FixedVersions {
 			if inQuote(v) {
 				kept = append(kept, v)
 			} else {
-				drop("fixed_versions", "no accepted evidence quote contains ", cleanFixedAt[j])
+				drop("fixed_versions", cleanFixedAt[j], "no accepted evidence quote contains %s")
 			}
 		}
 		clean.FixedVersions, quoted["fixed_versions"], allDropped["fixed_versions"] = kept, len(kept) > 0, len(kept) == 0
@@ -284,7 +284,7 @@ func ValidateExtraction(e cve.Extraction, sources []Source) (clean cve.Extractio
 			if inQuote(r.From) && inQuote(r.ToExcl) && inQuote(r.ToIncl) {
 				kept = append(kept, r)
 			} else {
-				drop("affected_ranges", "no accepted evidence quote contains every version in ", cleanRangeAt[j])
+				drop("affected_ranges", cleanRangeAt[j], "no accepted evidence quote contains every version in %s")
 			}
 		}
 		clean.AffectedRanges, quoted["affected_ranges"], allDropped["affected_ranges"] = kept, len(kept) > 0, len(kept) == 0

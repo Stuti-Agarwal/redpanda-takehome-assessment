@@ -54,6 +54,17 @@ func New(cfg config.LLM, breaker *Breaker) *Client {
 	return c
 }
 
+// For returns a client for cfg's model on c's endpoint. It shares c's slots,
+// breaker and hooks, so calls to both models together stay within the
+// endpoint's MaxConcurrency, one outage opens one breaker, and every token is
+// counted.
+func (c *Client) For(cfg config.LLM) *Client {
+	d := *c
+	d.cfg = cfg
+	d.cfg.BaseURL = c.cfg.BaseURL
+	return &d
+}
+
 // Model returns the model name, recorded on every result.
 func (c *Client) Model() string { return c.cfg.Model }
 

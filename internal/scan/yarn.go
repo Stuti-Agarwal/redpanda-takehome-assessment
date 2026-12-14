@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -214,10 +213,9 @@ func yarnSpec(spec string) (name string, registry bool) {
 // shortcut: workspace globs go to filepath.Glob, so "**" matches one directory level and "!" exclusions are ignored; expand them if a repository nests workspaces deeper.
 func yarnManifests(dir string) [][]byte {
 	read := func(p string) []byte {
+		// readBounded refuses a link as the file itself; this also refuses a
+		// linked directory on the way, which a workspace glob can match.
 		if real, err := filepath.EvalSymlinks(p); err != nil || real != p {
-			return nil
-		}
-		if fi, err := os.Lstat(p); err != nil || !fi.Mode().IsRegular() {
 			return nil
 		}
 		b, _ := readBounded(p)

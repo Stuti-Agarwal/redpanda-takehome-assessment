@@ -74,6 +74,17 @@ func TestSingleRepairsOnce(t *testing.T) {
 	}
 }
 
+// The single-call repair wraps the previous answer the same way.
+func TestSingleRepairCannotBeClosedByThePreviousAnswer(t *testing.T) {
+	llm, s := single(hostileAnswer, singleJSON("Acme Server", "P2", 0.9))
+	s.docs = advisory
+	run(t, s, acme)
+	if llm.total() != 2 {
+		t.Fatalf("calls = %d, want 2", llm.total())
+	}
+	fencedRepair(t, llm.users[1])
+}
+
 func TestSingleSecondFailureLeavesNothingFromTheModel(t *testing.T) {
 	for name, bad := range map[string]string{
 		"invented product": singleJSON("Zeta Gateway 9.9.9", "P1", 0.9),

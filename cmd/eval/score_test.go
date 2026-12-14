@@ -99,6 +99,8 @@ func TestLabelsFileMatchesTheSeedData(t *testing.T) {
 	// Every labelled CVE must exist in the recorded data, or a run fails late.
 	// This also keeps the projection honest on the two facts the rules use.
 	recs := seedRecords(t)
+	// A remediation the pipeline can never emit (a typo) would quietly score as wrong.
+	actions := []string{string(cve.ActionBump), string(cve.ActionUpgrade), string(cve.ActionMitigate), string(cve.ActionCodeChanges), "none"}
 	// Both label files get the same checks.
 	for _, path := range []string{"../../eval/labels.json", "../../eval/labels.fable.json"} {
 		b, err := os.ReadFile(path)
@@ -112,6 +114,14 @@ func TestLabelsFileMatchesTheSeedData(t *testing.T) {
 		for _, l := range lf.Labels {
 			if _, ok := recs[l.CVEID]; !ok {
 				t.Errorf("%s: %s is labelled but not in the seed data", path, l.CVEID)
+			}
+			if l.Lane == "ignored" {
+				continue
+			}
+			for _, a := range append([]string{l.Remediation}, l.Acceptable["remediation"]...) {
+				if !slices.Contains(actions, a) {
+					t.Errorf("%s: %s remediation %q is not an action", path, l.CVEID, a)
+				}
 			}
 		}
 		// Each split must be big enough to quote a number from on its own, and

@@ -91,6 +91,11 @@ func (f Fixer) For(ctx context.Context, res cve.Result) *cve.Fix {
 	type opened struct{ file, url string }
 	prs := map[string]opened{}
 	open := func(scanned string, p Proposal) string {
+		// Only a published result is final; "review" and "extraction_failed"
+		// ask a person first, so they keep the diff and open nothing.
+		if res.Status != cve.StatusPublished {
+			return ""
+		}
 		gh := f.GitHub.In(scanned)
 		if !gh.Enabled() {
 			return ""

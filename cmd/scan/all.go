@@ -276,13 +276,13 @@ func scanSource(ctx context.Context, s Source, o options) (graph.Snapshot, error
 			return snap, err
 		}
 	}
-	assets, deps, err := scan.ScanWithDeps(dir, s.Name)
+	assets, deps, unread, err := scan.ScanWithDeps(dir, s.Name)
 	if err != nil {
 		// One unreadable manifest: the rest of the repository is not a
 		// complete inventory, and a partial one would hide packages.
 		return snap, err
 	}
-	snap.Assets, snap.Deps = assets, deps
+	snap.Assets, snap.Deps, snap.Unread = assets, deps, unread
 	// Without the module graph the Go packages only lack DEPENDS_ON edges;
 	// the inventory is complete, so the source is not marked stale.
 	if !o.offline {
@@ -445,11 +445,12 @@ func all(args []string) error {
 		return err
 	}
 	findings, vulns := graph.Reports(result)
-	stale := 0
+	stale, unread := 0, 0
 	for _, s := range result.Sources {
 		if s.Stale {
 			stale++
 		}
+		unread += len(s.Unread)
 	}
 	files := map[string]any{"scan.json": result, "reach.json": findings}
 	if *offline {
@@ -473,8 +474,8 @@ func all(args []string) error {
 	if err := replaceFile(filepath.Join(*out, "inventory.json"), inventory); err != nil {
 		return err
 	}
-	fmt.Fprintf(os.Stderr, "scan: %d sources (%d stale), %d assets, %d findings, %d OSV entries written to %s\n",
-		len(result.Sources), stale, len(assets), len(findings.Findings), len(vulns.Vulns), *out)
+	fmt.Fprintf(os.Stderr, "scan: %d sources (%d stale), %d unread manifests, %d assets, %d findings, %d OSV entries written to %s\n",
+		len(result.Sources), stale, unread, len(assets), len(findings.Findings), len(vulns.Vulns), *out)
 	if stale == len(result.Sources) {
 		return errors.New("every source failed")
 	}

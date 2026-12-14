@@ -297,7 +297,7 @@ react@^18.0.0:
 	defer slog.SetDefault(slog.Default())
 	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
 
-	_, deps, err := ScanWithDeps(root, "")
+	_, deps, _, err := ScanWithDeps(root, "")
 	if err != nil {
 		t.Fatal(err)
 	}

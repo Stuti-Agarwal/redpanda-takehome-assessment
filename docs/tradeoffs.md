@@ -9,6 +9,7 @@ Notes for the write-up, not the write-up. Facts only. "Measured" means it was ru
 - **Alternative wins when:** the write must be transactional with other state the service owns, or a reader needs to see the row the moment the worker finishes.
 - **Cost of the choice:** the table trails the topic. Two things read that table in the worker and inherit the lag: skip-if-unchanged and the "was it already P1" check. Both fail in the safe direction (an extra model call, a repeated alert).
 - **Where:** `connect/streams/sink_results.yaml` (version guard `WHERE triage.version <= EXCLUDED.version`; a write it skips is logged and counted, see "The version the sink guards on"), `internal/worker/handler.go` (`outputs`), `internal/store/queries.go` (`Prior`). The worker's database role is read-only (`worker_ro`, granted in `db/migrations/0001_init.sql`).
+- **Sources:** the choice and its cost were first written down in commit 575bf3e; the sink streams date from the base code (PR #2) and the read-only role from acc9284. Measured: the README's "Failure drills" table, rows "Worker killed mid-record" (one row per CVE, no dead letters) and "Exploited flaw in a product we run" (the same record again makes no model call; a changed one sends no second alert). That the lag fails safe is reasoning; no run timed it.
 
 ## 2. One topic with a label, or a topic per label
 
@@ -19,6 +20,7 @@ Notes for the write-up, not the write-up. Facts only. "Measured" means it was ru
 - **Why not split the output:** every result has the same schema and the same sink. Status and priority are columns.
 - **Each lane has its own worker:** `worker-priority` and `worker-standard` are two deployments of one binary with separate consumer groups, so a backlog in standard does not delay priority. With the bundled CPU model they still share one model server, which serves one call at a time.
 - **Where:** `connect/streams/enrich_route.yaml` (output `switch`), worker topics in `internal/config`.
+- **Sources:** the topics and the two worker deployments are in the outline (PR #1) and `docker-compose.yml`; the reasons were written down in commits 575bf3e and 5c5a8af. One call at a time is the `LLM_MAX_CONCURRENCY` default of 1 (`internal/config/config.go`; derivation in `docker-compose.yml`, commit 2f62819). Measured: the "Standard lane" row of the README's drills table. That nothing consumes `cve.ignored` can be checked by search: outside the docs only `enrich_route.yaml` (which writes it), `dev/topics.sh` (which creates it) and the drill helper `scripts/lib.sh` (which counts it) name it.
 
 ## 3. One model call or several steps
 
@@ -30,6 +32,7 @@ Notes for the write-up, not the write-up. Facts only. "Measured" means it was ru
 - **Multi wins when:** the model is small and the route step can stop early. After the one repair, a single answer whose product survived validation is kept with the rejected fields cleared (evidence guard `cleaned`), as multi mode does; only invalid JSON or a rejected product ends as `extraction_failed`. Before that change a failure in one field cost the whole answer, and a 4B model lost a quarter of the dev rows that way (table below).
 - **Measured (10 December 2026, draft labels, `qwen3.5:4b`, host Ollama):** on 43 dev rows single took 9.0 s and 1.4 calls per CVE, multi 12.0 s and 4.1 calls; extraction fields were level (in inventory 95% both, affected 83% against 88%); exact priority was 46% for single against 58% for multi. On 22 test rows: 10.3 s against 13.3 s, priority 50% against 63%. Not run against a hosted model: there is no key. Full tables under "Prompts, measured on the labelled set". On the dev/test split drawn on 10 December 2026, so not comparable with runs on the current split.
 - **Where:** `internal/triage/pipeline.go` (`Run`, `matchInventory`), `single.go` (`runSingle`, `ask`, `comparePriority`), `route.go`, `extract.go`, `decide.go`, `verify.go`.
+- **Sources:** single mode was added in commit 34983e2; the measured line above was committed in 7416c10, from `go run ./cmd/eval score` with `-mode single` and `-mode multi` on the labels of that day. The runs' output is not kept in the repository, so the numbers can be re-run but not re-read. The bounds that cap a single answer are `Bounds` in `internal/triage/decide.go`.
 
 ## 4. Worker on a topic, or a service called directly
 
@@ -39,6 +42,7 @@ Notes for the write-up, not the write-up. Facts only. "Measured" means it was ru
 - **Why not here:** a triage takes seconds to a minute and several calls. Inside a `branch` that time holds up the Connect pipeline, and retries, repair and confidence branching would have to be written in Bloblang. On a topic, a model outage becomes consumer lag: the breaker closes a gate, the consumer stops polling, nothing is failed or dead-lettered, and work resumes from the committed offset.
 - **Cost:** one more service to run, and results are asynchronous.
 - **Where:** `internal/kafka/consumer.go` (`Gate`, `Down`), `internal/llm/breaker.go`, `cmd/worker/main.go`.
+- **Sources:** the gated consumer is in the base code (PR #2, commit cdecf86) and the breaker came with the model workflow (f4c0f45). Measured: the README's drills table, rows "Model unreachable" (`make drill-model-down`: breaker open within 1 s, dead letters unchanged, work resumed by itself) and "Model endpoint answers 401/403" (held, not dead-lettered), both from commit efb63e1. "Seconds to a minute" per triage is the drills' observed range ("Standard lane" row: 4 model calls, 71 s).
 
 ## 5. Retry invalid output in the service, or dead-letter it
 
@@ -47,6 +51,7 @@ Notes for the write-up, not the write-up. Facts only. "Measured" means it was ru
 - **Alternative wins when:** invalid output is rare and a person or a bigger model handles the dead-letter topic. It keeps the hot path to one call.
 - **Why not here:** small local models fail validation often (see the numbers above). A dead-letter topic that takes a third of the traffic is a second pipeline. And a CVE that is exploited and in the inventory must produce a P1 even when extraction fails; a dead-lettered record produces nothing.
 - **Where:** `internal/triage/extract.go` (repair loop), `validate.go`, `decide.go` (`FallbackPriority`), `internal/kafka/consumer.go` and `dlq.go`.
+- **Sources:** the repair loop, `MaxRepairs` and `FallbackPriority` came with the model workflow (commit f4c0f45; `FallbackPriority` was planned in the outline, PR #1). "Fail validation often" is the "Model choice, measured" table below (commit c268fce): 71%, 34% and 31% of calls passed validation on the three small models, so even the best sent 29% of its answers back for repair. Dead-lettering only what cannot be parsed is the README drill "Poison records" (`make drill-poison`, commit efb63e1).
 
 ## 6. Cost control: filter in Connect, batch, or gate on confidence
 
@@ -55,9 +60,10 @@ Notes for the write-up, not the write-up. Facts only. "Measured" means it was ru
 - **EPSS is now itself gated:** the lookup runs only when the lane still depends on it (measured: 5 of 11 synthetic cases made the call; by rule, none of the 25 sample records with a product hit do).
 - **Skip-if-unchanged:** a record whose input hash and prompt version match the stored result makes no model call.
 - **Confidence gating:** the second extraction runs only when a softer named check fails (see "Confidence: named checks" below). A check that means a person must look sends the result to review; every check passing publishes.
-- **Alternative, batching:** several CVEs per prompt. Wins with a hosted model billed per request or with a large context. Not used: one bad item spoils the whole answer, quote validation per item gets harder, and a 4096-token default context (Ollama) does not hold several advisories.
+- **Alternative, batching:** several CVEs per prompt. Wins with a hosted model billed per request or with a large context. Not used: one bad item spoils the whole answer, quote validation per item gets harder, and the context does not hold several advisories: compose sets 8,192 tokens (Ollama defaults to 4,096), and `FETCH_MAX_CHARS` in `docker-compose.yml` is derived so that two pages of one CVE and one repair just fit.
 - **Alternative, gate everything on confidence:** run a cheap model on all records and escalate. Wins when the feed cannot be filtered by rules. Here the inventory is a better filter than any model and costs nothing.
 - **Where:** `connect/streams/enrich_route.yaml`, `internal/triage/confidence.go` (`check`), `pipeline.go` (`Prior` check).
+- **Sources:** the lane rules, the EPSS gate and both filter measurements are from commit 575bf3e: the 60 records are `seed/nvd_sample.json`, and the lane rules are tested in `connect/tests/enrich_route_test.yaml` (`make test-connect`). The named checks replaced the score in commit f39f7fb (measured under "Confidence: named checks" below). The live-feed volumes that the filter has to absorb are under "A vendor name alone fills the standard lane" further down. The 4,096-token Ollama default is under "What surprised us", and the refused long prompt under "A long prompt is refused, not cut".
 
 ## Confidence: named checks, not a score (11 December 2026)
 
@@ -376,7 +382,7 @@ Combined configurations that the numbers above describe, with what each would st
 - **Duplicate proposals, left alone:** a record replayed after its proposal was written but before its result was (a failed produce or a crash between the two) writes the proposal to `fix.proposals` again, keyed by CVE id. Kafka's idempotent producer cannot drop it: the replay is a new write. Nothing reads that topic yet, the copy is the same bump, and applying it twice is a no-op, so it stays as is until a consumer exists. The replayed copy now carries the same pull request URL as the first, so a compacted topic (latest record per CVE) would keep a correct copy: compaction becomes a valid option then, with a tombstone when a re-triage drops the fix.
 - **Where:** `internal/fix`, `internal/worker/handler.go` (`Fix`), `cmd/worker/main.go`, `internal/api/web/detail.html`.
 
-## The repository check: three rules awaiting the owner's decision
+## The repository check: three rules, two awaiting the owner's decision
 
 Built as the most cautious version of each. Rule 1 is settled; the others are not.
 
@@ -468,9 +474,9 @@ The first version of the dependents query kept one row per (package, parent, dep
 
 **What fails first, in order:**
 
-1. `scan load` replaces the whole graph in one transaction: 5 s at 300,000 edges, so minutes at tens of millions, with the old rows kept until commit. Next step: replace only the rows of the source that changed.
-2. `scan all` re-clones and re-scans every source on every run. Next step: skip a source whose commit has not changed.
-3. The workers hold the whole inventory in memory and read it at start (a few hundred bytes per package: fine at 100,000 packages, wasteful at millions, and a restart is needed to see a new scan). Next step: match in the database, as Connect now does.
+1. `scan load` replaces each source's rows in its own transaction (`graph.Store.Load`, since commit 7e87548), so a source's old rows are kept only until its own commit. The 4.8 s above was measured before that change, as one transaction over the whole graph; the per-source load was not re-timed. What is left is the load's last step: one transaction over the whole graph that drops the sources no longer configured and the nodes no edge touches, and replaces the lookup keys. Next step: load only the sources a run rescanned (today `scan all` carries the others forward and they are loaded again).
+2. `scan all` keeps each clone between runs and fetches only the new commit (`clone` in `cmd/scan/all.go`, commit 7e87548), but still re-scans every source on every run. Next step: skip a source whose commit has not changed.
+3. The workers hold the whole inventory in memory (a few hundred bytes per package: fine at 100,000 packages, wasteful at millions). They rebuild it after each `scan load` with no restart (`worker.Reloading`, commit 2c698f1), at the next poll batch. Next step: match in the database, as Connect now does.
 4. One `AFFECTS` edge per CVE and package version: OSV data for 100,000 packages is the largest part of the graph.
 
 ### Graph rules (decided 12 December 2026)
@@ -483,7 +489,7 @@ The first version of the dependents query kept one row per (package, parent, dep
 
 ### Connect: a keyed lookup instead of the whole inventory per record
 
-`enrich_route` used to read the inventory file and walk every asset for every CVE record. It now sends the record's vendor, product and stem names to one indexed query against `inventory_keys`. Measured with the two versions of the mapping on a file of NVD-shaped records (file input, output dropped, Connect 4.122.0 in a container; rate taken from the difference between a short and a long file, so start-up time is excluded):
+`enrich_route` used to read the inventory file and walk every asset for every CVE record. It now sends the record's vendor, product and stem names to one indexed query against `inventory_keys`. Measured with the two versions of the mapping on a file of NVD-shaped records (file input, output dropped, Connect 4.122.0 in a container; rate taken from the difference between a short and a long file, so start-up time is excluded; a one-off run in commit 0fe2e0a: the harness was not committed, so it cannot be re-run from the repository):
 
 | Packages in the inventory | Before (file walked per record) | After (keyed lookup) |
 |---|---|---|
@@ -535,7 +541,7 @@ Found by the demo on Redpanda's repositories: Connect's `internal/rpcplugin/test
 
 ## What would fail first in production
 
-1. **The model endpoint.** One Ollama instance, seconds per call, up to eight calls per CVE (route, extract plus two repairs, decide, second extraction plus two repairs). A bulk NVD update inside the age window fills the priority lane faster than it drains. Lag grows; nothing is lost. First fix: more workers against a model pool, and a lane-specific deployment so priority is not behind standard.
+1. **The model endpoint.** One Ollama instance, seconds per call. Multi mode makes up to eight core calls per CVE at the default `MAX_REPAIRS=2` (route, extract plus two repairs, decide, second extraction plus two repairs; `internal/triage/pipeline.go`, `Run`), and on top of them: up to two name checks for close package names (`link`, one call and one recheck; `SamePackages`), one release-notes call per repository whose version only an open-ended range holds plus one line check per release it names (`notes`, `fixline`; `FixFromNotes`), and one breaking-change call per distinct version step of the affected assets, which has no cap (`breaking`; `fixVerdicts`). A CVE that pins many assets at many versions costs the most. A bulk NVD update inside the age window fills the priority lane faster than it drains. Lag grows; nothing is lost. First fix: more workers against a model pool, and a lane-specific deployment so priority is not behind standard.
 2. **NVD rate limits.** 5 requests per 30 s without a key. A long outage is caught up in 24-hour windows, each several pages.
 3. **Inventory matching by name.** Normalised vendor and product strings (now rows in `inventory_keys`). A product the publisher names differently is missed in Connect and never reaches the model. This is a silent miss, the worst kind here. A different vendor name alone no longer loses the match in the worker (the product name decides when no vendor agrees); the cost is that a generic product name can match another vendor's product.
 4. **Version comparison.** Dotted numbers only. Maven qualifiers, dates and build tags compare as "not known", which pushes results to review rather than to a wrong answer.
@@ -557,7 +563,7 @@ Run on the compose stack with the workers pointed at the host's Ollama. The dril
 - **A vendor name alone fills the standard lane.** Of the first 2,245 live records, 487 went to `cve.standard`: 455 because the vendor is one we buy from, and 401 of those were Microsoft (the monthly patch batch, published the day before). 32 were old CVEs with a product hit (the "product hit wins" rule) and 6 had no product data and CVSS 7 or more. 59 went to `cve.priority`. At the measured 20 to 70 s a CVE on one local model, that one day of standard-lane records is several hours of model time. The priority lane is not held up by it (separate worker and consumer group), but in compose both workers share one model.
 - **A long prompt is refused, not cut.** With `OLLAMA_CONTEXT_LENGTH=8192`, two advisory pages at 12,000 characters each plus a repair round made a prompt the bundled Ollama rejected with status 400, and the record was dead-lettered (`CVE-2026-104883` in the demo run). The worker now caps advisory text at 7,300 characters a page (`FETCH_MAX_CHARS`, derived from the 8k context in `docker-compose.yml`). The worker still has no token count of its own, so a different model or context size needs the cap re-chosen.
 - **Decided after that measurement: a vendor hit needs a signal.** A CVE from a vendor we buy from that names no product of ours is triaged only at CVSS 7.0 or more (`CVSS_STANDARD`); exploited or EPSS 0.1 or more (`EPSS_PRIORITY`) already sent it to priority. The rest go to `cve.ignored` with `ignored_reason: vendor_only_no_signal`, so they can be found and replayed. Measured on a later 26-hour live window (2,000 records, 10 December 2026, the day after Microsoft's monthly batch): 283 vendor-only records, of which 168 still went to standard, 4 to priority, 77 were ignored by the new rule and 34 were already ignored as old. The standard lane fell from 314 to 237 records, about a quarter, not the order of magnitude the rule might suggest: most of a patch batch scores 7 or higher (106 of 184 Microsoft records stayed). What the rule costs: a medium-severity flaw in a product whose name the inventory spells differently from the publisher is no longer read by the model.
-- **Every Connect restart re-reads the whole KEV list.** 1,815 events and 1,815 lookups each time (`kev.events` reached 12,706 after seven restarts). Harmless, compacted, and not free.
+- **Every KEV poll re-emits the whole KEV list:** on every Connect start and then every `KEV_POLL_INTERVAL` (default 1 h), with no dedupe by design (`connect/streams/ingest_kev.yaml`: a missed run heals on the next). Measured: 1,815 events and 1,815 lookups each time (`kev.events` reached 12,706 after seven restarts). Harmless, compacted, and not free.
 - **Cost per CVE with advisory pages** was 3 to 6 model calls and 6 to 71 s on the host model, with four calls in flight against a server that answers one at a time. Rejected answers ("invalid_fields") were common; the repair loop absorbed them.
 
 ## Not verified

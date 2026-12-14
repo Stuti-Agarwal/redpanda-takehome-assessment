@@ -89,7 +89,8 @@ type singleAnswer struct {
 type checked struct {
 	class           cve.AssetClass
 	ext             cve.Extraction
-	claimed, backed int // quote counts from ValidateExtraction
+	claimed, backed int      // quote counts from ValidateExtraction
+	dropped         []string // values dropped one by one, as field[index]
 	priority        cve.Priority
 	rationale       string
 }
@@ -216,7 +217,7 @@ func (p *Pipeline) ask(ctx context.Context, rec cve.Record, sources []Source, f 
 		var kept checked // the cleaned answer, when the product survived the checks
 		if len(problems) == 0 {
 			clean, claimed, backed, errs := ValidateExtraction(ans.Extraction, sources)
-			kept = checked{class, clean, claimed, backed, priority, truncate(strings.TrimSpace(ans.Rationale), maxRationale)}
+			kept = checked{class, clean, claimed, backed, dropped(errs), priority, truncate(strings.TrimSpace(ans.Rationale), maxRationale)}
 			if len(errs) == 0 {
 				guard(res, GuardSchema, "pass", "")
 				guard(res, GuardEvidence, "pass", "")
@@ -306,7 +307,7 @@ func (p *Pipeline) runSingle(ctx context.Context, rec cve.Record, sources []Sour
 	res.Match.BlastRadius = blastRadius(holders, res.Match.Assets)
 	res.Decision.Rationale += holdersNote(res.Match.BlastRadius) + classNote(facts, res.Match)
 
-	action, failed := check(rec, got.class, got.ext, got.claimed, got.backed, res.Sources)
+	action, failed := check(rec, got.class, got.ext, got.claimed, got.backed, got.dropped, res.Sources)
 	action, failed = withMatchChecks(action, failed, facts, res.Match)
 	res.FailedChecks = failed
 	guard(&res, GuardConfidence, string(action), "")

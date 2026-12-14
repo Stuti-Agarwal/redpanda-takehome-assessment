@@ -19,6 +19,21 @@ import (
 type FieldError struct {
 	Field  string
 	Reason string
+	// Dropped names the value a per-value quote check dropped, as
+	// field[index] in the model's answer; empty for any other problem.
+	Dropped string
+}
+
+// dropped lists the values the problems dropped one by one, as field[index].
+// No model text: these go into the stored result's failed checks.
+func dropped(errs []FieldError) []string {
+	var out []string
+	for _, e := range errs {
+		if e.Dropped != "" {
+			out = append(out, e.Dropped)
+		}
+	}
+	return out
 }
 
 func (e FieldError) Error() string { return e.Field + ": " + e.Reason }
@@ -85,7 +100,7 @@ func ValidateExtraction(e cve.Extraction, sources []Source) (clean cve.Extractio
 		return known, found
 	}
 	reject := func(field, reason string, args ...any) {
-		errs = append(errs, FieldError{field, fmt.Sprintf(reason, args...)})
+		errs = append(errs, FieldError{Field: field, Reason: fmt.Sprintf(reason, args...)})
 	}
 
 	// A model that has nothing to say often writes "" or "null" where the
@@ -195,7 +210,7 @@ func ValidateExtraction(e cve.Extraction, sources []Source) (clean cve.Extractio
 		values["affected_ranges"] = append(values["affected_ranges"], r.From, r.ToExcl, r.ToIncl)
 	}
 	quoted := map[string]bool{}
-	accepted := map[string][]string{} // the normalised quotes kept, by field
+	var versionQuotes []string // the normalised quotes kept for either version field
 	clean.Evidence = nil
 	stated := map[string]bool{
 		"affected_ranges": len(e.AffectedRanges) > 0, "fixed_versions": len(e.FixedVersions) > 0,
@@ -226,38 +241,48 @@ func ValidateExtraction(e cve.Extraction, sources []Source) (clean cve.Extractio
 		default:
 			clean.Evidence = append(clean.Evidence, ev)
 			quoted[ev.Field] = true
-			accepted[ev.Field] = append(accepted[ev.Field], normalizeText(ev.Quote))
+			if versioned {
+				versionQuotes = append(versionQuotes, normalizeText(ev.Quote))
+			}
 		}
 	}
 
 	// A quote backs only the versions it holds. A fixed version, or a range
-	// with a bound, that no accepted quote of its field contains is dropped,
-	// so an invented range cannot ride on one real quote. A field with no
-	// accepted quote at all is cleared as a whole below.
-	inQuote := func(field, v string) bool {
-		return v == "" || slices.ContainsFunc(accepted[field], func(q string) bool { return containsVersion(q, v) })
+	// with a bound, that no accepted version quote contains is dropped, so an
+	// invented range cannot ride on one real quote. Either version field's
+	// quotes count: a range's upper bound is often the fixed version, quoted
+	// as such ("16.3.0 to 16.3.7" plus "patched in 16.3.8"). A field with no
+	// accepted quote of its own is still cleared as a whole below; when every
+	// value of a field is dropped here, that adds no second problem.
+	inQuote := func(v string) bool {
+		return v == "" || slices.ContainsFunc(versionQuotes, func(q string) bool { return containsVersion(q, v) })
+	}
+	allDropped := map[string]bool{}
+	drop := func(field, reason string, at int) {
+		ref := fmt.Sprintf("%s[%d]", field, at)
+		errs = append(errs, FieldError{Field: field, Reason: reason + ref, Dropped: ref})
 	}
 	if quoted["fixed_versions"] {
 		var kept []string
 		for j, v := range clean.FixedVersions {
-			if inQuote("fixed_versions", v) {
+			if inQuote(v) {
 				kept = append(kept, v)
 			} else {
-				reject("fixed_versions", "no accepted evidence quote contains fixed_versions[%d]", cleanFixedAt[j])
+				drop("fixed_versions", "no accepted evidence quote contains ", cleanFixedAt[j])
 			}
 		}
-		clean.FixedVersions, quoted["fixed_versions"] = kept, len(kept) > 0
+		clean.FixedVersions, quoted["fixed_versions"], allDropped["fixed_versions"] = kept, len(kept) > 0, len(kept) == 0
 	}
 	if quoted["affected_ranges"] {
 		var kept []cve.Range
 		for j, r := range clean.AffectedRanges {
-			if inQuote("affected_ranges", r.From) && inQuote("affected_ranges", r.ToExcl) && inQuote("affected_ranges", r.ToIncl) {
+			if inQuote(r.From) && inQuote(r.ToExcl) && inQuote(r.ToIncl) {
 				kept = append(kept, r)
 			} else {
-				reject("affected_ranges", "no accepted evidence quote contains every version in affected_ranges[%d]", cleanRangeAt[j])
+				drop("affected_ranges", "no accepted evidence quote contains every version in ", cleanRangeAt[j])
 			}
 		}
-		clean.AffectedRanges, quoted["affected_ranges"] = kept, len(kept) > 0
+		clean.AffectedRanges, quoted["affected_ranges"], allDropped["affected_ranges"] = kept, len(kept) > 0, len(kept) == 0
 	}
 
 	// A filled-in field with no valid quote behind it is cleared.
@@ -281,7 +306,9 @@ func ValidateExtraction(e cve.Extraction, sources []Source) (clean cve.Extractio
 			backed++
 			continue
 		}
-		reject(field, "no valid evidence quote supports this field")
+		if !allDropped[field] {
+			reject(field, "no valid evidence quote supports this field")
+		}
 		switch field {
 		case "affected_ranges":
 			clean.AffectedRanges = nil

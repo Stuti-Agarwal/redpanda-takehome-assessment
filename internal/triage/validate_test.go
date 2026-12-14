@@ -87,6 +87,31 @@ func TestOneQuoteDoesNotBackTheWholeField(t *testing.T) {
 	if claimed != 2 || backed != 2 || len(errs) != 2 {
 		t.Errorf("%d of %d backed, errors %v; want 2 of 2 and one error per dropped value", backed, claimed, errs)
 	}
+	// A range's upper bound quoted as the fixed version is backed: the shape
+	// of stored eval answers (CVE-2026-103004) the first version dropped.
+	sources = []Source{{Name: "nvd", Text: "Next.js versions from 16.3.0 to 16.3.7 can leak data. This has been patched in 16.3.8."}}
+	clean, _, _, errs = ValidateExtraction(cve.Extraction{Product: "Next.js", AttackVector: "network",
+		AffectedRanges: []cve.Range{{From: "16.3.0", ToExcl: "16.3.8"}},
+		FixedVersions:  []string{"16.3.8"},
+		Evidence: []cve.Evidence{
+			{Field: "affected_ranges", Quote: "Next.js versions from 16.3.0 to 16.3.7 can leak data", Source: "nvd"},
+			{Field: "fixed_versions", Quote: "This has been patched in 16.3.8", Source: "nvd"},
+		}}, sources)
+	if len(clean.AffectedRanges) != 1 || len(errs) != 0 {
+		t.Errorf("ranges %+v, errors %v; want the range kept on the fixed-version quote", clean.AffectedRanges, errs)
+	}
+}
+
+// A range whose every value is dropped clears its field with one problem
+// per value, not a second one for the field.
+func TestAllDroppedIsOneProblem(t *testing.T) {
+	sources := []Source{{Name: "advisory", Text: "Acme Server 5.0.0 and later are affected. Versions through 5.3.49 are affected."}}
+	_, claimed, backed, errs := ValidateExtraction(cve.Extraction{Product: "Acme Server", AttackVector: "network",
+		AffectedRanges: []cve.Range{{From: "5.0.0", ToIncl: "5.3.49"}},
+		Evidence:       []cve.Evidence{{Field: "affected_ranges", Quote: "Versions through 5.3.49 are affected", Source: "advisory"}}}, sources)
+	if claimed != 1 || backed != 0 || len(errs) != 1 || errs[0].Field != "affected_ranges" {
+		t.Errorf("%d of %d backed, errors %v; want 0 of 1 and one problem", backed, claimed, errs)
+	}
 }
 
 // Problems go back to the model outside the untrusted block, so none may

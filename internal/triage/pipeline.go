@@ -276,7 +276,7 @@ func (p *Pipeline) Run(ctx context.Context, rec cve.Record) (res cve.Result, ski
 	res.Decision.Rationale += holdersNote(res.Match.BlastRadius) + classNote(facts, res.Match)
 
 	// Step 6: check and branch.
-	action, failed := check(rec, class, got.ext, got.claimed, got.backed, docs)
+	action, failed := check(rec, class, got.ext, got.claimed, got.backed, got.dropped, docs)
 	action, failed = withMatchChecks(action, failed, facts, res.Match)
 	res.FailedChecks = failed
 	switch {

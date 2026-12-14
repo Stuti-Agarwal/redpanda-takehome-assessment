@@ -96,10 +96,16 @@ func TestCheck(t *testing.T) {
 		"shorter product name": {acme, cve.ClassVendorProduct, "acme server 5", 2, 2, page, Publish, nil},
 	} {
 		ext.Product = c.product
-		got, reasons := check(c.rec, c.class, ext, c.claimed, c.backed, c.docs)
+		got, reasons := check(c.rec, c.class, ext, c.claimed, c.backed, nil, c.docs)
 		if got != c.want || !slices.Equal(reasons, c.reasons) {
 			t.Errorf("%s: %s %q, want %s %q", name, got, reasons, c.want, c.reasons)
 		}
+	}
+	// A value dropped on its own is a verify reason, named by field and index.
+	ext.Product = "Acme Server"
+	if got, reasons := check(acme, cve.ClassVendorProduct, ext, 2, 2, []string{"affected_ranges[1]"}, page); got != Verify ||
+		!slices.Equal(reasons, []string{reasonDropped + "affected_ranges[1]"}) {
+		t.Errorf("a dropped value: %s %q", got, reasons)
 	}
 }
 

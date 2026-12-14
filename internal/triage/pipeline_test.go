@@ -433,6 +433,29 @@ func TestVerifyErrorReplayIsSkipped(t *testing.T) {
 	}
 }
 
+// A range no accepted quote holds is dropped after every repair. The stored
+// result names it by field and index among its failed checks, so the drop
+// is not silent, and a second extraction runs.
+func TestDroppedVersionIsAFailedCheck(t *testing.T) {
+	var e cve.Extraction
+	if err := json.Unmarshal([]byte(extractionJSON("Acme Server", 0.9, "5.3.50")), &e); err != nil {
+		t.Fatal(err)
+	}
+	e.AffectedRanges = append(e.AffectedRanges, cve.Range{From: "5.3.50", ToExcl: "6.1.0"}) // 6.1.0 is in no quote
+	answer, _ := json.Marshal(e)
+	llm := goodLLM(0.9, "P2")
+	llm.answers["extract"] = []string{string(answer)}
+	llm.answers["verify"] = []string{string(answer)}
+	page := fakeFetcher{{URL: advisory[0].URL, Text: advisory[0].Text + " Version 6.1.0 added LDAP login.", VendorDomain: true}}
+	res := run(t, setup{llm: llm, docs: page}, acme)
+	if !slices.ContainsFunc(res.FailedChecks, func(r string) bool { return strings.HasSuffix(r, ": affected_ranges[1]") }) || llm.calls["verify"] == 0 {
+		t.Errorf("failed checks %q, verify calls %d; want affected_ranges[1] named and a second extraction", res.FailedChecks, llm.calls["verify"])
+	}
+	if len(res.Extraction.AffectedRanges) != 1 {
+		t.Errorf("ranges %+v, want the quoted one only", res.Extraction.AffectedRanges)
+	}
+}
+
 // Outcome review: no field the model filled in is backed by a quote, so a
 // person must look and no second extraction runs.
 func TestUnbackedAnswerGoesToReview(t *testing.T) {

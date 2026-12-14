@@ -70,6 +70,7 @@ pipeline:
                         headers:
                           User-Agent: ${HTTP_USER_AGENT:cve-triage/0.1}
                         rate_limit: nvd
+                        # rule: a one-row count answer that takes 30 s means NVD is struggling; a failed poll keeps the cursor and the next retries.
                         timeout: 30s
                         retries: 4
                         backoff_on: [429, 503]
@@ -122,6 +123,7 @@ pipeline:
                         headers:
                           User-Agent: ${HTTP_USER_AGENT:cve-triage/0.1}
                         rate_limit: nvd
+                        # rule: twice the count call's 30 s, for a full NVD_PAGE_SIZE page; a failed page fails the window, which the next poll retries.
                         timeout: 60s
                         retries: 4
                         backoff_on: [429, 503]

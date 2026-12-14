@@ -29,10 +29,11 @@ type KEV interface {
 }
 
 // Seen returns what is stored for a CVE from its last triage: empty strings
-// when it was never triaged. The pipeline uses it to skip an unchanged input
-// and to tell a new P1 from a repeated one.
+// when it was never triaged. The pipeline uses it to skip an input already
+// triaged with the same prompts and model, and to tell a new P1 from a
+// repeated one.
 type Seen interface {
-	Prior(ctx context.Context, id string) (inputHash, promptVersion, priority string, err error)
+	Prior(ctx context.Context, id string) (inputHash, promptVersion, model, priority string, err error)
 }
 
 // Graph answers which repositories, services and images hold a package

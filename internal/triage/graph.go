@@ -26,7 +26,10 @@ func holdersHash(holders []graph.Affected) string {
 	for _, a := range holders {
 		fmt.Fprintf(h, "%s\x00%s\x00%s\x00%v\x00%s\n", a.Asset, a.Repo, strings.Join(a.Services, ","), a.Stale, a.Fixed)
 	}
-	return "+holders:" + hex.EncodeToString(h.Sum(nil))[:16]
+	// 16 hex digits are 64 bits: the chance that a changed holder set gets
+	// the same digest as the previous one, and is skipped, is 2^-64.
+	const hashHexDigits = 16
+	return "+holders:" + hex.EncodeToString(h.Sum(nil))[:hashHexDigits]
 }
 
 // blastRadius gives each holder the verdict of its asset. A holder the

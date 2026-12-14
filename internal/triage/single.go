@@ -29,10 +29,12 @@ const (
 // (after single-v5.3 on fix/path-classes).
 // single-v5.5: repair problems name a value by field and index, never by
 // its text, and a version no accepted quote contains is dropped on its own.
-const SinglePromptVersion = "single-v5.5"
+// single-v5.6: as v5.6.
+const SinglePromptVersion = "single-v5.6"
 
 // maxSourceChars caps each source text in the one prompt. Advisory pages
 // are already cut by the fetcher; this also bounds the feed's description.
+// shortcut: not measured, revisit if a description is cut.
 const maxSourceChars = 12000
 
 // Guard names, in the order the checks run.
@@ -181,12 +183,13 @@ func (p *Pipeline) deployment(rec cve.Record, f Facts) string {
 		Version string            `json:"version"`
 		Notes   map[string]string `json:"notes,omitempty"`
 	}
+	// Caps the assets listed in the prompt. shortcut: not measured, revisit
+	// when one product runs on more assets than this.
+	const maxPromptAssets = 10
 	assets := []asset{}
 	for _, a := range rec.Affected {
 		for _, hit := range p.d.Inventory.Lookup(a.Vendor, a.Product) {
-			// shortcut: the same cap of 10 as the publisher product list, not
-			// measured; the decision rests on the match, not on this list.
-			if len(assets) < 10 {
+			if len(assets) < maxPromptAssets {
 				assets = append(assets, asset{hit.Name, hit.Product, hit.Version, hit.Notes})
 			}
 		}

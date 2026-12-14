@@ -109,6 +109,7 @@ pipeline:
           - retry:
               backoff:
                 initial_interval: 1s
+                # rule: retried until `scan load` has run (no elapsed cap); a record moves within 45 s of the load (30 s plus the backoff's 50% jitter).
                 max_interval: 30s
                 max_elapsed_time: 0s
               processors:
@@ -178,6 +179,7 @@ pipeline:
               headers:
                 User-Agent: ${HTTP_USER_AGENT:cve-triage/0.1}
               rate_limit: epss
+              # rule: EPSS is optional (a failure scores 0, below), so it gets little time: 4 tries x 15 s is 1 min, plus backoff.
               timeout: 15s
               retries: 3
               backoff_on: [429, 503]

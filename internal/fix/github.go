@@ -90,14 +90,18 @@ func (g GitHub) OpenPR(ctx context.Context, cveID string, p Proposal) (url strin
 	// it, so one a person closed is not opened again. Newest first
 	// (GitHub's default order); one is enough.
 	owner, _, _ := strings.Cut(g.Repo, "/")
-	var prs []struct {
-		URL string `json:"html_url"`
-	}
-	if err := g.must(ctx, http.MethodGet, repo+"/pulls?head="+owner+":"+branch+"&state=all&per_page=1", nil, &prs); err != nil {
-		return "", err
-	}
-	if len(prs) > 0 {
+	existing := func(ctx context.Context) (string, error) {
+		var prs []struct {
+			URL string `json:"html_url"`
+		}
+		err := g.must(ctx, http.MethodGet, repo+"/pulls?head="+owner+":"+branch+"&state=all&per_page=1", nil, &prs)
+		if err != nil || len(prs) == 0 {
+			return "", err
+		}
 		return prs[0].URL, nil
+	}
+	if url, err := existing(ctx); err != nil || url != "" {
+		return url, err
 	}
 	if status, err := g.call(ctx, http.MethodGet, repo+"/git/ref/heads/"+branch, nil, nil); err != nil {
 		return "", err
@@ -144,9 +148,6 @@ func (g GitHub) OpenPR(ctx context.Context, cveID string, p Proposal) (url strin
 	// From here a failure deletes the branch again, so the next run starts
 	// over instead of finding a branch with no pull request. Not under ctx,
 	// whose deadline may be what failed: g.Client's timeout bounds the call.
-	// shortcut: if the pull request was created but its answer was lost, the
-	// delete closes it and the next run returns that closed one; revisit if
-	// that shows up.
 	defer func() {
 		if err != nil {
 			if derr := g.must(context.WithoutCancel(ctx), http.MethodDelete, repo+"/git/refs/heads/"+branch, nil, nil); derr != nil {
@@ -168,11 +169,17 @@ func (g GitHub) OpenPR(ctx context.Context, cveID string, p Proposal) (url strin
 		// a link there must not notify anyone or render.
 		verdict += ": `" + strings.NewReplacer("`", "'", "\n", " ").Replace(p.Reasons[0]) + "`"
 	}
-	err = g.must(ctx, http.MethodPost, repo+"/pulls", map[string]string{
+	if err = g.must(ctx, http.MethodPost, repo+"/pulls", map[string]string{
 		"title": title, "head": branch, "base": meta.DefaultBranch,
 		"body": "Proposed by CVE triage for " + cveID + ". The manifest line is changed; the lockfile is not. " +
 			verdict + ". Run the tests before merging.",
-	}, &pr)
+	}, &pr); err != nil {
+		// GitHub may have opened it and the answer was lost (a timeout, a
+		// 502): ask before the deferred delete, which would close it.
+		if url, lerr := existing(context.WithoutCancel(ctx)); lerr == nil && url != "" {
+			return url, nil
+		}
+	}
 	return pr.URL, err
 }
 

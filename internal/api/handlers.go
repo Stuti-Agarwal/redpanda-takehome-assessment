@@ -55,14 +55,17 @@ type column struct {
 // column holds every P1 whatever its status, so a P1 waiting for review or
 // whose extraction failed is never hidden; the review queue leaves P1 out.
 func (s *server) index(w http.ResponseWriter, r *http.Request) {
+	// Rows per board column. shortcut: not measured, revisit if a column
+	// fills; the JSON API returns up to store.MaxLimit.
+	const columnLimit = 50
 	columns := []struct {
 		title  string
 		filter store.Filter
 	}{
 		// Not "patch now": a card tagged with a status other than published is a P1 still in review.
-		{"P1", store.Filter{Priority: "P1", Limit: 50}},
-		{"P2: patch this cycle", store.Filter{Priority: "P2", Status: "published", Limit: 50}},
-		{"Needs review", store.Filter{Status: "review", NotPriority: "P1", Limit: 50}},
+		{"P1", store.Filter{Priority: "P1", Limit: columnLimit}},
+		{"P2: patch this cycle", store.Filter{Priority: "P2", Status: "published", Limit: columnLimit}},
+		{"Needs review", store.Filter{Status: "review", NotPriority: "P1", Limit: columnLimit}},
 	}
 	board := make([]column, 0, len(columns))
 	for _, c := range columns {

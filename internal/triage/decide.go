@@ -30,9 +30,14 @@ type Facts struct {
 	Class Class
 	EPSS  float64
 	CVSS  float64
+	// Unsettled names the ranges dropped because the model did not settle
+	// which bound their own quote states (settleBounds). It sends the result
+	// to review when we hold the product.
+	Unsettled []string
 }
 
 // maxRationale bounds model-written text that is stored and shown on the page.
+// shortcut: not measured, revisit if rationales are cut mid-reason.
 const maxRationale = 500
 
 // Bounds returns the most urgent and least urgent priority the rules allow.
@@ -41,12 +46,19 @@ const maxRationale = 500
 func Bounds(f Facts) (highest, lowest cve.Priority) {
 	ceiling := ceilings[f.Class]
 	switch {
-	case !f.InInventory, f.Affected == cve.No:
-		// Not ours, or we already run a fixed version: nothing to do.
+	case !f.InInventory:
+		// Not ours: nothing to do.
 		return cve.P4, cve.P4
 	case f.KEV:
-		// Exploited in the wild and we hold it: the top priority its class allows.
+		// Exploited in the wild and we hold it: the top priority its class
+		// allows, even when the versions say we run a fixed one. That answer
+		// comes from range data that can be read wrong (a lone version taken
+		// as exact), so it sends the result to review (reasonKEVNotAffected)
+		// instead of letting an exploited CVE drop to P4.
 		return ceiling, ceiling
+	case f.Affected == cve.No:
+		// We already run a fixed version: nothing to do.
+		return cve.P4, cve.P4
 	}
 	// A P1 needs a rule signal: KEV (above) or a call path to the flaw.
 	// Advisory text alone, read by the model, cannot make one.
@@ -124,11 +136,13 @@ func assetClass(a cve.AssetHit) Class {
 }
 
 // classOf is the class of the most urgent asset the CVE may affect: product,
-// then template and dev, then test. Product when none may be affected.
+// then template and dev, then test. When none may be affected, the class of
+// the most urgent asset held, which caps a known-exploited CVE (Bounds).
 func classOf(assets []cve.AssetHit) Class {
+	noneAffected := !slices.ContainsFunc(assets, func(a cve.AssetHit) bool { return a.Affected != cve.No })
 	class, found := Product, false
 	for _, a := range assets {
-		if a.Affected == cve.No {
+		if a.Affected == cve.No && !noneAffected {
 			continue
 		}
 		if c := assetClass(a); !found || ceilings[c] < ceilings[class] {

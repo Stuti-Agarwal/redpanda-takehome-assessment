@@ -27,11 +27,12 @@ import (
 const LinkPromptVersion = "link-v6"
 
 // Prompts and SinglePrompts are what a result stores as its prompt version
-// in multi and single mode. Both modes ask the same-package, breaking-change
-// and release-notes fix questions, so both carry those versions.
+// in multi and single mode. Both modes ask the same-package, breaking-change,
+// release-notes fix, bounds and precondition questions, so both carry those
+// versions.
 const (
-	Prompts       = PromptVersion + "+" + LinkPromptVersion + "+" + BreakingPromptVersion + "+" + NotesPromptVersion
-	SinglePrompts = SinglePromptVersion + "+" + LinkPromptVersion + "+" + BreakingPromptVersion + "+" + NotesPromptVersion
+	Prompts       = PromptVersion + "+" + LinkPromptVersion + "+" + BreakingPromptVersion + "+" + NotesPromptVersion + "+" + ConfirmPromptVersion
+	SinglePrompts = SinglePromptVersion + "+" + LinkPromptVersion + "+" + BreakingPromptVersion + "+" + NotesPromptVersion + "+" + ConfirmPromptVersion
 )
 
 // maxNameChecks caps the names one CVE puts to the model: the owner's

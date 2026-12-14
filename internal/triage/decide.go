@@ -30,6 +30,10 @@ type Facts struct {
 	Class Class
 	EPSS  float64
 	CVSS  float64
+	// Unsettled names the ranges dropped because the model did not settle
+	// which bound their own quote states (settleBounds). It sends the result
+	// to review.
+	Unsettled []string
 }
 
 // maxRationale bounds model-written text that is stored and shown on the page.

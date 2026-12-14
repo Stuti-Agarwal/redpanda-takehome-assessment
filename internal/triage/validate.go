@@ -175,25 +175,12 @@ func ValidateExtraction(e cve.Extraction, sources []Source) (clean cve.Extractio
 	ranges := make([]cve.Range, 0, len(e.AffectedRanges))
 	for i, r := range e.AffectedRanges {
 		if r = (cve.Range{From: blank(r.From), ToExcl: blank(r.ToExcl), ToIncl: blank(r.ToIncl)}); r != (cve.Range{}) {
-			stated := func(v string) bool {
-				return slices.ContainsFunc(texts, func(t string) bool { return upperBoundAsLower(t, v) })
-			}
-			exclusive := func(v string) bool {
-				return slices.ContainsFunc(texts, upToExclusive(regexp.QuoteMeta(normalizeText(v))).MatchString)
-			}
-			switch {
-			case r.ToExcl == "" && r.ToIncl == "" && stated(r.From):
-				r = cve.Range{ToIncl: r.From}
-			case r.ToExcl == "" && r.ToIncl == "" && exclusive(r.From):
+			// A version the answer calls fixed cannot open an affected range:
+			// "fixed in X" read as "from X" marks X and every later version
+			// affected. Wording such as "X and below" is a question of
+			// meaning, put to the model after validation (settleBounds).
+			if r.ToExcl == "" && r.ToIncl == "" && slices.ContainsFunc(e.FixedVersions, func(v string) bool { return blank(v) == r.From }) {
 				r = cve.Range{ToExcl: r.From}
-			case r.ToExcl == "" && r.ToIncl == "" && slices.ContainsFunc(e.FixedVersions, func(v string) bool { return blank(v) == r.From }):
-				// A version the answer calls fixed cannot open an affected
-				// range: "fixed in X" read as "from X" marks X and every
-				// later version affected.
-				r = cve.Range{ToExcl: r.From}
-			case r.ToExcl != "" && r.ToIncl == "" && stated(r.ToExcl):
-				// "X and below" written as "before X" leaves X itself out.
-				r.ToExcl, r.ToIncl = "", r.ToExcl
 			}
 			ranges, rangeAt = append(ranges, r), append(rangeAt, i)
 		}

@@ -623,7 +623,7 @@ func TestQuoteLengthMatchesThePrompts(t *testing.T) {
 	if !strings.Contains(quoteLength, " "+[]string{"zero", "one", "two", "three", "four", "five", "six"}[minQuoteWords]+" ") {
 		t.Errorf("quoteLength %q does not state minQuoteWords %d", quoteLength, minQuoteWords)
 	}
-	for name, prompt := range map[string]string{"extract": extractRules, "link": linkSystem, "breaking": breakingSystem} {
+	for name, prompt := range map[string]string{"extract": extractRules, "link": linkSystem, "breaking": breakingSystem, "bounds": boundsSystem, "precondition": preconditionSystem} {
 		if !strings.Contains(prompt, quoteLength) {
 			t.Errorf("the %s prompt does not state %q", name, quoteLength)
 		}

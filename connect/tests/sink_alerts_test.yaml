@@ -1,0 +1,137 @@
+# Connect unit tests for sink_alerts. The webhook call (the `http` processor) is mocked: the mock sets
+# `http_status_code` and fails the way the http processor does (its error text starts with the URL).
+# Cases: a 400 leaves the retry on the first answer, errored with the status but not the URL, and marked for
+# replay to triage.alerts; 401, 403, 404, 503 and 429 are retried until the webhook answers and are not
+# dead-lettered (the 503 mock only answers 200 to the expected body: the status in the text, the CVE/triaged_at
+# idempotency key); a record without triaged_at is errored before any post; a retried failure (a 503, or no HTTP
+# answer) carries the status but not the URL; the DLQ case counts the dead letter.
+# Run with `connect test` (see `make test-connect`); no network is used.
+
+tests:
+  - name: a 400 is not retried and is dead-lettered with the status, replayable to triage.alerts
+    target_processors: '../streams/sink_alerts.yaml#/pipeline/processors'
+    mocks:
+      /pipeline/processors/1/switch/0/processors/0/retry/processors/0/branch/processors/0:
+        switch:
+          - check: count("posts_400") > 1
+            processors:
+              - mapping: root = throw("posted twice")
+          - processors:
+              - mutation: meta http_status_code = 400
+              - mapping: 'root = throw("https://hooks.example/services/T0/SECRET: HTTP request returned unexpected response code (400): 400 Bad Request")'
+    input_batch:
+      - metadata: {kafka_topic: triage.alerts, kafka_key: CVE-2026-10001}
+        content: '{"cve_id":"CVE-2026-10001","version":1765533600123,"triaged_at":"2026-12-13T10:00:00Z"}'
+    output_batches:
+      - - bloblang: |
+            errored() && @retry_count == 0 && meta("dlq-topic") == "triage.alerts" && this.cve_id == "CVE-2026-10001" &&
+            error().contains("webhook rejected the alert with HTTP 400") && !error().contains("SECRET") && !error().contains("posted twice")
+
+  # A revoked token (401, 403) or a deleted webhook (404) is fixed outside the alert: retried, never dead-lettered.
+  - name: 401, 403 and 404 are retried until the webhook answers and are not dead-lettered
+    target_processors: '../streams/sink_alerts.yaml#/pipeline/processors'
+    mocks:
+      /pipeline/processors/1/switch/0/processors/0/retry/processors/0/branch/processors/0:
+        for_each:
+          # count() runs once per post: 401, then 403, then 404, then 200.
+          - mutation: 'meta http_status_code = [401, 403, 404].index(count("posts_auth") - 1).catch(200)'
+          - switch:
+              - check: '@http_status_code != 200'
+                processors:
+                  - mapping: root = throw("HTTP request returned unexpected response code")
+              - processors:
+                  - mapping: root = "ok"
+    input_batch:
+      - metadata: {kafka_topic: triage.alerts}
+        content: '{"cve_id":"CVE-2026-10007","version":1765533600128,"triaged_at":"2026-12-13T10:00:07Z"}'
+    output_batches:
+      - - bloblang: '!errored() && @retry_count == 3 && meta("dlq-topic") == null'
+
+  - name: a 503 is retried until the webhook answers and is not dead-lettered
+    target_processors: '../streams/sink_alerts.yaml#/pipeline/processors'
+    mocks:
+      /pipeline/processors/1/switch/0/processors/0/retry/processors/0/branch/processors/0:
+        switch:
+          - check: count("posts_503") <= 2
+            processors:
+              - mutation: meta http_status_code = 503
+              - mapping: root = throw("HTTP request returned unexpected response code (503)")
+          # The webhook takes only the expected body; anything else is a 400, which would dead-letter it.
+          - check: |
+              this == {"text": "P1 (review) CVE-2026-10002: Fortinet FortiOS. exploited", "cve_id": "CVE-2026-10002", "idempotency_key": "CVE-2026-10002/2026-12-13T10:00:02.5Z"}
+            processors:
+              - mapping: root = "ok"
+          - processors:
+              - mutation: meta http_status_code = 400
+              - mapping: root = throw("HTTP request returned unexpected response code (400)")
+    input_batch:
+      - metadata: {kafka_topic: triage.alerts}
+        content: '{"cve_id":"CVE-2026-10002","version":1765533600124,"triaged_at":"2026-12-13T10:00:02.5Z","status":"review","extraction":{"vendor":"Fortinet","product":"FortiOS"},"decision":{"rationale":"exploited"}}'
+    output_batches:
+      - - bloblang: '!errored() && @retry_count == 2 && meta("dlq-topic") == null && this.cve_id == "CVE-2026-10002"'
+
+  - name: a 429 is retried until the webhook answers and is not dead-lettered
+    target_processors: '../streams/sink_alerts.yaml#/pipeline/processors'
+    mocks:
+      /pipeline/processors/1/switch/0/processors/0/retry/processors/0/branch/processors/0:
+        switch:
+          - check: count("posts_429") <= 2
+            processors:
+              - mutation: meta http_status_code = 429
+              - mapping: root = throw("HTTP request returned unexpected response code (429)")
+          - processors:
+              - mapping: root = "ok"
+    input_batch:
+      - metadata: {kafka_topic: triage.alerts}
+        content: '{"cve_id":"CVE-2026-10003","version":1765533600125,"triaged_at":"2026-12-13T10:00:03Z"}'
+    output_batches:
+      - - bloblang: '!errored() && @retry_count == 2 && meta("dlq-topic") == null'
+
+  - name: a record without triaged_at is errored and never posted
+    target_processors: '../streams/sink_alerts.yaml#/pipeline/processors'
+    mocks:
+      /pipeline/processors/1/switch/0/processors/0/retry/processors/0/branch/processors/0:
+        mapping: root = throw("posted")
+    input_batch:
+      - metadata: {kafka_topic: triage.alerts}
+        content: '{"cve_id":"CVE-2026-10004","version":1765533600126}'
+    output_batches:
+      - - bloblang: 'errored() && error().contains("alert has no cve_id or triaged_at") && meta("dlq-topic") == null'
+
+  # Only the branch, so the error the retry would log can be read: it names the status, never the URL.
+  - name: a retried failure carries the status but not the webhook URL
+    target_processors: '../streams/sink_alerts.yaml#/pipeline/processors/1/switch/0/processors/0/retry/processors'
+    mocks:
+      /pipeline/processors/1/switch/0/processors/0/retry/processors/0/branch/processors/0:
+        switch:
+          - check: this.cve_id == "CVE-2026-10005"
+            processors:
+              - mutation: meta http_status_code = 503
+              - mapping: 'root = throw("https://hooks.example/services/T0/SECRET: HTTP request returned unexpected response code (503)")'
+          - processors:
+              - mapping: 'root = throw("https://hooks.example/services/T0/SECRET: Post \"https://hooks.example/services/T0/SECRET\": dial tcp: connection refused")'
+    input_batch:
+      - content: '{"cve_id":"CVE-2026-10005","version":1765533600126,"triaged_at":"2026-12-13T10:00:05Z"}'
+      - content: '{"cve_id":"CVE-2026-10006","version":1765533600127,"triaged_at":"2026-12-13T10:00:06Z"}'
+    output_batches:
+      - - bloblang: 'errored() && error().contains("webhook answered HTTP 503") && !error().contains("SECRET")'
+        - bloblang: 'errored() && error().contains("webhook gave no HTTP answer") && !error().contains("SECRET")'
+
+  # The DLQ case's processors: the record keeps its content and dlq-error, and reaches the counter step
+  # (the WARN and the counter are swapped for markers, as in sink_results_test.yaml).
+  - name: a dead-lettered alert is logged and counted
+    target_processors: '../streams/sink_alerts.yaml#/output/switch/cases/0/output/processors'
+    mocks:
+      /output/switch/cases/0/output/processors/1:
+        mapping: |
+          root = this
+          meta warned = true
+      /output/switch/cases/0/output/processors/2:
+        mapping: |
+          root = if metadata("warned") == true { this } else { throw("counted before the log") }
+          meta counted = true
+    input_batch:
+      - metadata: {dlq-topic: triage.alerts}
+        content: '{"cve_id":"CVE-2026-10008","triaged_at":"2026-12-13T10:00:08Z"}'
+    output_batches:
+      - - bloblang: '@warned == true && @counted == true && meta("dlq-topic") == "triage.alerts" && this.cve_id == "CVE-2026-10008"'

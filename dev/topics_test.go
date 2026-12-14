@@ -9,48 +9,72 @@ import (
 	"testing"
 )
 
-// fakeRPK answers create with $RPK_OUT and $RPK_RC, and keeps each topic's
-// -c configs so describe -c can print them back as rpk does (KEY VALUE
-// SOURCE). It drops the key in $RPK_IGNORE, as a broker drops a key it does
-// not know, and holds another value for the key in $RPK_SKEW.
+// fakeRPK logs every call, without -X brokers, to $CALLS. It answers create
+// with $RPK_OUT and $RPK_RC, and alter-config with $ALTER_STATUS (default OK)
+// per topic and exit $ALTER_RC. An OK alter-config keeps each --set so
+// describe -c prints it back as rpk does (KEY VALUE SOURCE). It drops the
+// key in $RPK_IGNORE, as a broker drops a key it does not know, and holds
+// another value for the key in $RPK_SKEW.
 const fakeRPK = `#!/bin/sh
 shift 2
-case "$1 $2" in
+echo "$*" >> "$CALLS"
+if [ "$1 $2" = 'topic describe' ]; then
+  printf 'KEY  VALUE  SOURCE\n'
+  cat "$RPK_STATE/$4"
+  exit
+fi
+cmd="$1 $2"
+shift 2
+topics=""
+sets=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -p) shift ;;
+    -c|--set) sets="$sets $2"; shift ;;
+    *) topics="$topics $1" ;;
+  esac
+  shift
+done
+case "$cmd" in
 'topic create')
-  shift 2
-  topics=""
-  rows=""
-  while [ $# -gt 0 ]; do
-    case "$1" in
-      -p) shift ;;
-      -c)
-        k=${2%%=*}
-        v=${2#*=}
-        [ "$k" = "${RPK_SKEW:-}" ] && v=other
-        [ "$k" = "${RPK_IGNORE:-}" ] || rows="$rows$k  $v  DYNAMIC_TOPIC_CONFIG
-"
-        shift ;;
-      *) topics="$topics $1" ;;
-    esac
-    shift
+  printf '%s' "${RPK_OUT:-}"
+  exit "${RPK_RC:-0}" ;;
+'topic alter-config')
+  status=${ALTER_STATUS:-OK}
+  printf 'TOPIC  STATUS\n'
+  for t in $topics; do
+    printf '%s  %s\n' "$t" "$status"
+    [ "$status" = OK ] || continue
+    for kv in $sets; do
+      k=${kv%%=*}
+      v=${kv#*=}
+      [ "$k" = "${RPK_IGNORE:-}" ] && continue
+      [ "$k" = "${RPK_SKEW:-}" ] && v=other
+      { grep -v "^$k  " "$RPK_STATE/$t" 2>/dev/null; printf '%s  %s  DYNAMIC_TOPIC_CONFIG\n' "$k" "$v"; } > "$RPK_STATE/$t.new"
+      mv "$RPK_STATE/$t.new" "$RPK_STATE/$t"
+    done
   done
-  for t in $topics; do printf '%s' "$rows" > "$RPK_STATE/$t"; done
-  printf '%s' "$RPK_OUT"
-  exit "$RPK_RC" ;;
-'topic describe') printf 'KEY  VALUE  SOURCE\n'; cat "$RPK_STATE/$4" ;;
+  exit "${ALTER_RC:-0}" ;;
 esac
 `
 
-func runTopics(t *testing.T, env ...string) (string, error) {
+// runTopics runs topics.sh against fakeRPK and returns its output, the rpk
+// calls one per line, and the directory that holds each topic's configs.
+func runTopics(t *testing.T, env ...string) (out string, calls []string, state string, err error) {
 	t.Helper()
 	bin, state := t.TempDir(), t.TempDir()
 	if err := os.WriteFile(filepath.Join(bin, "rpk"), []byte(fakeRPK), 0o755); err != nil {
 		t.Fatal(err)
 	}
+	log := filepath.Join(bin, "calls")
 	cmd := exec.Command("sh", "topics.sh")
-	cmd.Env = append(append(os.Environ(), "PATH="+bin+":"+os.Getenv("PATH"), "RPK_STATE="+state), env...)
-	out, err := cmd.CombinedOutput()
-	return string(out), err
+	cmd.Env = append(append(os.Environ(), "PATH="+bin+":"+os.Getenv("PATH"), "RPK_STATE="+state, "CALLS="+log), env...)
+	b, err := cmd.CombinedOutput()
+	logged, rerr := os.ReadFile(log)
+	if rerr != nil {
+		t.Fatalf("%v\n%s", rerr, b)
+	}
+	return string(b), strings.Split(strings.TrimSpace(string(logged)), "\n"), state, err
 }
 
 // topics.sh may be re-run, so a topic that already exists is fine; any
@@ -74,7 +98,7 @@ func TestTopicsFailsOnAnythingButAlreadyExists(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			// Every config reads back as set, so only create's answer decides the case.
-			out, err := runTopics(t, "RPK_OUT="+tc.out, "RPK_RC="+strconv.Itoa(tc.rc))
+			out, _, _, err := runTopics(t, "RPK_OUT="+tc.out, "RPK_RC="+strconv.Itoa(tc.rc))
 			if failed := err != nil; failed != tc.fails {
 				t.Errorf("failed = %v, want %v:\n%s", failed, tc.fails, out)
 			}
@@ -86,7 +110,7 @@ func TestTopicsFailsOnAnythingButAlreadyExists(t *testing.T) {
 // already exists with other configs, so topics.sh reads every config back.
 func TestTopicsFailsOnAConfigNotReadBack(t *testing.T) {
 	ok := []string{"RPK_OUT=TOPIC  STATUS\nt  OK\n", "RPK_RC=0"}
-	if out, err := runTopics(t, ok...); err != nil {
+	if out, _, _, err := runTopics(t, ok...); err != nil {
 		t.Fatalf("every config read back, yet it failed:\n%s", out)
 	}
 	for name, env := range map[string]string{
@@ -94,7 +118,7 @@ func TestTopicsFailsOnAConfigNotReadBack(t *testing.T) {
 		"key with another value": "RPK_SKEW=cleanup.policy",
 	} {
 		t.Run(name, func(t *testing.T) {
-			out, err := runTopics(t, append(ok, env)...)
+			out, _, _, err := runTopics(t, append(ok, env)...)
 			key := env[strings.IndexByte(env, '=')+1:]
 			if err == nil || !strings.Contains(out, ": "+key+" is not ") {
 				t.Errorf("want a failure naming %s, got err %v:\n%s", key, err, out)
@@ -106,8 +130,8 @@ func TestTopicsFailsOnAConfigNotReadBack(t *testing.T) {
 // The lanes are work queues: neither time, size nor compaction may drop a
 // record a worker has not read.
 func TestLanesNeverExpire(t *testing.T) {
-	state := t.TempDir()
-	if out, err := runTopics(t, "RPK_OUT=TOPIC  STATUS\nt  OK\n", "RPK_RC=0", "RPK_STATE="+state); err != nil {
+	out, _, state, err := runTopics(t, "RPK_OUT=TOPIC  STATUS\nt  OK\n", "RPK_RC=0")
+	if err != nil {
 		t.Fatalf("topics.sh: %v\n%s", err, out)
 	}
 	for _, lane := range []string{"cve.priority", "cve.standard"} {

@@ -180,6 +180,7 @@ func run(ctx context.Context, getenv func(string) string) error {
 		Topics:   worker.Topics{Results: cfg.Kafka.ResultsTopic, Alerts: cfg.Kafka.AlertsTopic, Fixes: cfg.Kafka.FixTopic},
 		Metrics:  metrics,
 		Log:      log,
+		Versions: db,
 	}
 	if cfg.FixDir != "" {
 		// One GitHub API call; fix.Fixer bounds a whole pull request (up to

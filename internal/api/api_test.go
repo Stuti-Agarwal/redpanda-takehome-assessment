@@ -1,7 +1,8 @@
-// Bad CVE ID gives 400; limit is capped at 200; unknown priority, status, since or limit rejected.
+// Bad CVE ID gives 400; limit is capped at 200; unknown priority, status, since, before or limit rejected.
 // A script tag inside a rationale or a quote is rendered escaped; a link that is not https is not rendered as a link. The detail page lists asset reach, name-only matches and the answer checks.
 // Security headers are present on every response; every request reaches the store with a deadline; internal errors are not leaked; the request log line is Debug, Warn for a 5xx.
 // The board marks a full column with "+", tags each card with its priority and links what it leaves out; the detail page says yes, no or unknown and explains each fix action.
+// Every P1 is in the P1 column whatever its status, tagged with it, and the review column's query leaves P1 out. A card names the assets and fix version; the detail page shows KEV, CVSS and EPSS, and the rules' bounds when they decided.
 
 package api
 
@@ -29,7 +30,8 @@ type fakeStore struct {
 	err      error
 	deadline time.Duration // time left on the last request's context
 	gets     int
-	fill     bool // List returns as many rows as the filter allows
+	fill     bool                               // List returns as many rows as the filter allows
+	list     func(store.Filter) []store.Summary // when set, List's rows per filter
 }
 
 func (f *fakeStore) note(ctx context.Context) {
@@ -41,6 +43,9 @@ func (f *fakeStore) note(ctx context.Context) {
 func (f *fakeStore) List(ctx context.Context, fl store.Filter) ([]store.Summary, error) {
 	f.note(ctx)
 	f.filters = append(f.filters, fl)
+	if f.list != nil {
+		return f.list(fl), f.err
+	}
 	if f.fill {
 		return slices.Repeat([]store.Summary{f.detail.Summary}, fl.Limit), f.err
 	}
@@ -111,6 +116,10 @@ func TestBadRequests(t *testing.T) {
 		"/api/cves?limit=-5",
 		"/api/cves?limit=ten",
 		"/api/cves?since=yesterday",
+		"/api/cves?before=yesterday",
+		"/api/cves?before=2026-12-01T00:00:00Z",
+		"/api/cves?before=2026-12-01T00:00:00Z,CVE-26-1",
+		"/api/cves?before=,CVE-2026-10001",
 	} {
 		resp, body := get(t, s, target)
 		if resp.StatusCode != http.StatusBadRequest {
@@ -141,15 +150,16 @@ func TestListFilter(t *testing.T) {
 		"/api/cves?limit=7":                    {Limit: 7},
 		"/api/cves?priority=p1&status=REVIEW":  {Priority: "P1", Status: "review", Limit: store.MaxLimit},
 		"/api/cves?since=2026-12-01T00:00:00Z": {Since: time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC), Limit: store.MaxLimit},
+		"/api/cves?before=2026-12-01T00:00:00.123456Z,cve-2026-10001": {Before: time.Date(2026, 12, 1, 0, 0, 0, 123456000, time.UTC), BeforeID: "CVE-2026-10001", Limit: store.MaxLimit},
 	} {
 		s := hostile()
 		resp, body := get(t, s, target)
-		if resp.StatusCode != http.StatusOK || len(s.filters) != 1 || !s.filters[0].Since.Equal(want.Since) {
+		if resp.StatusCode != http.StatusOK || len(s.filters) != 1 || !s.filters[0].Since.Equal(want.Since) || !s.filters[0].Before.Equal(want.Before) {
 			t.Errorf("%s: status %d, filters %+v (%s)", target, resp.StatusCode, s.filters, body)
 			continue
 		}
 		got := s.filters[0]
-		got.Since = want.Since
+		got.Since, got.Before = want.Since, want.Before
 		if got != want {
 			t.Errorf("%s: filter %+v, want %+v", target, got, want)
 		}
@@ -359,6 +369,66 @@ func TestDetailExplainsTheVerdict(t *testing.T) {
 		if !strings.Contains(body, "In inventory: no · affected: unknown · precondition met: unknown") {
 			t.Errorf("%s: an empty match is not shown as no and unknown", action)
 		}
+	}
+}
+
+// A P1 waiting for review or whose extraction failed is in the P1 column,
+// tagged with its status, and the review column leaves P1 out, so a review
+// P1 cannot sink under newer P2-P4 reviews.
+func TestBoardShowsEveryP1(t *testing.T) {
+	p1Review := store.Summary{CVEID: "CVE-2026-10011", Priority: "P1", Status: "review"}
+	p1Failed := store.Summary{CVEID: "CVE-2026-10012", Priority: "P1", Status: "extraction_failed", Assets: []string{"billing", "edge"}, FixTo: "1.2.4"}
+	p2Review := store.Summary{CVEID: "CVE-2026-10013", Priority: "P2", Status: "review"}
+	s := &fakeStore{list: func(f store.Filter) []store.Summary {
+		switch {
+		case f.Priority == "P1" && f.Status == "":
+			return []store.Summary{p1Review, p1Failed}
+		case f.Status == "review" && f.NotPriority == "P1" && f.Priority == "":
+			return []store.Summary{p2Review}
+		case f.Status == "review":
+			return []store.Summary{p1Review, p2Review}
+		}
+		return nil
+	}}
+	_, body := get(t, s, "/")
+	sections := strings.Split(body, "<section>")
+	if len(sections) != 4 {
+		t.Fatalf("%d columns, want 3", len(sections)-1)
+	}
+	p1, review := sections[1], sections[3]
+	for _, want := range []string{
+		"<h2>P1 (2)</h2>",
+		`CVE-2026-10011</a> <span class="tag">P1</span> <span class="tag">review</span>`,
+		`CVE-2026-10012</a> <span class="tag">P1</span> <span class="tag">extraction_failed</span>`,
+		"Assets: billing, edge · fix version 1.2.4",
+	} {
+		if !strings.Contains(p1, want) {
+			t.Errorf("P1 column lacks %s", want)
+		}
+	}
+	if strings.Contains(review, "CVE-2026-10011") || !strings.Contains(review, "Needs review (1)") || !strings.Contains(review, "CVE-2026-10013") {
+		t.Errorf("review column should hold the P2 only:\n%s", review)
+	}
+	// The query leaves P1 out, so the column fills its 50 with real review rows.
+	if want := (store.Filter{Status: "review", NotPriority: "P1", Limit: 50}); !slices.Contains(s.filters, want) {
+		t.Errorf("no review query %+v in %+v", want, s.filters)
+	}
+}
+
+// The detail page shows KEV, CVSS and EPSS, and the rules' bounds only when the rules decided.
+func TestDetailShowsSignals(t *testing.T) {
+	s := hostile()
+	var res cve.Result
+	_ = json.Unmarshal(s.detail.Payload, &res)
+	res.Signals = cve.Signals{CVSSScore: 9.8, CVSSVersion: "3.1", EPSS: 0.42}
+	s.detail.Payload, _ = json.Marshal(res)
+	if _, body := get(t, s, "/cve/CVE-2026-10001"); !strings.Contains(body, `exploited</span></h1>`) || !strings.Contains(body, "On CISA's known-exploited list · CVSS 9.8 (3.1) · EPSS 0.42") || strings.Contains(body, "Rules bound") {
+		t.Errorf("signals missing or bounds shown for a model decision:\n%s", body)
+	}
+	res.Signals, res.Decision.DecidedBy = cve.Signals{}, "rules"
+	s.detail.Payload, _ = json.Marshal(res)
+	if _, body := get(t, s, "/cve/CVE-2026-10001"); !strings.Contains(body, "CVSS not stated · EPSS none") || !strings.Contains(body, "otherwise a P1 needs a call path") {
+		t.Errorf("missing signals or the rules' bounds:\n%s", body)
 	}
 }
 

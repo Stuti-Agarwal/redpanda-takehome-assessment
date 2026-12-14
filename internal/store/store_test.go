@@ -1,6 +1,6 @@
 // Integration tests against real Postgres (skipped without TEST_DSN, which must be a role that can create schemas and roles; the tests work in their own schema).
 // Sink upsert SQL, read from connect/streams/sink_results.yaml: an older version does not overwrite and is reported with the stored version, an equal or newer one does, the history trigger fires on a priority or status change, and updated_at is the database's time of the write.
-// List filters and limit cap; Get, History, Listed and Prior lookups.
+// List filters, limit cap and the (updated_at, cve_id) page cursor; Get, History, Listed and Prior lookups.
 
 package store
 
@@ -220,9 +220,12 @@ func TestReads(t *testing.T) {
 		"priority":                {Filter{Priority: "P1"}, "CVE-2026-10002 CVE-2026-10001"},
 		"status":                  {Filter{Status: "published"}, "CVE-2026-10003 CVE-2026-10001"},
 		"priority and status":     {Filter{Priority: "P1", Status: "published"}, "CVE-2026-10001"},
+		"not priority":            {Filter{NotPriority: "P1"}, "CVE-2026-10003"},
 		"since":                   {Filter{Since: mark}, "CVE-2026-10003 CVE-2026-10002"},
-		"limit":                   {Filter{Limit: 1}, "CVE-2026-10003"},
-		"no match":                {Filter{Priority: "P4"}, ""},
+		// The next page down from a page whose last row was stored at mark.
+		"before":   {Filter{Before: mark}, "CVE-2026-10001"},
+		"limit":    {Filter{Limit: 1}, "CVE-2026-10003"},
+		"no match": {Filter{Priority: "P4"}, ""},
 		// The value is a bound parameter, so it is compared, never executed.
 		"injection attempt": {Filter{Priority: "P1' OR '1'='1"}, ""},
 	} {
@@ -252,6 +255,16 @@ func TestReads(t *testing.T) {
 		}
 	}
 
+	// A card names the assets not ruled out (affected "no" is left out) and the fix version.
+	if _, err := s.pool.Exec(ctx, `INSERT INTO triage (cve_id, priority, status, input_hash, prompt_version, version, payload)
+		VALUES ('CVE-2026-10009', 'P1', 'published', 'h', 'v2', 1, $1)`,
+		`{"match":{"assets":[{"name":"billing","affected":"yes"},{"name":"search","affected":"no"},{"name":"edge","affected":"unknown"}]},"remediation":{"action":"bump","to":"1.2.4"}}`); err != nil {
+		t.Fatal(err)
+	}
+	if rows, err := s.List(ctx, Filter{Priority: "P1", Limit: 1}); err != nil || len(rows) != 1 || strings.Join(rows[0].Assets, ",") != "billing,edge" || rows[0].FixTo != "1.2.4" {
+		t.Errorf("newest P1 card %+v, %v; want CVE-2026-10009 with billing,edge and 1.2.4", rows, err)
+	}
+
 	if _, err := s.Get(ctx, "CVE-2026-99999"); !errors.Is(err, ErrNotFound) {
 		t.Errorf("Get of a missing CVE: %v", err)
 	}
@@ -270,6 +283,12 @@ func TestReads(t *testing.T) {
 	if hash, prompt, model, priority, epss, err := s.Prior(ctx, "CVE-2026-99999"); err != nil || hash+prompt+model+priority != "" || epss != 0 {
 		t.Errorf("Prior of a missing CVE = %q %q %q %q %v, %v", hash, prompt, model, priority, epss, err)
 	}
+	if v, err := s.Version(ctx, "CVE-2026-10002"); err != nil || v != 1 {
+		t.Errorf("Version = %d, %v; want 1", v, err)
+	}
+	if v, err := s.Version(ctx, "CVE-2026-99999"); err != nil || v != 0 {
+		t.Errorf("Version of a missing CVE = %d, %v; want 0", v, err)
+	}
 
 	if _, err := s.pool.Exec(ctx, `INSERT INTO kev (cve_id, entry) VALUES ('CVE-2026-10001', '{}')`); err != nil {
 		t.Fatal(err)
@@ -284,6 +303,36 @@ func TestReads(t *testing.T) {
 	}
 }
 
+// Rows stored in the same microsecond are paged by cve_id: a page ending in
+// one of them leaves the others for the next page instead of skipping them.
+func TestPageThroughTies(t *testing.T) {
+	s := open(t)
+	q := sinkSQL(t)
+	ctx := context.Background()
+	for _, id := range []string{"CVE-2026-10001", "CVE-2026-10002", "CVE-2026-10003"} {
+		sink(t, s, q, id, "P2", "published", 1)
+	}
+	if _, err := s.pool.Exec(ctx, `UPDATE triage SET updated_at = '2026-12-01T00:00:00.123456Z'`); err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	f := Filter{Limit: 1}
+	for range 4 {
+		rows, err := s.List(ctx, f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(rows) == 0 {
+			break
+		}
+		got = append(got, rows[0].CVEID)
+		f.Before, f.BeforeID = rows[0].UpdatedAt, rows[0].CVEID
+	}
+	if want := "CVE-2026-10003 CVE-2026-10002 CVE-2026-10001"; strings.Join(got, " ") != want {
+		t.Errorf("pages: %s, want %s", strings.Join(got, " "), want)
+	}
+}
+
 func TestNewDoesNotEchoTheDSN(t *testing.T) {
 	_, err := New(context.Background(), "postgres://user:hunter2@:not-a-port/db")
 	if err == nil || strings.Contains(err.Error(), "hunter2") {
@@ -292,7 +341,7 @@ func TestNewDoesNotEchoTheDSN(t *testing.T) {
 }
 
 // The board with no filter lists the newest rows first. It reads them in
-// index order (triage_updated) instead of sorting the whole table; the two
+// index order (triage_updated_id) instead of sorting the whole table; the two
 // older indexes lead with priority or status and cannot serve it.
 func TestUnfilteredListUsesAnIndex(t *testing.T) {
 	s := open(t)
@@ -307,7 +356,7 @@ func TestUnfilteredListUsesAnIndex(t *testing.T) {
 		t.Fatal(err)
 	}
 	// List's own statement with the arguments it passes for an unfiltered board.
-	rows, err := tx.Query(ctx, "EXPLAIN "+listQuery, "", "", time.Time{}, MaxLimit)
+	rows, err := tx.Query(ctx, "EXPLAIN "+listQuery, "", "", time.Time{}, MaxLimit, nil, "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -319,7 +368,7 @@ func TestUnfilteredListUsesAnIndex(t *testing.T) {
 		}
 		plan.WriteString(line + "\n")
 	}
-	if rows.Err() != nil || strings.Contains(plan.String(), "Sort") || !strings.Contains(plan.String(), "triage_updated") {
+	if rows.Err() != nil || strings.Contains(plan.String(), "Sort") || !strings.Contains(plan.String(), "triage_updated_id") {
 		t.Errorf("plan (%v):\n%s", rows.Err(), plan.String())
 	}
 }

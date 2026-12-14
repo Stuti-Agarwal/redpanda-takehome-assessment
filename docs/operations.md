@@ -178,7 +178,7 @@ The schema is versioned with [goose](https://github.com/pressly/goose) (used as 
 | Topic | Partitions | Kept | Holds |
 |---|---|---|---|
 | `cve.raw` | 12 | compacted | Latest NVD record per CVE. Stamped by the broker (LogAppendTime); that time is the version the results sink guards on |
-| `cve.priority`, `cve.standard` | 3 | forever (no time or size limit) | Work for the model. Three, because the model is the limit, not the broker. Never expired: a backlog that outgrew a fixed window would lose untriaged CVEs with no error |
+| `cve.priority`, `cve.standard` | 3 | compacted | Work for the model, keyed by CVE: a newer record for a CVE supersedes the older one. Three, because the model is the limit, not the broker |
 | `cve.ignored` | 12 | 30 days | Records the rules skipped, for audit, each with `ignored_reason`: `rejected`, `no_description`, `old`, `vendor_only_no_signal`, `no_product_data_no_signal`, `not_in_inventory`, or `epss_unavailable` when the EPSS lookup failed (see [Operating it](../README.md#operating-it)). A record enrichment could not process carries the error in its `enrich-error` header and, when it is JSON, `ignored_reason: processing_error` (counted in `enrich_record_errors` on Connect's `/metrics`) |
 | `kev.events` | 12 | compacted | CISA known-exploited entries |
 | `triage.results` | 12 | compacted | Latest result per CVE |

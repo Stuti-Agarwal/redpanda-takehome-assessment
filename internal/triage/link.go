@@ -129,7 +129,7 @@ func (p *Pipeline) SamePackages(ctx context.Context, checks []cve.NameCheck, sou
 				verdict, _, _ := judgeLink(linkAnswer{SamePackage: "yes", Quote: a.Quote}, c.Ecosystem, c.Package, sources)
 				fits = verdict == "yes"
 			}
-			if fits && !(c.FirstWord && a.Verdict == "no") {
+			if fits && (!c.FirstWord || a.Verdict != "no") {
 				c.Verdict, c.Quote, c.By, c.Note = a.Verdict, a.Quote, a.By, "answered earlier for the same pair"
 				continue
 			}

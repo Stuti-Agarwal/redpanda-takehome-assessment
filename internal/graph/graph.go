@@ -122,6 +122,13 @@ func Build(r Result) ([]Node, []Edge) {
 		}
 		// version of each package name per manifest, and per folder, to resolve dependency names
 		pinned, inDir := map[string][]scan.Asset{}, map[string][]scan.Asset{}
+		// name is a package name in the form its registry compares names in
+		name := func(eco, n string) string {
+			if eco == "pypi" {
+				return scan.PEP503(n)
+			}
+			return strings.ToLower(n)
+		}
 		for _, a := range s.Assets {
 			pkg := PackageKey(a.Ecosystem, a.Package, a.Version)
 			node(pkg, KindPackage, a.Package+"@"+a.Version, map[string]string{"ecosystem": a.Ecosystem, "package": a.Package, "version": a.Version})
@@ -138,16 +145,33 @@ func Build(r Result) ([]Node, []Edge) {
 			node(manifest, KindManifest, s.Name+"/"+a.Source, nil)
 			edge(s.ScannedAt, repo, manifest, Contains, "scan", nil)
 			edge(s.ScannedAt, manifest, pkg, Declares, lastSegment(a.Source), a)
-			pinned[a.Source+"\x00"+strings.ToLower(a.Package)] = append(pinned[a.Source+"\x00"+strings.ToLower(a.Package)], a)
-			inDir[path.Dir(a.Source)+"\x00"+strings.ToLower(a.Package)] = append(inDir[path.Dir(a.Source)+"\x00"+strings.ToLower(a.Package)], a)
+			n := name(a.Ecosystem, a.Package)
+			pinned[a.Source+"\x00"+n] = append(pinned[a.Source+"\x00"+n], a)
+			inDir[path.Dir(a.Source)+"\x00"+n] = append(inDir[path.Dir(a.Source)+"\x00"+n], a)
 		}
 		// A name the pair's own lockfile no longer pins was merged by Scan
 		// into another lockfile of the folder (one install, two files).
-		resolve := func(source, name string) []scan.Asset {
-			if as := pinned[source+"\x00"+strings.ToLower(name)]; as != nil {
+		// A dep names no ecosystem, so look in the bucket of each form and keep
+		// the assets whose own ecosystem puts the dep name in that form.
+		find := func(m map[string][]scan.Asset, prefix, dep string) (out []scan.Asset) {
+			forms := []string{strings.ToLower(dep)}
+			if p := scan.PEP503(dep); p != forms[0] {
+				forms = append(forms, p)
+			}
+			for _, f := range forms {
+				for _, a := range m[prefix+f] {
+					if name(a.Ecosystem, dep) == f {
+						out = append(out, a)
+					}
+				}
+			}
+			return out
+		}
+		resolve := func(source, dep string) []scan.Asset {
+			if as := find(pinned, source+"\x00", dep); as != nil {
 				return as
 			}
-			return inDir[path.Dir(source)+"\x00"+strings.ToLower(name)]
+			return find(inDir, path.Dir(source)+"\x00", dep)
 		}
 		for _, d := range s.Deps {
 			for _, from := range resolve(d.Source, d.From) {

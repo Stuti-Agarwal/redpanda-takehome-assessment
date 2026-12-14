@@ -72,7 +72,7 @@ func tomlDeps(b []byte) []Dep {
 		// A dependency written over several lines leaves fragments such as
 		// "{version"; only a package name is taken.
 		if name != "" && pep508Name.MatchString(to) {
-			out = append(out, Dep{From: pep503(name), To: pep503(to)})
+			out = append(out, Dep{From: PEP503(name), To: PEP503(to)})
 		}
 	}
 	for _, line := range strings.Split(string(b), "\n") {

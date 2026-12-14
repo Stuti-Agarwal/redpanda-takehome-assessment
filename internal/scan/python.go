@@ -125,7 +125,7 @@ func parseUVLock(b []byte) ([]Asset, error) {
 	}
 	dev := uvDev(b)
 	for i := range out {
-		out[i].Dev = dev[pep503(out[i].Package)]
+		out[i].Dev = dev[PEP503(out[i].Package)]
 	}
 	return out, nil
 }
@@ -147,7 +147,7 @@ func uvDev(b []byte) map[string]bool {
 	names := func(line string) (out []string) {
 		for _, part := range strings.Split(line, `name = "`)[1:] {
 			n, _, _ := strings.Cut(part, `"`)
-			out = append(out, pep503(n))
+			out = append(out, PEP503(n))
 		}
 		return out
 	}
@@ -165,7 +165,7 @@ func uvDev(b []byte) map[string]bool {
 			inArray = !strings.HasPrefix(line, "]")
 			edges[name] = append(edges[name], names(line)...)
 		case table == "package" && key == "name":
-			name = pep503(strings.Trim(value, `"'`))
+			name = PEP503(strings.Trim(value, `"'`))
 		case table == "package" && key == "source" && uvLocal(value):
 			runtime = append(runtime, name)
 		case table == "package" && key == "dependencies":
@@ -233,7 +233,7 @@ func pyprojectDirect(b []byte) map[string]bool {
 			requirement = requirement[:i]
 		}
 		if requirement != "" {
-			direct[pep503(requirement)] = true
+			direct[PEP503(requirement)] = true
 		}
 	}
 	for _, line := range strings.Split(string(b), "\n") {
@@ -270,8 +270,8 @@ func pyprojectDirect(b []byte) map[string]bool {
 	return direct
 }
 
-// pep503 is the form PyPI compares names in: lowercase, with "-", "_" and
+// PEP503 is the form PyPI compares names in: lowercase, with "-", "_" and
 // "." equal.
-func pep503(name string) string {
+func PEP503(name string) string {
 	return strings.ToLower(strings.NewReplacer("_", "-", ".", "-").Replace(name))
 }

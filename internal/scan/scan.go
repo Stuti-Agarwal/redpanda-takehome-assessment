@@ -155,7 +155,7 @@ func ScanWithDeps(root, name string) ([]Asset, []Dep, error) {
 			if pp, err := readBounded(filepath.Join(filepath.Dir(path), "pyproject.toml")); err == nil {
 				direct := pyprojectDirect(pp)
 				for i := range found {
-					is := direct[pep503(found[i].Package)]
+					is := direct[PEP503(found[i].Package)]
 					found[i].Direct = &is
 				}
 			}
@@ -249,7 +249,7 @@ func ScanWithDeps(root, name string) ([]Asset, []Dep, error) {
 func installKey(a Asset) string {
 	pkg := a.Package
 	if a.Ecosystem == "pypi" {
-		pkg = pep503(pkg)
+		pkg = PEP503(pkg)
 	}
 	return path.Dir(a.Source) + "\x00" + a.Ecosystem + "\x00" + pkg + "\x00" + a.Version
 }

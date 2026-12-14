@@ -552,3 +552,31 @@ func TestBuildKeepsPairsOfAMergedLockfile(t *testing.T) {
 		}
 	}
 }
+
+// PyPI compares names in PEP 503 form, so a pair naming typing-extensions
+// reaches the asset written typing_extensions; npm names stay exact either way.
+func TestBuildMatchesPyPINamesInPEP503Form(t *testing.T) {
+	assets := []scan.Asset{
+		asset("r", "poetry.lock", "pypi", "Pydantic", "2.0.0", true),
+		asset("r", "poetry.lock", "pypi", "typing_extensions", "4.12.0", false),
+		asset("r", "package-lock.json", "npm", "app", "1.0.0", true),
+		asset("r", "package-lock.json", "npm", "a_b", "1.0.0", false),
+		asset("r", "package-lock.json", "npm", "c-d", "1.0.0", false),
+	}
+	deps := []scan.Dep{
+		{Source: "poetry.lock", From: "pydantic", To: "typing-extensions"},
+		{Source: "package-lock.json", From: "app", To: "a-b"},
+		{Source: "package-lock.json", From: "app", To: "c_d"},
+	}
+	_, edges := Build(Result{Sources: []Snapshot{{Name: "r", ScannedAt: at, Assets: assets, Deps: deps}}})
+	got := map[string]bool{}
+	for _, e := range edges {
+		if e.Kind == DependsOn {
+			got[e.Src+" > "+e.Dst] = true
+		}
+	}
+	want := map[string]bool{"pkg:pypi/Pydantic@2.0.0 > pkg:pypi/typing_extensions@4.12.0": true}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("DEPENDS_ON edges %v, want %v", got, want)
+	}
+}

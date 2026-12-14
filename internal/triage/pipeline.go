@@ -40,8 +40,8 @@ type Deps struct {
 	Cache *Cache
 }
 
-// Cache holds the same-package and breaking-change answers.
-type Cache struct{ links, breaks sync.Map }
+// Cache holds the same-package, breaking-change and release-notes fix answers.
+type Cache struct{ links, breaks, notes sync.Map }
 
 // Options are the tunable parts of the pipeline.
 type Options struct {
@@ -94,6 +94,8 @@ type Pipeline struct {
 	links *sync.Map
 	// breaks caches breaking-change answers; see Breaking.
 	breaks *sync.Map
+	// notes caches release-notes fix answers; see FixFromNotes.
+	notes *sync.Map
 }
 
 // New returns a Pipeline.
@@ -107,7 +109,7 @@ func New(d Deps, o Options) *Pipeline {
 	if d.Cache == nil {
 		d.Cache = &Cache{}
 	}
-	return &Pipeline{d: d, o: o, links: &d.Cache.links, breaks: &d.Cache.breaks}
+	return &Pipeline{d: d, o: o, links: &d.Cache.links, breaks: &d.Cache.breaks, notes: &d.Cache.notes}
 }
 
 // promptVersion is stored on every result and compared by the unchanged
@@ -247,7 +249,7 @@ func (p *Pipeline) Run(ctx context.Context, rec cve.Record) (res cve.Result, ski
 	// Step 5: decide inside the rule bounds.
 	res.Decision = p.decide(ctx, rec, got.ext, res.Match, res.Remediation, facts)
 	res.Match.BlastRadius = blastRadius(holders, res.Match.Assets)
-	res.Decision.Rationale += holdersNote(res.Match.BlastRadius) + templateNote(facts, res.Match)
+	res.Decision.Rationale += holdersNote(res.Match.BlastRadius) + classNote(facts, res.Match)
 
 	// Step 6: check and branch.
 	action, failed := check(rec, class, got.ext, got.claimed, got.backed, docs)
@@ -297,13 +299,13 @@ func (p *Pipeline) extractionFailed(ctx context.Context, res *cve.Result, sc sca
 		res.Match = withScan(cve.Match{}, sc.hits)
 		res.Remediation = scanRemediation(sc.hits, sc.fix, sc.ordered)
 		facts.Affected, facts.Reachable = cve.Yes, res.Match.Reachable
-		facts.TemplateOnly = templateOnly(res.Match.Assets)
+		facts.Class = classOf(res.Match.Assets)
 		labelLinks(&res.Match)
 		p.fixVerdicts(ctx, res)
 	}
 	res.Decision = cve.Decision{Priority: FallbackPriority(facts), DecidedBy: "rules", Rationale: rationale}
 	res.Match.BlastRadius = blastRadius(holders, res.Match.Assets)
-	res.Decision.Rationale += holdersNote(res.Match.BlastRadius) + templateNote(facts, res.Match)
+	res.Decision.Rationale += holdersNote(res.Match.BlastRadius) + classNote(facts, res.Match)
 }
 
 // matchInventory fills in res.Match and res.Remediation from a validated
@@ -312,34 +314,22 @@ func (p *Pipeline) extractionFailed(ctx context.Context, res *cve.Result, sc sca
 // calls are the narrow same-package and breaking-change questions.
 // The error is only ever the context's.
 func (p *Pipeline) matchInventory(ctx context.Context, rec cve.Record, ext cve.Extraction, class cve.AssetClass, sources []Source, sc scanResult, res *cve.Result, facts Facts) (Facts, error) {
-	res.Match = match.Match(p.d.Inventory, ext)
-	// The publisher's structured ranges can confirm that a version we run
-	// is affected when the advisory text gave no range. They are never used
-	// to clear one: publishers fill these fields too loosely for a "not
-	// affected" to be trusted over the advisory.
-	if res.Match.Affected == cve.Unknown && len(ext.AffectedRanges) == 0 {
-		byPublisher := ext
-		byPublisher.AffectedRanges = p.publisherRanges(rec, res.Match.Assets)
-		if m := match.Match(p.d.Inventory, byPublisher); m.Affected == cve.Yes {
-			res.Match = m
-		}
-	}
+	// Each asset is judged on the text's ranges and the publisher's for its
+	// product together (match.Affected): either may say yes or no, a range
+	// bounded at both ends outweighs one that is not, and a range with no
+	// upper bound counts only when nothing says where the flaw ends.
+	res.Match = p.judge(ctx, rec, ext.AffectedRanges, match.Match(p.d.Inventory, ext))
 	// The model may name a component (WebKitGTK) where the publisher names
 	// the product we run (RHEL 9), or one product of several. Its answer
 	// can add to the match, never remove the publisher's: every publisher
-	// product we run stays in, as "affected unknown" unless the publisher's
-	// own ranges confirm it. The model's versions are not applied to these
-	// assets; they belong to the name the model gave.
+	// product we run stays in, judged on the publisher's ranges alone
+	// ("affected unknown" when it lists none). The model's versions are not
+	// applied to these assets; they belong to the name the model gave.
 	byModel := res.Match.InInventory && res.Match.Affected != cve.No
 	other := cve.Extraction{Preconditions: ext.Preconditions, Mitigation: ext.Mitigation}
 	for _, a := range rec.Affected {
-		other.Vendor, other.Product, other.AffectedRanges = a.Vendor, a.Product, nil
-		m := match.Match(p.d.Inventory, other)
-		other.AffectedRanges = p.publisherRanges(rec, m.Assets)
-		if c := match.Match(p.d.Inventory, other); c.Affected == cve.Yes {
-			m = c
-		}
-		res.Match = merge(res.Match, m)
+		other.Vendor, other.Product = a.Vendor, a.Product
+		res.Match = merge(res.Match, p.judge(ctx, rec, nil, match.Match(p.d.Inventory, other)))
 	}
 	// Packages whose name is only close to the advisory's: the model says
 	// whether they are the same software, code decides the rest.
@@ -348,7 +338,7 @@ func (p *Pipeline) matchInventory(ctx context.Context, rec cve.Record, ext cve.E
 		return facts, ctx.Err()
 	}
 	byModel = res.Match.InInventory && res.Match.Affected != cve.No && (byModel ||
-		slices.ContainsFunc(res.Match.Assets, func(a cve.AssetHit) bool { return a.LinkedBy == "model" }))
+		slices.ContainsFunc(res.Match.Assets, func(a cve.AssetHit) bool { return a.LinkedBy == "model" || a.LinkedBy == LinkedOnRecheck }))
 	// The model's fixed versions fit only an asset the model's name matched.
 	if byModel {
 		res.Remediation = match.Remediate(res.Match, ext, class)
@@ -379,7 +369,7 @@ func (p *Pipeline) matchInventory(ctx context.Context, rec cve.Record, ext cve.E
 		facts.Affected = res.Match.Affected
 		facts.Precondition = res.Match.PreconditionMet
 		facts.Reachable = res.Match.Reachable
-		facts.TemplateOnly = templateOnly(res.Match.Assets)
+		facts.Class = classOf(res.Match.Assets)
 		if len(sc.hits) > 0 {
 			// The repository whose code calls the vulnerable function, if any does.
 			worst := sc.hits[max(0, slices.IndexFunc(sc.hits, func(h cve.AssetHit) bool { return h.Reachable == cve.Yes }))]
@@ -425,9 +415,13 @@ func (p *Pipeline) observe(c Call) {
 
 // merge adds to m the assets of add that m does not hold yet. An asset both
 // hold keeps m's answer, but is marked name-only if add found it that way.
+// An asset is one version in one manifest: copies in other manifests stay
+// apart, so each keeps its class (classOf).
 func merge(m, add cve.Match) cve.Match {
 	for _, h := range add.Assets {
-		if i := slices.IndexFunc(m.Assets, func(have cve.AssetHit) bool { return have.Name == h.Name }); i >= 0 {
+		if i := slices.IndexFunc(m.Assets, func(have cve.AssetHit) bool {
+			return have.Name == h.Name && have.Version == h.Version && have.Repo == h.Repo && have.Source == h.Source
+		}); i >= 0 {
 			// A vendor compared under another name settles the name-only doubt.
 			if nameOnly := m.Assets[i].NameOnly && h.NameOnly; h.MatchedBy != "" || nameOnly != m.Assets[i].NameOnly {
 				m.Assets = slices.Clone(m.Assets)
@@ -450,6 +444,53 @@ func merge(m, add cve.Match) cve.Match {
 		}
 	}
 	return m
+}
+
+// judge judges each asset of m again with judgeHit and sums up m.
+func (p *Pipeline) judge(ctx context.Context, rec cve.Record, text []cve.Range, m cve.Match) cve.Match {
+	if !m.InInventory {
+		return m
+	}
+	m.Assets = slices.Clone(m.Assets)
+	m.Affected, m.PreconditionMet = cve.No, cve.No
+	for i := range m.Assets {
+		h := &m.Assets[i]
+		p.judgeHit(ctx, rec, text, h)
+		if h.Affected == cve.Yes || h.Affected == cve.Unknown && m.Affected == cve.No {
+			m.Affected = h.Affected
+		}
+		if h.Affected != cve.No && (h.Precondition == cve.Yes || h.Precondition == cve.Unknown && m.PreconditionMet == cve.No) {
+			m.PreconditionMet = h.Precondition
+		}
+	}
+	return m
+}
+
+// judgeHit sets whether h is affected from the text's ranges and the
+// publisher's for its product. When only a range with no upper bound holds
+// h's version, the package's release notes may name the fix that closes it;
+// if they do not, h.OpenEnded says why and the result goes to review.
+func (p *Pipeline) judgeHit(ctx context.Context, rec cve.Record, text []cve.Range, h *cve.AssetHit) {
+	pub := p.publisherRanges(rec, []cve.AssetHit{*h})
+	h.OpenEnded, h.NotesFix = "", ""
+	affected, open := match.Affected(h.Version, text, pub, "")
+	h.Affected = affected
+	if !open {
+		return
+	}
+	fixes, why := p.FixFromNotes(ctx, rec.ID, *h)
+	if len(fixes) > 0 {
+		fix := match.FixFor(h.Version, fixes)
+		h.Affected, open = match.Affected(h.Version, text, pub, fix)
+		if !open {
+			h.NotesFix = fix
+		}
+		// Still open: every fix is below h's version on another line (a backport), or does not compare.
+		why = "the release notes name the fix in " + strings.Join(fixes, ", ") + ", none on the line of " + h.Version + " or above it"
+	}
+	if open {
+		h.OpenEnded = why
+	}
 }
 
 // publisherProductInInventory reports whether any product named by the

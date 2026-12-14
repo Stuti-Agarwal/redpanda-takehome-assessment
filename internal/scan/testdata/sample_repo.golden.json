@@ -219,6 +219,7 @@
     "package": "@types/node",
     "source": "web/package-lock.json",
     "repo": "sample-repo",
+    "dev": true,
     "direct": true,
     "osv_ecosystem": "npm",
     "osv_name": "@types/node"

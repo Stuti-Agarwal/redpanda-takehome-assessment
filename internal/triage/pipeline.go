@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"cvetriage/internal/cve"
+	"cvetriage/internal/fetch"
 	"cvetriage/internal/graph"
 	"cvetriage/internal/llm"
 	"cvetriage/internal/match"
@@ -191,7 +192,9 @@ func (p *Pipeline) Run(ctx context.Context, rec cve.Record) (res cve.Result, ski
 
 	// Enrich: the advisory text is what the feed does not include.
 	docs := p.d.Fetcher.Advisories(ctx, rec.References, firstVendor(rec))
-	sources := []Source{{Name: "nvd", Text: rec.Description}}
+	// Cleaned like a fetched advisory; the length cap is the text's own, so
+	// nothing is cut.
+	sources := []Source{{Name: "nvd", Text: fetch.Sanitize(rec.Description, len(rec.Description))}}
 	if listed := publisherProducts(rec); listed != "" {
 		sources = append(sources, Source{Name: "publisher product list", Text: listed})
 	}

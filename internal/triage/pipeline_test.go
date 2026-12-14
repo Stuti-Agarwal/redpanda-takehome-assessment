@@ -1293,3 +1293,21 @@ func TestPublisherProductsStopsAtTen(t *testing.T) {
 		t.Errorf("listed %d products:\n%s\nwant p0 to p9", n, got)
 	}
 }
+
+// The NVD description goes through the same Sanitize as fetched advisories:
+// a zero-width or bidirectional control can hide text from a reviewer that
+// the model still reads.
+func TestDescriptionIsSanitized(t *testing.T) {
+	rec := acme
+	rec.Description = "A flaw in Acme Server​ allows‮ remote code execution."
+	llm := &fakeLLM{answers: map[string][]string{"route": {routeVendor}, "extract": {"Sorry, I could not find a product."}}}
+	run(t, setup{llm: llm}, rec)
+	for _, u := range llm.users {
+		if strings.ContainsAny(u, "​‮") {
+			t.Fatalf("a prompt kept an invisible character: %q", u)
+		}
+	}
+	if len(llm.users) == 0 || !strings.Contains(llm.users[0], "A flaw in Acme Server allows remote code execution.") {
+		t.Errorf("first prompt lost the description: %q", llm.users)
+	}
+}

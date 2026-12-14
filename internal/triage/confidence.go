@@ -189,10 +189,15 @@ func openEndedAssets(m cve.Match) string {
 // other evidence whose org is, exactly, the owner in a matched asset's Go
 // module path (github.com/<owner>/<repo>). Only Go modules name their
 // repository: npm, PyPI, Composer and Maven names do not, and the inventory
-// and SBOMs carry no SCM URL, so their pages never get this evidence.
+// and SBOMs carry no SCM URL, so their pages never get this evidence. An
+// asset matched on a name alone is left out: it may be a same-named module
+// of another org, whose pages say nothing about the CVE's vendor.
 func markRepoOrg(docs []cve.Document, assets []cve.AssetHit) {
 	owners := map[string]bool{}
 	for _, a := range assets {
+		if a.NameOnly || a.MatchedBy == cve.MatchedByNameOnly {
+			continue
+		}
 		if rest, ok := strings.CutPrefix(a.Package, "github.com/"); ok {
 			if owner, _, ok := strings.Cut(rest, "/"); ok && owner != "" {
 				owners[strings.ToLower(owner)] = true

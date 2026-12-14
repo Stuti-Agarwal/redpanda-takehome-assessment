@@ -1038,16 +1038,21 @@ func TestMarkRepoOrg(t *testing.T) {
 		{URL: "https://github.com/other/excelize/issues/2"},
 		{URL: "https://github.com/qax-os/excelize/security/advisories/x", VendorEvidence: cve.EvidenceNVDTag},
 		{URL: "https://qax-os.example/github.com/qax-os/"},
+		{URL: "https://github.com/samename/excelize/commit/def"},
+		{URL: "https://github.com/othervendor/excelize/commit/123"},
 	}
 	markRepoOrg(docs, []cve.AssetHit{
 		{Name: "excelize", Package: "github.com/Qax-OS/excelize/v2"},
 		{Name: "left-pad", Package: "left-pad"}, // npm: no repository owner
+		// Matched on a name alone: a same-named module of another org.
+		{Name: "excelize", Package: "github.com/samename/excelize", NameOnly: true},
+		{Name: "excelize", Package: "github.com/othervendor/excelize", MatchedBy: cve.MatchedByNameOnly},
 	})
 	var got []string
 	for _, d := range docs {
 		got = append(got, d.VendorEvidence)
 	}
-	if want := []string{cve.EvidenceRepoOrg, "", "", cve.EvidenceNVDTag, ""}; !slices.Equal(got, want) {
+	if want := []string{cve.EvidenceRepoOrg, "", "", cve.EvidenceNVDTag, "", "", ""}; !slices.Equal(got, want) {
 		t.Errorf("evidence %q, want %q", got, want)
 	}
 }

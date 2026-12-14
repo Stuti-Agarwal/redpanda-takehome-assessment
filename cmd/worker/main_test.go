@@ -1,7 +1,7 @@
 // observeCall: a failed second extraction is counted by reason, and one that
 // gave up is counted as exhausted.
 // checkRequestShape: a 400 at start stops the worker, a down server does not.
-// verifierFor: a verifier on the main endpoint shares its slots and counts tokens.
+// verifierFor: a verifier on the main endpoint shares its slots and follows hooks set later.
 // notMigrated: only an undefined-table error gets the `make migrate` hint.
 
 package main
@@ -78,7 +78,9 @@ func TestCheckRequestShape(t *testing.T) {
 
 // A verifier on the main endpoint shares its slots, so with concurrency 1 a
 // main call and a verify call never reach the server together, and its tokens
-// are counted.
+// are counted. The token hook is set after verifierFor, as run sets the hook
+// that makes calls yield to the priority lane: a hook set on the main client
+// later must reach the verifier too.
 func TestVerifierSharesEndpoint(t *testing.T) {
 	var inFlight atomic.Int32
 	var overlapped atomic.Bool
@@ -96,9 +98,9 @@ func TestVerifierSharesEndpoint(t *testing.T) {
 	verify := mainCfg
 	verify.BaseURL, verify.Model = "", "v" // unset: the main endpoint
 	model := llm.New(mainCfg, nil)
+	verifier := verifierFor(config.Worker{LLM: mainCfg, Verify: verify}, model)
 	var tokens atomic.Int32
 	model.OnUsage = func(p, c int) { tokens.Add(int32(p + c)) }
-	verifier := verifierFor(config.Worker{LLM: mainCfg, Verify: verify}, model)
 
 	var wg sync.WaitGroup
 	for _, c := range []*llm.Client{model, verifier} {

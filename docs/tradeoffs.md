@@ -36,7 +36,7 @@ Notes for the write-up, not the write-up. Facts only. "Measured" means it was ru
 - **Chosen:** the worker consumes topics. Connect never calls it.
 - **Alternative:** Connect calls the model service over HTTP inside a `branch`.
 - **Alternative wins when:** the step is one fast call and the pipeline should stay a single config file with no second deployable.
-- **Why not here:** a triage takes seconds to a minute and several calls. Inside a `branch` that time holds up the Connect pipeline, and retries, repair and confidence branching would have to be written in Bloblang. On a topic, a model outage becomes consumer lag: the breaker closes a gate, the consumer stops polling, nothing is failed or dead-lettered, and work resumes from the committed offset.
+- **Why not here:** a triage takes seconds to a minute and several calls. Inside a `branch` that time holds up the Connect pipeline, and retries, repair and confidence branching would have to be written in Bloblang. On a topic, a model outage becomes consumer lag: the breaker closes a gate, the consumer stops polling, nothing is failed or dead-lettered, and work resumes from the committed offset. The gate reopens only when a canary completion is answered, not when `/models` answers: an endpoint out of quota (429) still lists its models. One 429 opens the breaker; only 400, 413 and 422 are treated as the record's own fault.
 - **Cost:** one more service to run, and results are asynchronous.
 - **Where:** `internal/kafka/consumer.go` (`Gate`, `Down`), `internal/llm/breaker.go`, `cmd/worker/main.go`.
 

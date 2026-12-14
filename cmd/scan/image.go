@@ -1,19 +1,20 @@
 // `scan image -ref <image-or-tarball> -out <bom.cdx.json>`: list the packages inside a container image as CycloneDX JSON, for `scan inventory -sbom`.
-// Runs syft, pinned by digest, as a container with no network. The image is read from the local Docker daemon or from a `docker save` tarball; nothing is pushed or pulled.
+// Runs syft, pinned by digest, as a container with no network and no Docker socket, on a `docker save` tarball: the one given, or one saved from the local Docker daemon. Nothing is pushed or pulled.
 // The output names the image by reference and image id, which is how its assets are told apart from the same package in another image.
 
 package main
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"flag"
 	"fmt"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 
 	"cvetriage/internal/scan"
@@ -34,7 +35,10 @@ func image(args []string) error {
 	if *ref == "" || *out == "" {
 		return errors.New("image: -ref and -out are required")
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), *timeout)
+	// Ctrl-C cancels instead of exiting, so the saved image is removed.
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	ctx, cancel := context.WithTimeout(ctx, *timeout)
 	defer cancel()
 	sbom, assets, err := imageSBOM(ctx, *ref)
 	if err != nil {
@@ -53,39 +57,72 @@ func imageSBOM(ctx context.Context, ref string) ([]byte, []scan.Asset, error) {
 	if strings.HasPrefix(ref, "-") || strings.ContainsAny(ref, " \t\n") {
 		return nil, nil, fmt.Errorf("image: %q is not an image reference or a file", ref)
 	}
-	var id string
-	tarball := ""
+	var tarball, name, id string
 	if info, err := os.Stat(ref); err == nil && info.Mode().IsRegular() {
 		if tarball, err = filepath.Abs(ref); err != nil {
 			return nil, nil, err
 		}
+		name = filepath.Base(tarball)
 	} else {
 		b, err := exec.CommandContext(ctx, "docker", "image", "inspect", "--format", "{{.Id}}", ref).Output()
 		if err != nil {
 			return nil, nil, fmt.Errorf("image %s is not in the local Docker daemon (it is never pulled for you): %w", ref, err)
 		}
-		id = strings.TrimSpace(string(b))
+		name, id = ref, strings.TrimSpace(string(b))
+		// The scanner gets the image as a file, saved here by the id just
+		// inspected, never the daemon socket. Under the user's cache
+		// directory: a Docker VM (colima) shares the home directory, and
+		// macOS's TMPDIR is outside it.
+		cache, err := os.UserCacheDir()
+		if err != nil {
+			return nil, nil, err
+		}
+		dir, err := os.MkdirTemp(cache, "cvetriage-image-")
+		if err != nil {
+			return nil, nil, err
+		}
+		defer os.RemoveAll(dir)
+		tarball = filepath.Join(dir, "image.tar")
+		if out, err := exec.CommandContext(ctx, "docker", "image", "save", "-o", tarball, id).CombinedOutput(); err != nil {
+			return nil, nil, fmt.Errorf("docker image save %s: %w: %s", ref, err, lastLine(string(out)))
+		}
 	}
-	cmd := exec.CommandContext(ctx, "docker", syftArgs(ref, id, tarball)...)
-	var stdout bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &stdout, os.Stderr
-	if err := cmd.Run(); err != nil {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "docker", syftArgs(tarball, name, id)...)
+	cmd.Stderr = os.Stderr
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := cmd.Start(); err != nil {
+		return nil, nil, fmt.Errorf("syft did not start: %w", err)
+	}
+	// Under the cap a manifest is read with: an image nobody here built
+	// could make syft write more than memory holds.
+	sbom, err := scan.ReadCapped(stdout)
+	if err != nil {
+		cancel() // docker would otherwise block writing to a pipe nobody reads
+		cmd.Wait()
+		return nil, nil, fmt.Errorf("syft output: %w", err)
+	}
+	if err := cmd.Wait(); err != nil {
 		return nil, nil, fmt.Errorf("syft did not finish: %w", err)
 	}
 	// Refuse what the inventory step could not read.
-	assets, err := scan.CycloneDX(stdout.Bytes(), "", ref)
-	return stdout.Bytes(), assets, err
+	assets, err := scan.CycloneDX(sbom, "", ref)
+	return sbom, assets, err
 }
 
-// syftArgs is the `docker run` command line. The scanner gets no network,
-// and either the daemon socket or the one tarball, read-only.
-func syftArgs(ref, id, tarball string) []string {
-	args := []string{"run", "--rm", "--network", "none"}
-	if tarball != "" {
-		// Named by the file; syft supplies the image's digest as version.
-		return append(args, "-v", tarball+":/in/image.tar:ro", syftImage,
-			"scan", "docker-archive:/in/image.tar", "-q", "-o", "cyclonedx-json", "--source-name", filepath.Base(tarball))
+// syftArgs is the `docker run` command line. The scanner gets no network and
+// only the one tarball, read-only; never the daemon socket, which accepts
+// every API call even when mounted read-only. An empty version: syft
+// supplies the image's digest.
+func syftArgs(tarball, name, version string) []string {
+	args := []string{"run", "--rm", "--network", "none", "-v", tarball + ":/in/image.tar:ro", syftImage,
+		"scan", "docker-archive:/in/image.tar", "-q", "-o", "cyclonedx-json", "--source-name", name}
+	if version != "" {
+		args = append(args, "--source-version", version)
 	}
-	return append(args, "-v", "/var/run/docker.sock:/var/run/docker.sock:ro", syftImage,
-		"scan", "docker:"+ref, "-q", "-o", "cyclonedx-json", "--source-name", ref, "--source-version", id)
+	return args
 }

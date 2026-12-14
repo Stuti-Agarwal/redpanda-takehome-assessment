@@ -225,7 +225,10 @@ func (p *Pipeline) Run(ctx context.Context, rec cve.Record) (res cve.Result, ski
 	facts := Facts{KEV: kev, InInventory: known, EPSS: rec.Signals.EPSS, CVSS: rec.Signals.CVSSScore,
 		Affected: cve.Unknown, Precondition: cve.Unknown}
 	// A package with a close name is reason enough to read the advisory.
-	candidate := slices.ContainsFunc(rec.Affected, func(a cve.Affected) bool { return len(p.d.Inventory.Candidates(a.Product)) > 0 })
+	candidate := slices.ContainsFunc(rec.Affected, func(a cve.Affected) bool {
+		c, _ := p.d.Inventory.Candidates([]string{a.Vendor}, a.Product)
+		return len(c) > 0
+	})
 
 	if p.o.Mode == ModeSingle {
 		return p.runSingle(ctx, rec, sources, known || candidate, facts, res, sc, holders)
@@ -262,6 +265,7 @@ func (p *Pipeline) Run(ctx context.Context, rec cve.Record) (res cve.Result, ski
 	if err != nil {
 		return cve.Result{}, false, err
 	}
+	markRepoOrg(res.Sources, res.Match.Assets)
 
 	// Step 5: decide inside the rule bounds.
 	if res.Decision, err = p.decide(ctx, rec, got.ext, res.Match, res.Remediation, facts); err != nil {
@@ -336,6 +340,7 @@ func (p *Pipeline) extractionFailed(ctx context.Context, res *cve.Result, sc sca
 		if err := p.fixVerdicts(ctx, res); err != nil {
 			return err
 		}
+		markRepoOrg(res.Sources, res.Match.Assets)
 	}
 	res.Decision = cve.Decision{Priority: FallbackPriority(facts), DecidedBy: "rules", Rationale: rationale}
 	res.Match.BlastRadius = blastRadius(holders, res.Match.Assets)

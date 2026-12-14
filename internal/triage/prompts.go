@@ -20,7 +20,8 @@ import (
 // v5.1: the v5 prompt text; a P1 now needs KEV or a call path.
 // v5.2: the same text; a CVE pinned only in template code is at most P2.
 // v5.3: the same text; dev dependencies are at most P2 and test folders at most P3.
-const PromptVersion = "v5.3"
+// v5.4: the extraction repair wraps the previous answer as untrusted data.
+const PromptVersion = "v5.4"
 
 var (
 	//go:embed prompts/route.json

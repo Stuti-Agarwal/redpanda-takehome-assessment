@@ -28,7 +28,6 @@ What to expect:
 - **Faster:** on a Mac, Docker cannot use the GPU. Run Ollama on the host (`OLLAMA_HOST=0.0.0.0 ollama serve`, `ollama pull qwen3.5:4b`) and start with `LLM_BASE_URL=http://host.docker.internal:11434/v1 make up-offline`. Leave `LLM_MAX_CONCURRENCY` at its default of 1: Ollama serves one call at a time, and the two workers already fill it. The bundled Ollama still starts; it is simply not used. Measured with the host's Ollama on 9 December 2026, then with `LLM_MAX_CONCURRENCY=2`: five CVEs in about two and a half minutes; not timed again at 1.
 - **Container health:** a worker is `healthy` while its process is alive (`/healthz`), including while it is holding records through a model or database outage; the API is `healthy` only when it can serve (`/readyz`: database and its own listener). Dependency state for a worker is on `/readyz` on its ops port.
 - **No `.env` is needed.** Every setting and its default is listed in `.env.example`.
-- **The webhook URL is in the connect logs.** When a post to `ALERT_WEBHOOK_URL` fails, Connect 4.122.0's `http` processor logs the URL with its path; it redacts only the userinfo and the query. Here the logs stay on the same host as `.env`, which already holds the URL. Anyone who ships the container logs off the host must redact that path first, since a Slack-style webhook keeps its secret there.
 
 Useful commands:
 
@@ -40,7 +39,7 @@ Useful commands:
 | `curl -s http://127.0.0.1:8080/api/cves` | Results as JSON |
 | `make test` / `make lint` | Go and Connect unit tests; gofmt, vet and Connect lint. Need Go on the host: both build `seed/inventory.json` first, which Connect reads |
 | `make drill-status` | Record counts per topic, backlog per lane, rows by status, and any CVE a lane handed over that has no row |
-| `make replay-dlq` | Copy every record in `triage.dlq` back to the topic it came from, once the cause is fixed. For an alert the webhook rejected (`dlq-error` says `webhook rejected the alert with HTTP …`), fix the webhook first: while it still rejects the alert, each replay posts it once more and sends it straight back to `triage.dlq` |
+| `make replay-dlq` | Copy every record in `triage.dlq` back to the topic it came from, once the cause is fixed |
 | `make migrate` / `make migrate-status` | Apply pending schema migrations (every start already does); list each migration as applied or pending |
 | `make down` / `make clean` | Stop; stop and delete the data and the downloaded model |
 
@@ -451,15 +450,13 @@ Capacity:
 | Topic | Partitions | Kept | Holds |
 |---|---|---|---|
 | `cve.raw` | 12 | compacted | Latest NVD record per CVE. Stamped by the broker (LogAppendTime); that time is the version the results sink guards on |
-| `cve.priority`, `cve.standard` | 3 | forever (no time or size limit) | Work for the model. Three, because the model is the limit, not the broker. Never expired: a backlog that outgrew a fixed window would lose untriaged CVEs with no error |
+| `cve.priority`, `cve.standard` | 3 | 7 days | Work for the model. Three, because the model is the limit, not the broker |
 | `cve.ignored` | 12 | 30 days | Records the rules skipped, for audit |
 | `kev.events` | 12 | compacted | CISA known-exploited entries |
 | `triage.results` | 12 | compacted | Latest result per CVE |
-| `triage.alerts` | 12 | 14 days | A record each time a CVE becomes P1 |
+| `triage.alerts` | 12 | 3 days | A record each time a CVE becomes P1 |
 | `triage.dlq` | 12 | 14 days | Records that failed, with the reason in headers |
 | `fix.proposals` | 3 | 14 days | Proposed version bumps; written only when `FIX_MANIFEST_DIR` is set |
-
-A worker group that stays empty for `group_offset_retention_sec` (7 days by default) loses its offsets and re-reads its lane from the start. That replay is cheap: before the pipeline runs, a worker skips every record older than the stored result for its CVE (logged at Debug, counted in `triage_records_total{outcome="skipped"}`), and a record equal to it makes no model call unless its inputs or the prompts changed.
 
 ## Write-up
 

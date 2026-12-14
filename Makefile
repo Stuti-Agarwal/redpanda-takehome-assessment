@@ -16,11 +16,14 @@ IMAGE ?= alpine:3.14.0
 .PHONY: up up-offline down clean logs ps migrate migrate-status test test-go test-connect lint replay-dlq inventory repo-check repo-graph model-text
 
 # Builds the image and starts everything. The first start downloads the model (about 6.6 GB).
+# It first stops if Docker has less memory than the services' caps add up to (scripts/preflight.sh).
 up:
+	scripts/preflight.sh
 	$(COMPOSE) up -d --build
 
 # Same, but replays the recorded NVD sample instead of polling NVD.
 up-offline:
+	scripts/preflight.sh
 	NVD_OFFLINE=1 $(COMPOSE) up -d --build
 
 down:

@@ -51,7 +51,7 @@ func goGraph(ctx context.Context, dir string, graph func(context.Context, string
 	if err != nil {
 		return nil, err
 	}
-	defer os.RemoveAll(tmp)
+	defer func() { _ = os.RemoveAll(tmp) }() // a leftover copy of go.mod in the temp dir is harmless
 	for _, name := range []string{"go.mod", "go.sum"} {
 		from := filepath.Join(dir, name)
 		b, err := readBounded(from)

@@ -46,9 +46,10 @@ func firstObject(s string) (string, bool) {
 		case escaped:
 			escaped = false
 		case inString:
-			if c == '\\' {
+			switch c {
+			case '\\':
 				escaped = true
-			} else if c == '"' {
+			case '"':
 				inString = false
 			}
 		case c == '"':

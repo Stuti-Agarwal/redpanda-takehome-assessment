@@ -293,7 +293,9 @@ func TestCleanRecheckYesLinksOnRecheck(t *testing.T) {
 	src := []Source{{Name: "advisory", Text: advisoryFor("Next.js").Description}}
 	for range 2 {
 		checks := []cve.NameCheck{{Product: "Next.js", Ecosystem: "npm", Package: "next"}}
-		p.SamePackages(context.Background(), checks, src)
+		if err := p.SamePackages(context.Background(), checks, src); err != nil {
+			t.Fatal(err)
+		}
 		if checks[0].Verdict != "yes" || checks[0].By != LinkedOnRecheck {
 			t.Errorf("check %+v", checks[0])
 		}
@@ -580,8 +582,12 @@ func TestRulesBeforeTheModel(t *testing.T) {
 func TestFixForAModelLinkedPackage(t *testing.T) {
 	res := run(t, setup{llm: linkLLM("Next.js", yes(quoteNext)), assets: []match.Asset{pkg("npm", "next", "5.3.10")}}, advisoryFor("Next.js"))
 	dir := t.TempDir()
-	os.Mkdir(filepath.Join(dir, "web"), 0o700)
-	os.WriteFile(filepath.Join(dir, "web", "package.json"), []byte("{\n  \"dependencies\": {\n    \"next\": \"5.3.10\"\n  }\n}\n"), 0o600)
+	if err := os.Mkdir(filepath.Join(dir, "web"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "web", "package.json"), []byte("{\n  \"dependencies\": {\n    \"next\": \"5.3.10\"\n  }\n}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	f := fix.Fixer{Dir: dir, Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
 	got := f.For(context.Background(), res)
 	if got == nil || got.File != "web/package.json" || got.Package != "next" || !strings.Contains(got.Diff, `+    "next": "5.3.50"`) {

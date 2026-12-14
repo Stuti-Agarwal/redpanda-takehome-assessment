@@ -62,7 +62,7 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	w.Write(file)
+	_, _ = w.Write(file)
 }
 
 func client(t *testing.T, s *server) Client {
@@ -126,20 +126,20 @@ func TestCheckFollowsPagesAndRejectsOddAnswers(t *testing.T) {
 	reply := ""
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/v1/querybatch" {
-			w.Write([]byte(`{"id":"X-` + filepath.Base(r.URL.Path) + `"}`))
+			_, _ = w.Write([]byte(`{"id":"X-` + filepath.Base(r.URL.Path) + `"}`))
 			return
 		}
 		if reply != "" {
-			w.Write([]byte(reply))
+			_, _ = w.Write([]byte(reply))
 			return
 		}
 		b, _ := io.ReadAll(r.Body)
 		page++
 		switch {
 		case page == 1:
-			w.Write([]byte(`{"results":[{"vulns":[{"id":"A"}],"next_page_token":"t1"},{"vulns":[{"id":"B"}]}]}`))
+			_, _ = w.Write([]byte(`{"results":[{"vulns":[{"id":"A"}],"next_page_token":"t1"},{"vulns":[{"id":"B"}]}]}`))
 		case strings.Contains(string(b), `"page_token":"t1"`) && !strings.Contains(string(b), "markupsafe"):
-			w.Write([]byte(`{"results":[{"vulns":[{"id":"C"}]}]}`))
+			_, _ = w.Write([]byte(`{"results":[{"vulns":[{"id":"C"}]}]}`))
 		default:
 			http.Error(w, "unexpected second page request: "+string(b), 400)
 		}

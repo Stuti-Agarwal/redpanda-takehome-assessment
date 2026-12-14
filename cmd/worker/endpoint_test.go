@@ -14,7 +14,7 @@ import (
 
 func TestPickEndpoint(t *testing.T) {
 	list := func(body string) string {
-		s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { io.WriteString(w, body) }))
+		s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, body) }))
 		t.Cleanup(s.Close)
 		return s.URL + "/v1"
 	}
@@ -44,7 +44,7 @@ func TestCheckContext(t *testing.T) {
 			case "/api/generate":
 				*loads++
 			case "/api/ps":
-				io.WriteString(w, `{"models":[{"name":"other:latest","context_length":131072},{"name":"m:latest","context_length":`+ctx+`}]}`)
+				_, _ = io.WriteString(w, `{"models":[{"name":"other:latest","context_length":131072},{"name":"m:latest","context_length":`+ctx+`}]}`)
 			default:
 				w.WriteHeader(http.StatusNotFound)
 			}

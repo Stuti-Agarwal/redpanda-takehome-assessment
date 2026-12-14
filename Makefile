@@ -1,4 +1,4 @@
-# Short aliases: demo (scan, then start with the results), up, up-offline, down, logs and ps for the compose stack; inventory and repo-check for the repository scan; test (Go and Connect unit tests) and lint (gofmt, go vet, connect lint).
+# Short aliases: demo (scan, then start with the results), up, up-offline, down, logs and ps for the compose stack; inventory and repo-check for the repository scan; test (Go and Connect unit tests) and lint (gofmt, go vet, golangci-lint, connect lint); tools builds the pinned golangci-lint into ./bin.
 # Every target is a thin wrapper over one command so the README can show either form.
 # No build logic lives here that CI does not also run.
 
@@ -17,7 +17,7 @@ SCAN = go run ./cmd/scan
 # The image `make repo-check` scans. It must already be in the local Docker daemon; nothing is pulled for you.
 IMAGE ?= alpine:3.14.0
 
-.PHONY: demo up up-offline down clean logs ps migrate migrate-status test test-go test-connect lint replay-dlq reroute retriage-all inventory repo-check repo-graph model-text
+.PHONY: demo up up-offline down clean logs ps migrate migrate-status test test-go test-connect merged-view lint golangci-version tools hooks replay-dlq reroute retriage-all inventory repo-check repo-graph model-text
 
 # The whole demo from a clean clone, with nothing but Docker and make: the three-repository graph scan
 # (`make repo-graph`, run in the Go image the Dockerfile builds with, as your user so seed/graph/ stays yours),
@@ -97,12 +97,30 @@ test: test-go test-connect
 test-go:
 	go test -race -count=1 ./...
 
+# The directory form (as Redpanda's own taskfile uses) runs every YAML test under connect/tests, so a new one needs no entry here.
 test-connect: inventory
-	$(CONNECT) test /c/tests/enrich_route_test.yaml /c/tests/sink_results_test.yaml /c/tests/retriage_test.yaml /c/tests/sink_alerts_test.yaml /c/tests/replay_dlq_test.yaml /c/tests/ingest_kev_test.yaml /c/tests/ingest_nvd_test.yaml /c/tests/resend_test.yaml
+	$(CONNECT) test /c/tests/...
 
-lint: inventory
+# Every open PR into feature/merge-reach-confidence merged onto it in a throwaway worktree, then gofmt, go vet and make test there (scripts/merged-view.sh; CI runs it too).
+merged-view:
+	scripts/merged-view.sh
+
+# The one place the golangci-lint version is set for local runs; ci.yml installs the same version by checksum.
+GOLANGCI_LINT_VERSION = 2.16.0
+# The copy make tools builds in ./bin (gitignored), if there is one, else the one on PATH.
+GOLANGCI_LINT = $(or $(wildcard $(CURDIR)/bin/golangci-lint),golangci-lint)
+# Downloads golangci-lint through the Go module proxy and builds it into ./bin; nothing is installed outside the repository.
+tools:
+	GOBIN=$(CURDIR)/bin go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v$(GOLANGCI_LINT_VERSION)
+
+# A release binary prints "has version 2.16.0", a go install build "has version v2.16.0".
+golangci-version:
+	@$(GOLANGCI_LINT) version 2>/dev/null | grep -qE "has version v?$(GOLANGCI_LINT_VERSION) " || { echo "make lint needs golangci-lint v$(GOLANGCI_LINT_VERSION), the version CI pins. Run make tools to build it into ./bin (go install, which downloads it through the Go module proxy)."; exit 1; }
+
+lint: inventory golangci-version
 	@test -z "$$(gofmt -l .)" || (gofmt -l . && exit 1)
 	go vet ./...
+	$(GOLANGCI_LINT) run ./...
 	$(CONNECT) lint --deprecated -r /c/resources.yaml '/c/streams/*.yaml' /c/offline/ingest_nvd.yaml /c/tools/replay_dlq.yaml /c/tools/resend.yaml
 
 # Builds the text-only model in the host Ollama (no download beyond the published tag): the same weights without the
@@ -137,3 +155,11 @@ repo-graph:
 	$(SCAN) all -config seed/repos.json -out seed/graph -merge seed/infrastructure.json -osv-skip seed/osv_skip.json
 	@echo "start the stack with the results:"
 	@echo "  $(GRAPH_ENV) make up-offline"
+
+# Opt-in: links .git/hooks/pre-commit to .githooks/pre-commit (gofmt and golangci-lint on the staged Go packages).
+# It does not set core.hooksPath: a repository value would replace a global hooks path, such as a secrets scanner's, and skip it.
+hooks:
+	@h="$$(git rev-parse --git-common-dir)/hooks/pre-commit"; \
+	if [ "$$(readlink "$$h")" = "$(CURDIR)/.githooks/pre-commit" ]; then echo "already linked: $$h"; exit 0; fi; \
+	if [ -e "$$h" ] || [ -L "$$h" ]; then echo "$$h already exists and was left alone; call .githooks/pre-commit from it by hand"; exit 1; fi; \
+	mkdir -p "$$(dirname "$$h")" && ln -s "$(CURDIR)/.githooks/pre-commit" "$$h" && echo "linked $$h"

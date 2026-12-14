@@ -24,7 +24,8 @@ func holdersHash(holders []graph.Affected) string {
 	}
 	h := sha256.New()
 	for _, a := range holders {
-		fmt.Fprintf(h, "%s\x00%s\x00%s\x00%v\x00%s\n", a.Asset, a.Repo, strings.Join(a.Services, ","), a.Stale, a.Fixed)
+		// hash.Hash's Write never returns an error.
+		_, _ = fmt.Fprintf(h, "%s\x00%s\x00%s\x00%v\x00%s\n", a.Asset, a.Repo, strings.Join(a.Services, ","), a.Stale, a.Fixed)
 	}
 	// 16 hex digits are 64 bits: the chance that a changed holder set gets
 	// the same digest as the previous one, and is skipped, is 2^-64.

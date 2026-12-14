@@ -42,7 +42,7 @@ func newServer(t *testing.T, status int, body string) *server {
 		raw, _ := io.ReadAll(r.Body)
 		_ = json.Unmarshal(raw, &s.req)
 		w.WriteHeader(s.status)
-		io.WriteString(w, s.body)
+		_, _ = io.WriteString(w, s.body)
 	}))
 	t.Cleanup(s.Close)
 	return s
@@ -200,18 +200,18 @@ func TestBreaker(t *testing.T) {
 	ok := func(context.Context) error { calls++; return nil }
 
 	// Permanent errors and a success in between do not open it.
-	b.Do(ctx, fail)
-	b.Do(ctx, func(context.Context) error { return retry.Permanent(errors.New("bad request")) })
-	b.Do(ctx, func(context.Context) error { return retry.Permanent(errors.New("bad request")) })
-	b.Do(ctx, ok)
-	b.Do(ctx, fail)
+	_ = b.Do(ctx, fail)
+	_ = b.Do(ctx, func(context.Context) error { return retry.Permanent(errors.New("bad request")) })
+	_ = b.Do(ctx, func(context.Context) error { return retry.Permanent(errors.New("bad request")) })
+	_ = b.Do(ctx, ok)
+	_ = b.Do(ctx, fail)
 	if b.Open() {
 		t.Fatal("opened without two consecutive transient failures")
 	}
 	// A caller that gave up is not a failing model.
 	cancelled, cancel := context.WithCancel(ctx)
 	cancel()
-	b.Do(cancelled, fail)
+	_ = b.Do(cancelled, fail)
 	if b.Open() {
 		t.Fatal("a cancelled call counted as a failure")
 	}
@@ -242,7 +242,7 @@ func TestBreaker(t *testing.T) {
 		t.Errorf("closed breaker refused a call: %v", err)
 	}
 	// The count restarts after closing: one failure does not reopen it.
-	b.Do(ctx, fail)
+	_ = b.Do(ctx, fail)
 	if b.Open() {
 		t.Error("reopened after a single failure")
 	}
@@ -258,7 +258,7 @@ func TestBreakerWait(t *testing.T) {
 		t.Errorf("Wait on a closed breaker: %v", err)
 	}
 	// Open: gives up when the context ends.
-	b.Do(context.Background(), func(context.Context) error { return errors.New("down") })
+	_ = b.Do(context.Background(), func(context.Context) error { return errors.New("down") })
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
 	defer cancel()
 	if err := b.Wait(ctx, func(context.Context) error { return nil }); !errors.Is(err, context.DeadlineExceeded) || !b.Open() {
@@ -272,7 +272,7 @@ func TestClientStopsCallingWhenOpen(t *testing.T) {
 	s := newServer(t, 503, "loading")
 	c := New(s.cfg(), &Breaker{Failures: 2, Cooldown: time.Hour})
 	for range 5 {
-		c.Complete(context.Background(), "s", "u", nil)
+		_, _ = c.Complete(context.Background(), "s", "u", nil)
 	}
 	if s.calls != 2 {
 		t.Errorf("server saw %d calls, want 2", s.calls)
@@ -293,7 +293,7 @@ func TestMaxConcurrencyBoundsCallsInFlight(t *testing.T) {
 		}
 		<-release
 		inFlight.Add(-1)
-		io.WriteString(w, completion)
+		_, _ = io.WriteString(w, completion)
 	}))
 	defer srv.Close()
 	breaker := &Breaker{Failures: 1, Cooldown: time.Hour}

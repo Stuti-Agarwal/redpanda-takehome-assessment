@@ -175,7 +175,11 @@ END $$;`); err != nil {
 	}
 	files, _ := fs.Sub(db.Migrations, "migrations")
 	conn := stdlib.OpenDBFromPool(pool)
-	t.Cleanup(func() { conn.Close() })
+	t.Cleanup(func() {
+		if err := conn.Close(); err != nil {
+			t.Error(err)
+		}
+	})
 	p, err := goose.NewProvider(goose.DialectPostgres, conn, files)
 	if err != nil {
 		t.Fatal(err)
@@ -566,7 +570,9 @@ func TestScale(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Logf("load: %v", time.Since(start).Round(time.Millisecond))
-	s.Pool.Exec(ctx, "ANALYZE nodes; ANALYZE edges")
+	if _, err := s.Pool.Exec(ctx, "ANALYZE nodes; ANALYZE edges"); err != nil {
+		t.Fatal(err)
+	}
 
 	timed := func(name string, f func() (int, error)) {
 		t.Helper()

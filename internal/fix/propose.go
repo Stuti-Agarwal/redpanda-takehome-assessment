@@ -245,7 +245,7 @@ func FindIn(dir, sub string, names []string, from, to string) (Proposal, bool) {
 	if err != nil {
 		return Proposal{}, false
 	}
-	defer root.Close()
+	defer func() { _ = root.Close() }() // read only: a close error loses nothing
 	for _, file := range Manifests {
 		file = path.Join(sub, file)
 		info, err := root.Lstat(file)
@@ -257,7 +257,7 @@ func FindIn(dir, sub string, names []string, from, to string) (Proposal, bool) {
 			continue
 		}
 		manifest, err := io.ReadAll(io.LimitReader(f, maxManifest+1))
-		f.Close()
+		_ = f.Close() // read only: a close error loses nothing
 		if err != nil || len(manifest) > maxManifest {
 			continue
 		}

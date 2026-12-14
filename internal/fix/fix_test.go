@@ -136,7 +136,9 @@ func TestFindReadsOnlyInsideTheDirectory(t *testing.T) {
 	}
 
 	// Nor is one that points at another file inside it: only a regular file is a manifest.
-	os.Remove(filepath.Join(dir, "package.json"))
+	if err := os.Remove(filepath.Join(dir, "package.json")); err != nil {
+		t.Fatal(err)
+	}
 	write(filepath.Join(dir, "other.json"), npm)
 	if err := os.Symlink("other.json", filepath.Join(dir, "package.json")); err != nil {
 		t.Fatal(err)
@@ -145,7 +147,9 @@ func TestFindReadsOnlyInsideTheDirectory(t *testing.T) {
 		t.Error("read a manifest that is a symlink")
 	}
 
-	os.Remove(filepath.Join(dir, "package.json"))
+	if err := os.Remove(filepath.Join(dir, "package.json")); err != nil {
+		t.Fatal(err)
+	}
 	write(filepath.Join(dir, "package.json"), npm+strings.Repeat(" ", maxManifest))
 	if _, ok := Find(dir, names, "6.1.0", "6.2.2"); ok {
 		t.Error("read a manifest over the size cap")
@@ -192,7 +196,7 @@ func (g *github) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	reply := func(status int, v any) {
 		w.WriteHeader(status)
-		json.NewEncoder(w).Encode(v)
+		_ = json.NewEncoder(w).Encode(v)
 	}
 	if r.Method == http.MethodGet && r.URL.Path == "/repos/acme/web-app/pulls" {
 		q := r.URL.Query()
@@ -572,7 +576,9 @@ func TestDiffAppliesWithGit(t *testing.T) {
 func TestFixerGivesEachRepositoryItsOwnDiff(t *testing.T) {
 	dir := t.TempDir()
 	for repo, version := range map[string]string{"payments": "0.3.5", "search": "0.3.6", "legacy": "0.3.1"} {
-		os.Mkdir(filepath.Join(dir, repo), 0o700)
+		if err := os.Mkdir(filepath.Join(dir, repo), 0o700); err != nil {
+			t.Fatal(err)
+		}
 		mod := "module example.com/" + repo + "\n\ngo 1.27\n\nrequire golang.org/x/text v" + version + "\n"
 		if err := os.WriteFile(filepath.Join(dir, repo, "go.mod"), []byte(mod), 0o600); err != nil {
 			t.Fatal(err)
@@ -624,7 +630,7 @@ func (g *repos) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	g.calls = append(g.calls, call)
 	reply := func(status int, v any) {
 		w.WriteHeader(status)
-		json.NewEncoder(w).Encode(v)
+		_ = json.NewEncoder(w).Encode(v)
 	}
 	rest, _ := strings.CutPrefix(r.URL.Path, "/repos/acme/")
 	name, rest, _ := strings.Cut(rest, "/")
@@ -678,12 +684,16 @@ func TestFixerOpensOnePullRequestPerRepository(t *testing.T) {
 	}
 	versions := map[string]string{"payments": "0.3.5", "search": "0.3.6", "web": "0.3.6", "reports": "0.3.5"}
 	for repo, version := range versions {
-		os.Mkdir(filepath.Join(dir, repo), 0o700)
+		if err := os.Mkdir(filepath.Join(dir, repo), 0o700); err != nil {
+			t.Fatal(err)
+		}
 		if err := os.WriteFile(filepath.Join(dir, repo, "go.mod"), []byte(mod(repo, version)), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
-	os.Mkdir(filepath.Join(dir, "payments", "tool"), 0o700)
+	if err := os.Mkdir(filepath.Join(dir, "payments", "tool"), 0o700); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.WriteFile(filepath.Join(dir, "payments", "tool", "go.mod"), []byte(mod("tool", "0.3.5")), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -811,7 +821,9 @@ func TestOpenPREscapesTheManifestPath(t *testing.T) {
 func TestFixerOpensAssetPullRequestsWithNoTopLevelProposal(t *testing.T) {
 	dir := t.TempDir()
 	mod := "module example.com/search\n\ngo 1.27\n\nrequire golang.org/x/text v0.3.6\n"
-	os.Mkdir(filepath.Join(dir, "search"), 0o700)
+	if err := os.Mkdir(filepath.Join(dir, "search"), 0o700); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.WriteFile(filepath.Join(dir, "search", "go.mod"), []byte(mod), 0o600); err != nil {
 		t.Fatal(err)
 	}

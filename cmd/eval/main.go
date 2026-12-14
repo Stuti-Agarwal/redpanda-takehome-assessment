@@ -36,6 +36,7 @@ func main() {
 	}
 }
 
+// run sends the report to out: stdout, or a buffer in tests. As with fmt.Printf, the report's write errors are not checked.
 func run(ctx context.Context, args []string, out io.Writer) error {
 	if len(args) > 0 && args[0] == "score" {
 		return runScore(ctx, args[1:], out)
@@ -85,7 +86,7 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	}
 
 	tw := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(tw, "model\tmode\tcves\tcalls\terrors\tvalid JSON\tpassed validation\trepairs\tmean s\tp95 s\ttokens in/cve\ttokens out/cve\tcost/1000 cves\tstatuses")
+	_, _ = fmt.Fprintln(tw, "model\tmode\tcves\tcalls\terrors\tvalid JSON\tpassed validation\trepairs\tmean s\tp95 s\ttokens in/cve\ttokens out/cve\tcost/1000 cves\tstatuses")
 	for _, name := range strings.Split(*models, ",") {
 		if name = strings.TrimSpace(name); name == "" {
 			continue
@@ -94,16 +95,18 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 		// One untimed call first, so loading the model into memory is not
 		// counted as the latency of the first CVE.
 		if _, err := client.Complete(ctx, "Answer with one word.", "Say ok.", nil); err != nil {
-			fmt.Fprintf(tw, "%s\t-\t-\twarm-up failed: %v\n", name, err)
+			_, _ = fmt.Fprintf(tw, "%s\t-\t-\twarm-up failed: %v\n", name, err)
 			continue
 		}
 		*used = tokens{} // the warm-up is not part of the measurement
 		s := bench(ctx, client, inv, records, *m.mode)
-		fmt.Fprintf(tw, "%s\t%s\t%d\t%d\t%d\t%s\t%s\t%d\t%.1f\t%.1f\t%d\t%d\t%s\t%s\n", name, *m.mode, len(records), s.calls, s.errors,
+		_, _ = fmt.Fprintf(tw, "%s\t%s\t%d\t%d\t%d\t%s\t%s\t%d\t%.1f\t%.1f\t%d\t%d\t%s\t%s\n", name, *m.mode, len(records), s.calls, s.errors,
 			pct(s.calls-s.errors-s.invalidJSON, s.calls-s.errors),
 			pct(s.calls-s.errors-s.invalidJSON-s.invalidFields, s.calls-s.errors),
 			s.repairs, s.mean(), s.p95(), used.in/len(records), used.out/len(records), m.cost(*used, len(records)), s.statusSummary())
-		tw.Flush()
+		if err := tw.Flush(); err != nil {
+			return err
+		}
 	}
 	return tw.Flush()
 }

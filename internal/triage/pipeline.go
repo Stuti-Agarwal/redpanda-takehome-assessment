@@ -246,7 +246,7 @@ func (p *Pipeline) Run(ctx context.Context, rec cve.Record) (res cve.Result, ski
 	}
 
 	// Enrich: the advisory text is what the feed does not include.
-	docs := p.d.Fetcher.Advisories(ctx, rec.References, firstVendor(rec))
+	docs := p.d.Fetcher.Advisories(ctx, rec.References, FirstVendor(rec))
 	// Cleaned like a fetched advisory; the length cap is the text's own, so
 	// nothing is cut.
 	sources := []Source{{Name: "nvd", Text: fetch.Sanitize(rec.Description, len(rec.Description))}}
@@ -336,13 +336,13 @@ func (p *Pipeline) Run(ctx context.Context, rec cve.Record) (res cve.Result, ski
 	action, failed := check(rec, class, got.ext, got.claimed, got.backed, got.dropped, docs)
 	action, failed = withMatchChecks(action, failed, facts, res.Match)
 	res.FailedChecks = failed
-	switch {
-	case action == Publish:
+	switch action {
+	case Publish:
 		res.Status = cve.StatusPublished
-	case action == Review:
+	case Review:
 		res.Status = cve.StatusReview
 		res.ReviewReason = strings.Join(failed, "; ")
-	case action == Verify:
+	case Verify:
 		// A failed second opinion is no reason to lose the first: only this
 		// step is tried again (VerifyRetry), and if it never runs the result
 		// goes to review, unless the worker is shutting down. A 4xx the
@@ -768,9 +768,9 @@ func publisherProducts(rec cve.Record) string {
 	return strings.TrimSpace(b.String())
 }
 
-// firstVendor is the publisher-supplied vendor name, used to recognise the
+// FirstVendor is the publisher-supplied vendor name, used to recognise the
 // vendor's own advisory among the references.
-func firstVendor(rec cve.Record) string {
+func FirstVendor(rec cve.Record) string {
 	for _, a := range rec.Affected {
 		if a.Vendor != "" && a.Vendor != "n/a" {
 			return a.Vendor

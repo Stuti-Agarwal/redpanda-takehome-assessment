@@ -16,6 +16,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -166,6 +167,9 @@ type github struct {
 	exists   bool   // the fix branch is already there
 	prs      []pull // pull requests on the fix branch, newest first
 	failPut  bool
+	path     string             // the manifest as it appears in request paths; "package.json" when empty
+	cancel   context.CancelFunc // called once the file is written: the deadline passes mid-sequence
+	deleted  bool               // the fix branch was deleted
 	calls    []string
 	bodies   map[string]map[string]string
 }
@@ -200,6 +204,9 @@ func (g *github) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		reply(200, found)
 		return
 	}
+	if g.path == "" {
+		g.path = "package.json"
+	}
 	switch call {
 	case "GET /repos/acme/web-app/git/ref/heads/cve-fix/CVE-2026-10001":
 		if g.exists {
@@ -211,13 +218,16 @@ func (g *github) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		reply(200, map[string]string{"default_branch": "trunk"})
 	case "GET /repos/acme/web-app/git/ref/heads/trunk":
 		reply(200, map[string]any{"object": map[string]string{"sha": "base-sha"}})
-	case "GET /repos/acme/web-app/contents/package.json?ref=trunk":
+	case "GET /repos/acme/web-app/contents/" + g.path + "?ref=trunk":
 		// GitHub wraps base64 content at 60 characters.
 		enc := base64.StdEncoding.EncodeToString([]byte(g.manifest))
 		reply(200, map[string]string{"sha": "file-sha", "content": enc[:60] + "\n" + enc[60:] + "\n"})
 	case "POST /repos/acme/web-app/git/refs":
 		reply(201, map[string]string{})
-	case "PUT /repos/acme/web-app/contents/package.json":
+	case "PUT /repos/acme/web-app/contents/" + g.path:
+		if g.cancel != nil {
+			g.cancel()
+		}
 		if g.failPut {
 			reply(403, map[string]string{"message": "Resource not accessible by personal access token " + token})
 		} else {
@@ -225,6 +235,9 @@ func (g *github) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	case "POST /repos/acme/web-app/pulls":
 		reply(201, map[string]string{"html_url": "https://github.example/acme/web-app/pull/7"})
+	case "DELETE /repos/acme/web-app/git/refs/heads/cve-fix/CVE-2026-10001":
+		g.deleted = true
+		w.WriteHeader(http.StatusNoContent)
 	default:
 		g.t.Errorf("unexpected request %s", call)
 		reply(500, nil)
@@ -715,5 +728,57 @@ func TestFixerOpensOnePullRequestPerRepository(t *testing.T) {
 	out = Fixer{Dir: dir, GitHub: gh, Log: log}.For(context.Background(), res)
 	if out.PullRequest == "" || res.Remediation.Assets[1].PullRequest != "" || opened(g.calls) != 1 {
 		t.Errorf("one repository: %+v, %v", out, g.calls)
+	}
+}
+
+// A failure after the branch is created deletes it again, even when the
+// deadline that failed is the one the request carried: a branch left with no
+// pull request would stop every later run (OpenPR's "exists with no pull
+// request").
+func TestOpenPRDeletesTheBranchItCreatedWhenItFails(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	for name, g := range map[string]*github{
+		"refused write":            {failPut: true},
+		"deadline mid-sequence":    {cancel: cancel},
+		"failure before the write": {manifest: strings.Replace(npm, `"css-what": "6.1.0"`, `"css-what": "6.2.2"`, 1)},
+	} {
+		gh, p := newGitHub(t, g)
+		_, err := gh.OpenPR(ctx, "CVE-2026-10001", p)
+		created := slices.Contains(g.calls, "POST /repos/acme/web-app/git/refs")
+		if err == nil || g.deleted != created {
+			t.Errorf("%s: err %v, branch created %v, deleted %v\n%s", name, err, created, g.deleted, strings.Join(g.calls, "\n"))
+		}
+	}
+}
+
+// The pull request states the verdict it was opened under, with what decided
+// it and the first reason, instead of a fixed claim about semver.
+func TestPullRequestBodyStatesTheVerdict(t *testing.T) {
+	g := &github{}
+	gh, p := newGitHub(t, g)
+	p.Breaking, p.DecidedBy, p.Reasons = cve.BreakNo, "model", []string{"release notes of 6.2.2 read; they change nothing @someone", "second"}
+	if _, err := gh.OpenPR(context.Background(), "CVE-2026-10001", p); err != nil {
+		t.Fatal(err)
+	}
+	body := g.bodies["POST /repos/acme/web-app/pulls"]["body"]
+	for _, want := range []string{"Breaking change: no (decided by model)", "`release notes of 6.2.2 read; they change nothing @someone`"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("body lacks %q:\n%s", want, body)
+		}
+	}
+	if strings.Contains(body, "semantic versioning") || strings.Contains(body, "second") {
+		t.Errorf("body:\n%s", body)
+	}
+}
+
+// A manifest path with characters that mean something in a URL reaches
+// GitHub as that path, escaped segment by segment.
+func TestOpenPREscapesTheManifestPath(t *testing.T) {
+	g := &github{path: "web%231%20app/package.json"}
+	gh, p := newGitHub(t, g)
+	p.File = "web#1 app/package.json"
+	if url, err := gh.OpenPR(context.Background(), "CVE-2026-10001", p); err != nil || url == "" {
+		t.Errorf("OpenPR = %q, %v\n%s", url, err, strings.Join(g.calls, "\n"))
 	}
 }

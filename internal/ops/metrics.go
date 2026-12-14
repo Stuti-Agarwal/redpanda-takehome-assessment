@@ -20,7 +20,7 @@ type Metrics struct {
 	FetchFailures  prometheus.Counter       // advisory fetches that failed
 	BreakerOpen    prometheus.Gauge         // 1 while the model is considered down
 	Canaries       *prometheus.CounterVec   // canaries sent after a model 5xx, by answered: true (the record is suspect), false (held)
-	ReloadFailures prometheus.Counter       // inventory rebuilds after a graph load that failed; the worker kept the inventory it had
+	ReloadFailures *prometheus.CounterVec   // by step: check (load count unreadable), build (rebuild after a load failed); the worker kept the inventory it had
 	InventoryAt    prometheus.Gauge         // unix time the inventory the worker serves was built
 }
 
@@ -52,8 +52,8 @@ func NewMetrics(reg prometheus.Registerer) *Metrics {
 			Name: "triage_breaker_open", Help: "1 while the model is considered down."}),
 		Canaries: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "triage_model_canaries_total", Help: "Canary calls sent after a model server error, by whether the server answered."}, []string{"answered"}),
-		ReloadFailures: prometheus.NewCounter(prometheus.CounterOpts{
-			Name: "triage_inventory_reload_failures_total", Help: "Inventory rebuilds after a graph load that failed; the worker kept serving the inventory it had."}),
+		ReloadFailures: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "triage_inventory_reload_failures_total", Help: "Inventory reloads that failed, by step: check (the load count could not be read) or build (the rebuild after a load failed). The worker kept serving the inventory it had."}, []string{"step"}),
 		InventoryAt: prometheus.NewGauge(prometheus.GaugeOpts{
 			Name: "triage_inventory_loaded_timestamp_seconds", Help: "Unix time the inventory the worker serves was built."}),
 	}

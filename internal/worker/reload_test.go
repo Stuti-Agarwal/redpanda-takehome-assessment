@@ -1,4 +1,4 @@
-// Reloading: a new load count rebuilds the pipeline once, at the next Reload (one per batch), never per record; a failed rebuild or an unreadable count keeps the old one; a failed rebuild counts once and leaves the inventory time alone.
+// Reloading: a new load count rebuilds the pipeline once, at the next Reload (one per batch), never per record; a failed rebuild or an unreadable count keeps the old one; a failed rebuild counts once under build and leaves the inventory time alone, an unreadable count under check.
 
 package worker
 
@@ -84,7 +84,7 @@ func TestReloadingRebuildsAfterALoad(t *testing.T) {
 	if builds != 3 {
 		t.Errorf("a failed rebuild is retried before the next load: %d builds", builds)
 	}
-	if got := testutil.ToFloat64(metrics.ReloadFailures); got != 1 {
+	if got := testutil.ToFloat64(metrics.ReloadFailures.WithLabelValues("build")); got != 1 {
 		t.Errorf("failed rebuild counted %v times, want 1", got)
 	}
 	if got := testutil.ToFloat64(metrics.InventoryAt); got != servedAt {
@@ -95,5 +95,8 @@ func TestReloadingRebuildsAfterALoad(t *testing.T) {
 	r.Reload(ctx)
 	if got := ran(); got != "second" || builds != 3 {
 		t.Errorf("unreadable count: ran %s, %d builds", got, builds)
+	}
+	if got := testutil.ToFloat64(metrics.ReloadFailures.WithLabelValues("check")); got != 1 {
+		t.Errorf("unreadable count counted %v times, want 1", got)
 	}
 }

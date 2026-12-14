@@ -1164,8 +1164,9 @@ func TestOpenEndedRange(t *testing.T) {
 	}
 }
 
-// A known-exploited package pinned only in template code is capped at P2 in
-// both modes, and the result says why.
+// A known-exploited package pinned only in template code or as a dev
+// dependency is capped at P2, and in a test folder at P3, in both modes, and
+// the result says which class applied and where.
 func TestTemplateCodeIsCappedBelowProductCode(t *testing.T) {
 	inTemplate := scanned
 	inTemplate.Name, inTemplate.Source, inTemplate.Ecosystem = "connect/internal/agent/template/uv.lock:acme-server@5.3.10", "internal/agent/template/uv.lock", "pypi"

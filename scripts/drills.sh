@@ -94,6 +94,12 @@ redpanda-restart)
 model-down)
   # MODEL_STOP / MODEL_START take the model away; the default is the bundled Ollama.
   # The model goes first: a record produced before the stop can be answered in the gap, and then the breaker never opens.
+  # A worker on another endpoint (the host's Ollama) never loses its model to the default stop: say so now, not after WAIT.
+  # shortcut: an older start line from a restarted worker also counts, re-create the worker to clear it.
+  if [ -z "${MODEL_STOP:-}" ] && $COMPOSE logs --no-log-prefix worker-priority worker-standard 2>/dev/null | grep 'model endpoint chosen' | grep -qv '"url":"http://ollama:11434'; then
+    echo "FAIL: a worker's model endpoint is not the bundled ollama:11434, the only model this drill stops by default; set MODEL_STOP and MODEL_START (docs/operations.md, Failure drills)"
+    exit 1
+  fi
   echo "expect: the breaker opens; records wait in the lane; the dead-letter count does not move; work resumes by itself when the model is back"
   d0=$(count triage.dlq)
   echo "before: $(state) breaker=$(metric worker-priority triage_breaker_open)/$(metric worker-standard triage_breaker_open)"

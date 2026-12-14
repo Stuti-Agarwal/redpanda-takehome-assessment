@@ -44,8 +44,15 @@ func runDrill(t *testing.T, drill string, env ...string) (calls, out string, err
 	return string(c), string(b), err
 }
 
+// pickEndpoint's start lines, as ops.NewLogger writes them.
+const (
+	choseBundled = `{"level":"INFO","msg":"model endpoint chosen","service":"worker","url":"http://ollama:11434/v1","model":"m","reason":"no fallback set"}`
+	fellBack     = `{"level":"WARN","msg":"model endpoint chosen","service":"worker","url":"http://ollama:11434/v1","model":"m","reason":"fallback: http://host.docker.internal:11434/v1 did not answer for m"}`
+	choseHostLLM = `{"level":"INFO","msg":"model endpoint chosen","service":"worker","url":"http://host.docker.internal:11434/v1","model":"m","reason":"it lists the model"}`
+)
+
 func TestModelDownStopsTheModelBeforeProducing(t *testing.T) {
-	calls, out, err := runDrill(t, "model-down", "BREAKER=1")
+	calls, out, err := runDrill(t, "model-down", "BREAKER=1", "WORKER_LOG="+choseBundled+"\n"+fellBack)
 	if err != nil {
 		t.Fatalf("%v: %s", err, out)
 	}
@@ -62,6 +69,16 @@ func TestModelDownFailsWhenNoBreakerOpens(t *testing.T) {
 	}
 	if !strings.Contains(calls, "start ollama") {
 		t.Errorf("model not started again after the failed drill; calls:\n%s", calls)
+	}
+}
+
+func TestModelDownRefusesAnotherEndpointWithoutMODEL_STOP(t *testing.T) {
+	calls, out, err := runDrill(t, "model-down", "BREAKER=1", "WORKER_LOG="+choseBundled+"\n"+choseHostLLM)
+	if err == nil || !strings.Contains(out, "set MODEL_STOP and MODEL_START") {
+		t.Errorf("drill went on with a worker on the host's model (err %v): %s", err, out)
+	}
+	if strings.Contains(calls, "stop ollama") {
+		t.Errorf("drill stopped the bundled model anyway; calls:\n%s", calls)
 	}
 }
 

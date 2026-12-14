@@ -9,9 +9,11 @@ input:
     input:
       redpanda:
         seed_brokers: ["${REDPANDA_BROKERS:redpanda:9092}"]
-        # No consumer group: every run reads the whole compacted topic, one
-        # record per CVE, from its start.
-        topics: [cve.raw]
+        # Explicit partitions, so no consumer group: every run reads the whole
+        # compacted topic, one record per CVE, from its start. 0-11 are the 12
+        # partitions dev/topics.sh creates.
+        # shortcut: partitions added to cve.raw later are not read; widen the range then.
+        topics: ["cve.raw:0-11"]
 
 pipeline:
   processors:

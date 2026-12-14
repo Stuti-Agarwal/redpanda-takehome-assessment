@@ -1,4 +1,4 @@
-// vulns: what is sent to OSV and the report's order, against recorded responses with no network. reach: a repository where nothing could be scanned is an error. image: the scanner's command line.
+// vulns: what is sent to OSV and the report's order, against recorded responses with no network. reach: a repository where nothing could be scanned is an error, and a linked root is followed. image: the scanner's command line.
 // The OSV responses are the ones in internal/osv/testdata, recorded from api.osv.dev on 10 December 2026.
 
 package main
@@ -155,6 +155,26 @@ func TestReachFailsWhenNothingCouldBeScanned(t *testing.T) {
 	var report reach.Report
 	if err := json.Unmarshal(b, &report); err != nil || len(report.Findings) != 1 || report.Findings[0].Source != "b/go.mod" || strings.Join(report.Skipped, ",") != "a/go.mod" {
 		t.Errorf("report: %s (%v)", b, err)
+	}
+}
+
+// A linked repository root is followed, as the inventory follows it: through
+// the link the module is still found, not reported as "no Go module".
+func TestReachFollowsALinkedRoot(t *testing.T) {
+	real := scanModule
+	defer func() { scanModule = real }()
+	scanModule = func(context.Context, string, []string) ([]reach.Finding, error) {
+		return []reach.Finding{{CVE: "CVE-2021-38561", Module: "golang.org/x/text", Reachable: "yes"}}, nil
+	}
+	repo := t.TempDir()
+	os.WriteFile(filepath.Join(repo, "go.mod"), []byte("module example.com/a\n"), 0o600)
+	link := filepath.Join(t.TempDir(), "repo")
+	if err := os.Symlink(repo, link); err != nil {
+		t.Fatal(err)
+	}
+	report, err := reachRepo(t.Context(), link, "repo", nil)
+	if err != nil || len(report.Findings) != 1 || report.Findings[0].Source != "go.mod" {
+		t.Errorf("linked root: %+v, %v", report, err)
 	}
 }
 

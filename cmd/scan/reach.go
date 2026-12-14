@@ -75,12 +75,18 @@ var untrusted = []string{"GOTOOLCHAIN=local", "CGO_ENABLED=0", "GOWORK=off"}
 
 // reachRepo scans every Go module under root and returns one report.
 func reachRepo(ctx context.Context, root, name string, env []string) (reach.Report, error) {
+	// As scan.ScanWithDeps does: a link at the root is the caller's choice and
+	// is followed; WalkDir would otherwise see one file and find no module.
+	root, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		return reach.Report{}, fmt.Errorf("reach: %w", err)
+	}
 	// Every Go module in the repository is scanned on its own. One that does
 	// not build is named and left out: it then has no findings, which the
 	// worker reads as "not scanned", never as "nothing reachable".
 	report := reach.Report{Repo: name, Scanner: govulncheck, Findings: []reach.Finding{}}
 	scanned := 0
-	err := filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
+	err = filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}

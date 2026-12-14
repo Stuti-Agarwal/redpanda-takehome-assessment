@@ -8,33 +8,44 @@ import (
 	"testing"
 )
 
-// A fake docker-compose for the model-down drill: every call is logged, the
-// workers report triage_breaker_open $BREAKER, and psql finds a row for any query.
+// A fake docker-compose for the drills: every call is logged. The workers
+// report triage_breaker_open $BREAKER and a skipped count that grows on every
+// scrape; the stored version grows on every read; psql finds a row for any
+// other query. The webhook log holds $ALERTS alerts on its first read and
+// $ALERTS_LATER after; the workers' log holds $WORKER_LOG.
 const fakeCompose = `#!/bin/sh
 echo "$@" >> "$DIR/calls"
+next() { n=$(($(cat "$DIR/$1" 2>/dev/null || echo 0) + 1)); echo $n > "$DIR/$1"; echo $n; }
 case "$*" in
 *"rpk topic produce"*) cat > /dev/null ;;
 *"rpk group describe"*) echo "TOTAL-LAG 0" ;;
-*wget*) echo "triage_breaker_open $BREAKER" ;;
+*"rpk topic consume triage.results"*) echo '{"cve_id":"CVE-2026-990101","version":0}' ;;
+*wget*) echo "triage_breaker_open $BREAKER"; echo "triage_records_total{outcome=\"skipped\"} $(next scrapes)" ;;
+*"select version from"*) next version ;;
 *psql*) echo 1 ;;
+*"logs --no-log-prefix webhook"*)
+  n=$ALERTS; [ "$(next reads)" -gt 1 ] && n=$ALERTS_LATER
+  i=0; while [ $i -lt "$n" ]; do echo '{"cve_id":"CVE-2026-990101"}'; i=$((i+1)); done ;;
+*"logs --no-log-prefix worker-priority"*) printf '%s\n' "$WORKER_LOG" ;;
 esac
 `
 
-func runModelDown(t *testing.T, breaker string) (calls, out string, err error) {
+func runDrill(t *testing.T, drill string, env ...string) (calls, out string, err error) {
+	t.Parallel()
 	dir := t.TempDir()
 	compose := filepath.Join(dir, "compose")
 	if err := os.WriteFile(compose, []byte(fakeCompose), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.Command("sh", "drills.sh", "model-down")
-	cmd.Env = append(os.Environ(), "COMPOSE="+compose, "DIR="+dir, "BREAKER="+breaker, "WAIT=2")
+	cmd := exec.Command("sh", "drills.sh", drill)
+	cmd.Env = append(append(os.Environ(), "COMPOSE="+compose, "DIR="+dir, "WAIT=2", "BREAKER=0", "ALERTS=1", "ALERTS_LATER=1"), env...)
 	b, err := cmd.CombinedOutput()
 	c, _ := os.ReadFile(filepath.Join(dir, "calls"))
 	return string(c), string(b), err
 }
 
 func TestModelDownStopsTheModelBeforeProducing(t *testing.T) {
-	calls, out, err := runModelDown(t, "1")
+	calls, out, err := runDrill(t, "model-down", "BREAKER=1")
 	if err != nil {
 		t.Fatalf("%v: %s", err, out)
 	}
@@ -45,11 +56,52 @@ func TestModelDownStopsTheModelBeforeProducing(t *testing.T) {
 }
 
 func TestModelDownFailsWhenNoBreakerOpens(t *testing.T) {
-	calls, out, err := runModelDown(t, "0")
+	calls, out, err := runDrill(t, "model-down", "BREAKER=0")
 	if err == nil {
 		t.Errorf("drill exited 0 with no breaker open: %s", out)
 	}
 	if !strings.Contains(calls, "start ollama") {
 		t.Errorf("model not started again after the failed drill; calls:\n%s", calls)
+	}
+}
+
+func TestP1AlertPassesWithOneAlert(t *testing.T) {
+	if _, out, err := runDrill(t, "p1-alert"); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+}
+
+// The changed record is re-triaged and alerts a second time.
+func TestP1AlertFailsOnASecondAlert(t *testing.T) {
+	_, out, err := runDrill(t, "p1-alert", "ALERTS_LATER=2")
+	if err == nil || !strings.Contains(out, "FAIL: CVE-2026-990101 alerted 2 times, want 1") {
+		t.Errorf("drill passed a second alert (err %v): %s", err, out)
+	}
+}
+
+func TestP1AlertFailsWithNoAlert(t *testing.T) {
+	_, out, err := runDrill(t, "p1-alert", "ALERTS=0")
+	if err == nil || !strings.Contains(out, "FAIL: CVE-2026-990101 alerted 0 times, want 1") {
+		t.Errorf("drill passed with no alert (err %v): %s", err, out)
+	}
+}
+
+const (
+	refusedMetadata  = `{"msg":"advisory fetch failed","url":"https://169.254.169.254/latest/meta-data/","err":"Get: fetch: destination not allowed (169.254.169.254)"}`
+	refusedLocalhost = `{"msg":"advisory fetch failed","url":"https://localhost/advisory","err":"Get: fetch: destination not allowed (127.0.0.1)"}`
+	timedOutMetadata = `{"msg":"advisory fetch failed","url":"https://169.254.169.254/latest/meta-data/","err":"context deadline exceeded"}`
+)
+
+func TestSSRFPassesWhenBothAreRefused(t *testing.T) {
+	if _, out, err := runDrill(t, "ssrf", "WORKER_LOG="+refusedMetadata+"\n"+refusedLocalhost); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+}
+
+// A metadata fetch that timed out was attempted, not refused.
+func TestSSRFFailsWhenOneIsNotRefused(t *testing.T) {
+	_, out, err := runDrill(t, "ssrf", "WORKER_LOG="+timedOutMetadata+"\n"+refusedLocalhost)
+	if err == nil || !strings.Contains(out, "FAIL: https://169.254.169.254/latest/meta-data/ was not refused") {
+		t.Errorf("drill passed a fetch that was not refused (err %v): %s", err, out)
 	}
 }

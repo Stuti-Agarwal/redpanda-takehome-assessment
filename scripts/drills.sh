@@ -14,6 +14,8 @@ row()     { pg "select priority || ' ' || status || ' version=' || version || ' 
 version() { pg "select version from triage where cve_id = '$1'"; }
 keys()    { rp topic consume "$1" -o :end -f '%k\n' 2>/dev/null | sort -u; }
 alerts()  { $COMPOSE logs --no-log-prefix webhook 2>/dev/null | grep -c "\"cve_id\":\"$1\""; }
+# once <cve-id> <alerts>: stop the drill unless the webhook got exactly one alert for the CVE.
+once()    { [ "$2" = 1 ] || { echo "FAIL: $1 alerted $2 times, want 1"; exit 1; }; }
 calls()   { net "http://$1:9100/metrics" | awk '/^triage_llm_seconds_count/ {s+=$2} END {print s+0}'; }
 skipped() { metric "$1" 'triage_records_total{outcome="skipped"}'; }
 # Every CVE the lanes handed to a worker must end up as a row.
@@ -126,7 +128,7 @@ p1-alert)
   echo "expect: an exploited flaw in a product we run becomes P1 and alerts once; the same record again costs no model call; a changed record is re-triaged without a second alert; an older version never overwrites and is logged"
   produce cve.raw $id "$(cat scripts/fixtures/p1_raw.json)"
   wait_for "${WAIT:-1800}" "$id to become a row" sh -c ". scripts/lib.sh; [ -n \"\$(pg \"select 1 from triage where cve_id = '$id'\")\" ]"
-  sleep 5; echo "1 first triage:   $(row $id) alerts=$(alerts $id)"
+  sleep 5; a=$(alerts $id || :); echo "1 first triage:   $(row $id) alerts=$a"; once $id "$a"
 
   c0=$(calls worker-priority); s0=$(skipped worker-priority)
   produce cve.raw $id "$(cat scripts/fixtures/p1_raw.json)"
@@ -136,13 +138,13 @@ p1-alert)
   v0=$(version $id)
   produce cve.raw $id "$(sed 's/Fixed in FortiOS 7.4.7./Fixed in FortiOS 7.4.7. Exploitation has been observed./' scripts/fixtures/p1_raw.json)"
   wait_for "${WAIT:-1800}" "the changed record to replace version $v0" sh -c ". scripts/lib.sh; [ \"\$(pg \"select version from triage where cve_id = '$id'\")\" -gt $v0 ]"
-  sleep 5; echo "3 changed record: $(row $id) alerts=$(alerts $id)"
+  sleep 5; a=$(alerts $id || :); echo "3 changed record: $(row $id) alerts=$a"; once $id "$a"
 
   v1=$(version $id)
   old=$(rp topic consume cve.priority -o :end -f '%v\n' 2>/dev/null | grep "\"id\":\"$id\"" | tail -1 | sed 's/"version":[0-9]*/"version":0/; s/Exploitation has been observed./An older text./')
   produce cve.priority $id "$old"
   wait_for "${WAIT:-1800}" "a version 0 result for $id in triage.results" sh -c ". scripts/lib.sh; rp topic consume triage.results -o :end -f '%v\n' 2>/dev/null | grep '\"cve_id\":\"$id\"' | grep -q '\"version\":0}'"
-  sleep 5; echo "4 older version:  stored version $v1 -> $(version $id) (a version 0 result was written to triage.results and ignored by the sink) alerts=$(alerts $id)"
+  sleep 5; a=$(alerts $id || :); echo "4 older version:  stored version $v1 -> $(version $id) (a version 0 result was written to triage.results and ignored by the sink) alerts=$a"; once $id "$a"
   $COMPOSE logs connect 2>/dev/null | grep "skipped stale result for $id" | tail -1
   pg "select version || ':' || priority from triage_history where cve_id = '$id' order by changed_at" | tr '\n' ' '; echo
   ;;
@@ -167,8 +169,13 @@ ssrf)
   echo "expect: the two internal reference URLs (cloud metadata address, localhost) are refused and logged; the CVE is still triaged from the NVD text"
   produce cve.raw $id "$(cat scripts/fixtures/ssrf_raw.json)"
   wait_for "${WAIT:-1800}" "$id to become a row" sh -c ". scripts/lib.sh; [ -n \"\$(pg \"select 1 from triage where cve_id = '$id'\")\" ]"
-  sleep 5; $COMPOSE logs --no-log-prefix worker-priority worker-standard | grep '"advisory fetch failed"' | grep -E '169\.254|localhost' | sed 's/.*"url":"\([^"]*\)".*\(fetch: destination not allowed[^"]*\)".*/\1 -> \2/' | sort -u
+  sleep 5; refused=$($COMPOSE logs --no-log-prefix worker-priority worker-standard | grep '"advisory fetch failed"' | grep -E '169\.254|localhost' | sed 's/.*"url":"\([^"]*\)".*\(fetch: destination not allowed[^"]*\)".*/\1 -> \2/' | sort -u)
+  echo "$refused"
   echo "row: $(row $id); sources read: $(pg "select coalesce(jsonb_array_length(nullif(payload->'sources', 'null')), 0) from triage where cve_id = '$id'")"
+  # A line the sed did not rewrite failed for another reason (a timeout), which is not a refusal.
+  for url in https://169.254.169.254/latest/meta-data/ https://localhost/advisory; do
+    echo "$refused" | grep -qF "$url -> fetch: destination not allowed" || { echo "FAIL: $url was not refused"; exit 1; }
+  done
   ;;
 
 pprof)

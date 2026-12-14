@@ -52,6 +52,13 @@ func TestValidateExtractionEvidence(t *testing.T) {
 		"source label is not one we gave":           {ext("5.3.50", cve.Evidence{Field: "fixed_versions", Quote: good.Quote, Source: "vendor blog"}), false},
 	} {
 		clean, claimed, backed, errs := ValidateExtraction(c.in, sources)
+		// Reasons sit outside the untrusted block in the repair prompt, so
+		// they point at the entry instead of repeating its text.
+		for _, e := range errs {
+			if strings.Contains(e.Reason, c.in.Evidence[0].Quote) || strings.Contains(e.Reason, "vendor blog") {
+				t.Errorf("%s: the reason repeats the answer's text: %s", name, e.Reason)
+			}
+		}
 		if kept := len(clean.FixedVersions) == 1; kept != c.kept {
 			t.Errorf("%s: fixed versions kept = %v, want %v (errors: %v)", name, kept, c.kept, errs)
 		}

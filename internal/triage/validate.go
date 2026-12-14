@@ -178,6 +178,8 @@ func ValidateExtraction(e cve.Extraction, sources []Source) (clean cve.Extractio
 	// paraphrased by the model, so they have no such value to look for.
 	// Both keys are always present: a version field whose values were all
 	// rejected above has nothing left for a quote to back.
+	// A rejected entry is named by its index, not its text: the reasons sit
+	// outside the untrusted block in the repair prompt, and a quote is page text.
 	values := map[string][]string{"fixed_versions": clean.FixedVersions, "affected_ranges": nil}
 	for _, r := range clean.AffectedRanges {
 		values["affected_ranges"] = append(values["affected_ranges"], r.From, r.ToExcl, r.ToIncl)
@@ -188,7 +190,7 @@ func ValidateExtraction(e cve.Extraction, sources []Source) (clean cve.Extractio
 		"affected_ranges": len(e.AffectedRanges) > 0, "fixed_versions": len(e.FixedVersions) > 0,
 		"preconditions": len(e.Preconditions) > 0, "mitigation": strings.TrimSpace(e.Mitigation) != "",
 	}
-	for _, ev := range e.Evidence {
+	for i, ev := range e.Evidence {
 		// An entry for a field the model left empty supports nothing:
 		// schemas make some models list every field. Ignored, not failed.
 		if !stated[ev.Field] && blank(ev.Quote) == "" {
@@ -199,13 +201,13 @@ func ValidateExtraction(e cve.Extraction, sources []Source) (clean cve.Extractio
 		vals, versioned := values[ev.Field]
 		switch {
 		case len(normalizeText(ev.Quote)) < minQuoteLen:
-			reject(ev.Field, "the quote is too short to be evidence")
+			reject(ev.Field, "the quote in evidence[%d] is too short to be evidence", i)
 		case !known:
-			reject(ev.Field, "%q is not one of the sources given", ev.Source)
+			reject(ev.Field, "evidence[%d] names a source that is not one of those given", i)
 		case !found:
-			reject(ev.Field, "the quote %q does not appear in the %s source", truncate(ev.Quote, 80), ev.Source)
+			reject(ev.Field, "the quote in evidence[%d] does not appear in the %s source", i, ev.Source)
 		case versioned && !slices.ContainsFunc(vals, func(v string) bool { return containsVersion(normalizeText(ev.Quote), v) }):
-			reject(ev.Field, "the quote %q contains none of the versions given for this field", truncate(ev.Quote, 80))
+			reject(ev.Field, "the quote in evidence[%d] contains none of the versions given for this field", i)
 		default:
 			clean.Evidence = append(clean.Evidence, ev)
 			quoted[ev.Field] = true

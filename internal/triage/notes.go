@@ -7,6 +7,7 @@ package triage
 
 import (
 	"context"
+	"crypto/sha256"
 	_ "embed"
 	"encoding/json"
 	"regexp"
@@ -103,7 +104,8 @@ func releases(page string) []release {
 // why not. It reads the package's GitHub releases page, the source the
 // breaking-change step reads, through the same fetcher. A failed model call
 // is returned as the error and is not cached, so the worker holds the
-// record and asks again; an answer with no fix is not cached either.
+// record and asks again. An answer with no fix is cached only for the
+// release text it was given, and one that did not parse not at all.
 //
 // shortcut: reads the first releases page only, cut to FETCH_MAX_CHARS; a fix
 // in an older release is not found and the result goes to review. Page back
@@ -137,12 +139,24 @@ func (p *Pipeline) FixFromNotes(ctx context.Context, cveID string, a cve.AssetHi
 	r := notesResult{why: "no release on the first releases page of " + repo + " names " + cveID}
 	if len(named) > 0 {
 		facts, _ := json.Marshal(map[string]string{"cve": cveID, "package": a.Package})
-		raw, err := p.call(ctx, p.d.Verifier, "notes", notesSystem, "FACTS "+string(facts)+"\n\n"+sourcesBlock(notes), notesSchema)
+		user := "FACTS " + string(facts) + "\n\n" + sourcesBlock(notes)
+		// An answer with no fix is kept for the text it was given only: the
+		// same releases ask the same question (judge runs once per matched
+		// product, so one record can ask several times), and a new release
+		// that names the CVE changes the text and asks again.
+		sum := sha256.Sum256([]byte(user))
+		asked := key + "\x00" + string(sum[:])
+		if v, ok := p.notes.Load(asked); ok {
+			r := v.(notesResult)
+			return r.fixes, r.why, nil
+		}
+		raw, err := p.call(ctx, p.d.Verifier, "notes", notesSystem, user, notesSchema)
 		if err != nil {
 			return nil, "the release-notes model call failed", err
 		}
 		ans, err := ParseJSON[notesAnswer](raw)
-		if err != nil {
+		parsed := err == nil
+		if !parsed {
 			ans.Verdict = "unclear"
 		}
 		r = judgeNotes(ans, cveID, named)
@@ -154,10 +168,13 @@ func (p *Pipeline) FixFromNotes(ctx context.Context, cveID string, a cve.AssetHi
 				r.fixes = nil
 			}
 		}
+		// An answer that did not parse is not kept: the next call asks again.
+		if parsed && len(r.fixes) == 0 {
+			p.notes.Store(asked, r)
+		}
 	}
-	// An answer with no fix is not kept: the page may predate the fixing
-	// release, or the answer may not have parsed. Asking again refetches
-	// nothing within FETCH_CACHE_TTL, but repeats the model calls.
+	// A page that names the CVE in no release is not kept: it may predate
+	// the fixing release, and within FETCH_CACHE_TTL it is not refetched.
 	// shortcut: kept in this process and never emptied, like the breaking answers.
 	if len(r.fixes) > 0 {
 		p.notes.Store(key, r)

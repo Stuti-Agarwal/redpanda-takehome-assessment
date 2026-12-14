@@ -147,3 +147,26 @@ func TestNoFixIsNotCached(t *testing.T) {
 		}
 	}
 }
+
+// A no-fix answer is kept for the release text it was given: the same
+// releases do not ask again, a new release that names the CVE does.
+func TestNoFixIsCachedPerReleaseText(t *testing.T) {
+	const id, line = "CVE-2026-96460", "[CVE-2026-96460 ] Token from token exchange can have unlimited expiration"
+	page := releasesPage("Releases github-actions released this 01 Oct 10:12 26.8.1 Known issues " + line + " #1 ")
+	llm := &fakeLLM{answers: map[string][]string{"notes": {`{"verdict":"not_fixed","fixes":[]}`, notesJSON("fixed", line, "26.8.2")}, "fixline": {`{"fixes_itself":"yes"}`}}}
+	p := New(Deps{LLM: llm, Fetcher: &page, Vulns: osv.NewIndex([]osv.Vuln{{Repo: "r", Source: "s", Package: "keycloak", CVEs: []string{id}, Repository: "https://github.com/keycloak/keycloak"}})},
+		Options{ReleaseNotes: true})
+	hit := cve.AssetHit{Package: "keycloak", Ecosystem: "maven", Repo: "r", Source: "s"}
+	for range 2 {
+		if got, _, err := p.FixFromNotes(context.Background(), id, hit); err != nil || len(got) != 0 {
+			t.Fatalf("same releases: %q, %v", got, err)
+		}
+	}
+	if llm.calls["notes"] != 1 {
+		t.Errorf("same releases asked %d times, want 1", llm.calls["notes"])
+	}
+	page = releasesPage("Releases github-actions released this 02 Oct 10:12 26.8.2 Security fixes " + line + " #2 " + string(page))
+	if got, why, err := p.FixFromNotes(context.Background(), id, hit); err != nil || strings.Join(got, ",") != "26.8.2" {
+		t.Errorf("new release: %q, %q, %v; want the fix in 26.8.2", got, why, err)
+	}
+}

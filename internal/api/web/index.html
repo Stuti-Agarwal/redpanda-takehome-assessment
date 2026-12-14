@@ -22,6 +22,7 @@
       <article>
         <h3><a href="/cve/{{.CVEID}}">{{.CVEID}}</a> <span class="tag">{{.Priority}}</span>{{if ne .Status "published"}} <span class="tag">{{.Status}}</span>{{end}}{{if .KEV}} <span class="tag">exploited</span>{{end}}</h3>
         <p class="meta">{{.Product}} · {{.UpdatedAt.Format "2006-01-02 15:04 MST"}}</p>
+        {{if or .Assets .FixTo}}<p class="meta">{{with .Assets}}Assets: {{range $i, $a := .}}{{if $i}}, {{end}}{{$a}}{{end}}{{end}}{{if and .Assets .FixTo}} · {{end}}{{with .FixTo}}fix version {{.}}{{end}}</p>{{end}}
         <p>{{.Rationale}}</p>
         {{with .ReviewReason}}<p class="meta">Needs review: {{.}}</p>{{end}}
       </article>

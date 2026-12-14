@@ -2,7 +2,7 @@
 // A script tag inside a rationale or a quote is rendered escaped; a link that is not https is not rendered as a link.
 // Security headers are present on every response; every request reaches the store with a deadline; internal errors are not leaked.
 // The board marks a full column with "+", tags each card with its priority and links what it leaves out; the detail page says yes, no or unknown and explains each fix action.
-// Every P1 is in the P1 column whatever its status, tagged with it, and the review column's query leaves P1 out.
+// Every P1 is in the P1 column whatever its status, tagged with it, and the review column's query leaves P1 out. A card names the assets and fix version; the detail page shows KEV, CVSS and EPSS, and the rules' bounds when they decided.
 
 package api
 
@@ -348,7 +348,7 @@ func TestDetailExplainsTheVerdict(t *testing.T) {
 // P1 cannot sink under newer P2-P4 reviews.
 func TestBoardShowsEveryP1(t *testing.T) {
 	p1Review := store.Summary{CVEID: "CVE-2026-10011", Priority: "P1", Status: "review"}
-	p1Failed := store.Summary{CVEID: "CVE-2026-10012", Priority: "P1", Status: "extraction_failed"}
+	p1Failed := store.Summary{CVEID: "CVE-2026-10012", Priority: "P1", Status: "extraction_failed", Assets: []string{"billing", "edge"}, FixTo: "1.2.4"}
 	p2Review := store.Summary{CVEID: "CVE-2026-10013", Priority: "P2", Status: "review"}
 	s := &fakeStore{list: func(f store.Filter) []store.Summary {
 		switch {
@@ -371,6 +371,7 @@ func TestBoardShowsEveryP1(t *testing.T) {
 		"<h2>P1 (2)</h2>",
 		`CVE-2026-10011</a> <span class="tag">P1</span> <span class="tag">review</span>`,
 		`CVE-2026-10012</a> <span class="tag">P1</span> <span class="tag">extraction_failed</span>`,
+		"Assets: billing, edge · fix version 1.2.4",
 	} {
 		if !strings.Contains(p1, want) {
 			t.Errorf("P1 column lacks %s", want)
@@ -382,5 +383,22 @@ func TestBoardShowsEveryP1(t *testing.T) {
 	// The query leaves P1 out, so the column fills its 50 with real review rows.
 	if want := (store.Filter{Status: "review", NotPriority: "P1", Limit: 50}); !slices.Contains(s.filters, want) {
 		t.Errorf("no review query %+v in %+v", want, s.filters)
+	}
+}
+
+// The detail page shows KEV, CVSS and EPSS, and the rules' bounds only when the rules decided.
+func TestDetailShowsSignals(t *testing.T) {
+	s := hostile()
+	var res cve.Result
+	_ = json.Unmarshal(s.detail.Payload, &res)
+	res.Signals = cve.Signals{CVSSScore: 9.8, CVSSVersion: "3.1", EPSS: 0.42}
+	s.detail.Payload, _ = json.Marshal(res)
+	if _, body := get(t, s, "/cve/CVE-2026-10001"); !strings.Contains(body, `exploited</span></h1>`) || !strings.Contains(body, "On CISA's known-exploited list · CVSS 9.8 (3.1) · EPSS 0.42") || strings.Contains(body, "Rules bound") {
+		t.Errorf("signals missing or bounds shown for a model decision:\n%s", body)
+	}
+	res.Signals, res.Decision.DecidedBy = cve.Signals{}, "rules"
+	s.detail.Payload, _ = json.Marshal(res)
+	if _, body := get(t, s, "/cve/CVE-2026-10001"); !strings.Contains(body, "CVSS not stated · EPSS none") || !strings.Contains(body, "otherwise a P1 needs a call path") {
+		t.Errorf("missing signals or the rules' bounds:\n%s", body)
 	}
 }

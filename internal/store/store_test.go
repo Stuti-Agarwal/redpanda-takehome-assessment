@@ -255,6 +255,16 @@ func TestReads(t *testing.T) {
 		}
 	}
 
+	// A card names the assets not ruled out (affected "no" is left out) and the fix version.
+	if _, err := s.pool.Exec(ctx, `INSERT INTO triage (cve_id, priority, status, input_hash, prompt_version, version, payload)
+		VALUES ('CVE-2026-10009', 'P1', 'published', 'h', 'v2', 1, $1)`,
+		`{"match":{"assets":[{"name":"billing","affected":"yes"},{"name":"search","affected":"no"},{"name":"edge","affected":"unknown"}]},"remediation":{"action":"bump","to":"1.2.4"}}`); err != nil {
+		t.Fatal(err)
+	}
+	if rows, err := s.List(ctx, Filter{Priority: "P1", Limit: 1}); err != nil || len(rows) != 1 || strings.Join(rows[0].Assets, ",") != "billing,edge" || rows[0].FixTo != "1.2.4" {
+		t.Errorf("newest P1 card %+v, %v; want CVE-2026-10009 with billing,edge and 1.2.4", rows, err)
+	}
+
 	if _, err := s.Get(ctx, "CVE-2026-99999"); !errors.Is(err, ErrNotFound) {
 		t.Errorf("Get of a missing CVE: %v", err)
 	}

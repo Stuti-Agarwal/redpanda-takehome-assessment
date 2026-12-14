@@ -14,8 +14,10 @@
 </head>
 <body>
   <p><a href="/">← Board</a></p>
-  <h1>{{.Summary.CVEID}} <span class="tag">{{.Summary.Priority}}</span> <span class="tag">{{.Summary.Status}}</span></h1>
+  <h1>{{.Summary.CVEID}} <span class="tag">{{.Summary.Priority}}</span> <span class="tag">{{.Summary.Status}}</span>{{if .Summary.KEV}} <span class="tag">exploited</span>{{end}}</h1>
+  {{with .Result.Signals}}<p class="meta">{{if $.Summary.KEV}}On CISA's known-exploited list · {{end}}CVSS {{if .CVSSScore}}{{.CVSSScore}} ({{.CVSSVersion}}){{else}}not stated{{end}} · EPSS {{or .EPSS "none (not looked up, the lookup failed, or FIRST has no score)"}}</p>{{end}}
   <p>{{.Result.Decision.Rationale}}</p>
+  {{if eq .Result.Decision.DecidedBy "rules"}}<p class="meta">Rules bound the model: exploited and ours is P1; not ours, or a version we run is already fixed, is P4; otherwise a P1 needs a call path from our code, so advisory text alone tops out at P2; ours but not in the configuration the attack needs is at most P3; template, dev-only and test-only code is capped lower. Inside those bounds the model picks the level; when the model fails, severity and EPSS pick it. See README, How the priority is set.</p>{{end}}
   {{with .Result.ReviewReason}}<p>Needs review: {{.}}</p>{{end}}
   {{with .Result.FailedChecks}}<p class="meta">Failed checks: {{range $i, $c := .}}{{if $i}}; {{end}}{{$c}}{{end}}</p>{{end}}
   <p class="meta">Decided by {{.Result.Decision.DecidedBy}} ·

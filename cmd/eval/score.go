@@ -424,7 +424,12 @@ func runScore(ctx context.Context, args []string, out io.Writer) error {
 // the same bar as the headline (minScored): a smaller set gives a number
 // that moves by more than 2 points per row and reads as a result.
 func printPublished(out io.Writer, r report, published []label, got map[string]outcome) {
-	if pr := score(published, got); r.right != nil && pr.scored >= minScored {
+	pr := score(published, got)
+	switch {
+	case r.right == nil: // the headline was withheld and says why
+	case pr.scored < minScored:
+		fmt.Fprintf(out, "published rows only (%d): fewer than %d, no accuracy printed\n", pr.scored, minScored)
+	default:
 		fmt.Fprintf(out, "published rows only (%d):\n", pr.scored)
 		for _, f := range fields {
 			fmt.Fprintf(out, "  %-22s %s\n", f, pct(pr.right[f], pr.scored))

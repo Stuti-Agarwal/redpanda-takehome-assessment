@@ -108,7 +108,7 @@ func TestPublishedAccuracyNeedsEnoughRows(t *testing.T) {
 		}
 		var out bytes.Buffer
 		printPublished(&out, report{scored: 60, right: map[string]int{}}, published, got)
-		if printed := strings.Contains(out.String(), "published rows only"); printed != (n >= minScored) {
+		if printed := strings.Contains(out.String(), "%"); printed != (n >= minScored) || !strings.Contains(out.String(), "published rows only") {
 			t.Errorf("%d published rows: printed=%v, out %q", n, printed, out.String())
 		}
 	}

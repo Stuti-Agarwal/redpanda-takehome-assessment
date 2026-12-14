@@ -43,6 +43,17 @@ Useful commands:
 | `make migrate` / `make migrate-status` | Apply pending schema migrations (every start already does); list each migration as applied or pending |
 | `make down` / `make clean` | Stop; stop and delete the data and the downloaded model |
 
+## Reading the board
+
+The board at http://127.0.0.1:8080/ has three columns: published P1, published P2, and everything waiting for a person, whatever its priority. Each card carries its priority. A count ending in `+` means the column is full, so the API may have more.
+
+- **Priority**, set by rules that bound the model: exploited and ours is P1; not ours, or a version we run is already fixed, is P4; otherwise a P1 needs a call path from our code (`yes` under Reachability), so advisory text alone tops out at P2. Ours but not in the configuration the attack needs is at most P3. Inside those bounds the model (or, when it fails, severity and EPSS) picks the level. Template, dev-only and test-only code is capped lower; see `hard_bounds` under "Hosted model, one call".
+- **Checks, not a score.** There is no confidence number. A result is `published` when every named check passes, and goes to `review` when any fails or a rule asks a person to confirm; the reason and the failed checks are on the card and the detail page.
+- **Other statuses:** `extraction_failed`: the model's answer could not be used even after one retry, and the rules set the priority. `low_value`: the router stopped early, because it is not a product we run and not known to be exploited (P4).
+- **Decided by** (detail page): `model` when the model's priority was used as it was; `classifier` when the classifier stood in for the model, clamped to the bounds; `rules` when the model failed or went outside the bounds.
+- **Fix actions:** `bump` raises a package version in a manifest (the only action that can get a proposed diff, see "Proposed fixes"); `upgrade` is done by hand (a server or appliance, a distribution package, or a version that cannot be compared with ours); `upgrade_needs_code_changes` means the fixed version is a breaking change; `mitigate` means no fixed version we can move to is known, so the advisory's workaround applies.
+- **Not on the board:** published P3 and P4, `extraction_failed` and `low_value`. The board's footer links them: `/api/cves?priority=P3`, `?priority=P4`, `?status=extraction_failed`, `?status=low_value`.
+
 ## Hosted model, one call
 
 Off by default. `TRIAGE_MODE=single` replaces the route, extract and decide calls with one call that returns the class, the facts with their quotes, a priority and a rationale. It is meant for a model large enough to hold the whole task, which in practice means a hosted one. Any OpenAI-compatible endpoint works; there is no second client.

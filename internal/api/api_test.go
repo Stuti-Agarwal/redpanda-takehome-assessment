@@ -1,6 +1,7 @@
 // Bad CVE ID gives 400; limit is capped at 200; unknown priority, status, since or limit rejected.
 // A script tag inside a rationale or a quote is rendered escaped; a link that is not https is not rendered as a link.
 // Security headers are present on every response; every request reaches the store with a deadline; internal errors are not leaked.
+// The board marks a full column with "+", tags each card with its priority and links what it leaves out; the detail page says yes, no or unknown and explains each fix action.
 
 package api
 
@@ -8,10 +9,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -26,6 +29,7 @@ type fakeStore struct {
 	err      error
 	deadline time.Duration // time left on the last request's context
 	gets     int
+	fill     bool // List returns as many rows as the filter allows
 }
 
 func (f *fakeStore) note(ctx context.Context) {
@@ -37,6 +41,9 @@ func (f *fakeStore) note(ctx context.Context) {
 func (f *fakeStore) List(ctx context.Context, fl store.Filter) ([]store.Summary, error) {
 	f.note(ctx)
 	f.filters = append(f.filters, fl)
+	if f.fill {
+		return slices.Repeat([]store.Summary{f.detail.Summary}, fl.Limit), f.err
+	}
 	return []store.Summary{f.detail.Summary}, f.err
 }
 
@@ -271,5 +278,57 @@ func TestDetailShowsPullRequests(t *testing.T) {
 	}
 	if strings.Contains(body, `href="javascript:`) {
 		t.Error("a javascript: pull request URL is linked")
+	}
+}
+
+func TestBoardExplainsItself(t *testing.T) {
+	s := hostile()
+	s.detail.Priority, s.detail.Status = "P2", "review"
+	_, body := get(t, s, "/")
+	if strings.Contains(body, "+)") {
+		t.Error("a column with room left is marked full")
+	}
+	for _, want := range []string{
+		"(1)",
+		`<span class="tag">P2</span>`, // a review card shows its priority
+		`<a href="/api/cves?priority=P3">`,
+		`<a href="/api/cves?priority=P4">`,
+		`<a href="/api/cves?status=extraction_failed">`,
+		`<a href="/api/cves?status=low_value">`,
+		"fixed checks, not a score",
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("board lacks %s", want)
+		}
+	}
+
+	s.fill = true
+	_, body = get(t, s, "/")
+	if want := fmt.Sprintf("(%d+)", s.filters[len(s.filters)-1].Limit); !strings.Contains(body, want) {
+		t.Errorf("a full column is not marked %s", want)
+	}
+}
+
+func TestDetailExplainsTheVerdict(t *testing.T) {
+	s := hostile()
+	var res cve.Result
+	if err := json.Unmarshal(s.detail.Payload, &res); err != nil {
+		t.Fatal(err)
+	}
+	for action, line := range map[cve.Action]string{
+		cve.ActionBump:        "Raise the package version",
+		cve.ActionUpgrade:     "Upgrade to the fixed version by hand",
+		cve.ActionCodeChanges: "moving to it is a breaking change",
+		cve.ActionMitigate:    "apply the advisory's workaround",
+	} {
+		res.Remediation = &cve.Remediation{Action: action}
+		s.detail.Payload, _ = json.Marshal(res)
+		_, body := get(t, s, "/cve/CVE-2026-10001")
+		if !strings.Contains(body, line) {
+			t.Errorf("%s: page lacks %q", action, line)
+		}
+		if !strings.Contains(body, "In inventory: no · affected: unknown · precondition met: unknown") {
+			t.Errorf("%s: an empty match is not shown as no and unknown", action)
+		}
 	}
 }

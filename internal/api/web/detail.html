@@ -2,6 +2,7 @@
   One CVE: decision and rationale, why it needs review and which checks failed, extraction fields with their evidence quotes, match, remediation and priority history.
   Advisory links are https only with rel="noopener noreferrer".
   Every value is escaped by html/template; quotes and rationales are untrusted text.
+  Each fix action is explained by one fixed line written here, never by the model.
 */}}
 <!doctype html>
 <html lang="en">
@@ -36,7 +37,7 @@
   {{range .Links}}<p><a href="{{.}}" rel="noopener noreferrer">{{.}}</a></p>{{end}}
 
   <h2>Does it affect us?</h2>
-  <p>In inventory: {{.Result.Match.InInventory}} · affected: {{.Result.Match.Affected}} · precondition met: {{.Result.Match.PreconditionMet}}</p>
+  <p>In inventory: {{if .Result.Match.InInventory}}yes{{else}}no{{end}} · affected: {{or .Result.Match.Affected "unknown"}} · precondition met: {{or .Result.Match.PreconditionMet "unknown"}}</p>
   <ul>{{range .Result.Match.Assets}}<li>{{.Name}} at {{.Version}}: affected {{.Affected}}{{if .ConfirmedBy}}, confirmed by {{.ConfirmedBy}}{{end}}{{if .Source}}, from {{.Source}}{{end}}{{if .Reachable}}, vulnerable code reachable {{.Reachable}}{{if .ReachNote}} ({{.ReachNote}}){{end}}{{end}}{{if .NameOnly}} (matched on the package name alone){{end}}{{if .LinkedBy}} <span class="meta">[linked by {{.LinkedBy}}]</span>{{end}}</li>{{end}}</ul>
   {{range .Result.Match.NameChecks}}<p>{{if eq .Verdict "unclear"}}<strong>Possible match</strong>{{else if eq .Verdict "yes"}}Same software{{else}}Not the same software{{end}}: package <code>{{.Package}}</code> ({{.Ecosystem}}) for the advisory's “{{.Product}}”, decided by {{.By}}{{if .Quote}}: “{{.Quote}}”{{end}}{{if .Note}} <span class="meta">({{.Note}})</span>{{end}}</p>{{end}}
   {{with .Result.Match}}{{if .Reachable}}
@@ -54,6 +55,7 @@
   {{with .Result.Remediation}}
   <h2>Fix</h2>
   <p>{{.Action}}{{if .To}} from {{.From}} to {{.To}}{{if eq .Action "upgrade"}} or later{{end}}{{end}}{{if .Workaround}} · {{.Workaround}}{{end}}</p>
+  <p class="meta">{{if eq .Action "bump"}}Raise the package version in the manifest to the fixed one.{{else if eq .Action "upgrade"}}Upgrade to the fixed version by hand (a server or appliance, a distribution package, or a version that cannot be compared with ours); no diff is proposed.{{else if eq .Action "upgrade_needs_code_changes"}}A fixed version exists, but moving to it is a breaking change: plan the code changes first; no diff is proposed.{{else if eq .Action "mitigate"}}No fixed version we can move to is known: apply the advisory's workaround until one ships.{{end}}</p>
   {{if .Breaking}}<p>Breaking change: <strong>{{.Breaking}}</strong> <span class="meta">(decided by {{.BreakingDecidedBy}}; informs the action, never the priority)</span></p>{{end}}
   {{if .Assets}}<ul>{{range .Assets}}<li>{{.Asset}}: {{.From}} to {{.To}}, breaking <strong>{{.Breaking}}</strong> (by {{.BreakingDecidedBy}}){{range .BreakingReasons}}<br><span class="meta">{{.}}</span>{{end}}{{template "pr" .}}{{if .Diff}}<pre>{{.Diff}}</pre>{{end}}</li>{{end}}</ul>{{end}}
   {{end}}

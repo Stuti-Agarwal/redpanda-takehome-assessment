@@ -214,18 +214,13 @@ type options struct {
 //
 // It runs no code from the repository: there is no source file to build or
 // run, and the command only reads module requirements (go.mod files from
-// the module proxy, or the local module cache). GOTOOLCHAIN=local: a
-// "toolchain" or newer "go" line fails instead of downloading another Go and
-// running it. GOVCS=*:off: no git or hg is started for a module the proxy
-// does not serve; that go.mod then gets no pairs. GOWORK=off: no go.work
-// is read. GOAUTH=off, NETRC=/dev/null, GIT_TERMINAL_PROMPT=0: no
-// credential is sent or asked for. GOFLAGS=-mod=mod: an untidy go.mod is
-// completed in the copy instead of failing. The run's -timeout bounds it.
+// the module proxy, or the local module cache). It gets the untrusted
+// environment; GOFLAGS=-mod=mod: an untidy go.mod is completed in the copy
+// instead of failing. The run's -timeout bounds it.
 var goModGraph = func(ctx context.Context, dir string) ([]byte, error) {
 	cmd := exec.CommandContext(ctx, "go", "mod", "graph")
 	cmd.Dir = dir
-	cmd.Env = append(os.Environ(), "GOTOOLCHAIN=local", "GOFLAGS=-mod=mod", "GOWORK=off", "GOVCS=*:off",
-		"GOAUTH=off", "NETRC=/dev/null", "GIT_TERMINAL_PROMPT=0")
+	cmd.Env = append(append(os.Environ(), untrusted...), "GOFLAGS=-mod=mod")
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()

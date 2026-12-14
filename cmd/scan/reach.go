@@ -63,15 +63,20 @@ func runReach(args []string) error {
 	return nil
 }
 
-// untrusted is the extra environment for scanning code nobody here has
-// read. The scan loads and type-checks the code; it never runs it, but the
-// go command acts on what go.mod says. GOTOOLCHAIN=local: a "toolchain"
-// line cannot make it download and run another Go. CGO_ENABLED=0: files
-// that import "C" are left out, so no C compiler is started (and calls made
-// only from such files are not seen). GOFLAGS=-mod=readonly is always set.
-// The module proxy and vuln.go.dev are still contacted: a first scan cannot
-// run with the network off, because the dependencies are not on disk yet.
-var untrusted = []string{"GOTOOLCHAIN=local", "CGO_ENABLED=0", "GOWORK=off"}
+// untrusted is the extra environment for every go command run on a
+// repository nobody here has read: govulncheck on a clone, and go mod graph.
+// Neither runs the code, but the go command acts on what go.mod says.
+// GOTOOLCHAIN=local: a "toolchain" or newer "go" line fails instead of
+// downloading another Go and running it. GOWORK=off: no go.work is read.
+// GOVCS=*:off: no git or hg is started for a module the proxy does not serve;
+// that module then fails. GOAUTH=off, NETRC=/dev/null, GIT_TERMINAL_PROMPT=0:
+// no credential is sent or asked for. CGO_ENABLED=0: files that import "C" are
+// left out, so no C compiler is started (and calls made only from such files
+// are not seen). The module proxy and vuln.go.dev are still contacted: a first
+// scan cannot run with the network off, because the dependencies are not on
+// disk yet.
+var untrusted = []string{"GOTOOLCHAIN=local", "GOWORK=off", "GOVCS=*:off", "GOAUTH=off", "NETRC=/dev/null",
+	"GIT_TERMINAL_PROMPT=0", "CGO_ENABLED=0"}
 
 // reachRepo scans every Go module under root and returns one report.
 func reachRepo(ctx context.Context, root, name string, env []string) (reach.Report, error) {

@@ -1,4 +1,4 @@
-// vulns: what is sent to OSV and the report's order, against recorded responses with no network. reach: a repository where nothing could be scanned is an error, and a linked root is followed. image: the scanner's command line.
+// vulns: what is sent to OSV and the report's order, against recorded responses with no network. reach: a repository where nothing could be scanned is an error, a linked root is followed, and the untrusted go environment starts no git. image: the scanner's command line.
 // The OSV responses are the ones in internal/osv/testdata, recorded from api.osv.dev on 10 December 2026.
 
 package main
@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -175,6 +176,16 @@ func TestReachFollowsALinkedRoot(t *testing.T) {
 	report, err := reachRepo(t.Context(), link, "repo", nil)
 	if err != nil || len(report.Findings) != 1 || report.Findings[0].Source != "go.mod" {
 		t.Errorf("linked root: %+v, %v", report, err)
+	}
+}
+
+// govulncheck on a clone and go mod graph share one environment. A module
+// the proxy does not serve must not make either start git or send a credential.
+func TestUntrustedGoStartsNoVCSAndSendsNoCredential(t *testing.T) {
+	for _, v := range []string{"GOVCS=*:off", "GOAUTH=off", "NETRC=/dev/null", "GIT_TERMINAL_PROMPT=0", "GOTOOLCHAIN=local"} {
+		if !slices.Contains(untrusted, v) {
+			t.Errorf("untrusted lacks %s", v)
+		}
 	}
 }
 

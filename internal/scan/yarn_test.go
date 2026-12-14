@@ -98,6 +98,11 @@ pinned-by-resolution@^1.0.0:
 			t.Errorf("%s: no error", name)
 		}
 	}
+	// An alias of an alias (npm refuses one) resolves one level and is not a
+	// registry range: a header nested millions deep is one pass, not millions of calls.
+	if name, registry := yarnSpec("a@npm:b@npm:c@1.0.0"); name != "b" || registry {
+		t.Errorf("nested alias: %s registry=%v, want b and not a registry range", name, registry)
+	}
 }
 
 // yarn.lock marks nothing dev: the walk starts from package.json and its

@@ -197,10 +197,12 @@ func yarnSpec(spec string) (name string, registry bool) {
 	}
 	name, rng := spec[:at], spec[at+1:]
 	if real, ok := strings.CutPrefix(rng, "npm:"); ok {
-		if strings.Contains(real[min(1, len(real)):], "@") {
-			return yarnSpec(real)
-		}
 		rng = real // "x@npm:^1" is x itself
+		// One level only: npm refuses an alias of an alias ("nested aliases not
+		// supported"), so a deeper one keeps its ":" and is not a registry range.
+		if at := strings.Index(real[min(1, len(real)):], "@") + 1; at > 0 {
+			name, rng = real[:at], real[at+1:]
+		}
 	}
 	return name, !strings.ContainsAny(rng, ":/#")
 }

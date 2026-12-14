@@ -47,11 +47,12 @@ func TestWorkerReportsEveryError(t *testing.T) {
 		"KAFKA_SASL_USER":  "svc",
 		"RETRY_ATTEMPTS":   "0",
 		"VERIFY_RETRY_MAX": "0",
+		"VERIFY_BASE_URL":  "http://verify:11434/v1",
 	}))
 	if err == nil {
 		t.Fatal("no error")
 	}
-	for _, key := range []string{"DATABASE_URL", "LLM_TIMEOUT", "MAX_REPAIRS", "KAFKA_BROKERS", "KAFKA_SASL_USER", "RETRY_ATTEMPTS", "VERIFY_RETRY_MAX"} {
+	for _, key := range []string{"DATABASE_URL", "LLM_TIMEOUT", "MAX_REPAIRS", "KAFKA_BROKERS", "KAFKA_SASL_USER", "RETRY_ATTEMPTS", "VERIFY_RETRY_MAX", "VERIFY_BASE_URL"} {
 		if !strings.Contains(err.Error(), key) {
 			t.Errorf("error does not mention %s:\n%v", key, err)
 		}
@@ -75,6 +76,7 @@ func TestRedactedHidesSecrets(t *testing.T) {
 	w, err := LoadWorker(fromMap(map[string]string{
 		"DATABASE_URL":        "postgres://u:dbsecret@db/x",
 		"LLM_API_KEY":         "llmsecret",
+		"VERIFY_MODEL":        "v",
 		"VERIFY_API_KEY":      "verifysecret",
 		"KAFKA_SASL_USER":     "svc",
 		"KAFKA_SASL_PASSWORD": "kafkasecret",

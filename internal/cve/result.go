@@ -179,9 +179,15 @@ type AssetHit struct {
 	// vendor named with it differs from the inventory's. Such a result is
 	// sent to review; its priority is not changed.
 	MatchedBy string `json:"matched_by,omitempty"`
-	// Dev: the manifest lists the package for development only (see
-	// match.Asset.Dev).
-	Dev bool `json:"dev,omitempty"`
+	// OpenEnded says why the asset is affected only through a range with no
+	// upper bound that release notes did not close; "" when a range closes
+	// it. Such a result is sent to review. Not stored: the review reason
+	// names the assets and the why.
+	OpenEnded string `json:"-"`
+	// NotesFix is the release whose notes fix the CVE on this asset's line,
+	// or the nearest release above it when its line has none: the fix that
+	// closed a range with no upper bound for this asset.
+	NotesFix string `json:"notes_fix,omitempty"`
 }
 
 // NameCheck is one question "is this scanned package the advisory's

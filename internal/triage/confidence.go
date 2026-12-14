@@ -76,6 +76,7 @@ const (
 	reasonKeptOnKEV       = "the CVE is known exploited, so a match the model said is not the same software was kept; confirm it: "
 	reasonNameOnlyPackage = "matched only on a package name with no publisher; confirm it is the same software"
 	reasonUnclearName     = "possible match not confirmed: "
+	reasonOpenEnded       = "affected only through a range with no upper bound that release notes did not close; confirm whether a fix exists: "
 	reasonRejectedYes     = "the package-context check rejected the model's yes; confirm it: "
 )
 
@@ -89,6 +90,8 @@ const (
 //     the CVE by name, with no publisher to confirm it.
 //   - unclear close name: a package whose name is close to the advisory's
 //     was neither confirmed nor rejected (see linkNames).
+//   - open-ended: an affected asset is held only by a range with no upper
+//     bound, and release notes did not close it (see judgeHit, FixFromNotes).
 //   - rejected yes: the context check overruled the model's yes on a name
 //     (see RejectedFirstYes); the note names the package, what the check
 //     found and what the recheck said.
@@ -105,6 +108,9 @@ func withMatchChecks(action Action, failed []string, f Facts, m cve.Match) (Acti
 	}
 	if open := unclearNames(m); open != "" {
 		review = append(review, reasonUnclearName+truncate(open, 200))
+	}
+	if open := openEndedAssets(m); open != "" {
+		review = append(review, reasonOpenEnded+truncate(open, 200))
 	}
 	for _, c := range m.NameChecks {
 		if RejectedFirstYes(c) {
@@ -165,4 +171,16 @@ const nameOnlyReason = "an asset was matched by product name only: the vendor na
 // the match may be another vendor's product. Its priority is not touched.
 func nameOnly(m cve.Match) bool {
 	return slices.ContainsFunc(m.Assets, func(h cve.AssetHit) bool { return h.MatchedBy == cve.MatchedByNameOnly })
+}
+
+// openEndedAssets lists the affected assets no upper bound and no release
+// notes close, leaving out those a scanner confirmed: it names the fix.
+func openEndedAssets(m cve.Match) string {
+	var out []string
+	for _, h := range m.Assets {
+		if h.OpenEnded != "" && h.Affected == cve.Yes && h.ConfirmedBy == "" {
+			out = append(out, h.Name+" "+h.Version+" ("+h.OpenEnded+")")
+		}
+	}
+	return strings.Join(out, ", ")
 }

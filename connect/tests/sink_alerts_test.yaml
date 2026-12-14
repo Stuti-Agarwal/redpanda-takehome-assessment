@@ -2,9 +2,9 @@
 # `http_status_code` and fails the way the http processor does (its error text starts with the URL).
 # Cases: a 400 leaves the retry on the first answer, errored with the status but not the URL, and marked for
 # replay to triage.alerts; 401, 403, 404, 503 and 429 are retried until the webhook answers and are not
-# dead-lettered (the 503 mock only answers 200 to the expected body, with its CVE/triaged_at idempotency key);
-# a record without triaged_at is errored before any post; a retried failure (a 503, or no HTTP answer) carries
-# the status but not the URL; the DLQ case counts the dead letter.
+# dead-lettered (the 503 mock only answers 200 to the expected body: the status in the text, the CVE/triaged_at
+# idempotency key); a record without triaged_at is errored before any post; a retried failure (a 503, or no HTTP
+# answer) carries the status but not the URL; the DLQ case counts the dead letter.
 # Run with `connect test` (see `make test-connect`); no network is used.
 
 tests:
@@ -58,7 +58,7 @@ tests:
               - mapping: root = throw("HTTP request returned unexpected response code (503)")
           # The webhook takes only the expected body; anything else is a 400, which would dead-letter it.
           - check: |
-              this == {"text": "P1 CVE-2026-10002: Fortinet FortiOS. exploited", "cve_id": "CVE-2026-10002", "idempotency_key": "CVE-2026-10002/2026-12-13T10:00:02.5Z"}
+              this == {"text": "P1 (review) CVE-2026-10002: Fortinet FortiOS. exploited", "cve_id": "CVE-2026-10002", "idempotency_key": "CVE-2026-10002/2026-12-13T10:00:02.5Z"}
             processors:
               - mapping: root = "ok"
           - processors:
@@ -66,7 +66,7 @@ tests:
               - mapping: root = throw("HTTP request returned unexpected response code (400)")
     input_batch:
       - metadata: {kafka_topic: triage.alerts}
-        content: '{"cve_id":"CVE-2026-10002","version":1765533600124,"triaged_at":"2026-12-13T10:00:02.5Z","extraction":{"vendor":"Fortinet","product":"FortiOS"},"decision":{"rationale":"exploited"}}'
+        content: '{"cve_id":"CVE-2026-10002","version":1765533600124,"triaged_at":"2026-12-13T10:00:02.5Z","status":"review","extraction":{"vendor":"Fortinet","product":"FortiOS"},"decision":{"rationale":"exploited"}}'
     output_batches:
       - - bloblang: '!errored() && @retry_count == 2 && meta("dlq-topic") == null && this.cve_id == "CVE-2026-10002"'
 

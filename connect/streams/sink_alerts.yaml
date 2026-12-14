@@ -1,5 +1,5 @@
 # Consume `triage.alerts`: every result that became P1, whatever its status (published, review or extraction failed).
-# POST a short message (CVE, product, rationale, idempotency key) to ALERT_WEBHOOK_URL.
+# POST a short message (CVE, status, product, rationale, idempotency key) to ALERT_WEBHOOK_URL.
 # Separate from the results sink so a slow webhook never delays the database.
 # An outage or a set-up fault (connection error, 5xx, any 4xx but the four below) is retried until the webhook
 # answers; a payload the webhook rejects (400, 413, 415, 422) would get the same answer every time, so it goes to
@@ -27,14 +27,17 @@ pipeline:
             # outage backs alerts up in the topic and never dead-letters them.
             - retry:
                 backoff:
+                  # rule: Connect's default, written out; a P1 held by an outage posts at most
+                  # max_interval + timeout = 20s after the webhook answers again.
+                  max_interval: 10s
                   max_elapsed_time: 0s
                 processors:
                   # The branch posts the payload and keeps the alert record
                   # itself as the message, so a dead letter can be replayed.
                   - branch:
                       request_map: |
-                        root.text = "P1 %s: %s %s. %s".format(
-                          this.cve_id, this.extraction.vendor.or(""), this.extraction.product.or(""), this.decision.rationale.or("")
+                        root.text = "P1 (%s) %s: %s %s. %s".format(
+                          this.status.or("unknown"), this.cve_id, this.extraction.vendor.or(""), this.extraction.product.or(""), this.decision.rationale.or("")
                         )
                         root.cve_id = this.cve_id
                         # One key per triage: a resend of these bytes (retry after a
@@ -56,6 +59,9 @@ pipeline:
                             verb: POST
                             headers:
                               Content-Type: application/json
+                            # rule: equal to max_interval; a post that has not answered by then is an outage
+                            # and retried with the same idempotency key, so a hung webhook holds the
+                            # partition no longer than one retry gap.
                             timeout: 10s
                             retries: 0
                         - catch:

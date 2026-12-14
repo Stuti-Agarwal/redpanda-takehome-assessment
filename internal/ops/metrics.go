@@ -1,5 +1,5 @@
 // Metrics struct and NewMetrics: Prometheus counters and histograms on an injected registry.
-// Covers records by outcome, LLM latency and errors, repair attempts, results by status, fetch failures, breaker state, canaries after a model 5xx, inventory reload failures and the time the served inventory was built.
+// Covers records by outcome, LLM latency and errors, repair attempts, results by status, fetch failures, breaker state, canaries after a model 5xx, inventory reload failures, the time the served inventory was built and the timestamp of the oldest unfinished lane record.
 // Passed into adapters and glue; pure logic packages take none.
 
 package ops
@@ -22,6 +22,7 @@ type Metrics struct {
 	Canaries       *prometheus.CounterVec   // canaries sent after a model 5xx, by answered: true (the record is suspect), false (held)
 	ReloadFailures *prometheus.CounterVec   // by step: check (load count unreadable), build (rebuild after a load failed); the worker kept the inventory it had
 	InventoryAt    prometheus.Gauge         // unix time the inventory the worker serves was built
+	LaneOldest     *prometheus.GaugeVec     // by lane: unix time the oldest fetched, unfinished record was written to the lane; 0 when none
 }
 
 // NewMetrics creates the metrics and registers them on reg.
@@ -56,8 +57,10 @@ func NewMetrics(reg prometheus.Registerer) *Metrics {
 			Name: "triage_inventory_reload_failures_total", Help: "Inventory reloads that failed, by step: check (the load count could not be read) or build (the rebuild after a load failed). The worker kept serving the inventory it had."}, []string{"step"}),
 		InventoryAt: prometheus.NewGauge(prometheus.GaugeOpts{
 			Name: "triage_inventory_loaded_timestamp_seconds", Help: "Unix time the inventory the worker serves was built."}),
+		LaneOldest: prometheus.NewGaugeVec(prometheus.GaugeOpts{
+			Name: "triage_lane_oldest_record_timestamp_seconds", Help: "Unix time the oldest record the worker fetched from its lane and has not finished was written to the lane; 0 when none is waiting. Alert on its age."}, []string{"lane"}),
 	}
 	reg.MustRegister(m.Records, m.HandlerSeconds, m.LLMSeconds, m.LLMWait, m.LLMErrors, m.LLMTokens, m.Repairs,
-		m.Results, m.FetchFailures, m.BreakerOpen, m.Canaries, m.ReloadFailures, m.InventoryAt)
+		m.Results, m.FetchFailures, m.BreakerOpen, m.Canaries, m.ReloadFailures, m.InventoryAt, m.LaneOldest)
 	return m
 }

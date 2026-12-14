@@ -61,7 +61,47 @@ type Consumer struct {
 	// Observe, when set, is told the outcome of each record and how long
 	// it took, so this package needs no metrics library.
 	Observe func(outcome string, took time.Duration)
-	Log     *slog.Logger
+	// Oldest, when set, is told the timestamp of the oldest record that
+	// was fetched and is not finished yet, or the zero time when none is,
+	// each time that changes. Its age is how long the lane has been behind.
+	// shortcut: a partition whose fetched records are done is not counted
+	// until the next poll, so the age can read low by up to one batch; good
+	// enough against a threshold of a day, use the group lag if it is not.
+	Oldest func(ts time.Time)
+	Log    *slog.Logger
+
+	mu    sync.Mutex                   // guards heads
+	heads map[topicPartition]time.Time // timestamp of the record each partition is on
+}
+
+type topicPartition struct {
+	topic     string
+	partition int32
+}
+
+// head records ts as the timestamp of the record p is on; the zero time
+// means p has none. It reports the oldest head to Oldest.
+func (c *Consumer) head(p topicPartition, ts time.Time) {
+	if c.Oldest == nil {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.heads == nil {
+		c.heads = map[topicPartition]time.Time{}
+	}
+	if ts.IsZero() {
+		delete(c.heads, p)
+	} else {
+		c.heads[p] = ts
+	}
+	var oldest time.Time
+	for _, t := range c.heads {
+		if oldest.IsZero() || t.Before(oldest) {
+			oldest = t
+		}
+	}
+	c.Oldest(oldest)
 }
 
 // Run processes records until ctx is cancelled (returns nil) or a broker
@@ -121,7 +161,12 @@ func (c *Consumer) Run(ctx context.Context) error {
 // its outputs are acknowledged, so a crash replays at most the record in
 // flight. It stops early, without error, when ctx ends.
 func (c *Consumer) processPartition(ctx context.Context, recs []*kgo.Record) error {
+	p := topicPartition{recs[0].Topic, recs[0].Partition}
+	defer c.head(p, time.Time{})
 	for _, rec := range recs {
+		// Records of a partition are handled in order, so the one in hand
+		// is the partition's oldest unfinished record.
+		c.head(p, rec.Timestamp)
 		start := time.Now()
 		attempts := 0
 		var (

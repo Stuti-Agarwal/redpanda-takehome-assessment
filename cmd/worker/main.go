@@ -233,6 +233,13 @@ func run(ctx context.Context, getenv func(string) string) error {
 			metrics.Records.WithLabelValues(outcome).Inc()
 			metrics.HandlerSeconds.Observe(took.Seconds())
 		},
+		Oldest: func(ts time.Time) {
+			at := 0.0
+			if !ts.IsZero() {
+				at = float64(ts.UnixMilli()) / 1000
+			}
+			metrics.LaneOldest.WithLabelValues(cfg.Kafka.InputTopic).Set(at)
+		},
 		Log: log,
 	}
 
@@ -241,6 +248,7 @@ func run(ctx context.Context, getenv func(string) string) error {
 	}
 	g, ctx := errgroup.WithContext(ctx)
 	g.Go(func() error { return consumer.Run(ctx) })
+	g.Go(func() error { handler.LogSummary(ctx); return nil })
 	g.Go(func() error {
 		return ops.ListenAndServe(ctx, cfg.OpsAddr, ops.Handler(prometheus.DefaultGatherer, ready, cfg.Pprof))
 	})

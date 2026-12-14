@@ -321,7 +321,10 @@ func TestModelServer500(t *testing.T) {
 			"produce triage.dlq, commit 0/5", 2, "canary answered after 2 tries"},
 		"one 500, then an answer": {500, func(n int, _ bool) bool { return n == 1 }, 2,
 			"produce triage.results, commit 0/5", 2, ""},
-		"rate limited: held without a canary": {429, func(n int, _ bool) bool { return n <= 2 }, 2,
+		"rate limited: held until the gate's canary is answered": {429, func(n int, _ bool) bool { return n <= 2 }, 2,
+			"produce triage.results, commit 0/5", 3, ""},
+		// More 429s than maxOutageRounds rounds of tries, while /models answers.
+		"quota out for longer than the outage rounds: held, not dead-lettered": {429, func(n int, _ bool) bool { return n <= 3*maxOutageRounds }, 2,
 			"produce triage.results, commit 0/5", 3, ""},
 		"bad request: no canary, dead-lettered at once": {400, func(_ int, canary bool) bool { return !canary }, 2,
 			"produce triage.dlq, commit 0/5", 1, "status 400"},
@@ -353,7 +356,7 @@ func TestModelServer500(t *testing.T) {
 			return result(ctx, in)
 		}, fetch(rec(0, 5)))
 		con.Retry.Attempts = c.attempts
-		con.Gate = func(ctx context.Context) error { return breaker.Wait(ctx, model.Ping) }
+		con.Gate = model.Wait
 		con.Down = model.Hold
 		fake, err := run()
 		if got := strings.Join(fake.events, ", "); err != nil || got != c.events || tries != c.tries {

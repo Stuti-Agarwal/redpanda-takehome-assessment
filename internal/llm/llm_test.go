@@ -1,7 +1,7 @@
 // Complete against an httptest server: request shape, schema passed through, auth header and reasoning_effort only when set.
 // Status-code classification table (a 404 while a model downloads is transient) and Ping.
 // MaxConcurrency bounds the calls in flight and a cancelled waiter gives up without calling; Yield runs once the slot is taken.
-// Breaker opens, rejects while open, stays open on a failed probe and closes after a successful one.
+// Breaker opens, rejects while open, stays open on a failed probe and closes after a successful one; a 429 opens it and Wait needs an answered completion.
 
 package llm
 
@@ -112,6 +112,9 @@ func TestCompleteErrors(t *testing.T) {
 		"gateway error":                {503, "", false, true},
 		"model still downloading":      {404, `{"error":"model 'qwen3.5:4b' not found"}`, false, true},
 		"bad request":                  {400, "schema too deep", true, false},
+		"request too large":            {413, "", true, false},
+		"request invalid":              {422, "", true, false},
+		"out of credits":               {402, "insufficient credits", false, true},
 		"bad key":                      {401, "unauthorized", false, true},
 		"refused by a proxy":           {403, "", false, true},
 		"200 that is not a completion": {200, "<html>proxy error</html>", false, false},
@@ -276,6 +279,48 @@ func TestClientStopsCallingWhenOpen(t *testing.T) {
 	}
 	if s.calls != 2 {
 		t.Errorf("server saw %d calls, want 2", s.calls)
+	}
+}
+
+// A spent quota: completions get 429 while /models still answers. One 429
+// opens the breaker, and Wait closes it only once a completion is answered,
+// so the held record's next try succeeds instead of failing again (and, after
+// its outage rounds, being dead-lettered).
+func TestQuotaOutageWaitsForACompletion(t *testing.T) {
+	var completions atomic.Int32
+	const refused = 3 // the record's call and the first two canaries
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/models" {
+			_, _ = io.WriteString(w, `{"data":[{"id":"qwen3.5:4b"}]}`)
+			return
+		}
+		if completions.Add(1) <= refused {
+			w.WriteHeader(http.StatusTooManyRequests)
+			_, _ = io.WriteString(w, `{"error":"quota exceeded"}`)
+			return
+		}
+		_, _ = io.WriteString(w, completion)
+	}))
+	t.Cleanup(s.Close)
+	cfg := config.LLM{BaseURL: s.URL + "/v1", Model: "qwen3.5:4b", Timeout: 5 * time.Second}
+	b := &Breaker{Failures: 3, Cooldown: time.Millisecond}
+	c := New(cfg, b)
+	ctx := context.Background()
+
+	if _, err := c.Complete(ctx, "s", "u", nil); !Unavailable(err) || !b.Open() {
+		t.Fatalf("429: err %v, open %v; want unavailable and the breaker open", err, b.Open())
+	}
+	if c.Ping(ctx) != nil {
+		t.Fatal("the stub's /models should answer, as a quota-limited endpoint's does")
+	}
+	if err := c.Wait(ctx); err != nil || b.Open() {
+		t.Fatalf("Wait: err %v, open %v", err, b.Open())
+	}
+	if _, err := c.Complete(ctx, "s", "u", nil); err != nil {
+		t.Errorf("first try after Wait: %v, want an answer", err)
+	}
+	if n := completions.Load(); n != refused+2 {
+		t.Errorf("server saw %d completions, want %d (refused, one answered canary, the record)", n, refused+2)
 	}
 }
 

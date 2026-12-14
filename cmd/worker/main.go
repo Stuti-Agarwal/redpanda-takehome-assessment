@@ -226,7 +226,7 @@ func run(ctx context.Context, getenv func(string) string) error {
 		DLQTopic: cfg.Kafka.DLQTopic,
 		Retry:    retry.Policy{Attempts: cfg.Retry.Attempts, Base: cfg.Retry.Base, Max: cfg.Retry.Max},
 		Gate: func(ctx context.Context) error {
-			if err := breaker.Wait(ctx, model.Ping); err != nil {
+			if err := model.Wait(ctx); err != nil {
 				return err
 			}
 			for warned := false; !dbUp(ctx); {
@@ -353,11 +353,11 @@ var startSchema = []byte(`{"type":"object","properties":{"ok":{"type":"boolean"}
 
 // checkRequestShape makes one small completion on each client before any
 // record is read, with the request fields every step sends. A permanent error
-// (a 4xx other than 401, 403, 404 and 429) means the endpoint rejects the
-// request itself, say an unsupported temperature or reasoning_effort: every
-// record would fail the same way and be dead-lettered, so the worker stops. A
-// transient error (server down, model loading) is only logged: the breaker
-// and Hold keep records waiting until the server answers.
+// (400, 413 or 422) means the endpoint rejects the request itself, say an
+// unsupported temperature or reasoning_effort: every record would fail the
+// same way and be dead-lettered, so the worker stops. A transient error
+// (server down, model loading, quota spent) is only logged: the breaker and
+// Hold keep records waiting until a canary completion is answered.
 func checkRequestShape(ctx context.Context, log *slog.Logger, clients ...*llm.Client) error {
 	for i, c := range clients {
 		if slices.Contains(clients[:i], c) {

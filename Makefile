@@ -9,6 +9,9 @@ CONNECT = docker run --rm -v "$(CURDIR)/connect:/c:ro" -v "$(CURDIR)/seed:/seed:
 	-e CONNECT_DSN=postgres://x:y@pg/db -e ALERT_WEBHOOK_URL=http://stub/ $(CONNECT_IMAGE)
 
 SAMPLE_REPO ?= seed/sample-repo
+# Your own inventory (README, Use it on your own software): the declared assets merged in, and the repository's SBOM (empty for none).
+ASSETS ?= seed/infrastructure.json
+SBOM ?= $(SAMPLE_REPO)/billing/bom.cdx.json
 SCAN = go run ./cmd/scan
 # The image `make repo-check` scans. It must already be in the local Docker daemon; nothing is pulled for you.
 IMAGE ?= alpine:3.14.0
@@ -50,7 +53,7 @@ migrate-status:
 # Writes seed/inventory.json (and seed/keys.json, the lookup keys the Connect tests answer from): packages from the repository's lockfiles, its SBOM and any image scanned so far (seed/images/), plus the declared infrastructure.
 # Compose builds the repository part of this file for itself at start; this copy is for reading, for lint, for the eval commands and for a stack that should also know the images.
 inventory:
-	$(SCAN) inventory -repo $(SAMPLE_REPO) -sbom $(SAMPLE_REPO)/billing/bom.cdx.json $(foreach f,$(wildcard seed/images/*.cdx.json),-sbom $(f)) -merge seed/infrastructure.json -out seed/inventory.json
+	$(SCAN) inventory -repo $(SAMPLE_REPO) $(foreach f,$(SBOM) $(wildcard seed/images/*.cdx.json),-sbom $(f)) -merge $(ASSETS) -out seed/inventory.json
 	$(SCAN) keys -inventory seed/inventory.json -out seed/keys.json
 
 # The whole check, on the sample repository and one image that is already in the local Docker daemon:

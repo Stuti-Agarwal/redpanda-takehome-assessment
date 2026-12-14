@@ -20,6 +20,8 @@ make up-offline        # or: NVD_OFFLINE=1 docker-compose up -d --build
 open http://127.0.0.1:8080/
 ```
 
+Without the steps in [Use it on your own software](#use-it-on-your-own-software), `make up` triages against a sample company's inventory.
+
 What to expect:
 
 - **First start:** the model download (about 6.6 GB) decides it. Measured with the earlier 3.3 GB model: every service healthy 4 min 36 s after a clean start, 4 min 30 s of which was the download at 12 MB/s. Later starts take under a minute.
@@ -49,6 +51,35 @@ Useful commands:
 | `make replay-dlq` | Copy every record in `triage.dlq` back to the topic it came from, once the cause is fixed |
 | `make migrate` / `make migrate-status` | Apply pending schema migrations (every start already does); list each migration as applied or pending |
 | `make down` / `make clean` | Stop; stop and delete the data and the downloaded model |
+
+## Use it on your own software
+
+Out of the box the stack triages for a sample company: the assets declared in `seed/infrastructure.json` and the manifests in `seed/sample-repo/`. To make it yours, put two things under `seed/` (the one folder the containers mount) and point the one-shot `inventory` service at them. Leave `seed/infrastructure.json` as it is: `make test`, `make lint` and the eval labels read it.
+
+1. **Your declared assets** (appliances, platforms and servers no lockfile lists), in a file of your own such as `seed/my-assets.json`, in the same format (`notes` and `aliases` are explained in `seed/README.md`):
+
+   ```json
+   {
+     "assets": [
+       { "name": "edge-fw-01", "vendor": "Palo Alto Networks", "product": "PAN-OS", "version": "11.1.2",
+         "notes": { "internet_facing": "yes" } }
+     ]
+   }
+   ```
+
+2. **Your code:** a checkout under `seed/`, such as `seed/my-repo/`.
+3. **An override.** Compose reads `docker-compose.override.yml` beside `docker-compose.yml` by itself, as in [Proposed fixes](#proposed-fixes-optional-off-by-default). Add `"-sbom", "/seed/<file>.cdx.json"` for an SBOM ([Where the inventory comes from](#where-the-inventory-comes-from)).
+
+   ```yaml
+   # docker-compose.override.yml
+   services:
+     inventory:
+       command: ["inventory", "-repo", "/seed/my-repo", "-merge", "/seed/my-assets.json", "-out", "/gen/inventory.json"]
+   ```
+
+4. `make up` (not `make up-offline`: its recorded CVEs were chosen for the sample). No Go is needed on the host. `docker-compose config inventory` shows the command the stack will run.
+
+With Go on the host, [the repository check](#the-repository-check) also adds reachability and OSV: `make repo-check SAMPLE_REPO=seed/my-repo ASSETS=seed/my-assets.json SBOM= IMAGE=<an image in the local daemon>` (`SBOM=` names your SBOM, or none), then start with the line it prints, using `make up`. It includes every SBOM already in `seed/images/`, so delete the sample's first. It sends each package name and version to api.osv.dev: put patterns for private names in `seed/osv_skip.json` first, or set `OSV_OFFLINE=1` (what leaves the machine is listed under the repository check). `make test` and `make lint` rewrite `seed/inventory.json` for the sample, so rerun `make repo-check` before a restart; the override above writes elsewhere and is not affected.
 
 ## Hosted model, one call
 

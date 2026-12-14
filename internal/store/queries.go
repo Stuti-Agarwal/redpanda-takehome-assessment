@@ -61,6 +61,16 @@ const summaryColumns = `cve_id, priority, status, kev,
 	coalesce(payload ->> 'review_reason', ''),
 	updated_at`
 
+// listQuery is List's statement: $1 priority, $2 status, $3 since, $4 limit.
+const listQuery = `
+		SELECT ` + summaryColumns + `
+		FROM triage
+		WHERE ($1 = '' OR priority = $1)
+		  AND ($2 = '' OR status = $2)
+		  AND updated_at >= $3
+		ORDER BY updated_at DESC
+		LIMIT $4`
+
 // List returns triage rows, newest first. Empty filter fields are ignored by
 // the query itself, so there is one statement and no string building.
 func (s *Store) List(ctx context.Context, f Filter) ([]Summary, error) {
@@ -68,14 +78,7 @@ func (s *Store) List(ctx context.Context, f Filter) ([]Summary, error) {
 	if limit <= 0 || limit > MaxLimit {
 		limit = MaxLimit
 	}
-	rows, err := s.pool.Query(ctx, `
-		SELECT `+summaryColumns+`
-		FROM triage
-		WHERE ($1 = '' OR priority = $1)
-		  AND ($2 = '' OR status = $2)
-		  AND updated_at >= $3
-		ORDER BY updated_at DESC
-		LIMIT $4`, f.Priority, f.Status, f.Since, limit)
+	rows, err := s.pool.Query(ctx, listQuery, f.Priority, f.Status, f.Since, limit)
 	if err != nil {
 		return nil, fmt.Errorf("list triage: %w", err)
 	}

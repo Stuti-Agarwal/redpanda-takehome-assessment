@@ -268,3 +268,36 @@ func TestNewDoesNotEchoTheDSN(t *testing.T) {
 		t.Errorf("err = %v", err)
 	}
 }
+
+// The board with no filter lists the newest rows first. It reads them in
+// index order (triage_updated) instead of sorting the whole table; the two
+// older indexes lead with priority or status and cannot serve it.
+func TestUnfilteredListUsesAnIndex(t *testing.T) {
+	s := open(t)
+	ctx := context.Background()
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+	// Without this a near-empty table is cheaper to sort than to read by index.
+	if _, err := tx.Exec(ctx, `SET LOCAL enable_sort = off`); err != nil {
+		t.Fatal(err)
+	}
+	// List's own statement with the arguments it passes for an unfiltered board.
+	rows, err := tx.Query(ctx, "EXPLAIN "+listQuery, "", "", time.Time{}, MaxLimit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var plan strings.Builder
+	for rows.Next() {
+		var line string
+		if err := rows.Scan(&line); err != nil {
+			t.Fatal(err)
+		}
+		plan.WriteString(line + "\n")
+	}
+	if rows.Err() != nil || strings.Contains(plan.String(), "Sort") || !strings.Contains(plan.String(), "triage_updated") {
+		t.Errorf("plan (%v):\n%s", rows.Err(), plan.String())
+	}
+}

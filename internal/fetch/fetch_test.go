@@ -187,7 +187,7 @@ func TestFetchLimits(t *testing.T) {
 	}
 	for path, want := range map[string]string{
 		"/pdf": "unsupported content type", "/json": "unsupported content type",
-		"/missing": "status 404", "/empty": "no readable text",
+		"/missing": "page not found", "/empty": "no readable text",
 	} {
 		if _, err := f.Fetch(ctx, "https://example.com"+path); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%s: err = %v, want %q", path, err, want)
@@ -221,6 +221,17 @@ func TestAdvisoriesSkipsFailures(t *testing.T) {
 	docs := f.Advisories(context.Background(), refs, "Example")
 	// MaxRefs is 2: the broken page and /a are tried, /a is returned.
 	if len(docs) != 1 || docs[0].URL != "https://example.com/a" || docs[0].VendorEvidence != cve.EvidenceDomain || failures != 1 {
+		t.Errorf("docs %+v, failures %d", docs, failures)
+	}
+}
+
+// A 404 is a page that does not exist, not a failed fetch: the release-tag
+// lookup tries two tag forms and one of them 404s every time.
+func TestAdvisoriesNotFoundIsNoFailure(t *testing.T) {
+	f := site(t, testCfg, http.NotFoundHandler())
+	failures := 0
+	f.OnFailure = func() { failures++ }
+	if docs := f.Advisories(context.Background(), []cve.Reference{{URL: "https://example.com/releases/tag/v1.2.4"}}, ""); len(docs) != 0 || failures != 0 {
 		t.Errorf("docs %+v, failures %d", docs, failures)
 	}
 }

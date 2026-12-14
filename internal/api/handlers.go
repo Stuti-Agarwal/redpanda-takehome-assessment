@@ -1,5 +1,5 @@
 // list, get, index and detail handlers.
-// parseFilter validates priority, status, since and limit; a bad CVE ID is a 400.
+// parseFilter validates priority, status, since, before and limit; a bad CVE ID is a 400.
 // writeJSON and writeError keep response shapes uniform.
 
 package api
@@ -19,7 +19,8 @@ import (
 	"cvetriage/internal/store"
 )
 
-// list serves GET /api/cves?priority=&status=&since=&limit=.
+// list serves GET /api/cves?priority=&status=&since=&before=&limit=, newest
+// first; before=<the last row's updated_at> gives the next page.
 func (s *server) list(w http.ResponseWriter, r *http.Request) {
 	f, err := parseFilter(r.URL.Query())
 	if err != nil {
@@ -165,12 +166,14 @@ func parseFilter(q url.Values) (store.Filter, error) {
 	if !validStatus[f.Status] {
 		return f, errors.New("status must be one of published, review, extraction_failed, low_value")
 	}
-	if v := q.Get("since"); v != "" {
-		t, err := time.Parse(time.RFC3339, v)
-		if err != nil {
-			return f, errors.New("since must be an RFC 3339 timestamp")
+	for name, dst := range map[string]*time.Time{"since": &f.Since, "before": &f.Before} {
+		if v := q.Get(name); v != "" {
+			t, err := time.Parse(time.RFC3339, v)
+			if err != nil {
+				return f, errors.New(name + " must be an RFC 3339 timestamp")
+			}
+			*dst = t
 		}
-		f.Since = t
 	}
 	if v := q.Get("limit"); v != "" {
 		n, err := strconv.Atoi(v)

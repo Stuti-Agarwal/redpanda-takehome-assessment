@@ -1,4 +1,4 @@
-// Bad CVE ID gives 400; limit is capped at 200; unknown priority, status, since or limit rejected.
+// Bad CVE ID gives 400; limit is capped at 200; unknown priority, status, since, before or limit rejected.
 // A script tag inside a rationale or a quote is rendered escaped; a link that is not https is not rendered as a link.
 // Security headers are present on every response; every request reaches the store with a deadline; internal errors are not leaked.
 // The board marks a full column with "+", tags each card with its priority and links what it leaves out; the detail page says yes, no or unknown and explains each fix action.
@@ -116,6 +116,7 @@ func TestBadRequests(t *testing.T) {
 		"/api/cves?limit=-5",
 		"/api/cves?limit=ten",
 		"/api/cves?since=yesterday",
+		"/api/cves?before=yesterday",
 	} {
 		resp, body := get(t, s, target)
 		if resp.StatusCode != http.StatusBadRequest {
@@ -141,20 +142,21 @@ func TestBadRequests(t *testing.T) {
 
 func TestListFilter(t *testing.T) {
 	for target, want := range map[string]store.Filter{
-		"/api/cves":                            {Limit: store.MaxLimit},
-		"/api/cves?limit=100000":               {Limit: store.MaxLimit},
-		"/api/cves?limit=7":                    {Limit: 7},
-		"/api/cves?priority=p1&status=REVIEW":  {Priority: "P1", Status: "review", Limit: store.MaxLimit},
-		"/api/cves?since=2026-12-01T00:00:00Z": {Since: time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC), Limit: store.MaxLimit},
+		"/api/cves":                                    {Limit: store.MaxLimit},
+		"/api/cves?limit=100000":                       {Limit: store.MaxLimit},
+		"/api/cves?limit=7":                            {Limit: 7},
+		"/api/cves?priority=p1&status=REVIEW":          {Priority: "P1", Status: "review", Limit: store.MaxLimit},
+		"/api/cves?since=2026-12-01T00:00:00Z":         {Since: time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC), Limit: store.MaxLimit},
+		"/api/cves?before=2026-12-01T00:00:00.123456Z": {Before: time.Date(2026, 12, 1, 0, 0, 0, 123456000, time.UTC), Limit: store.MaxLimit},
 	} {
 		s := hostile()
 		resp, body := get(t, s, target)
-		if resp.StatusCode != http.StatusOK || len(s.filters) != 1 || !s.filters[0].Since.Equal(want.Since) {
+		if resp.StatusCode != http.StatusOK || len(s.filters) != 1 || !s.filters[0].Since.Equal(want.Since) || !s.filters[0].Before.Equal(want.Before) {
 			t.Errorf("%s: status %d, filters %+v (%s)", target, resp.StatusCode, s.filters, body)
 			continue
 		}
 		got := s.filters[0]
-		got.Since = want.Since
+		got.Since, got.Before = want.Since, want.Before
 		if got != want {
 			t.Errorf("%s: filter %+v, want %+v", target, got, want)
 		}

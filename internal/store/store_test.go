@@ -221,8 +221,10 @@ func TestReads(t *testing.T) {
 		"status":                  {Filter{Status: "published"}, "CVE-2026-10003 CVE-2026-10001"},
 		"priority and status":     {Filter{Priority: "P1", Status: "published"}, "CVE-2026-10001"},
 		"since":                   {Filter{Since: mark}, "CVE-2026-10003 CVE-2026-10002"},
-		"limit":                   {Filter{Limit: 1}, "CVE-2026-10003"},
-		"no match":                {Filter{Priority: "P4"}, ""},
+		// The next page down from a page whose last row was stored at mark.
+		"before":   {Filter{Before: mark}, "CVE-2026-10001"},
+		"limit":    {Filter{Limit: 1}, "CVE-2026-10003"},
+		"no match": {Filter{Priority: "P4"}, ""},
 		// The value is a bound parameter, so it is compared, never executed.
 		"injection attempt": {Filter{Priority: "P1' OR '1'='1"}, ""},
 	} {

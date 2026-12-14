@@ -25,7 +25,11 @@ type Filter struct {
 	Priority string
 	Status   string
 	Since    time.Time
-	Limit    int
+	// Before pages back: the next page starts below the last row's updated_at.
+	// shortcut: a row stored in the same microsecond as a page's last row is
+	// skipped; add cve_id to the cursor if ties appear.
+	Before time.Time
+	Limit  int
 }
 
 // Summary is one row of the board.
@@ -67,14 +71,19 @@ func (s *Store) List(ctx context.Context, f Filter) ([]Summary, error) {
 	if limit <= 0 || limit > MaxLimit {
 		limit = MaxLimit
 	}
+	var before any // nil: no upper bound
+	if !f.Before.IsZero() {
+		before = f.Before
+	}
 	rows, err := s.pool.Query(ctx, `
 		SELECT `+summaryColumns+`
 		FROM triage
 		WHERE ($1 = '' OR priority = $1)
 		  AND ($2 = '' OR status = $2)
 		  AND updated_at >= $3
+		  AND ($5::timestamptz IS NULL OR updated_at < $5)
 		ORDER BY updated_at DESC
-		LIMIT $4`, f.Priority, f.Status, f.Since, limit)
+		LIMIT $4`, f.Priority, f.Status, f.Since, limit, before)
 	if err != nil {
 		return nil, fmt.Errorf("list triage: %w", err)
 	}

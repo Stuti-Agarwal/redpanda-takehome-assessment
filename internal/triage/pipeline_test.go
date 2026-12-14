@@ -420,6 +420,14 @@ func TestVerifyErrorReplayIsSkipped(t *testing.T) {
 	if err != nil || !skip || llm.total()+healthy.total() != 0 {
 		t.Errorf("replay: skip=%v err=%v after %d model calls; want a skip with none", skip, err, llm.total()+healthy.total())
 	}
+	// The next re-triage (here a changed record) verifies it again.
+	changed := acme
+	changed.Description += " Updated."
+	agrees := &fakeLLM{answers: map[string][]string{"verify": {extractionJSON("Acme Server", 0.9, "5.3.50")}}}
+	res, skip, err = setup{llm: goodLLM(0.9, "P2"), verifier: agrees, verify: policy, seen: seen}.pipeline(t).Run(context.Background(), changed)
+	if err != nil || skip || agrees.calls["verify"] != 1 || res.Status != cve.StatusPublished {
+		t.Errorf("re-triage: skip=%v err=%v verify calls %d status %s; want one verify and published", skip, err, agrees.calls["verify"], res.Status)
+	}
 }
 
 // Outcome review: no field the model filled in is backed by a quote, so a

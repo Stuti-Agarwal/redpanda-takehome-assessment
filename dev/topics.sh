@@ -11,8 +11,17 @@ set -u
 brokers="${REDPANDA_BROKERS:-redpanda:9092}"
 day=86400000
 
+# rpk exits 1 when a topic already exists, as on every re-run. That one
+# status is fine; any other (INVALID_CONFIG, no broker) stops topic-init, so
+# the stack does not start on topics that lack their settings.
 create() {
-  rpk -X brokers="$brokers" topic create "$@" || true
+  out=$(rpk -X brokers="$brokers" topic create "$@" 2>&1)
+  rc=$?
+  printf '%s\n' "$out"
+  [ "$rc" -eq 0 ] && return
+  if printf '%s\n' "$out" | grep -Evq '^TOPIC +STATUS$|^[^ ]+ +(OK|TOPIC_ALREADY_EXISTS: .*)$'; then
+    exit 1
+  fi
 }
 
 # Compacted: the latest record per CVE is the state.

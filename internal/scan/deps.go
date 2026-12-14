@@ -1,7 +1,7 @@
 // Dep and the readers of "depends on" pairs from lockfiles that record them: package-lock.json, poetry.lock, uv.lock (here), bun.lock and yarn.lock (bunDeps, yarnDeps).
 // devOnly walks such pairs from a lockfile's dev and runtime roots, for the lockfiles that mark no package dev themselves (bun.lock, yarn.lock, uv.lock).
 // Names only: the graph resolves a name to the version the same lockfile pins, or, where Scan merged that version into another lockfile of the folder, the version that file pins.
-// go.mod does not record them either; GoDeps (godeps.go) asks the go command. requirements.txt, composer.lock and Pipfile.lock list packages without saying which needs which.
+// go.mod does not record them either; GoDeps (godeps.go) asks the go command. requirements.txt and Pipfile.lock list packages without saying which needs which; composer.lock does say it (each package's `require`) but has no reader here yet.
 
 package scan
 

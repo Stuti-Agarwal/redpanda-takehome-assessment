@@ -1,5 +1,5 @@
 // Labelled evaluation: `eval score` runs the real pipeline over the CVEs in eval/labels.json and compares each result with its label.
-// It prints accuracy per field, a priority confusion table and every mismatch. Advisory pages are not fetched, so a run is repeatable.
+// It prints accuracy per field, a priority confusion table and every mismatch. Advisory pages are read only with -pages, from the files `eval pages` recorded (pages.go), so a run is repeatable.
 // The lane label is not scored here: lanes are decided by the Connect mapping, which connect/tests/enrich_route_test.yaml covers.
 
 package main
@@ -89,6 +89,66 @@ func testSplit(labels []label, kev map[string]bool) []string {
 	}
 	slices.Sort(test)
 	return test
+}
+
+// runSplit prints the test list split.rule gives, as the JSON split.test
+// holds, so a relabelling rewrites the list instead of hand-editing it.
+func runSplit(args []string, out io.Writer) error {
+	fs := flag.NewFlagSet("split", flag.ContinueOnError)
+	labelsPath := fs.String("labels", "eval/labels.json", "labelled CVEs")
+	samples := fs.String("samples", defaultSamples, "recorded NVD responses holding the labelled CVEs")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	lf, err := readLabels(*labelsPath)
+	if err != nil {
+		return err
+	}
+	records, err := readRecords(*samples)
+	if err != nil {
+		return err
+	}
+	kev := map[string]bool{}
+	for id, r := range records {
+		kev[id] = r.Signals.KEV
+	}
+	b, err := json.Marshal(testSplit(lf.Labels, kev))
+	if err != nil {
+		return err
+	}
+	_, err = fmt.Fprintln(out, string(b))
+	return err
+}
+
+// defaultSamples are the recorded NVD responses that hold every labelled CVE.
+const defaultSamples = "seed/nvd_demo.json,seed/nvd_sample.json,eval/nvd_eval.json"
+
+// readLabels reads a labels file (eval/labels.json or a copy of it).
+func readLabels(path string) (labelFile, error) {
+	var lf labelFile
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return lf, err
+	}
+	if err := json.Unmarshal(b, &lf); err != nil {
+		return lf, fmt.Errorf("decode %s: %w", path, err)
+	}
+	return lf, nil
+}
+
+// readRecords loads the comma-separated recorded NVD responses, by CVE id.
+func readRecords(samples string) (map[string]cve.Record, error) {
+	records := map[string]cve.Record{}
+	for _, path := range strings.Split(samples, ",") {
+		recs, err := loadRecords(path)
+		if err != nil {
+			return nil, err
+		}
+		for _, rec := range recs {
+			records[rec.ID] = rec
+		}
+	}
+	return records, nil
 }
 
 // label is what a careful reader says the right answer is for one CVE.
@@ -201,6 +261,15 @@ func score(labels []label, got map[string]outcome) report {
 	return r
 }
 
+// withhold drops the accuracy of a run that scores too few rows to quote,
+// whatever -split or -only chose; the counts and mismatches still print.
+func (r *report) withhold(out io.Writer) {
+	if r.scored < minScored {
+		_, _ = fmt.Fprintf(out, "\nNO ACCURACY PRINTED: this run scores %d rows and %d are needed.\n", r.scored, minScored)
+		r.right = nil
+	}
+}
+
 // print writes the report. While the labels are a draft every run says so
 // before any number, so a figure cannot be quoted without the caveat.
 func (r report) print(w io.Writer, status string) {
@@ -255,7 +324,7 @@ func runScore(ctx context.Context, args []string, out io.Writer) error {
 	baseURL := fs.String("base-url", "http://localhost:11434/v1", "OpenAI-compatible endpoint")
 	apiKey := fs.String("api-key", os.Getenv("LLM_API_KEY"), "API key, if the endpoint needs one")
 	labelsPath := fs.String("labels", "eval/labels.json", "labelled CVEs")
-	samples := fs.String("samples", "seed/nvd_demo.json,seed/nvd_sample.json,eval/nvd_eval.json", "recorded NVD responses holding the labelled CVEs")
+	samples := fs.String("samples", defaultSamples, "recorded NVD responses holding the labelled CVEs")
 	split := fs.String("split", "all", "which scored rows to run: all, dev or test")
 	only := fs.String("only", "", "run only these CVE ids (comma separated), for a quick screen; accuracy on so few rows is not a result")
 	save := fs.String("save", "", "write every result to this JSON file, so a run can be scored again without the model")
@@ -263,6 +332,7 @@ func runScore(ctx context.Context, args []string, out io.Writer) error {
 	redecide := fs.Bool("redecide", false, "with -load: run only the decide step again on the loaded results, to compare deciders on one extraction")
 	decider := fs.String("decider", "model", "who picks the priority in multi mode: model, rules, systemone:<decision model> (choose a label) or systemone-score:<decision model> (place on the ordered scale)")
 	inventory := fs.String("inventory", "seed/inventory.json", "software inventory")
+	pagesDir := fs.String("pages", "", "read advisory pages from this directory, recorded by eval pages; empty reads none")
 	m := modelFlags(fs)
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -273,13 +343,9 @@ func runScore(ctx context.Context, args []string, out io.Writer) error {
 	if err := m.check(); err != nil {
 		return err
 	}
-	b, err := os.ReadFile(*labelsPath)
+	lf, err := readLabels(*labelsPath)
 	if err != nil {
 		return err
-	}
-	var lf labelFile
-	if err := json.Unmarshal(b, &lf); err != nil {
-		return fmt.Errorf("decode %s: %w", *labelsPath, err)
 	}
 	rows, scored, laneOnly, dev, test, err := lf.pick(*split)
 	if err != nil {
@@ -289,19 +355,23 @@ func runScore(ctx context.Context, args []string, out io.Writer) error {
 		keep := strings.Split(*only, ",")
 		rows = slices.DeleteFunc(rows, func(l label) bool { return !slices.Contains(keep, l.CVEID) })
 	}
+	var fetcher triage.Fetcher = noFetch{}
+	pages := &pageDir{dir: *pagesDir}
+	if *pagesDir != "" {
+		for _, l := range rows { // fail before any model call, not mid-run
+			if _, err := loadPages(*pagesDir, l.CVEID); err != nil {
+				return fmt.Errorf("%w (record the pages with: eval pages -dir %s)", err, *pagesDir)
+			}
+		}
+		fetcher = pages
+	}
 	inv, err := match.Load(*inventory)
 	if err != nil {
 		return err
 	}
-	records := map[string]cve.Record{}
-	for _, path := range strings.Split(*samples, ",") {
-		recs, err := loadRecords(path)
-		if err != nil {
-			return err
-		}
-		for _, rec := range recs {
-			records[rec.ID] = rec
-		}
+	records, err := readRecords(*samples)
+	if err != nil {
+		return err
 	}
 
 	client, used := m.client(*baseURL, *model, *apiKey)
@@ -310,7 +380,7 @@ func runScore(ctx context.Context, args []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	p := triage.New(triage.Deps{LLM: client, Fetcher: noFetch{}, KEV: never{}, Seen: never{}, Inventory: inv},
+	p := triage.New(triage.Deps{LLM: client, Fetcher: fetcher, KEV: never{}, Seen: never{}, Inventory: inv},
 		triage.Options{
 			MaxRepairs: 2,
 			Mode:       *m.mode,
@@ -350,6 +420,7 @@ func runScore(ctx context.Context, args []string, out io.Writer) error {
 		if !ok {
 			return fmt.Errorf("%s is labelled but not in %s", l.CVEID, *samples)
 		}
+		pages.id = l.CVEID
 		res, _, err := p.Run(ctx, rec)
 		got[l.CVEID] = outcome{res, err}
 		saved[l.CVEID] = res
@@ -363,7 +434,7 @@ func runScore(ctx context.Context, args []string, out io.Writer) error {
 		}
 	}
 	_, _ = fmt.Fprintf(out, "rows: %d scored, %d lane-only, %d dev, %d test\n", scored, laneOnly, dev, test)
-	_, _ = fmt.Fprintf(out, "model %s, mode %s, split %s, prompts %s, decider %s: %d CVEs run\n", client.Model(), *m.mode, *split, promptVersion(*m.mode), *decider, len(got))
+	_, _ = fmt.Fprintf(out, "model %s, mode %s, split %s, prompts %s, decider %s, pages %q: %d CVEs run\n", client.Model(), *m.mode, *split, promptVersion(*m.mode), *decider, *pagesDir, len(got))
 	if n := len(got); n > 0 {
 		_, _ = fmt.Fprintf(out, "per CVE: %.1f calls, %d tokens in, %d tokens out, %.1f s; estimated cost per 1,000 CVEs: %s\n",
 			float64(calls)/float64(n), used.in/n, used.out/n, seconds/float64(n), m.cost(*used, n))
@@ -382,10 +453,7 @@ func runScore(ctx context.Context, args []string, out io.Writer) error {
 		}
 	}
 	r := score(rows, got)
-	if scored < minScored {
-		_, _ = fmt.Fprintf(out, "\nNO ACCURACY PRINTED: the label file holds %d scored rows and %d are needed.\n", scored, minScored)
-		r.right = nil
-	}
+	r.withhold(out)
 	r.print(out, lf.Status)
 
 	// Where the checks sent each row, and accuracy on the published rows
@@ -410,13 +478,25 @@ func runScore(ctx context.Context, args []string, out io.Writer) error {
 	}
 	_, _ = fmt.Fprintf(out, "\noutcomes: %d published, %d review (%d from a rejected first \"yes\"), %d other; %d CVEs with a package linked on recheck; %d went through the second extraction\n",
 		counts[cve.StatusPublished], counts[cve.StatusReview], rejected, len(rows)-counts[cve.StatusPublished]-counts[cve.StatusReview], onRecheck, verified)
-	if pr := score(published, got); r.right != nil && pr.scored > 0 {
+	printPublished(out, r, published, got)
+	return nil
+}
+
+// printPublished prints accuracy on the published rows alone. It is held to
+// the same bar as the headline (minScored): a smaller set gives a number
+// that moves by more than 2 points per row and reads as a result.
+func printPublished(out io.Writer, r report, published []label, got map[string]outcome) {
+	pr := score(published, got)
+	switch {
+	case r.right == nil: // the headline was withheld and says why
+	case pr.scored < minScored:
+		_, _ = fmt.Fprintf(out, "published rows only (%d): fewer than %d, no accuracy printed\n", pr.scored, minScored)
+	default:
 		_, _ = fmt.Fprintf(out, "published rows only (%d):\n", pr.scored)
 		for _, f := range fields {
 			_, _ = fmt.Fprintf(out, "  %-22s %s\n", f, pct(pr.right[f], pr.scored))
 		}
 	}
-	return nil
 }
 
 // stepStats counts what the extraction step did, from the pipeline's hook.

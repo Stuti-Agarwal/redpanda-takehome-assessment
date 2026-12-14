@@ -3,7 +3,10 @@
 # They break one thing at a time (a killed container, a stopped database, a poison record) and check that nothing is lost, duplicated into the table, or dead-lettered by mistake.
 # Start the stack first (`make up-offline`); drills that need a model wait for it, so they are slow on the bundled CPU model. Drill records use made-up ids (CVE-2026-9901xx); p1-alert and ssrf are written for one run per stack.
 
-set -u
+# A failed step (a timed-out wait, a query that errors) stops the drill instead of
+# printing an "after" line from a half-run state. No pipefail: a grep that
+# matches nothing is an answer here, and /bin/sh need not have it.
+set -eu
 cd "$(dirname "$0")/.."
 . scripts/lib.sh
 

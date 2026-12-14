@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -82,29 +83,83 @@ func TestReportSaysWhenLabelsAreDraft(t *testing.T) {
 	}
 }
 
+func TestAccuracyNeedsEnoughScoredRows(t *testing.T) {
+	// The bar is on the rows this run scores, not on the whole file: a
+	// -split or -only run below it prints no accuracy.
+	for _, n := range []int{minScored - 1, minScored} {
+		var out bytes.Buffer
+		r := report{scored: n, right: map[string]int{}}
+		r.withhold(&out)
+		if withheld := r.right == nil; withheld != (n < minScored) {
+			t.Errorf("%d rows: withheld=%v, out %q", n, withheld, out.String())
+		}
+	}
+}
+
+func TestScoreCountsTheRowsItRuns(t *testing.T) {
+	// The label file clears the bar; a one-row -only run must not.
+	id := "CVE-2021-26855"
+	saved := filepath.Join(t.TempDir(), "saved.json")
+	b, _ := json.Marshal(map[string]cve.Result{id: {CVEID: id}})
+	if err := os.WriteFile(saved, b, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	err := runScore(context.Background(), []string{"-model", "m", "-labels", "../../eval/labels.json", "-samples", testSamples,
+		"-inventory", "../../seed/infrastructure.json", "-load", saved, "-only", id}, &out)
+	if err != nil || !strings.Contains(out.String(), "NO ACCURACY PRINTED: this run scores 1 rows") {
+		t.Errorf("err %v, out %q", err, out.String())
+	}
+}
+
+func TestPublishedAccuracyNeedsEnoughRows(t *testing.T) {
+	// The published subset is held to the headline's bar: 49 published rows
+	// print no accuracy even when the whole run cleared it.
+	for _, n := range []int{minScored - 1, minScored} {
+		var published []label
+		got := map[string]outcome{}
+		for i := range n {
+			id := fmt.Sprintf("CVE-2026-%04d", i)
+			published = append(published, label{CVEID: id, Lane: "priority", Priority: "P2"})
+			got[id] = outcome{res: cve.Result{CVEID: id, Status: cve.StatusPublished, Decision: cve.Decision{Priority: cve.P2}}}
+		}
+		var out bytes.Buffer
+		printPublished(&out, report{scored: 60, right: map[string]int{}}, published, got)
+		if printed := strings.Contains(out.String(), "%"); printed != (n >= minScored) || !strings.Contains(out.String(), "published rows only") {
+			t.Errorf("%d published rows: printed=%v, out %q", n, printed, out.String())
+		}
+	}
+}
+
 func TestLabelsFileMatchesTheSeedData(t *testing.T) {
 	// Every labelled CVE must exist in the recorded data, or a run fails late.
 	// This also keeps the projection honest on the two facts the rules use.
 	recs := seedRecords(t)
+	// A remediation the pipeline can never emit (a typo) would quietly score as wrong.
+	actions := []string{string(cve.ActionBump), string(cve.ActionUpgrade), string(cve.ActionMitigate), string(cve.ActionCodeChanges), "none"}
 	// Both label files get the same checks.
 	for _, path := range []string{"../../eval/labels.json", "../../eval/labels.fable.json"} {
-		b, err := os.ReadFile(path)
+		lf, err := readLabels(path)
 		if err != nil {
 			t.Fatal(err)
-		}
-		var lf labelFile
-		if err := json.Unmarshal(b, &lf); err != nil {
-			t.Fatalf("%s: %v", path, err)
 		}
 		for _, l := range lf.Labels {
 			if _, ok := recs[l.CVEID]; !ok {
 				t.Errorf("%s: %s is labelled but not in the seed data", path, l.CVEID)
 			}
+			if l.Lane == "ignored" {
+				continue
+			}
+			for _, a := range append([]string{l.Remediation}, l.Acceptable["remediation"]...) {
+				if !slices.Contains(actions, a) {
+					t.Errorf("%s: %s remediation %q is not an action", path, l.CVEID, a)
+				}
+			}
 		}
-		// The set must be big enough to quote a number from, and the test
-		// split must name scored rows only.
+		// Each split must be big enough to quote a number from on its own, and
+		// the test split must name scored rows only.
 		_, scored, laneOnly, dev, test, err := lf.pick("all")
-		if err != nil || scored < minScored || test < 20 || dev+test != scored || test != len(lf.Split.Test) || laneOnly == 0 {
+		if err != nil || dev < minScored || test < minScored || dev+test != scored || test != len(lf.Split.Test) || laneOnly == 0 {
 			t.Errorf("%s rows: %d scored, %d lane-only, %d dev, %d test (%d named), err %v", path, scored, laneOnly, dev, test, len(lf.Split.Test), err)
 		}
 		if rows, _, _, _, _, _ := lf.pick("test"); len(rows) != test {
@@ -122,18 +177,15 @@ func TestLabelsFileMatchesTheSeedData(t *testing.T) {
 	}
 }
 
+// testSamples is defaultSamples from this package's directory.
+var testSamples = "../../" + strings.ReplaceAll(defaultSamples, ",", ",../../")
+
 // seedRecords loads every recorded NVD record `eval score` reads by default.
 func seedRecords(t *testing.T) map[string]cve.Record {
 	t.Helper()
-	recs := map[string]cve.Record{}
-	for _, path := range []string{"../../seed/nvd_demo.json", "../../seed/nvd_sample.json", "../../eval/nvd_eval.json"} {
-		list, err := loadRecords(path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, r := range list {
-			recs[r.ID] = r
-		}
+	recs, err := readRecords(testSamples)
+	if err != nil {
+		t.Fatal(err)
 	}
 	return recs
 }
@@ -176,20 +228,16 @@ func TestSplitFollowsItsRule(t *testing.T) {
 	}
 	files := map[string]labelFile{}
 	for _, path := range []string{"../../eval/labels.json", "../../eval/labels.fable.json"} {
-		b, err := os.ReadFile(path)
+		lf, err := readLabels(path)
 		if err != nil {
 			t.Fatal(err)
-		}
-		var lf labelFile
-		if err := json.Unmarshal(b, &lf); err != nil {
-			t.Fatalf("%s: %v", path, err)
 		}
 		files[path] = lf
 	}
 	lf := files["../../eval/labels.json"]
 	if off := offSplit(lf.Labels, lf.Split.Test, kev); len(off) > 0 {
 		want, _ := json.Marshal(testSplit(lf.Labels, kev))
-		t.Errorf("eval/labels.json split.test is off its rule on %d rows:\n%s\nthe rule gives \"test\": %s", len(off), strings.Join(off, "\n"), want)
+		t.Errorf("eval/labels.json split.test is off its rule on %d rows:\n%s\nthe rule gives \"test\" (`go run ./cmd/eval split` prints it): %s", len(off), strings.Join(off, "\n"), want)
 	}
 	// labels.fable.json copies the list so runs on either file use the same rows.
 	if fable := files["../../eval/labels.fable.json"].Split.Test; !slices.Equal(fable, lf.Split.Test) {
@@ -262,5 +310,21 @@ func TestSystemOneDeciders(t *testing.T) {
 	}
 	if _, err := deciderFor("systemone:", ""); err == nil {
 		t.Error("a decider with no model name must be refused")
+	}
+}
+
+// `eval split` prints the list split.test must hold.
+func TestSplitCommandPrintsTheRuleList(t *testing.T) {
+	lf, err := readLabels("../../eval/labels.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	if err := run(context.Background(), []string{"split", "-labels", "../../eval/labels.json", "-samples", testSamples}, &out); err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	if err := json.Unmarshal(out.Bytes(), &got); err != nil || !slices.Equal(got, lf.Split.Test) {
+		t.Errorf("eval split printed %s (%v), want split.test %v", out.String(), err, lf.Split.Test)
 	}
 }

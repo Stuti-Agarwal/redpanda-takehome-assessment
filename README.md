@@ -55,11 +55,11 @@ Off by default. `TRIAGE_MODE=single` replaces the route, extract and decide call
 
 ```sh
 TRIAGE_MODE=single LLM_BASE_URL=https://<endpoint>/v1 LLM_API_KEY=<key> LLM_MODEL=<model> \
-  LLM_REASONING_EFFORT=omit LLM_MAX_CONCURRENCY=4 make up-offline
+  LLM_REASONING_EFFORT=omit LLM_MAX_CONCURRENCY=4 LLM_MIN_CONTEXT=0 make up-offline
 ```
 
 - **No model is named here on purpose.** `LLM_MODEL` has no hosted default.
-- **Request differences are switches, not code:** `LLM_MAX_TOKENS_FIELD=max_completion_tokens` and `LLM_OMIT_TEMPERATURE=true` for models that refuse `max_tokens` or a temperature; `LLM_REASONING_EFFORT=omit` sends no `reasoning_effort`. The key is sent as a bearer token and is replaced by `[redacted]` in the start-up log.
+- **Request differences are switches, not code:** `LLM_MIN_CONTEXT=0` turns off the start-up context check, which asks Ollama's own API and so fails on any other server; `LLM_MAX_TOKENS_FIELD=max_completion_tokens` and `LLM_OMIT_TEMPERATURE=true` for models that refuse `max_tokens` or a temperature; `LLM_REASONING_EFFORT=omit` sends no `reasoning_effort`. The key is sent as a bearer token and is replaced by `[redacted]` in the start-up log.
 - **What the code checks after the call, in order** (each is recorded on the result as `guards`):
   1. `input`: every source is cut to a fixed length and wrapped in markers it cannot close.
   2. `schema`: one JSON object, a known class, a known priority, a rationale.

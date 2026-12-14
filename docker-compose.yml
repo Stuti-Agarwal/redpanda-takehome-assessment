@@ -209,8 +209,8 @@ services:
   ollama:
     image: ollama/ollama:0.40.21
     environment:
-      # The default context (4k without a GPU) silently cuts a long advisory
-      # prompt. Prompts of about 3,900 tokens were seen on the sample, plus
+      # The default context (4k without a GPU) refuses a long advisory prompt
+      # with status 400. Prompts of about 3,900 tokens were seen on the sample, plus
       # up to 1,024 for the answer.
       OLLAMA_CONTEXT_LENGTH: ${OLLAMA_CONTEXT_LENGTH:-8192}
       OLLAMA_KEEP_ALIVE: 30m

@@ -184,6 +184,8 @@ func (p *Pipeline) deployment(rec cve.Record, f Facts) string {
 	assets := []asset{}
 	for _, a := range rec.Affected {
 		for _, hit := range p.d.Inventory.Lookup(a.Vendor, a.Product) {
+			// shortcut: the same cap of 10 as the publisher product list, not
+			// measured; the decision rests on the match, not on this list.
 			if len(assets) < 10 {
 				assets = append(assets, asset{hit.Name, hit.Product, hit.Version, hit.Notes})
 			}

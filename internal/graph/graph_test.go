@@ -426,6 +426,63 @@ func TestWordKeysAgree(t *testing.T) {
 	}
 }
 
+// The router (the vendor, product and prefix keys, looked up with the names
+// enrich_route cleans) and the worker (match.Inventory.Normalize and Lookup)
+// must read every spelling in the alias table of seed/infrastructure.json
+// alike: "Red Hat, Inc." is a vendor we buy from, and "Grafana OSS" a
+// product we run, on both sides.
+func TestAliasKeysAgree(t *testing.T) {
+	b, err := os.ReadFile("../../seed/infrastructure.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var f struct {
+		Assets  []match.Asset     `json:"assets"`
+		Aliases map[string]string `json:"aliases"`
+	}
+	if err := json.Unmarshal(b, &f); err != nil {
+		t.Fatal(err)
+	}
+	inv, err := match.New(f.Assets, f.Aliases)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keys := map[[2]string]bool{}
+	for _, k := range Keys(f.Assets, f.Aliases, nil) {
+		keys[k] = true
+	}
+	// Every name a record could carry that either side might know: each
+	// alias and what it leads to, and each asset's vendor, product and runs
+	// of leading words.
+	clean := func(s string) string { return notKey.ReplaceAllString(strings.ToLower(s), "") }
+	names := map[string]bool{}
+	for from, to := range f.Aliases {
+		names[from], names[to] = true, true
+	}
+	for _, a := range f.Assets {
+		names[clean(a.Vendor)], names[clean(a.Product)] = true, true
+		for _, w := range match.LeadingWords(a.Product) {
+			names[w] = true
+		}
+	}
+	delete(names, "")
+	for v := range names {
+		ours := false
+		for _, a := range f.Assets {
+			ours = ours || inv.Normalize(a.Vendor) == inv.Normalize(v)
+		}
+		if keys[[2]string{"vendor", v}] != ours {
+			t.Errorf("vendor %s: router %v, worker %v", v, !ours, ours)
+		}
+		for p := range names {
+			worker := len(inv.Lookup(v, p)) > 0
+			if router := keys[[2]string{"product", p}] || keys[[2]string{"prefix", v + "/" + p}]; router != worker {
+				t.Errorf("%s / %s: router %v, worker %v", v, p, router, worker)
+			}
+		}
+	}
+}
+
 // A synthetic graph of 100 repositories with 1,000 packages each, to time
 // the load and the three queries. Run with GRAPH_SCALE=1 and TEST_DSN set;
 // the numbers are logged, and each query must stay under a second.

@@ -84,24 +84,10 @@ func smallestFixAbove(current string, fixed []string, sameMajor bool) (string, b
 // {1.13.10, <1.31.2}, and the nearer bound 1.30.3 of {1.30.0, <1.30.3} is
 // still affected.
 func FixFromRanges(current string, ranges []cve.Range) string {
-	kept := make([]cve.Range, 0, len(ranges))
-	for _, raw := range ranges {
-		r := Expand(raw)
-		// A ">= X" with no upper bound marks where a branch starts, not where
-		// the flaw ends (Atlassian lists one per affected release). An expression
-		// Expand cannot read (a strict ">") stays and blocks the target.
-		if r != raw && open(r.ToExcl) && open(r.ToIncl) {
-			continue
-		}
-		// An upper bound below the lower one is a build-number scheme
-		// (Citrix, Exchange): none of these ranges can be trusted for a target.
-		for _, up := range []string{r.ToExcl, r.ToIncl} {
-			if c, ok := Compare(up, r.From); !open(up) && !open(r.From) && ok && c < 0 {
-				return ""
-			}
-		}
-		kept = append(kept, r)
-	}
+	// A range with no upper bound that a closed one ends above marks where a
+	// branch starts (Atlassian lists one per release), as in Affected. Ranges
+	// that run backwards are a build-number scheme: no target from them.
+	kept := setAside(prepare(ranges), nil)
 	to := ""
 	for _, r := range kept {
 		if in, known := InRange(current, r); in && known && !open(r.ToExcl) {

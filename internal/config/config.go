@@ -233,6 +233,9 @@ func (w Worker) validate() []error {
 	if (w.Kafka.SASLUser == "") != (w.Kafka.SASLPassword == "") {
 		errs = append(errs, errors.New("KAFKA_SASL_USER and KAFKA_SASL_PASSWORD must be set together"))
 	}
+	if w.Verify.Model == "" && (w.Verify.BaseURL != "" || w.Verify.APIKey != "") {
+		errs = append(errs, errors.New("VERIFY_BASE_URL and VERIFY_API_KEY need VERIFY_MODEL: without it the second extraction runs on the main model and ignores them"))
+	}
 	for name, n := range map[string]int{
 		"RETRY_ATTEMPTS": w.Retry.Attempts, "BREAKER_FAILURES": w.BreakerFailures, "VERIFY_RETRY_MAX": w.VerifyRetry.Attempts,
 		"FETCH_MAX_REFS": w.Fetch.MaxRefs, "FETCH_MAX_CHARS": w.Fetch.MaxChars, "LLM_MAX_TOKENS": w.LLM.MaxTokens,

@@ -179,12 +179,9 @@ func run(ctx context.Context, getenv func(string) string) error {
 	// nothing about the record, so records wait for it instead of being
 	// dead-lettered after a few seconds of retries.
 	dbUp := func(ctx context.Context) bool {
-		// At most the record's shortest query timeout (store's 5 s), so a
-		// database too slow for those queries also counts as down: held, not
-		// dead-lettered. shortcut: 2 s within that bound is not measured,
-		// revisit if a healthy ping ever comes near it.
-		const dbPingTimeout = 2 * time.Second
-		ctx, cancel := context.WithTimeout(ctx, dbPingTimeout)
+		// A ping waits no longer than a record's query would, so a database
+		// too slow for those queries counts as down: held, not dead-lettered.
+		ctx, cancel := context.WithTimeout(ctx, store.QueryTimeout)
 		defer cancel()
 		return db.Ping(ctx) == nil
 	}

@@ -154,6 +154,19 @@ tests:
             signals:
               vendor_hit: {cve: CVE-2026-10071, vendors: [wärtsilä], products: [naviplanner], stems: [naviplanner], words: [wärtsilä/navi, wärtsilä/planner], prefixes: [wärtsilä/naviplanner]}
 
+  # The stem map against the rows match.TestStem checks Go's Stem with, so
+  # the router and the worker key a package the same way. The request keeps
+  # only the non-empty stems, in order, so that is what is compared.
+  - name: the stem map agrees with match.Stem on the shared table
+    target_processors: '../streams/enrich_route.yaml#/pipeline/processors/1'
+    mocks:
+      /pipeline/processors/1/branch/processors/0:
+        mapping: 'root.vendor_hit = this'
+    input_batch:
+      - file_content: ./stem_cases.json
+    output_batches:
+      - - bloblang: 'this.signals.vendor_hit.stems == this.affected.map_each(a -> a.want).filter(s -> s != "").unique()'
+
   # ---- enrich_route, all steps: the lane each record ends up in ----
   # The EPSS call is replaced by a mock that returns the score named in the
   # test_epss metadata (as a string, like the real API), or fails for "down".

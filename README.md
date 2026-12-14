@@ -54,6 +54,7 @@ TRIAGE_MODE=single LLM_BASE_URL=https://<endpoint>/v1 LLM_API_KEY=<key> LLM_MODE
 
 - **No model is named here on purpose.** `LLM_MODEL` has no hosted default.
 - **Request differences are switches, not code:** `LLM_MAX_TOKENS_FIELD=max_completion_tokens` and `LLM_OMIT_TEMPERATURE=true` for models that refuse `max_tokens` or a temperature; `LLM_REASONING_EFFORT=omit` sends no `reasoning_effort`. The key is sent as a bearer token and is replaced by `[redacted]` in the start-up log.
+- **A refused request stops the worker at start:** before it reads a record, each worker sends one small completion to the model and to the verifier (`VERIFY_MODEL`). A 4xx there (other than 401, 403, 404 and 429, which are logged and waited out like a down server) is a config fault, an unsupported field, so the worker exits naming the switches above instead of dead-lettering every record. The verifier uses `LLM_API_KEY` unless `VERIFY_API_KEY` is set, as `VERIFY_BASE_URL` falls back to `LLM_BASE_URL` (on the same URL the two share one client); a verifier at another URL is sent `VERIFY_API_KEY` only.
 - **What the code checks after the call, in order** (each is recorded on the result as `guards`):
   1. `input`: every source is cut to a fixed length and wrapped in markers it cannot close.
   2. `schema`: one JSON object, a known class, a known priority, a rationale.

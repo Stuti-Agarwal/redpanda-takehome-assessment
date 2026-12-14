@@ -43,5 +43,10 @@ func (s *Store) Pool() *pgxpool.Pool { return s.pool }
 // Close releases every connection.
 func (s *Store) Close() { s.pool.Close() }
 
-// Ping reports whether the database answers; used by readiness checks.
-func (s *Store) Ping(ctx context.Context) error { return s.pool.Ping(ctx) }
+// Ping reports whether the database answers within queryTimeout; used by
+// readiness checks and the worker's hold.
+func (s *Store) Ping(ctx context.Context) error {
+	ctx, cancel := context.WithTimeout(ctx, queryTimeout)
+	defer cancel()
+	return s.pool.Ping(ctx)
+}

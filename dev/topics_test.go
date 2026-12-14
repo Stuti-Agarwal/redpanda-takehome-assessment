@@ -29,7 +29,8 @@ func TestTopicsFailsOnAnythingButAlreadyExists(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			bin := t.TempDir()
-			fake := "#!/bin/sh\ncase \"$*\" in *'topic create'*) printf '%s' \"$RPK_OUT\"; exit $RPK_RC;; esac\n"
+			// alter-config succeeds, so only create's answer decides the case.
+			fake := "#!/bin/sh\ncase \"$*\" in *'topic create'*) printf '%s' \"$RPK_OUT\"; exit $RPK_RC;; *'topic alter-config'*) printf 'TOPIC  STATUS\\nt  OK\\n';; esac\n"
 			if err := os.WriteFile(filepath.Join(bin, "rpk"), []byte(fake), 0o755); err != nil {
 				t.Fatal(err)
 			}

@@ -127,18 +127,18 @@ func (s *Store) History(ctx context.Context, id string) ([]Change, error) {
 	return out, nil
 }
 
-// QueryTimeout bounds the lookups the worker makes. Its context has no
+// queryTimeout bounds the lookups the worker makes. Its context has no
 // deadline of its own, so without this a database that stops answering
-// would hold a partition forever. The worker's database ping uses it too, so
-// a database too slow for a lookup counts as down. shortcut: not measured,
-// revisit if a lookup on a healthy database comes near it.
-const QueryTimeout = 5 * time.Second
+// would hold a partition forever. Ping uses it too, so a database too slow
+// for a lookup counts as down. shortcut: not measured, revisit if a lookup
+// on a healthy database comes near it.
+const queryTimeout = 5 * time.Second
 
 // Listed reports whether a CVE is on CISA's Known Exploited Vulnerabilities
 // list. The pipeline calls this when it decides, so the P1 rule uses the
 // table's current state rather than a flag stamped earlier in the flow.
 func (s *Store) Listed(ctx context.Context, id string) (bool, error) {
-	ctx, cancel := context.WithTimeout(ctx, QueryTimeout)
+	ctx, cancel := context.WithTimeout(ctx, queryTimeout)
 	defer cancel()
 	var ok bool
 	if err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM kev WHERE cve_id = $1)`, id).Scan(&ok); err != nil {
@@ -150,7 +150,7 @@ func (s *Store) Listed(ctx context.Context, id string) (bool, error) {
 // Prior returns what is stored for a CVE from its last triage, or empty
 // strings when there is none.
 func (s *Store) Prior(ctx context.Context, id string) (inputHash, promptVersion, priority string, err error) {
-	ctx, cancel := context.WithTimeout(ctx, QueryTimeout)
+	ctx, cancel := context.WithTimeout(ctx, queryTimeout)
 	defer cancel()
 	err = s.pool.QueryRow(ctx, `SELECT input_hash, prompt_version, priority FROM triage WHERE cve_id = $1`, id).
 		Scan(&inputHash, &promptVersion, &priority)

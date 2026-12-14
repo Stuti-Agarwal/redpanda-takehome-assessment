@@ -217,10 +217,8 @@ func run(ctx context.Context, getenv func(string) string) error {
 	// nothing about the record, so records wait for it instead of being
 	// dead-lettered after a few seconds of retries.
 	dbUp := func(ctx context.Context) bool {
-		// A ping waits no longer than a record's query would, so a database
+		// Ping waits no longer than a record's query would, so a database
 		// too slow for those queries counts as down: held, not dead-lettered.
-		ctx, cancel := context.WithTimeout(ctx, store.QueryTimeout)
-		defer cancel()
 		return db.Ping(ctx) == nil
 	}
 

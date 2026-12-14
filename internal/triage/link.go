@@ -20,7 +20,9 @@ import (
 
 // LinkPromptVersion is the version of the same-package prompt and schema.
 // It is part of the stored prompt version, so a change re-triages.
-const LinkPromptVersion = "link-v3" // v3: every name of a CVE in one call, rule filters first
+// v3: every name of a CVE in one call, rule filters first.
+// v4: the recheck wraps the first answer as untrusted data.
+const LinkPromptVersion = "link-v4"
 
 // Prompts and SinglePrompts are what a result stores as its prompt version
 // in multi and single mode. Both modes ask the same-package, breaking-change
@@ -98,27 +100,27 @@ func inPackageContext(quote, pkg string) bool {
 // SamePackages asks, in one call, whether each scanned package in checks
 // (Product, Ecosystem and Package set) is the software the sources call
 // its Product, and fills in Verdict ("yes", "no" or "unclear"), Quote, Note
-// and By. A failed call, an unreadable answer, a missing answer and a "yes"
-// whose quote is not in the sources or does not name the package are all
-// unclear, with the reason in Note. The unclear names are asked once more,
+// and By. An unreadable answer, a missing answer and a "yes" whose quote
+// is not in the sources or does not name the package are all unclear, with
+// the reason in Note. A failed call is returned as the error, so the worker
+// holds the record (checks are then unclear, noted as the failed call). The unclear names are asked once more,
 // together, with the first answer and the reasons attached as in the
 // extraction repair; only a second unclear stays unclear, and Note then
 // gives both reasons. A first yes rejected only because its quote names the
 // package as a word links only on a recheck yes that passes the guards,
 // marked By LinkedOnRecheck; otherwise it stays unclear, with a note naming
 // the package, the check and the recheck (RejectedFirstYes).
-func (p *Pipeline) SamePackages(ctx context.Context, checks []cve.NameCheck, sources []Source) {
+func (p *Pipeline) SamePackages(ctx context.Context, checks []cve.NameCheck, sources []Source) error {
 	var ask []int
 	for i := range checks {
 		c := &checks[i]
 		c.By = "model"
 		// Two advisories can use one product name for different software, so an
 		// earlier answer is reused only while it fits this text: a yes when
-		// these sources name the package, a no when they do not.
+		// these sources name the package, a no when they do not. A no for a
+		// first-word candidate is never reused: here it would be demoted.
 		if v, ok := p.links.Load(linkKey(*c)); ok {
-			named := namedRe(c.Ecosystem, c.Package)
-			here := slices.ContainsFunc(sources, func(s Source) bool { return named.MatchString(normalizeText(s.Text)) })
-			if a := v.(cve.NameCheck); (a.Verdict == "yes") == here {
+			if a := v.(cve.NameCheck); (a.Verdict == "yes") == namedIn(sources, *c) && !(c.FirstWord && a.Verdict == "no") {
 				c.Verdict, c.Quote, c.By, c.Note = a.Verdict, a.Quote, a.By, "answered earlier for the same pair"
 				continue
 			}
@@ -126,10 +128,13 @@ func (p *Pipeline) SamePackages(ctx context.Context, checks []cve.NameCheck, sou
 		ask = append(ask, i)
 	}
 	if len(ask) == 0 {
-		return
+		return nil
 	}
 	system, user, schema := linkPrompt(checks, ask, sources)
-	raw := p.askLinks(ctx, system, user, schema, sources, checks, ask)
+	raw, err := p.askLinks(ctx, system, user, schema, sources, checks, ask)
+	if err != nil {
+		return err
+	}
 	var again []int
 	for _, i := range ask {
 		if checks[i].Verdict == "unclear" {
@@ -147,7 +152,9 @@ func (p *Pipeline) SamePackages(ctx context.Context, checks []cve.NameCheck, sou
 		if raw != "" {
 			user += "\n\n" + repairMessage(raw, reasons)
 		}
-		p.askLinks(ctx, system, user, schema, sources, checks, again)
+		if _, err := p.askLinks(ctx, system, user, schema, sources, checks, again); err != nil {
+			return err
+		}
 		for _, i := range again {
 			c := &checks[i]
 			switch {
@@ -174,11 +181,27 @@ func (p *Pipeline) SamePackages(ctx context.Context, checks []cve.NameCheck, sou
 		}
 	}
 	for _, i := range ask {
+		// A package found only by its first word was asked because of a word
+		// in common; a no from sources that never name it rests on that word
+		// alone, so a person decides, and the answer is not cached.
+		if c := &checks[i]; c.FirstWord && c.Verdict == "no" && !namedIn(sources, *c) {
+			c.Verdict, c.Quote = "unclear", ""
+			c.Note = "the model said no, but the sources never name " + c.Package + ", asked only because its first word is a word of " + c.Product
+		}
+	}
+	for _, i := range ask {
 		if c := checks[i]; c.Verdict != "unclear" {
 			// shortcut: the cache lives in this process and is never emptied; move it to Postgres when the workers restart often or the pairs run past tens of thousands.
 			p.links.Store(linkKey(c), c)
 		}
 	}
+	return nil
+}
+
+// namedIn reports whether a source names c's package (see namedRe).
+func namedIn(sources []Source, c cve.NameCheck) bool {
+	named := namedRe(c.Ecosystem, c.Package)
+	return slices.ContainsFunc(sources, func(s Source) bool { return named.MatchString(normalizeText(s.Text)) })
 }
 
 func linkKey(c cve.NameCheck) string {
@@ -187,8 +210,8 @@ func linkKey(c cve.NameCheck) string {
 
 // askLinks makes one same-package call for the checks at idx, applies the
 // quote guards to each answer and fills in the checks. It returns the
-// model's answer, empty when the call failed.
-func (p *Pipeline) askLinks(ctx context.Context, system, user string, schema []byte, sources []Source, checks []cve.NameCheck, idx []int) (raw string) {
+// model's answer, or the call's error.
+func (p *Pipeline) askLinks(ctx context.Context, system, user string, schema []byte, sources []Source, checks []cve.NameCheck, idx []int) (string, error) {
 	set := func(verdict, quote, note string) {
 		for _, i := range idx {
 			checks[i].Verdict, checks[i].Quote, checks[i].Note = verdict, quote, note
@@ -197,7 +220,7 @@ func (p *Pipeline) askLinks(ctx context.Context, system, user string, schema []b
 	raw, err := p.call(ctx, p.d.Verifier, "link", system, user, schema)
 	if err != nil {
 		set("unclear", "", "the model call failed: "+truncate(err.Error(), 120))
-		return ""
+		return "", err
 	}
 	ans, err := ParseJSON[struct {
 		Answers []linkAnswer `json:"answers"`
@@ -205,7 +228,7 @@ func (p *Pipeline) askLinks(ctx context.Context, system, user string, schema []b
 	if err != nil {
 		p.observe(Call{Step: "link", Outcome: OutcomeInvalidJSON})
 		set("unclear", "", "the model's answer could not be read")
-		return raw
+		return raw, nil
 	}
 	for _, i := range idx {
 		c := &checks[i]
@@ -216,7 +239,7 @@ func (p *Pipeline) askLinks(ctx context.Context, system, user string, schema []b
 		}
 		c.Verdict, c.Quote, c.Note = judgeLink(ans.Answers[j], c.Ecosystem, c.Package, sources)
 	}
-	return raw
+	return raw, nil
 }
 
 // wordOnly is judgeLink's note for a yes whose quote names pkg only as a word.
@@ -268,6 +291,11 @@ func judgeLink(ans linkAnswer, eco, pkg string, sources []Source) (verdict, quot
 	return ans.SamePackage, ans.Quote, ""
 }
 
+// sameName returns every asset of product name, whatever its vendor: the
+// matches on the name alone that linkNames asks the model about.
+// inventoryHash hashes the same set, so a change to it re-runs the triage.
+func (p *Pipeline) sameName(name string) []match.Asset { return p.d.Inventory.Lookup("", name) }
+
 // linkNames settles every candidate for the product names of one CVE, and
 // every package matched on the exact name with no vendor to compare, and
 // returns the match with the outcome applied:
@@ -279,28 +307,31 @@ func judgeLink(ans linkAnswer, eco, pkg string, sources []Source) (verdict, quot
 // Assets a scan already tied to the CVE (hits) and assets matched with a
 // vendor on both sides are left alone. The rules below settle what they
 // can before any model call; the rest, up to maxNameChecks, go to the
-// model in one call (SamePackages).
-func (p *Pipeline) linkNames(ctx context.Context, rec cve.Record, ext cve.Extraction, sources []Source, m cve.Match, hits []cve.AssetHit, kev bool) cve.Match {
+// model in one call (SamePackages), whose failed call is returned.
+func (p *Pipeline) linkNames(ctx context.Context, rec cve.Record, ext cve.Extraction, sources []Source, m cve.Match, hits []cve.AssetHit, kev bool) (cve.Match, error) {
 	names := []string{ext.Product}
+	vendors := map[string][]string{ext.Product: {ext.Vendor}} // the vendors named with each product
 	for _, a := range rec.Affected {
 		if !slices.Contains(names, a.Product) {
 			names = append(names, a.Product)
 		}
+		vendors[a.Product] = append(vendors[a.Product], a.Vendor)
 	}
 	type pair struct{ eco, pkg string }
 	var checks []cve.NameCheck
 	groups := map[pair][]match.Asset{}
 	for _, name := range names {
-		asks := p.d.Inventory.Candidates(name)
+		asks, byWord := p.d.Inventory.Candidates(vendors[name], name)
+		found := len(asks) // asks past this index are exact-name matches
 		// The same name with no vendor to compare on one side is asked too:
 		// a bare name alone does not show it is the same software.
-		for _, a := range p.d.Inventory.Lookup("", name) {
+		for _, a := range p.sameName(name) {
 			same := func(h cve.AssetHit) bool { return h.Name == a.Name && h.NameOnly }
 			if slices.ContainsFunc(m.Assets, same) && !slices.ContainsFunc(asks, func(c match.Asset) bool { return c.Name == a.Name }) {
 				asks = append(asks, a)
 			}
 		}
-		for _, a := range asks {
+		for j, a := range asks {
 			settled := func(h cve.AssetHit) bool { return h.Name == a.Name }
 			if slices.ContainsFunc(hits, settled) || slices.ContainsFunc(m.Assets, func(h cve.AssetHit) bool { return settled(h) && !h.NameOnly }) {
 				continue
@@ -311,7 +342,7 @@ func (p *Pipeline) linkNames(ctx context.Context, rec cve.Record, ext cve.Extrac
 			// the inventory keys packages.
 			k := pair{strings.ToLower(a.Ecosystem), strings.ToLower(a.Package)}
 			if _, seen := groups[k]; !seen {
-				checks = append(checks, cve.NameCheck{Product: name, Ecosystem: a.Ecosystem, Package: a.Package})
+				checks = append(checks, cve.NameCheck{Product: name, Ecosystem: a.Ecosystem, Package: a.Package, FirstWord: byWord && j < found})
 			}
 			groups[k] = append(groups[k], a)
 		}
@@ -348,7 +379,9 @@ func (p *Pipeline) linkNames(ctx context.Context, rec cve.Record, ext cve.Extrac
 	for j, i := range ask {
 		asked[j] = checks[i]
 	}
-	p.SamePackages(ctx, asked, sources)
+	if err := p.SamePackages(ctx, asked, sources); err != nil {
+		return m, err
+	}
 	for j, i := range ask {
 		checks[i] = asked[j]
 	}
@@ -370,7 +403,9 @@ func (p *Pipeline) linkNames(ctx context.Context, rec cve.Record, ext cve.Extrac
 			}
 			for _, a := range assets {
 				h := match.Hit(a, judged)
-				p.judgeHit(ctx, rec, judged.AffectedRanges, &h)
+				if err := p.judgeHit(ctx, rec, judged.AffectedRanges, &h); err != nil {
+					return m, err
+				}
 				m = merge(m, cve.Match{Assets: []cve.AssetHit{h}})
 			}
 			for i := range m.Assets {
@@ -386,7 +421,7 @@ func (p *Pipeline) linkNames(ctx context.Context, rec cve.Record, ext cve.Extrac
 		}
 	}
 	m.NameChecksDropped = dropped
-	return m
+	return m, nil
 }
 
 // osvNamesAnother reports whether the OSV report ties this CVE to a scanned

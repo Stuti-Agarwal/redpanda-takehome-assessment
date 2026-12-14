@@ -8,6 +8,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -27,7 +28,9 @@ type Fetcher struct {
 	http  *http.Client
 	cache *ttlCache
 	log   *slog.Logger
-	// OnFailure, when set, is called once per failed fetch (for a metric).
+	// OnFailure, when set, is called once per failed fetch (for a metric). A
+	// 404 is not a failure: the page does not exist, and the release-tag
+	// lookup expects one of its two guesses to 404 every time.
 	OnFailure func()
 }
 
@@ -84,6 +87,10 @@ func (f *Fetcher) Advisories(ctx context.Context, refs []cve.Reference, vendor s
 			break
 		}
 		doc, err := f.Fetch(ctx, c.url)
+		if errors.Is(err, errNotFound) {
+			f.log.Debug("no such page", "url", c.url)
+			continue
+		}
 		if err != nil {
 			f.log.Warn("advisory fetch failed", "url", c.url, "err", err)
 			if f.OnFailure != nil {
@@ -91,11 +98,14 @@ func (f *Fetcher) Advisories(ctx context.Context, refs []cve.Reference, vendor s
 			}
 			continue
 		}
-		doc.VendorDomain = c.vendor
+		doc.VendorEvidence = c.evidence
 		docs = append(docs, doc)
 	}
 	return docs
 }
+
+// errNotFound is Fetch's error for a 404.
+var errNotFound = errors.New("page not found")
 
 // Fetch downloads one page and returns its sanitised text.
 func (f *Fetcher) Fetch(ctx context.Context, rawURL string) (cve.Document, error) {
@@ -117,6 +127,9 @@ func (f *Fetcher) Fetch(ctx context.Context, rawURL string) (cve.Document, error
 		return cve.Document{}, fmt.Errorf("fetch %s: %w", u.Hostname(), err)
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusNotFound {
+		return cve.Document{}, fmt.Errorf("fetch %s: %w", u.Hostname(), errNotFound)
+	}
 	if resp.StatusCode != http.StatusOK {
 		return cve.Document{}, fmt.Errorf("fetch %s: status %d", u.Hostname(), resp.StatusCode)
 	}

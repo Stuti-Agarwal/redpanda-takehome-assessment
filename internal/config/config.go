@@ -70,11 +70,21 @@ type Retry struct {
 
 // Worker is everything the triage worker needs.
 type Worker struct {
-	Kafka         Kafka
-	LLM           LLM
-	Verify        LLM // zero Model means "verify with the main model"
+	Kafka  Kafka
+	LLM    LLM
+	Verify LLM // zero Model means "verify with the main model"
+	// FallbackURL and FallbackModel replace LLM's endpoint and model when, at
+	// start, LLM's endpoint does not list LLM.Model (cmd/worker/endpoint.go).
+	// Empty FallbackURL: LLM is used as is.
+	FallbackURL   string
+	FallbackModel string
+	// MinContext, when above 0, is the fewest context tokens the chosen Ollama
+	// endpoint must run its model with, or the worker refuses to start
+	// (cmd/worker/endpoint.go, checkContext).
+	MinContext    int
 	Fetch         Fetch
 	Retry         Retry
+	VerifyRetry   Retry  // tries of a failed second extraction before review
 	Mode          string // "multi" (route, extract, decide) or "single" (one call)
 	DSN           string
 	InventoryPath string
@@ -130,9 +140,11 @@ func LoadWorker(getenv func(string) string) (Worker, error) {
 		// LLM_TIMEOUT, LLM_MAX_CONCURRENCY and FETCH_MAX_CHARS equal docker-compose.yml's values; the derivations are there.
 		LLM: LLM{
 			BaseURL: e.str("LLM_BASE_URL", "http://ollama:11434/v1"),
-			// The defaults are the model and setting chosen from the benchmark
-			// in docs/tradeoffs.md, so a bare `docker compose up` needs neither.
-			Model:           e.str("LLM_MODEL", "qwen3.5:4b"),
+			// The defaults are the chosen model and setting, so a bare `docker compose up`
+			// needs neither. The tag is the exact GGUF build: a bare gemma4:e4b is a
+			// different file (MLX) on a Mac than in the Linux container. -text is the build the
+			// bundled Ollama loads under its memory limit (docker-compose.yml).
+			Model:           e.str("LLM_MODEL", "gemma4:e4b-it-q4_K_M-text"),
 			APIKey:          e.str("LLM_API_KEY", ""),
 			Timeout:         e.duration("LLM_TIMEOUT", 330*time.Second),
 			MaxTokens:       e.integer("LLM_MAX_TOKENS", 1024),
@@ -141,6 +153,11 @@ func LoadWorker(getenv func(string) string) (Worker, error) {
 			MaxTokensField:  e.str("LLM_MAX_TOKENS_FIELD", "max_tokens"),
 			OmitTemperature: e.boolean("LLM_OMIT_TEMPERATURE", false),
 		},
+		// Off unless set: the host opt-in sets both to the bundled Ollama (README).
+		FallbackURL:   e.str("LLM_FALLBACK_URL", ""),
+		FallbackModel: e.str("LLM_FALLBACK_MODEL", ""),
+		// Off unless set: compose sets it to the bundled Ollama's OLLAMA_CONTEXT_LENGTH.
+		MinContext: e.integer("LLM_MIN_CONTEXT", 0),
 		Verify: LLM{
 			BaseURL:         e.str("VERIFY_BASE_URL", ""),
 			Model:           e.str("VERIFY_MODEL", ""),
@@ -180,6 +197,16 @@ func LoadWorker(getenv func(string) string) (Worker, error) {
 		FixDir:            e.str("FIX_MANIFEST_DIR", ""),
 		FixRepo:           e.str("FIX_REPO", ""),
 		GitHubToken:       e.str("GITHUB_TOKEN", ""),
+	}
+	// The verify retry defaults come from settings the worker already has:
+	// as many tries as any record gets per round (RETRY_ATTEMPTS), and a
+	// first delay of one breaker cooldown (BREAKER_COOLDOWN), the time the
+	// worker already gives a failed model before asking it again. Each delay
+	// doubles up to RETRY_MAX, with full jitter as every retry here.
+	w.VerifyRetry = Retry{
+		Attempts: e.integer("VERIFY_RETRY_MAX", w.Retry.Attempts),
+		Base:     e.duration("VERIFY_RETRY_BACKOFF", w.BreakerCooldown),
+		Max:      w.Retry.Max,
 	}
 	// "omit" sends no reasoning_effort at all: an unset variable means the
 	// default, so leaving it out needs a word of its own.
@@ -223,7 +250,7 @@ func (w Worker) validate() []error {
 		errs = append(errs, errors.New("YIELD_TO_GROUP_ID: must not be this worker's own GROUP_ID"))
 	}
 	for name, n := range map[string]int{
-		"RETRY_ATTEMPTS": w.Retry.Attempts, "BREAKER_FAILURES": w.BreakerFailures,
+		"RETRY_ATTEMPTS": w.Retry.Attempts, "BREAKER_FAILURES": w.BreakerFailures, "VERIFY_RETRY_MAX": w.VerifyRetry.Attempts,
 		"FETCH_MAX_REFS": w.Fetch.MaxRefs, "FETCH_MAX_CHARS": w.Fetch.MaxChars, "LLM_MAX_TOKENS": w.LLM.MaxTokens,
 		"LLM_MAX_CONCURRENCY": w.LLM.MaxConcurrency,
 	} {
@@ -261,6 +288,9 @@ func (w Worker) validate() []error {
 	}
 	if w.FixRepo != "" && w.GitHubToken != "" && w.FixDir == "" {
 		errs = append(errs, errors.New("FIX_REPO and GITHUB_TOKEN: a pull request needs FIX_MANIFEST_DIR, the checkout the fix is proposed from"))
+	}
+	if (w.FallbackURL == "") != (w.FallbackModel == "") {
+		errs = append(errs, errors.New("LLM_FALLBACK_URL and LLM_FALLBACK_MODEL must be set together"))
 	}
 	if w.Mode != "multi" && w.Mode != "single" {
 		errs = append(errs, fmt.Errorf("TRIAGE_MODE: must be multi or single, got %q", w.Mode))

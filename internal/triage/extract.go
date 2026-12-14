@@ -6,7 +6,6 @@ package triage
 
 import (
 	"context"
-	"fmt"
 	"strings"
 
 	"cvetriage/internal/cve"
@@ -63,11 +62,18 @@ func (p *Pipeline) extract(ctx context.Context, llm LLM, rec cve.Record, sources
 	return best, nil
 }
 
-// repairMessage tells the model what was wrong with its last answer. The
-// answer itself is included so it can correct rather than start again, cut
-// to a bounded length.
+// maxRepairEcho caps the previous answer echoed in a repair prompt, in
+// runes. Inherited value: both repair messages used 2000 before they were
+// merged; no run measured it.
+const maxRepairEcho = 2000
+
+// repairMessage sends a rejected answer back with the reasons, so the model
+// can correct rather than start again. The answer was written by a model
+// that had just read untrusted text and may quote it, so it is wrapped as
+// data like any other source. Used by the extraction repair, the name
+// recheck and the single-call repair.
 func repairMessage(previous string, problems []string) string {
-	return fmt.Sprintf("Your previous answer was:\n%s\n\nIt failed these checks:\n- %s\n\n"+
-		"Return the corrected JSON object only. Remove anything you cannot support with an exact quote from the sources.",
-		truncate(previous, 2000), strings.Join(problems, "\n- "))
+	return wrapUntrusted("your previous answer", truncate(previous, maxRepairEcho)) +
+		"\n\nThat answer failed these checks:\n- " + strings.Join(problems, "\n- ") +
+		"\n\nReturn the corrected JSON object only. Remove anything you cannot support with an exact quote from the sources."
 }

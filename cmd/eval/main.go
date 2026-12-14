@@ -182,6 +182,8 @@ func bench(ctx context.Context, client *llm.Client, inv *match.Inventory, record
 					s.invalidJSON++
 				case c.Outcome == triage.OutcomeInvalidFields:
 					s.invalidFields++
+				case c.Outcome == triage.OutcomeVerifyFailed || c.Outcome == triage.OutcomeVerifyExhausted:
+					// Not calls: the failed calls behind them were counted already.
 				case c.Err != nil:
 					s.calls++
 					s.errors++

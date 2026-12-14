@@ -327,3 +327,19 @@ func (c *Client) Hold(ctx context.Context, err error, attempts int) (bool, error
 	}
 	return false, fmt.Errorf("%w (canary answered after %d tries, so this record makes the model server fail)", err, attempts)
 }
+
+// Reason names the kind of failure err is, from a fixed set for a metric
+// label: timeout (the call or its context ran out of time), rate_limit
+// (429), 5xx, or other (refused connection, breaker open, another status, an
+// answer that is not a completion).
+func Reason(err error) string {
+	if ne, ok := errors.AsType[net.Error](err); ok && ne.Timeout() {
+		return "timeout"
+	}
+	if u, ok := errors.AsType[unavailable](err); ok && u.status == http.StatusTooManyRequests {
+		return "rate_limit"
+	} else if ok && u.status >= 500 {
+		return "5xx"
+	}
+	return "other"
+}

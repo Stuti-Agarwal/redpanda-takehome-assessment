@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/url"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"sort"
@@ -25,6 +26,19 @@ type component struct {
 	Version    string      `json:"version"`
 	PURL       string      `json:"purl"`
 	Components []component `json:"components"`
+}
+
+// CycloneDXFile reads a CycloneDX file the way manifests are read (readBounded:
+// no link, pipe or device, at most maxBytes) and labels its assets with the
+// file name, extension dropped. The file may come from a repository or an
+// image nobody here wrote.
+func CycloneDXFile(path string) ([]Asset, error) {
+	b, err := readBounded(path)
+	if err != nil {
+		return nil, fmt.Errorf("sbom %s: %w", path, err)
+	}
+	name := filepath.Base(path)
+	return CycloneDX(b, strings.TrimSuffix(name, filepath.Ext(name)), name)
 }
 
 // CycloneDX returns one asset per component of the document, sorted. source

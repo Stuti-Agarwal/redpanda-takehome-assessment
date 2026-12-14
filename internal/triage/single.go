@@ -200,15 +200,6 @@ func (p *Pipeline) deployment(rec cve.Record, f Facts) string {
 	return string(b)
 }
 
-// singleRepairMessage sends a rejected answer back with the reasons. The
-// answer was written by a model that had just read untrusted text, so it is
-// wrapped as data like any other source, and cut to a bounded length.
-func singleRepairMessage(previous string, problems []string) string {
-	return wrapUntrusted("your previous answer", truncate(previous, 2000)) +
-		"\n\nThat answer failed these checks:\n- " + strings.Join(problems, "\n- ") +
-		"\n\nReturn the corrected JSON object only. Remove anything you cannot support with an exact quote from the sources."
-}
-
 // ask makes the one call, and one repair call if the first answer fails the
 // schema or evidence guard. ok is false when the second answer fails too.
 // The error is only ever a failed model call.
@@ -257,7 +248,7 @@ func (p *Pipeline) ask(ctx context.Context, rec cve.Record, sources []Source, f 
 			guard(res, failed, "fail", detail)
 			return checked{}, false, nil
 		}
-		prompt, step = user+"\n\n"+singleRepairMessage(raw, problems), "repair"
+		prompt, step = user+"\n\n"+repairMessage(raw, problems), "repair"
 	}
 	return checked{}, false, nil // not reached
 }
@@ -280,7 +271,9 @@ func (p *Pipeline) runSingle(ctx context.Context, rec cve.Record, sources []Sour
 		// rationale. The priority comes from the rules and the publisher's
 		// own product data.
 		res.AssetClass = cve.ClassUnknown
-		p.extractionFailed(ctx, &res, sc, holders, facts, "The model's answer failed validation twice; decided by rules and needs a human look.")
+		if err := p.extractionFailed(ctx, &res, sc, holders, facts, "The model's answer failed validation twice; decided by rules and needs a human look."); err != nil {
+			return cve.Result{}, false, err
+		}
 		return res, false, nil
 	}
 	res.AssetClass = got.class
@@ -296,6 +289,7 @@ func (p *Pipeline) runSingle(ctx context.Context, rec cve.Record, sources []Sour
 	if err != nil {
 		return cve.Result{}, false, err
 	}
+	markRepoOrg(res.Sources, res.Match.Assets)
 	guard(&res, GuardInventory, map[bool]string{false: "not_in_inventory", true: "in_inventory"}[facts.InInventory], "")
 
 	bounded, outcome := boundPriority(got.priority, facts)

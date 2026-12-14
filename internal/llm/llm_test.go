@@ -134,6 +134,8 @@ func TestCompleteErrors(t *testing.T) {
 		t.Errorf("connection refused: err = %v, want a transient error", err)
 	} else if !Unavailable(err) {
 		t.Errorf("connection refused: err = %v, want Unavailable", err)
+	} else if Reason(err) != "other" {
+		t.Errorf("connection refused: reason %q, want other", Reason(err))
 	}
 	// A timeout is not marked: the call may be slow because of the record.
 	slow := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { time.Sleep(200 * time.Millisecond) }))
@@ -141,6 +143,17 @@ func TestCompleteErrors(t *testing.T) {
 	cfg.BaseURL, cfg.Timeout = slow.URL, 20*time.Millisecond
 	if _, err := New(cfg, nil).Complete(context.Background(), "s", "u", nil); err == nil || Unavailable(err) {
 		t.Errorf("timeout: err = %v, want a transient error that is not Unavailable", err)
+	} else if Reason(err) != "timeout" {
+		t.Errorf("timeout: reason %q, want timeout", Reason(err))
+	}
+	// Reason labels the verify failure metric.
+	for status, want := range map[int]string{429: "rate_limit", 500: "5xx", 503: "5xx", 404: "other", 400: "other"} {
+		if got := Reason(classify(status, nil)); got != want {
+			t.Errorf("status %d: reason %q, want %q", status, got, want)
+		}
+	}
+	if Reason(context.DeadlineExceeded) != "timeout" || Reason(ErrOpen) != "other" {
+		t.Errorf("deadline: %q, breaker open: %q", Reason(context.DeadlineExceeded), Reason(ErrOpen))
 	}
 	if !Unavailable(ErrOpen) {
 		t.Error("ErrOpen must be Unavailable")

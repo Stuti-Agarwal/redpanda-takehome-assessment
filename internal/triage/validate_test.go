@@ -337,8 +337,8 @@ func TestNothingStatedIsNotAFailedCheck(t *testing.T) {
 }
 
 // "X and below" names an upper bound. A model that writes X as the lower
-// bound would clear every version under X, so the bound is moved.
-func TestUpperBoundWrittenAsLowerBoundIsMoved(t *testing.T) {
+// bound would clear every version under X, so the range is asked about.
+func TestUpperBoundWrittenAsLowerBoundIsAsked(t *testing.T) {
 	sources := []Source{{Name: "nvd", Text: "Versions 3.13.2 and below allow a zip bomb. Jenkins 2.441 and earlier, LTS 2.426.2 and earlier is affected. " +
 		"Widget through 4.1.7 is affected. Gadget 6.1.0 through 6.1.27 and 9.0.0 and later are affected. " +
 		"Gizmo up to and including 1.4.2 is affected. Doohickey 7.0 or earlier is affected. Thing <= 2.11.0 is affected. " +
@@ -358,30 +358,33 @@ func TestUpperBoundWrittenAsLowerBoundIsMoved(t *testing.T) {
 	e := cve.Extraction{Product: "Widget", AttackVector: "network", AffectedRanges: []cve.Range{{From: "3.13.2"}},
 		Evidence: []cve.Evidence{{Field: "affected_ranges", Quote: "Versions 3.13.2 and below allow a zip bomb", Source: "nvd"}}}
 	clean, _, _, errs := ValidateExtraction(e, sources)
-	if len(errs) != 0 || len(clean.AffectedRanges) != 1 || clean.AffectedRanges[0] != (cve.Range{ToIncl: "3.13.2"}) {
-		t.Errorf("ranges %+v, errs %v; want one range with to_incl 3.13.2", clean.AffectedRanges, errs)
+	if qs := boundQuestions(clean); len(errs) != 0 || len(qs) != 1 || qs[0].version != "3.13.2" || clean.AffectedRanges[0] != e.AffectedRanges[0] {
+		t.Errorf("ranges %+v, errs %v, questions %+v; want the range kept and asked about 3.13.2", clean.AffectedRanges, errs, qs)
 	}
 }
 
 // The same wording written as an exclusive bound would leave X itself out,
-// so the bound is made inclusive. A real "before X" is left alone.
-func TestUpperBoundWrittenAsExclusiveIsMoved(t *testing.T) {
-	sources := []Source{{Name: "nvd", Text: "Versions 3.13.2 and below allow a zip bomb. Gadget before 6.1.28 is affected. Whatsit up to 3.2.1 (exclusive) is affected."}}
+// so it is asked about too. A real "before X" is not, nor "up to X
+// (exclusive)" read as before X; read as from X, it is. Only the range's own
+// quote counts: the "and below" sentence about 6.1.28 in the same source does
+// not make the range quoted as "before 6.1.28" a question.
+func TestBoundWordedOtherwiseIsAsked(t *testing.T) {
+	sources := []Source{{Name: "nvd", Text: "Versions 3.13.2 and below allow a zip bomb. Gadget before 6.1.28 is affected. Whatsit up to 3.2.1 (exclusive) is affected. Gizmo 6.1.28 and below is not affected."}}
 	for _, c := range []struct {
-		in, want cve.Range
-		quote    string
+		in    cve.Range
+		quote string
+		asked bool
 	}{
-		{cve.Range{ToExcl: "3.13.2"}, cve.Range{ToIncl: "3.13.2"}, "Versions 3.13.2 and below allow a zip bomb"},
-		{cve.Range{ToExcl: "6.1.28"}, cve.Range{ToExcl: "6.1.28"}, "Gadget before 6.1.28 is affected"},
-		// "up to X (exclusive)" leaves X out, whichever bound the model put it in.
-		{cve.Range{ToExcl: "3.2.1"}, cve.Range{ToExcl: "3.2.1"}, "Whatsit up to 3.2.1 (exclusive) is affected"},
-		{cve.Range{From: "3.2.1"}, cve.Range{ToExcl: "3.2.1"}, "Whatsit up to 3.2.1 (exclusive) is affected"},
+		{cve.Range{ToExcl: "3.13.2"}, "Versions 3.13.2 and below allow a zip bomb", true},
+		{cve.Range{ToExcl: "6.1.28"}, "Gadget before 6.1.28 is affected", false},
+		{cve.Range{ToExcl: "3.2.1"}, "Whatsit up to 3.2.1 (exclusive) is affected", false},
+		{cve.Range{From: "3.2.1"}, "Whatsit up to 3.2.1 (exclusive) is affected", true},
 	} {
 		e := cve.Extraction{Product: "Gadget", AttackVector: "network", AffectedRanges: []cve.Range{c.in},
 			Evidence: []cve.Evidence{{Field: "affected_ranges", Quote: c.quote, Source: "nvd"}}}
 		clean, _, _, errs := ValidateExtraction(e, sources)
-		if len(errs) != 0 || len(clean.AffectedRanges) != 1 || clean.AffectedRanges[0] != c.want {
-			t.Errorf("%+v: ranges %+v, errs %v; want %+v", c.in, clean.AffectedRanges, errs, c.want)
+		if qs := boundQuestions(clean); len(errs) != 0 || len(clean.AffectedRanges) != 1 || clean.AffectedRanges[0] != c.in || (len(qs) == 1) != c.asked {
+			t.Errorf("%+v: ranges %+v, errs %v, questions %+v; want it kept, asked %v", c.in, clean.AffectedRanges, errs, qs, c.asked)
 		}
 	}
 }

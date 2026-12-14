@@ -1,6 +1,6 @@
 // Complete against an httptest server: request shape, schema passed through, auth header and reasoning_effort only when set.
 // Status-code classification table (a 404 while a model downloads is transient) and Ping.
-// MaxConcurrency bounds the calls in flight and a cancelled waiter gives up without calling.
+// MaxConcurrency bounds the calls in flight and a cancelled waiter gives up without calling; Yield runs once the slot is taken.
 // Breaker opens, rejects while open, stays open on a failed probe and closes after a successful one; a 429 opens it and Wait needs an answered completion.
 
 package llm
@@ -373,6 +373,32 @@ func TestMaxConcurrencyBoundsCallsInFlight(t *testing.T) {
 	}
 	if calls.Load() != 10 {
 		t.Errorf("server saw %d calls, want 10 (the cancelled waiter must not call)", calls.Load())
+	}
+}
+
+// Yield runs after the slot is taken, so this lane's other calls queue
+// behind the check instead of passing it early and being sent once the slot
+// frees; a call that gives up while held never reaches the server or the
+// breaker.
+func TestYieldRunsInsideTheSlot(t *testing.T) {
+	s := newServer(t, 200, completion)
+	cfg := s.cfg()
+	cfg.MaxConcurrency = 1
+	breaker := &Breaker{Failures: 1, Cooldown: time.Hour}
+	c := New(cfg, breaker)
+	c.Yield = func(ctx context.Context) error {
+		if len(c.slots) != 1 {
+			t.Error("Yield ran before the call took its slot")
+		}
+		return ctx.Err()
+	}
+	if _, err := c.Complete(context.Background(), "s", "u", nil); err != nil || s.calls != 1 {
+		t.Fatalf("yield passed: err %v, calls %d; want nil, 1", err, s.calls)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := c.Complete(ctx, "s", "u", nil); !errors.Is(err, context.Canceled) || s.calls != 1 || breaker.Open() {
+		t.Errorf("cancelled while held: err %v, calls %d, breaker open %v; want Canceled, 1, false", err, s.calls, breaker.Open())
 	}
 }
 

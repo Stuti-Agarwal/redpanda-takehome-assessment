@@ -57,7 +57,7 @@ x-worker-env: &worker-env
   # Empty: the worker derives them from RETRY_ATTEMPTS and BREAKER_COOLDOWN (internal/config, LoadWorker).
   VERIFY_RETRY_MAX: ${VERIFY_RETRY_MAX:-}
   VERIFY_RETRY_BACKOFF: ${VERIFY_RETRY_BACKOFF:-}
-  # Two pages must fit the 8192-token context: (8192 - 1024 answer - 886 rest of prompt - 1041 repair) / 2 pages x 2.79 chars/token (densest page measured) = 7311, rounded down.
+  # Two pages must fit the 8192-token context: (8192 - 1024 answer - 886 rest of prompt - 1041 repair) / 2 pages x 2.79 chars/token (densest page measured) = 7311, rounded down. The worker refuses to start when the sum exceeds LLM_MIN_CONTEXT (internal/config).
   FETCH_MAX_CHARS: ${FETCH_MAX_CHARS:-7300}
   LOG_LEVEL: ${LOG_LEVEL:-info}
   PPROF_ENABLED: ${PPROF_ENABLED:-false}
@@ -300,9 +300,14 @@ services:
       NVD_OFFLINE: ${NVD_OFFLINE:-0}
       NVD_PAGE_SIZE: ${NVD_PAGE_SIZE:-2000}
       NVD_POLL_OVERLAP_SECONDS: ${NVD_POLL_OVERLAP_SECONDS:-300}
+      # Routing thresholds (enrich_route.yaml steps 3 and 5; retriage.yaml).
+      # rule: a record NVD first published more than 30 days ago is old news unless it is exploited or names a product we run.
       MAX_AGE_DAYS: ${MAX_AGE_DAYS:-30}
+      # rule: a KEV add with no stored record is chased from NVD for two weeks (at most 64 calls per CVE, retriage.yaml).
       KEV_RECENT_DAYS: ${KEV_RECENT_DAYS:-14}
+      # 7.0 is where CVSS v3.1's qualitative scale starts High (FIRST, CVSS v3.1 specification, Qualitative Severity Rating Scale); rule: a vendor-only or product-less record needs High or Critical to reach the model.
       CVSS_STANDARD: ${CVSS_STANDARD:-7.0}
+      # rule: a 10% EPSS probability of exploitation in the next 30 days (FIRST's definition of the score) is enough to jump the queue.
       EPSS_PRIORITY: ${EPSS_PRIORITY:-0.1}
       NVD_SAMPLE_PATH: ${NVD_SAMPLE_PATH:-/seed/nvd_demo.json}
       # 90% of mem_limit 512m, Connect's own rule for its benchmark runs
@@ -335,6 +340,8 @@ services:
       <<: *worker-env
       LANE_TOPIC: cve.standard
       GROUP_ID: triage-standard
+      # Strict precedence: each model call waits while triage-priority has records left (docs/tradeoffs.md).
+      YIELD_TO_GROUP_ID: triage-priority
 
   api:
     <<: *go-service

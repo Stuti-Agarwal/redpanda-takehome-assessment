@@ -84,6 +84,7 @@ pipeline:
                     headers:
                       User-Agent: ${HTTP_USER_AGENT:cve-triage/0.1}
                     rate_limit: nvd
+                    # rule: one CVE by id, as small an answer as ingest_nvd's count call, so the same 30 s; a failed fetch waits for its next send.
                     timeout: 30s
                     retries: 4
                     backoff_on: [429, 503]

@@ -93,7 +93,7 @@ func TestRetriageWhenTheAffectedSetChanges(t *testing.T) {
 	first := run(t, with(holders), acme)
 	skipped := func(s setup) bool {
 		t.Helper()
-		s.seen = fakeSeen{hash: first.InputHash, prompt: Prompts, priority: "P1"}
+		s.seen = fakeSeen{hash: first.InputHash, prompt: Prompts, model: first.Model, priority: "P1"}
 		_, skip, err := s.pipeline(t).Run(context.Background(), acme)
 		if err != nil {
 			t.Fatal(err)
@@ -120,7 +120,7 @@ func TestRetriageWhenTheAffectedSetChanges(t *testing.T) {
 	s := base
 	one := run(t, s, acme)
 	s.reach = twoRepos(cve.No, cve.No)
-	s.seen = fakeSeen{hash: one.InputHash, prompt: Prompts}
+	s.seen = fakeSeen{hash: one.InputHash, prompt: Prompts, model: one.Model}
 	if _, skip, _ := s.pipeline(t).Run(context.Background(), acme); skip {
 		t.Error("a changed verdict in the second repository did not cause a re-triage")
 	}

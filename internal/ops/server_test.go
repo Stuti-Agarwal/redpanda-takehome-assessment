@@ -1,6 +1,7 @@
 // Tests for the operational endpoints.
 // /healthz answers while the process lives; /readyz follows the injected check.
 // Get fails on a non-200 answer and on a port nothing listens on.
+// The healthcheck timeouts nest: readyz < Probe < compose's healthcheck.
 
 package ops
 
@@ -9,7 +10,10 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
 )
@@ -53,5 +57,47 @@ func TestGet(t *testing.T) {
 	srv.Close()
 	if err := Get(context.Background(), addr, "/ok"); err == nil {
 		t.Error("closed port must fail")
+	}
+}
+
+// TestHealthcheckTimeoutChain guards readyTimeout < probeTimeout < the
+// timeout of every compose healthcheck that runs a binary's Probe. A silent
+// edit to one of them makes healthchecks flap or report nothing useful.
+func TestHealthcheckTimeoutChain(t *testing.T) {
+	if readyTimeout >= probeTimeout {
+		t.Errorf("readyTimeout %v must be under probeTimeout %v", readyTimeout, probeTimeout)
+	}
+	b, err := os.ReadFile("../../docker-compose.yml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(string(b), "\n")
+	probes := 0
+	for i, line := range lines {
+		if !strings.Contains(line, `"healthcheck"`) {
+			continue
+		}
+		probes++
+		// The block's timeout follows its test line, before the next key at
+		// the healthcheck's own indent.
+		var timeout time.Duration
+		for _, next := range lines[i+1:] {
+			v, found := strings.CutPrefix(strings.TrimSpace(next), "timeout:")
+			if found {
+				if timeout, err = time.ParseDuration(strings.TrimSpace(v)); err != nil {
+					t.Fatalf("docker-compose.yml:%d: %v", i+1, err)
+				}
+				break
+			}
+			if strings.HasSuffix(strings.TrimSpace(next), ":") {
+				break
+			}
+		}
+		if probeTimeout >= timeout {
+			t.Errorf("docker-compose.yml:%d: healthcheck timeout %v must be above probeTimeout %v", i+1, timeout, probeTimeout)
+		}
+	}
+	if probes == 0 {
+		t.Fatal("no compose healthcheck runs a binary's Probe; the chain is unchecked")
 	}
 }

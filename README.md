@@ -181,10 +181,11 @@ Needs Go on the host (the version in `go.mod`) and Docker for the Connect tests.
 | `make test-go` | `go test -race -count=1 ./...`. Set `TEST_DSN` to a Postgres superuser DSN to include the store and sink SQL tests; they work in their own schema (`cvetriage_test`) and leave other tables alone |
 | `make test-connect` | The Connect unit tests under `connect/tests/`, in the pinned Connect image |
 | `make lint` | gofmt, `go vet`, golangci-lint v2.16.0 with its default linters and Connect lint of every pipeline and tool. `.golangci.yml` has no exclusions and no baseline, so every finding fails. Run `make tools` once if it is missing |
+| `make e2e` | End-to-end checks (`e2e/`) on a live stack of its own (compose project `uc1-e2e`): offline first start, KEV precedence, an EPSS outage, the model-down and poison drills with `replay-dlq`, live mode with NVD unreachable, and your own repository. Needs the model on the host's Ollama at an 8192-token context and Docker with about 11 GiB; about 13 minutes with the model already on the host. Not in CI |
 | `make tools` | Builds the pinned golangci-lint (v2.16.0) into ./bin with go install, downloading it through the Go module proxy. make lint and the pre-commit hook use ./bin first, else golangci-lint on PATH |
 | `make hooks` | Opt-in pre-commit hook: gofmt and golangci-lint on the staged Go packages; links .git/hooks/pre-commit and leaves core.hooksPath alone, so the secrets hook still runs |
 
-CI (`.github/workflows/ci.yml`) runs `make lint`, `make test` (with the SQL tests against a Postgres 16 service container) and `govulncheck ./...` on every push and pull request. It installs the same golangci-lint, checked against its release checksum. It does not run the model or the evaluation.
+CI (`.github/workflows/ci.yml`) runs `make lint`, `make test` (with the SQL tests against a Postgres 16 service container) and `govulncheck ./...` on every push and pull request. It installs the same golangci-lint, checked against its release checksum. It does not run the model, the evaluation or `make e2e`.
 
 ## Write-up
 

@@ -106,3 +106,12 @@ func TestFixFor(t *testing.T) {
 		}
 	}
 }
+
+func TestUnaffected(t *testing.T) {
+	rs := []cve.Range{{From: "0", ToExcl: "6.10"}, {From: "6.12.93", ToIncl: "6.12.*"}, {From: "7.1", ToIncl: "*"}}
+	for v, want := range map[string]bool{"6.9": true, "6.10": false, "6.12.92": false, "6.12.93": true, "6.12.200": true, "6.13.1": false, "6.120.1": false, "7.1": true, "8.0": true, "abc": false} {
+		if got := Unaffected(v, rs); got != want {
+			t.Errorf("Unaffected(%q) = %v, want %v", v, got, want)
+		}
+	}
+}

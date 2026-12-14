@@ -167,6 +167,7 @@ tests:
             - affectedData:
                 - vendor: Fortinet
                   product: FortiOS
+                  defaultStatus: affected
                   versions:
                     - {version: "7.0.0", lessThan: "7.0.5", status: affected}
                     - {version: "7.2.0", lessThanOrEqual: "7.2.3"}
@@ -187,6 +188,9 @@ tests:
                 ranges:
                   - {from: "7.0.0", to_excl: "7.0.5", to_incl: ""}
                   - {from: "7.2.0", to_excl: "", to_incl: "7.2.3"}
+                default_status: affected
+                unaffected:
+                  - {from: "7.0.5", to_excl: "", to_incl: ""}
             reason: ""
             version: 1765533600123
             signals: {kev: true, epss: 0, cvss_version: "3.1", cvss_score: 9.8}

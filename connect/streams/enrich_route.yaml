@@ -43,6 +43,15 @@ pipeline:
             "from": v.version.or(""),
             "to_excl": v.lessThan.or(""),
             "to_incl": v.lessThanOrEqual.or("")
+          }),
+          # The worker reads a lone version as a start, not an exact version,
+          # when the default is affected, and a version in an unaffected
+          # range as not affected (the Linux CNA lists fixes this way).
+          "default_status": d.defaultStatus.or(""),
+          "unaffected": d.versions.or([]).filter(v -> v.status.or("") == "unaffected").map_each(v -> {
+            "from": v.version.or(""),
+            "to_excl": v.lessThan.or(""),
+            "to_incl": v.lessThanOrEqual.or("")
           })
         })
         root.reason = this.reason.or("")

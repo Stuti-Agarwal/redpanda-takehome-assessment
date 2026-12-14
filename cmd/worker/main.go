@@ -66,6 +66,14 @@ func main() {
 	}
 }
 
+// sameServer reports whether the verifier calls the main model server: an
+// unset VERIFY_BASE_URL means the main one, and a trailing slash is the same
+// URL. It reads the setting as configured, so it holds however the verifier
+// client was built.
+func sameServer(verify, main string) bool {
+	return verify == "" || strings.TrimRight(verify, "/") == strings.TrimRight(main, "/")
+}
+
 func run(ctx context.Context, getenv func(string) string) error {
 	cfg, err := config.LoadWorker(getenv)
 	if err != nil {
@@ -287,12 +295,4 @@ func run(ctx context.Context, getenv func(string) string) error {
 		return ops.ListenAndServe(ctx, cfg.OpsAddr, ops.Handler(prometheus.DefaultGatherer, ready, cfg.Pprof))
 	})
 	return g.Wait()
-}
-
-// sameServer reports whether the verifier calls the main model server: an
-// unset VERIFY_BASE_URL means the main one, and a trailing slash is the same
-// URL. It reads the setting as configured, so it holds however the verifier
-// client was built.
-func sameServer(verify, main string) bool {
-	return verify == "" || strings.TrimRight(verify, "/") == strings.TrimRight(main, "/")
 }

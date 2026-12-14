@@ -27,8 +27,16 @@ pipeline:
             })
         - unarchive:
             format: json_array
-    - mapping: |
-        root = if errored() { deleted() }
+    # A failed fetch or an unreadable snapshot writes nothing; the next run
+    # heals it. Counted, so a run of failures can be alerted on.
+    - catch:
+        - log:
+            level: WARN
+            message: 'KEV fetch failed: ${! error() }'
+        - metric:
+            type: counter
+            name: kev_fetch_failures
+        - mapping: root = deleted()
 
 output:
   broker:

@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -309,8 +311,8 @@ func TestOfflineSkipsGoModGraph(t *testing.T) {
 		t.Fatal(err)
 	}
 	payments := sources[0]
-	// Every name is on the skip list, so OSV is not asked when online either.
-	online := options{skip: osv.Skip{regexp.MustCompile(`^.*$`)}}
+	// OSV is answered by a stand-in.
+	online := options{osv: osv.Client{HTTP: &http.Client{Transport: noAdvisories{}}}}
 	if _, err := scanSource(context.Background(), payments, online); err != nil || calls == 0 {
 		t.Fatalf("online: %d go mod graph runs, %v", calls, err)
 	}
@@ -351,4 +353,76 @@ func TestCarriedSnapshotsTakeOwnerAndServiceFromTheConfig(t *testing.T) {
 			t.Errorf("%s: owner %q service %q, config says %q %q", s.Name, s.Owner, s.Service, want.Owner, want.Service)
 		}
 	}
+}
+
+// Each file is replaced whole, never rewritten in place: a run killed
+// mid-write must not leave a truncated scan.json that every later run
+// fails to read, and a reader that opened a file before the write keeps
+// reading a whole file.
+func TestAllReplacesItsFilesWhole(t *testing.T) {
+	stubGo(t)
+	out := t.TempDir()
+	open := map[string]*os.File{}
+	for _, name := range []string{"scan.json", "reach.json", "inventory.json"} {
+		if err := os.WriteFile(filepath.Join(out, name), []byte("{}\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		f, err := os.Open(filepath.Join(out, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer f.Close()
+		open[name] = f
+	}
+	if err := all([]string{"-config", "../../seed/repos.json", "-out", out, "-offline"}); err != nil {
+		t.Fatal(err)
+	}
+	for name, f := range open {
+		if b, _ := io.ReadAll(f); string(b) != "{}\n" {
+			t.Errorf("%s was rewritten in place: an earlier reader now sees %d bytes of the new file", name, len(b))
+		}
+		if fi, err := os.Stat(filepath.Join(out, name)); err != nil || fi.Mode().Perm() != 0o644 {
+			t.Errorf("%s: %v %v", name, fi, err)
+		}
+	}
+	if left, _ := filepath.Glob(filepath.Join(out, "*.tmp")); len(left) > 0 {
+		t.Errorf("temporary files left behind: %v", left)
+	}
+}
+
+// A go.mod listing a module on the -osv-skip list is not given to go mod
+// graph, which would ask the module proxy for it by name; another go.mod of
+// the same repository still is.
+func TestSkipListHoldsGoModGraph(t *testing.T) {
+	stubGo(t)
+	var graphed []string
+	goModGraph = func(_ context.Context, dir string) ([]byte, error) {
+		b, err := os.ReadFile(filepath.Join(dir, "go.mod"))
+		graphed = append(graphed, strings.SplitN(string(b), "\n", 2)[0])
+		return nil, err
+	}
+	root := t.TempDir()
+	for name, req := range map[string]string{"billing": "git.corp.example/ledger v1.2.0", "web": "golang.org/x/text v0.3.5"} {
+		dir := filepath.Join(root, name)
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module example.com/"+name+"\n\ngo 1.22\n\nrequire "+req+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	o := options{osv: osv.Client{HTTP: &http.Client{Transport: noAdvisories{}}}, skip: osv.Skip{regexp.MustCompile(`^git\.corp\.example/.*$`)}}
+	if _, err := scanSource(context.Background(), Source{Name: "r", Path: root}, o); err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"module example.com/web"}; !reflect.DeepEqual(graphed, want) {
+		t.Errorf("go mod graph ran for %q, want %q", graphed, want)
+	}
+}
+
+// noAdvisories answers an OSV batch of one query with no advisories.
+type noAdvisories struct{}
+
+func (noAdvisories) RoundTrip(*http.Request) (*http.Response, error) {
+	return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{"results":[{}]}`)), Header: http.Header{}}, nil
 }

@@ -13,13 +13,16 @@ import (
 )
 
 // parseTOMLLock reads poetry.lock and uv.lock. Both write, for every locked
-// package, a [[package]] table whose first keys are name and version. Poetry
+// package, a [[package]] table whose first keys are name and version. A
+// package from this machine (uv's source key, Poetry's [package.source]
+// type) is not listed: it is this repository's code, not a PyPI package. Poetry
 // also says whether only dev groups need it; uv.lock does not (that needs a
 // walk from the project's dev-dependencies), so its packages are never dev.
 func parseTOMLLock(b []byte) ([]Asset, error) {
 	var (
 		out     []Asset
 		in      bool // inside a [[package]] table, before any of its sub-tables
+		source  bool // inside its [package.source], where Poetry says where it came from
 		name    string
 		version string
 		local   bool
@@ -51,18 +54,16 @@ func parseTOMLLock(b []byte) ([]Asset, error) {
 				if err := flush(); err != nil {
 					return nil, err
 				}
-				in, seen = true, true
+				in, seen, source = true, true, false
 			} else if !strings.HasPrefix(line, "[package.") && !strings.HasPrefix(line, "[[package.") {
 				if err := flush(); err != nil {
 					return nil, err
 				}
-				in = false
+				in, source = false, false
 			} else {
 				in = false // a sub-table: its keys are not the package's own
+				source = line == "[package.source]"
 			}
-			continue
-		}
-		if !in {
 			continue
 		}
 		key, value, ok := strings.Cut(line, "=")
@@ -70,6 +71,16 @@ func parseTOMLLock(b []byte) ([]Asset, error) {
 			continue
 		}
 		key, value = strings.TrimSpace(key), strings.TrimSpace(value)
+		if source && key == "type" {
+			// Poetry: a directory is code of this repository. A file (a wheel
+			// on disk), git, url and legacy (another index) are still installs
+			// of a named package, so they stay listed.
+			local = strings.Trim(value, `"'`) == "directory"
+			continue
+		}
+		if !in {
+			continue
+		}
 		switch key {
 		case "name":
 			name = strings.Trim(value, `"'`)
@@ -114,7 +125,7 @@ func parseUVLock(b []byte) ([]Asset, error) {
 	}
 	dev := uvDev(b)
 	for i := range out {
-		out[i].Dev = dev[pep503(out[i].Package)]
+		out[i].Dev = dev[PEP503(out[i].Package)]
 	}
 	return out, nil
 }
@@ -136,7 +147,7 @@ func uvDev(b []byte) map[string]bool {
 	names := func(line string) (out []string) {
 		for _, part := range strings.Split(line, `name = "`)[1:] {
 			n, _, _ := strings.Cut(part, `"`)
-			out = append(out, pep503(n))
+			out = append(out, PEP503(n))
 		}
 		return out
 	}
@@ -154,7 +165,7 @@ func uvDev(b []byte) map[string]bool {
 			inArray = !strings.HasPrefix(line, "]")
 			edges[name] = append(edges[name], names(line)...)
 		case table == "package" && key == "name":
-			name = pep503(strings.Trim(value, `"'`))
+			name = PEP503(strings.Trim(value, `"'`))
 		case table == "package" && key == "source" && uvLocal(value):
 			runtime = append(runtime, name)
 		case table == "package" && key == "dependencies":
@@ -222,7 +233,7 @@ func pyprojectDirect(b []byte) map[string]bool {
 			requirement = requirement[:i]
 		}
 		if requirement != "" {
-			direct[pep503(requirement)] = true
+			direct[PEP503(requirement)] = true
 		}
 	}
 	for _, line := range strings.Split(string(b), "\n") {
@@ -259,8 +270,8 @@ func pyprojectDirect(b []byte) map[string]bool {
 	return direct
 }
 
-// pep503 is the form PyPI compares names in: lowercase, with "-", "_" and
+// PEP503 is the form PyPI compares names in: lowercase, with "-", "_" and
 // "." equal.
-func pep503(name string) string {
+func PEP503(name string) string {
 	return strings.ToLower(strings.NewReplacer("_", "-", ".", "-").Replace(name))
 }

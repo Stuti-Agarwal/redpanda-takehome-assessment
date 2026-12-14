@@ -78,8 +78,11 @@ groups:
 
       - alert: P1AlertRejected
         # The alerts sink dead-letters only a payload the webhook refuses (400,
-        # 413, 415, 422) or a record with no cve_id or triaged_at: that P1
-        # reached nobody until `make replay-dlq`.
+        # 413, 415, 422) or a record with no cve_id or triaged_at; either way
+        # that P1 reached nobody. A refused payload carries dlq-topic, so
+        # `make replay-dlq` sends it again once the payload is fixed. A record
+        # with no cve_id or triaged_at has no dlq-topic, so replay-dlq skips
+        # it: the worker wrote a bad result, a bug to report with the record.
         expr: increase(triage_alerts_dead_lettered[1h]) > 0
         for: 0m
         annotations:

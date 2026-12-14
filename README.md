@@ -492,7 +492,7 @@ Capacity:
 | Topic | Partitions | Kept | Holds |
 |---|---|---|---|
 | `cve.raw` | 12 | compacted | Latest NVD record per CVE. Stamped by the broker (LogAppendTime); that time is the version the results sink guards on |
-| `cve.priority`, `cve.standard` | 3 | 7 days | Work for the model. Three, because the model is the limit, not the broker |
+| `cve.priority`, `cve.standard` | 3 | compacted | Work for the model, keyed by CVE: a newer record for a CVE supersedes the older one. Three, because the model is the limit, not the broker |
 | `cve.ignored` | 12 | 30 days | Records the rules skipped, for audit |
 | `kev.events` | 12 | compacted | CISA known-exploited entries |
 | `triage.results` | 12 | compacted | Latest result per CVE |

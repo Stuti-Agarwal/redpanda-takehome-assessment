@@ -58,11 +58,16 @@ verify() {
 # whichever producer wrote the record.
 create cve.raw -p 12 -c cleanup.policy=compact -c message.timestamp.type=LogAppendTime
 create kev.events triage.results -p 12 -c cleanup.policy=compact
-# Work queues and audit trails: kept for a fixed time.
+# The lanes are compacted too: every producer (enrich_route, retriage,
+# resend) keys a lane record by its CVE id, and a newer record for the same
+# CVE supersedes the older one, so the worker needs only the latest. Nothing
+# expires a record a worker has not read yet: compaction drops an unread one
+# only once a newer record for the same CVE follows it, and the worker reads that.
 # The lanes feed the model, which is the bottleneck: three partitions are
 # three workers' worth of parallelism, and LLM_MAX_CONCURRENCY bounds the
 # calls below that. Partitions can be added later, never removed.
-create cve.priority cve.standard -p 3 -c retention.ms=$((7 * day))
+create cve.priority cve.standard -p 3 -c cleanup.policy=compact
+# Audit trails: kept for a fixed time.
 create cve.ignored -p 12 -c retention.ms=$((30 * day))
 create triage.alerts -p 12 -c retention.ms=$((3 * day))
 create triage.dlq -p 12 -c retention.ms=$((14 * day))

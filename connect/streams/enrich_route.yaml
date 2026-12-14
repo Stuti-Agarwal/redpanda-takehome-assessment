@@ -192,7 +192,9 @@ pipeline:
 
     # 6. A record a step above could not process (a malformed NVD record)
     #    still goes to the lane its metadata names, else to cve.ignored,
-    #    which keeps the error in the enrich-error header.
+    #    which keeps the error in the enrich-error header and, when the
+    #    body is a JSON object, says ignored_reason: processing_error. A
+    #    body that is not JSON is kept as it came.
     - catch:
         - log:
             level: WARN
@@ -202,6 +204,8 @@ pipeline:
             name: enrich_record_errors
         - mapping: |
             meta "enrich-error" = error()
+            let ignored = !["priority", "standard"].contains(@lane.or(""))
+            root = if $ignored && this.catch(null).type() == "object" { this.merge({"ignored_reason": "processing_error"}) } else { content() }
 
 output:
   switch:

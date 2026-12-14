@@ -321,12 +321,18 @@ tests:
           bloblang: '!this.exists("ignored_reason")'
 
   # A record that cannot be processed is not an EPSS failure: it carries the
-  # error that stopped it, for the cve.ignored header.
-  - name: a record that is not JSON goes to cve.ignored with the error
+  # error that stopped it, for the cve.ignored header, and a JSON one says
+  # why it was ignored.
+  - name: a record that cannot be processed goes to cve.ignored with the error
     target_processors: '../streams/enrich_route.yaml#/pipeline/processors'
     mocks: *epss
     input_batch:
       - metadata: {kafka_timestamp_ms: 1, kafka_key: a, test_epss: "0.9"}
         content: 'not json'
+      - metadata: {kafka_timestamp_ms: 2, kafka_key: b, test_epss: "0.9"}
+        json_content: {id: CVE-2026-10070, descriptions: "not a list"}
     output_batches:
       - - bloblang: 'meta("enrich-error").or("").contains("parse as json") && meta("lane").or("") == ""'
+          content_equals: not json
+        - json_contains: {id: CVE-2026-10070, ignored_reason: processing_error}
+          bloblang: 'meta("enrich-error").or("").contains("this.affected") && !["priority", "standard"].contains(@lane.or(""))'

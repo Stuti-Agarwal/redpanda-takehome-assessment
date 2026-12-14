@@ -133,6 +133,8 @@ make repo-check             # writes seed/images/, seed/inventory.json, seed/rea
 INVENTORY_PATH=/seed/inventory.json REACH_PATH=/seed/reach.json VULNS_PATH=/seed/vulns.json FIX_MANIFEST_DIR=/seed/sample-repo make up-offline
 ```
 
+`scan` builds and runs on Linux and macOS only: it opens each manifest with `O_NOFOLLOW`, so it never follows a link out of the repository, and Windows has no such flag.
+
 | Step | Command | What it proves | What it does not |
 |---|---|---|---|
 | Image packages | `scan image` | which OS and language packages an image holds, at which version | whether any of them runs |

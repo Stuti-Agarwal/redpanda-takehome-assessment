@@ -19,6 +19,9 @@ missing() { keys cve.priority > /tmp/uc1.want; keys cve.standard >> /tmp/uc1.wan
             sort -u /tmp/uc1.want | comm -23 - /tmp/uc1.have | tr '\n' ' '; }
 drained() { [ "$(lag triage-priority)" = 0 ] && [ "$(lag triage-standard)" = 0 ] && [ "$(lag sink-results)" = 0 ]; }
 state()   { echo "results=$(count triage.results) rows=$(pg 'select count(*) from triage') dlq=$(count triage.dlq) lag=$(lag triage-priority)/$(lag triage-standard)"; }
+# KEV reruns that never landed: retriage set the kev column when it sent the record, but the stored result still says signals.kev false.
+# One query on columns the sink writes from the same result, so no migration. internal/store/stuck_kev_test.go runs this line against Postgres.
+stuck_kev="select cve_id from triage where kev and not coalesce((payload->'signals'->>'kev')::bool, false) order by cve_id"
 
 case "${1:-}" in
 status)
@@ -26,6 +29,8 @@ status)
   pg "select status, priority, count(*) from triage group by 1, 2 order by 1, 2"
   echo "board=$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:${API_PORT:-8080}/") api=$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:${API_PORT:-8080}/api/cves")"
   echo "lane CVEs without a row: $(missing)"
+  # List only: `make retriage-all` re-runs them (the kev table changes their input hash).
+  echo "KEV reruns not landed: $(pg "$stuck_kev" | tr '\n' ' ')"
   ;;
 
 worker-kill)

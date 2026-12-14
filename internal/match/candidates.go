@@ -62,7 +62,7 @@ func (inv *Inventory) Candidates(vendors []string, product string) (out []Asset,
 			}
 		}
 	}
-	if len(out) > 0 || len(inv.byProduct[inv.normalize(product)]) > 0 {
+	if len(out) > 0 || len(inv.byProduct[inv.Normalize(product)]) > 0 {
 		return out, false
 	}
 	w := words(product)
@@ -92,17 +92,17 @@ func FirstWord(pkg string) string {
 }
 
 // ownerAliases spells a package owner the way CVE records spell its vendor.
-// It is kept apart from the inventory's alias table because normalize also
+// It is kept apart from the inventory's alias table because Normalize also
 // renames product names, and "springframework" there would rename the
 // product "Spring Framework". Each entry needs a real measured miss:
 // springframework is the Maven group of spring-core, whose CVEs name the
 // vendor "Spring" (CVE-2026-41840 in eval/nvd_eval.json).
 var ownerAliases = map[string]string{"springframework": "spring"}
 
-// owner normalises a vendor or an owner segment for owns: normalize, then
+// owner normalises a vendor or an owner segment for owns: Normalize, then
 // ownerAliases.
 func (inv *Inventory) owner(name string) string {
-	c := inv.normalize(name)
+	c := inv.Normalize(name)
 	if to, ok := ownerAliases[c]; ok {
 		return to
 	}

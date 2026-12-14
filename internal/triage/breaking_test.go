@@ -85,7 +85,7 @@ func TestBreakingVerdict(t *testing.T) {
 		"major confirmed stays yes":          {"pypi", "2.3.3", "3.0.0", flask, breakingJSON("yes", quoteRemoved, ""), cve.BreakYes, "rules", "major version 2 to 3", 1},
 		"major, fabricated quote: stays yes": {"pypi", "2.3.3", "3.0.0", jinja, breakingJSON("no", "No breaking changes in this release", ""), cve.BreakYes, "rules", "quotes are not in them", 1},
 		"fabricated quote":                   {"pypi", "0.3.5", "0.4.0", jinja, breakingJSON("no", "No breaking changes in this release", ""), cve.BreakLikely, "rules", "answer was unclear or its quotes are not in them", 1},
-		"quote too short":                    {"pypi", "0.3.5", "0.4.0", jinja, breakingJSON("no", "fix release", ""), cve.BreakLikely, "rules", "unclear", 1},
+		"quote is only the package name":     {"pypi", "0.3.5", "0.4.0", flask, breakingJSON("yes", "Flask", ""), cve.BreakLikely, "rules", "unclear", 1},
 		"no quote":                           {"pypi", "0.3.5", "0.4.0", jinja, `{"breaking":"no","quotes":[],"must_change":""}`, cve.BreakLikely, "rules", "unclear", 1},
 		"unclear":                            {"pypi", "0.3.5", "0.4.0", jinja, breakingJSON("unclear", quoteFixOnly, ""), cve.BreakLikely, "rules", "unclear", 1},
 		"not JSON":                           {"pypi", "0.3.5", "0.4.0", jinja, "no, it is fine", cve.BreakLikely, "rules", "unclear", 1},

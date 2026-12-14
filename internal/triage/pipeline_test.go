@@ -9,12 +9,15 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"cvetriage/internal/cve"
+	llmpkg "cvetriage/internal/llm"
 	"cvetriage/internal/match"
 	"cvetriage/internal/osv"
 	"cvetriage/internal/reach"
@@ -28,17 +31,20 @@ type fakeLLM struct {
 	errs    map[string]error
 	errsFor map[string]int // when set for a step, its error applies to the first n calls only
 	calls   map[string]int
-	users   []string // every user prompt, in order
+	users   []string            // every user prompt, in order
+	prompts map[string][]string // the user prompts of each step, in order
 }
 
 func (f *fakeLLM) Complete(_ context.Context, system, user string, _ []byte) (string, error) {
 	step := map[string]string{routeSystem: "route", extractSystem: "extract", extractVerifySystem: "verify", decideSystem: "decide", singleSystem: "single", linkSystem: "link", breakingSystem: "breaking", notesSystem: "notes", fixLineSystem: "fixline"}[system]
 	if f.calls == nil {
 		f.calls = map[string]int{}
+		f.prompts = map[string][]string{}
 	}
 	n := f.calls[step]
 	f.calls[step]++
 	f.users = append(f.users, user)
+	f.prompts[step] = append(f.prompts[step], user)
 	if err := f.errs[step]; err != nil && (f.errsFor[step] == 0 || n < f.errsFor[step]) {
 		return "", err
 	}
@@ -467,6 +473,29 @@ func TestVerifyRetry(t *testing.T) {
 
 // A result that went to review because verify never ran is stored like any
 // other: when the input is replayed after the outage, the stored hash and
+// A verifier that shares the main model's breaker gets ErrOpen while the
+// breaker is open. Only the consumer's gate probes and closes it, so a
+// verify retry would be refused again: the record is held like any other
+// call refused by the breaker, with no second try and no verify_error.
+func TestVerifyBreakerOpenHoldsRecord(t *testing.T) {
+	llm := goodLLM(0.9, "P2")
+	verifier := &fakeLLM{errs: map[string]error{"verify": fmt.Errorf("model call: %w", llmpkg.ErrOpen)}}
+	var outcomes []string
+	s := setup{llm: llm, verifier: verifier, verify: retry.Policy{Attempts: 3, Base: time.Millisecond, Max: time.Millisecond},
+		observe: func(c Call) {
+			if c.Step == "verify" {
+				outcomes = append(outcomes, c.Outcome)
+			}
+		}}
+	_, _, err := s.pipeline(t).Run(context.Background(), acme)
+	if !errors.Is(err, llmpkg.ErrOpen) || retry.IsPermanent(err) {
+		t.Fatalf("err = %v, want ErrOpen, not permanent (a permanent error is dead-lettered)", err)
+	}
+	if verifier.calls["verify"] != 1 || len(outcomes) != 0 {
+		t.Errorf("verify calls %d, outcomes %v; want 1 call and no verify outcome", verifier.calls["verify"], outcomes)
+	}
+}
+
 // prompt version make the worker skip it, so the sink sees no second write.
 // (The sink keeps one row per CVE and adds history only when the priority or
 // status changes: TestSinkUpsertVersionGuard in internal/store.)
@@ -482,6 +511,66 @@ func TestVerifyErrorReplayIsSkipped(t *testing.T) {
 	_, skip, err := setup{llm: llm, verifier: healthy, verify: policy, seen: seen}.pipeline(t).Run(context.Background(), acme)
 	if err != nil || !skip || llm.total()+healthy.total() != 0 {
 		t.Errorf("replay: skip=%v err=%v after %d model calls; want a skip with none", skip, err, llm.total()+healthy.total())
+	}
+	// The next re-triage (here a changed record) verifies it again.
+	changed := acme
+	changed.Description += " Updated."
+	agrees := &fakeLLM{answers: map[string][]string{"verify": {extractionJSON("Acme Server", 0.9, "5.3.50")}}}
+	res, skip, err = setup{llm: goodLLM(0.9, "P2"), verifier: agrees, verify: policy, seen: seen}.pipeline(t).Run(context.Background(), changed)
+	if err != nil || skip || agrees.calls["verify"] != 1 || res.Status != cve.StatusPublished {
+		t.Errorf("re-triage: skip=%v err=%v verify calls %d status %s; want one verify and published", skip, err, agrees.calls["verify"], res.Status)
+	}
+}
+
+// A range no accepted quote holds is dropped after every repair. The stored
+// result names it by field and index among its failed checks, so the drop
+// is not silent, and a second extraction runs.
+func TestDroppedVersionIsAFailedCheck(t *testing.T) {
+	var e cve.Extraction
+	if err := json.Unmarshal([]byte(extractionJSON("Acme Server", 0.9, "5.3.50")), &e); err != nil {
+		t.Fatal(err)
+	}
+	e.AffectedRanges = append(e.AffectedRanges, cve.Range{From: "5.3.50", ToExcl: "6.1.0"}) // 6.1.0 is in no quote
+	answer, _ := json.Marshal(e)
+	llm := goodLLM(0.9, "P2")
+	llm.answers["extract"] = []string{string(answer)}
+	llm.answers["verify"] = []string{string(answer)}
+	page := slices.Clone(advisory) // the advisory with one more version in its text
+	page[0].Text += " Version 6.1.0 added LDAP login."
+	res := run(t, setup{llm: llm, docs: page}, acme)
+	if !slices.ContainsFunc(res.FailedChecks, func(r string) bool { return strings.HasSuffix(r, ": affected_ranges[1]") }) || llm.calls["verify"] == 0 {
+		t.Errorf("failed checks %q, verify calls %d; want affected_ranges[1] named and a second extraction", res.FailedChecks, llm.calls["verify"])
+	}
+	if len(res.Extraction.AffectedRanges) != 1 {
+		t.Errorf("ranges %+v, want the quoted one only", res.Extraction.AffectedRanges)
+	}
+}
+
+// A version no source holds is dropped by the older source check; it too is
+// a failed check that asks for a second extraction, once per value.
+func TestSourceCheckDropIsAFailedCheck(t *testing.T) {
+	var e cve.Extraction
+	if err := json.Unmarshal([]byte(extractionJSON("Acme Server", 0.9, "5.3.50")), &e); err != nil {
+		t.Fatal(err)
+	}
+	e.FixedVersions = append(e.FixedVersions, "9.9.9")                                     // in no source
+	e.AffectedRanges = append(e.AffectedRanges, cve.Range{From: "7.0.0", ToExcl: "7.9.9"}) // both bounds in no source
+	answer, _ := json.Marshal(e)
+	llm := goodLLM(0.9, "P2")
+	llm.answers["extract"] = []string{string(answer)}
+	llm.answers["verify"] = []string{string(answer)}
+	res := run(t, setup{llm: llm, docs: advisory}, acme)
+	var drops []string
+	for _, r := range res.FailedChecks {
+		if strings.HasPrefix(r, reasonDropped) {
+			drops = append(drops, strings.TrimPrefix(r, reasonDropped))
+		}
+	}
+	if !slices.Equal(drops, []string{"fixed_versions[1]", "affected_ranges[1]"}) || llm.calls["verify"] == 0 {
+		t.Errorf("failed checks %q, verify calls %d; want fixed_versions[1] and affected_ranges[1] once each and a second extraction", res.FailedChecks, llm.calls["verify"])
+	}
+	if !slices.Equal(res.Extraction.FixedVersions, []string{"5.3.50"}) || len(res.Extraction.AffectedRanges) != 1 {
+		t.Errorf("extraction %+v, want the sourced values only", res.Extraction)
 	}
 }
 
@@ -1092,10 +1181,10 @@ func TestNameOnlyMatchGoesToReview(t *testing.T) {
 			if res.Decision.Priority != c.priority {
 				t.Errorf("%s (%s): priority %s, want %s: a name-only match must not move it", name, mode, res.Decision.Priority, c.priority)
 			}
-			if c.review && (res.Status != cve.StatusReview || res.ReviewReason != nameOnlyReason) {
+			if c.review && (res.Status != cve.StatusReview || !strings.Contains(res.ReviewReason, nameOnlyReason)) {
 				t.Errorf("%s (%s): status %s, reason %q; want review as a name-only match", name, mode, res.Status, res.ReviewReason)
 			}
-			if !c.review && res.ReviewReason == nameOnlyReason {
+			if !c.review && strings.Contains(res.ReviewReason, nameOnlyReason) {
 				t.Errorf("%s (%s): sent to review as name-only although the vendor agrees", name, mode)
 			}
 		}
@@ -1117,7 +1206,7 @@ func TestScanLiftsTheVendorNameCheck(t *testing.T) {
 			llm.answers["single"] = []string{singleJSON("Acme Server", "P2", 0.9)}
 			res := run(t, setup{llm: llm, docs: advisory, mode: mode, reach: r, assets: []match.Asset{scanned}}, rec)
 			lifted := r != nil
-			if got := res.Match.Assets[0].MatchedBy == ""; got != lifted || (res.ReviewReason == nameOnlyReason) == lifted {
+			if got := res.Match.Assets[0].MatchedBy == ""; got != lifted || strings.Contains(res.ReviewReason, nameOnlyReason) == lifted {
 				t.Errorf("%s, scanned %v: matched_by %q, status %s (%s)", mode, lifted, res.Match.Assets[0].MatchedBy, res.Status, res.ReviewReason)
 			}
 		}
@@ -1332,6 +1421,96 @@ func TestTemplateCodeIsCappedBelowProductCode(t *testing.T) {
 	}
 }
 
+// The repair loop keeps the attempt that backs the most fields, not the one
+// that cleared the fewest: an answer whose only claim was cleared holds less
+// than one that backs two fields and loses two.
+func TestExtractKeepsTheMostBackedAttempt(t *testing.T) {
+	unbacked := `{"product":"Acme Server","attack_vector":"network","mitigation":"Block port 80","evidence":[{"field":"mitigation","quote":"block the port at the firewall","source":"nvd"}]}`
+	e := cve.Extraction{
+		Product: "Acme Server", AttackVector: "network",
+		AffectedRanges: []cve.Range{{ToExcl: "5.3.50"}}, FixedVersions: []string{"5.3.50"},
+		Preconditions: []string{"admin login"}, Mitigation: "Block port 80",
+		Evidence: []cve.Evidence{
+			{Field: "affected_ranges", Quote: quoteAffected, Source: "nvd"},
+			{Field: "fixed_versions", Quote: quoteFixed, Source: "nvd"},
+		},
+	}
+	b, _ := json.Marshal(e)
+	llm := &fakeLLM{answers: map[string][]string{"extract": {unbacked, string(b)}}}
+	got, err := setup{llm: llm}.pipeline(t).extract(context.Background(), llm, acme, []Source{{Name: "nvd", Text: acme.Description}}, false)
+	if err != nil || !got.ok {
+		t.Fatalf("extract: ok=%v err=%v", got.ok, err)
+	}
+	if got.backed != 2 || len(got.ext.FixedVersions) != 1 {
+		t.Errorf("kept claimed %d backed %d, fixed %v; want the attempt that backs 2", got.claimed, got.backed, got.ext.FixedVersions)
+	}
+}
+
+// The publisher's product list stops at the first 10 entries; it used to
+// skip only the 11th and list every one after it.
+func TestPublisherProductsStopsAtTen(t *testing.T) {
+	var rec cve.Record
+	for i := range 12 {
+		rec.Affected = append(rec.Affected, cve.Affected{Vendor: "acme", Product: fmt.Sprintf("p%d", i)})
+	}
+	got := publisherProducts(rec)
+	if n := strings.Count(got, "\n") + 1; n != 10 || strings.Contains(got, "p11") {
+		t.Errorf("listed %d products:\n%s\nwant p0 to p9", n, got)
+	}
+}
+
+// The NVD description goes through the same Sanitize as fetched advisories:
+// a zero-width or bidirectional control can hide text from a reviewer that
+// the model still reads.
+func TestDescriptionIsSanitized(t *testing.T) {
+	rec := acme
+	rec.Description = "A flaw in Acme Server\u200b allows\u202e remote code execution."
+	llm := &fakeLLM{answers: map[string][]string{"route": {routeVendor}, "extract": {"Sorry, I could not find a product."}}}
+	run(t, setup{llm: llm}, rec)
+	for _, u := range llm.users {
+		if strings.ContainsAny(u, "\u200b\u202e") {
+			t.Fatalf("a prompt kept an invisible character: %q", u)
+		}
+	}
+	if len(llm.users) == 0 || !strings.Contains(llm.users[0], "A flaw in Acme Server allows remote code execution.") {
+		t.Errorf("first prompt lost the description: %q", llm.users)
+	}
+}
+
+// A name-only match adds its reason to the others; it used to replace them,
+// so a reviewer saw one reason where there were several.
+func TestNameOnlyKeepsTheOtherReasons(t *testing.T) {
+	rec := acme
+	rec.Affected = []cve.Affected{{Vendor: "Initech", Product: "Acme Server"}}
+	for _, mode := range []string{ModeMulti, ModeSingle} {
+		llm := goodLLM(0.9, "P2")
+		llm.answers["single"] = []string{singleJSON("Acme Server", "P2", 0.9)}
+		res := run(t, setup{llm: llm, mode: mode}, rec) // no advisory: a reason of its own
+		if res.Status != cve.StatusReview || !strings.HasPrefix(res.ReviewReason, nameOnlyReason+"; ") || !strings.Contains(res.ReviewReason, reasonNoAdvisory) {
+			t.Errorf("%s: status %s, reason %q; want the name-only reason and the missing advisory", mode, res.Status, res.ReviewReason)
+		}
+	}
+}
+
+// A failed extraction still caps an exploited CVE by the class of the code
+// the scan found it in: product code reaches P1, a template P2, a test
+// folder P3. TestExtractionFailure covers KEV with no scan hit.
+func TestExtractionFailureCapsByClass(t *testing.T) {
+	for source, want := range map[string]cve.Priority{"go.mod": cve.P1, "templates/starter/go.mod": cve.P2, "tests/e2e/go.mod": cve.P3} {
+		asset := scanned
+		asset.Source = source
+		index := reach.NewIndex([]reach.Finding{{CVE: acme.ID, Module: "acme.example/server", FoundVersion: "v5.3.10", FixedVersion: "v5.3.50",
+			Reachable: cve.Yes, Symbols: []string{"Parse"}, Repo: "billing", Source: source}})
+		for _, mode := range []string{ModeMulti, ModeSingle} {
+			llm := &fakeLLM{answers: map[string][]string{"route": {routeVendor}, "extract": {"not JSON"}, "single": {"not JSON"}}}
+			res := run(t, setup{llm: llm, kev: fakeKEV{listed: true}, mode: mode, assets: []match.Asset{asset}, reach: index}, acme)
+			if res.Status != cve.StatusExtractionFailed || len(res.Match.Assets) == 0 || res.Decision.Priority != want {
+				t.Errorf("%s (%s): status %s, %d assets, priority %s; want %s", source, mode, res.Status, len(res.Match.Assets), res.Decision.Priority, want)
+			}
+		}
+	}
+}
+
 func TestMarkRepoOrg(t *testing.T) {
 	docs := []cve.Document{
 		{URL: "https://github.com/qax-os/excelize/commit/abc"},
@@ -1355,5 +1534,28 @@ func TestMarkRepoOrg(t *testing.T) {
 	}
 	if want := []string{cve.EvidenceRepoOrg, "", "", cve.EvidenceNVDTag, "", "", ""}; !slices.Equal(got, want) {
 		t.Errorf("evidence %q, want %q", got, want)
+	}
+}
+
+// An answer cache never holds more than maxMemo answers, however many
+// distinct questions a long-running worker is asked, and a stored answer
+// for a key already held replaces it without dropping another.
+func TestMemoIsBounded(t *testing.T) {
+	var c memo
+	for i := range 2 * maxMemo {
+		c.Store(strconv.Itoa(i), i)
+	}
+	if n := len(c.m); n != maxMemo {
+		t.Fatalf("memo holds %d answers, want %d", n, maxMemo)
+	}
+	if _, ok := c.Load(strconv.Itoa(2*maxMemo - 1)); !ok {
+		t.Error("the newest answer was dropped")
+	}
+	for k := range c.m {
+		c.Store(k, "again")
+		break
+	}
+	if n := len(c.m); n != maxMemo {
+		t.Errorf("replacing a held key changed the size to %d", n)
 	}
 }

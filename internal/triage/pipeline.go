@@ -9,6 +9,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -16,7 +17,9 @@ import (
 	"time"
 
 	"cvetriage/internal/cve"
+	"cvetriage/internal/fetch"
 	"cvetriage/internal/graph"
+	"cvetriage/internal/llm"
 	"cvetriage/internal/match"
 	"cvetriage/internal/osv"
 	"cvetriage/internal/reach"
@@ -44,7 +47,44 @@ type Deps struct {
 }
 
 // Cache holds the same-package, breaking-change and release-notes fix answers.
-type Cache struct{ links, breaks, notes sync.Map }
+type Cache struct{ links, breaks, notes memo }
+
+// maxMemo caps each answer cache. An answer is at most one model reply,
+// LLM_MAX_TOKENS (1,024) tokens at about 4 bytes each, so 4 KiB. A full cache
+// holds 1,024 x 4 KiB = 4 MiB and the three about 12 MiB, under 5% of the
+// worker's 256 MiB mem_limit (docker-compose.yml; the worker sets no GOMEMLIMIT).
+// shortcut: past the cap an arbitrary answer is dropped and its question is
+// asked again; move the caches to Postgres before a second replica.
+const maxMemo = 1024
+
+// memo is a map safe for concurrent use that drops an arbitrary entry when a
+// new key would pass maxMemo. A dropped answer only costs a model call.
+type memo struct {
+	mu sync.Mutex
+	m  map[string]any
+}
+
+func (c *memo) Load(key string) (any, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	v, ok := c.m[key]
+	return v, ok
+}
+
+func (c *memo) Store(key string, v any) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.m == nil {
+		c.m = map[string]any{}
+	}
+	if _, ok := c.m[key]; !ok && len(c.m) >= maxMemo {
+		for k := range c.m { // map order is unspecified: an arbitrary entry goes
+			delete(c.m, k)
+			break
+		}
+	}
+	c.m[key] = v
+}
 
 // Options are the tunable parts of the pipeline.
 type Options struct {
@@ -108,11 +148,11 @@ type Pipeline struct {
 	d Deps
 	o Options
 	// links caches same-package answers; see SamePackages.
-	links *sync.Map
+	links *memo
 	// breaks caches breaking-change answers; see Breaking.
-	breaks *sync.Map
+	breaks *memo
 	// notes caches release-notes fix answers; see FixFromNotes.
-	notes *sync.Map
+	notes *memo
 }
 
 // New returns a Pipeline.
@@ -207,7 +247,9 @@ func (p *Pipeline) Run(ctx context.Context, rec cve.Record) (res cve.Result, ski
 
 	// Enrich: the advisory text is what the feed does not include.
 	docs := p.d.Fetcher.Advisories(ctx, rec.References, firstVendor(rec))
-	sources := []Source{{Name: "nvd", Text: rec.Description}}
+	// Cleaned like a fetched advisory; the length cap is the text's own, so
+	// nothing is cut.
+	sources := []Source{{Name: "nvd", Text: fetch.Sanitize(rec.Description, len(rec.Description))}}
 	if listed := publisherProducts(rec); listed != "" {
 		sources = append(sources, Source{Name: "publisher product list", Text: listed})
 	}
@@ -291,13 +333,10 @@ func (p *Pipeline) Run(ctx context.Context, rec cve.Record) (res cve.Result, ski
 	res.Decision.Rationale += holdersNote(res.Match.BlastRadius) + classNote(facts, res.Match)
 
 	// Step 6: check and branch.
-	action, failed := check(rec, class, got.ext, got.claimed, got.backed, docs)
+	action, failed := check(rec, class, got.ext, got.claimed, got.backed, got.dropped, docs)
 	action, failed = withMatchChecks(action, failed, facts, res.Match)
 	res.FailedChecks = failed
 	switch {
-	case nameOnly(res.Match):
-		res.Status = cve.StatusReview
-		res.ReviewReason = nameOnlyReason
 	case action == Publish:
 		res.Status = cve.StatusPublished
 	case action == Review:
@@ -308,17 +347,30 @@ func (p *Pipeline) Run(ctx context.Context, rec cve.Record) (res cve.Result, ski
 		// step is tried again (VerifyRetry), and if it never runs the result
 		// goes to review, unless the worker is shutting down. A 4xx the
 		// request itself causes (retry.Permanent) goes to review at once.
+		// A verifier on the main model's breaker gets ErrOpen while it is
+		// open, and only the consumer's gate probes and closes it, so a
+		// retry here would be refused again: the record is held instead,
+		// like any other call the breaker refuses.
 		var agreed bool
+		var refused error
 		tries := 0
 		err := retry.Do(ctx, p.o.VerifyRetry, func(ctx context.Context) error {
 			tries++
 			var err error
-			if agreed, err = p.verify(ctx, rec, sources, got.ext); err != nil && ctx.Err() == nil {
+			agreed, err = p.verify(ctx, rec, sources, got.ext)
+			switch {
+			case errors.Is(err, llm.ErrOpen):
+				refused = err
+				return retry.Permanent(err)
+			case err != nil && ctx.Err() == nil:
 				p.observe(Call{Step: "verify", Outcome: OutcomeVerifyFailed, Err: err, CVE: rec.ID, Attempt: tries})
 			}
 			return err
 		})
 		switch {
+		case refused != nil:
+			// Not wrapped in Permanent: the consumer dead-letters those.
+			return cve.Result{}, false, refused
 		case err != nil && ctx.Err() != nil:
 			return cve.Result{}, false, err
 		case err != nil:
@@ -686,7 +738,12 @@ func (p *Pipeline) lookupHits(rec cve.Record) []cve.AssetHit {
 func publisherProducts(rec cve.Record) string {
 	var b strings.Builder
 	for i, a := range rec.Affected {
-		if i == 10 || a.Product == "" || a.Product == "n/a" {
+		// shortcut: only the first 10 entries are listed, to keep a long
+		// affected list from crowding the advisory text; measure before raising it.
+		if i == 10 {
+			break
+		}
+		if a.Product == "" || a.Product == "n/a" {
 			continue
 		}
 		fmt.Fprintf(&b, "vendor: %s; product: %s\n", a.Vendor, a.Product)

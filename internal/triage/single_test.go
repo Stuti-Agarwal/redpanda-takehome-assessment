@@ -7,6 +7,7 @@ package triage
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -69,7 +70,7 @@ func TestSingleRepairsOnce(t *testing.T) {
 		t.Fatalf("calls = %d, status = %s; want 2 calls and a published result", llm.total(), res.Status)
 	}
 	repair := llm.users[1]
-	if !strings.Contains(repair, "<<<SOURCE your previous answer>>>") || !strings.Contains(repair, `version "9.9.9" does not appear in the sources`) {
+	if !strings.Contains(repair, "<<<SOURCE your previous answer>>>") || !strings.Contains(repair, `fixed_versions: fixed_versions[0] does not appear in the sources`) {
 		t.Errorf("repair prompt does not carry the wrapped answer and the reason:\n%s", repair)
 	}
 }
@@ -341,6 +342,21 @@ func TestSinglePromptShowsTheCallPath(t *testing.T) {
 		if got := strings.Contains(llm.users[0], `"code_scan_found_a_call_path": true`); got != c.want {
 			t.Errorf("reachable finding %v: call path in prompt %v", c.want, got)
 		}
+	}
+}
+
+// The single-call prompt lists at most 10 of the assets the publisher's
+// product matches.
+func TestDeploymentListsTenAssets(t *testing.T) {
+	var assets []match.Asset
+	for i := range 12 {
+		assets = append(assets, match.Asset{Name: fmt.Sprintf("svc%d", i), Vendor: "Acme", Product: "Acme Server", Version: "5.3.10"})
+	}
+	var got struct {
+		Assets []struct{ Name string } `json:"assets_we_run_matching_the_publisher_product"`
+	}
+	if err := json.Unmarshal([]byte(setup{assets: assets}.pipeline(t).deployment(acme, Facts{})), &got); err != nil || len(got.Assets) != 10 {
+		t.Errorf("listed %d assets (%v), want 10", len(got.Assets), err)
 	}
 }
 

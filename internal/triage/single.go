@@ -27,7 +27,9 @@ const (
 // single-v5.2: the same text; a CVE pinned only in template code is at most P2.
 // single-v5.4: the prompt states that P1 rule; DEPLOYMENT shows a call path
 // (after single-v5.3 on fix/path-classes).
-const SinglePromptVersion = "single-v5.4"
+// single-v5.5: repair problems name a value by field and index, never by
+// its text, and a version no accepted quote contains is dropped on its own.
+const SinglePromptVersion = "single-v5.5"
 
 // maxSourceChars caps each source text in the one prompt. Advisory pages
 // are already cut by the fetcher; this also bounds the feed's description.
@@ -87,7 +89,8 @@ type singleAnswer struct {
 type checked struct {
 	class           cve.AssetClass
 	ext             cve.Extraction
-	claimed, backed int // quote counts from ValidateExtraction
+	claimed, backed int      // quote counts from ValidateExtraction
+	dropped         []string // values dropped one by one, as field[index]
 	priority        cve.Priority
 	rationale       string
 }
@@ -181,6 +184,8 @@ func (p *Pipeline) deployment(rec cve.Record, f Facts) string {
 	assets := []asset{}
 	for _, a := range rec.Affected {
 		for _, hit := range p.d.Inventory.Lookup(a.Vendor, a.Product) {
+			// shortcut: the same cap of 10 as the publisher product list, not
+			// measured; the decision rests on the match, not on this list.
 			if len(assets) < 10 {
 				assets = append(assets, asset{hit.Name, hit.Product, hit.Version, hit.Notes})
 			}
@@ -214,7 +219,7 @@ func (p *Pipeline) ask(ctx context.Context, rec cve.Record, sources []Source, f 
 		var kept checked // the cleaned answer, when the product survived the checks
 		if len(problems) == 0 {
 			clean, claimed, backed, errs := ValidateExtraction(ans.Extraction, sources)
-			kept = checked{class, clean, claimed, backed, priority, truncate(strings.TrimSpace(ans.Rationale), maxRationale)}
+			kept = checked{class, clean, claimed, backed, dropped(errs), priority, truncate(strings.TrimSpace(ans.Rationale), maxRationale)}
 			if len(errs) == 0 {
 				guard(res, GuardSchema, "pass", "")
 				guard(res, GuardEvidence, "pass", "")
@@ -305,17 +310,14 @@ func (p *Pipeline) runSingle(ctx context.Context, rec cve.Record, sources []Sour
 	res.Match.BlastRadius = blastRadius(holders, res.Match.Assets)
 	res.Decision.Rationale += holdersNote(res.Match.BlastRadius) + classNote(facts, res.Match)
 
-	action, failed := check(rec, got.class, got.ext, got.claimed, got.backed, res.Sources)
+	action, failed := check(rec, got.class, got.ext, got.claimed, got.backed, got.dropped, res.Sources)
 	action, failed = withMatchChecks(action, failed, facts, res.Match)
 	res.FailedChecks = failed
 	guard(&res, GuardConfidence, string(action), "")
 	switch {
 	case outcome == "disagree":
 		res.Status = cve.StatusReview
-		res.ReviewReason = fmt.Sprintf("the model's priority (%s) is more than one level from the rule-based priority (%s)", got.priority, final)
-	case nameOnly(res.Match):
-		res.Status = cve.StatusReview
-		res.ReviewReason = nameOnlyReason
+		res.ReviewReason = strings.Join(append([]string{fmt.Sprintf("the model's priority (%s) is more than one level from the rule-based priority (%s)", got.priority, final)}, failed...), "; ")
 	case action == Publish:
 		res.Status = cve.StatusPublished
 	case action == Review:

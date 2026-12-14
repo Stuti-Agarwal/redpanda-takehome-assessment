@@ -32,12 +32,14 @@ const (
 	reasonNoPublisher   = "the CVE's publisher lists no product to compare the extracted product with"
 	reasonUnclassified  = "the router could not classify the CVE"
 	reasonNoAdvisory    = "no advisory page was read, only the NVD description"
+	reasonDropped       = "a version no source or no accepted evidence quote contains was dropped: "
 )
 
 // check runs every check on one validated extraction and returns the action
 // and the reasons of the checks that failed. claimed and backed are the
-// quote counts from ValidateExtraction; docs are the advisory pages read.
-func check(rec cve.Record, class cve.AssetClass, ext cve.Extraction, claimed, backed int, docs []cve.Document) (Action, []string) {
+// quote counts from ValidateExtraction; dropped names the values it dropped
+// one by one, as field[index]; docs are the advisory pages read.
+func check(rec cve.Record, class cve.AssetClass, ext cve.Extraction, claimed, backed int, dropped []string, docs []cve.Document) (Action, []string) {
 	var review, verify []string
 	switch {
 	case claimed > 0 && backed == 0:
@@ -46,6 +48,9 @@ func check(rec cve.Record, class cve.AssetClass, ext cve.Extraction, claimed, ba
 		verify = append(verify, reasonSomeQuotes)
 	case claimed == 0:
 		verify = append(verify, reasonNothingStated)
+	}
+	for _, d := range dropped {
+		verify = append(verify, reasonDropped+d)
 	}
 	switch publisherLists(rec, ext.Product) {
 	case cve.No:
@@ -100,6 +105,9 @@ const (
 //     found and what the recheck said.
 func withMatchChecks(action Action, failed []string, f Facts, m cve.Match) (Action, []string) {
 	var review []string
+	if nameOnly(m) {
+		review = append(review, nameOnlyReason)
+	}
 	if kept := keptNames(m); kept != "" {
 		review = append(review, reasonKeptOnKEV+truncate(kept, 200))
 	}

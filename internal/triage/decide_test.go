@@ -97,10 +97,16 @@ func TestCheck(t *testing.T) {
 		"shorter product name": {acme, cve.ClassVendorProduct, "acme server 5", 2, 2, page, Publish, nil},
 	} {
 		ext.Product = c.product
-		got, reasons := check(c.rec, c.class, ext, c.claimed, c.backed, c.docs)
+		got, reasons := check(c.rec, c.class, ext, c.claimed, c.backed, nil, c.docs)
 		if got != c.want || !slices.Equal(reasons, c.reasons) {
 			t.Errorf("%s: %s %q, want %s %q", name, got, reasons, c.want, c.reasons)
 		}
+	}
+	// A value dropped on its own is a verify reason, named by field and index.
+	ext.Product = "Acme Server"
+	if got, reasons := check(acme, cve.ClassVendorProduct, ext, 2, 2, []string{"affected_ranges[1]"}, page); got != Verify ||
+		!slices.Equal(reasons, []string{reasonDropped + "affected_ranges[1]"}) {
+		t.Errorf("a dropped value: %s %q", got, reasons)
 	}
 }
 
@@ -117,6 +123,7 @@ func TestWithMatchChecks(t *testing.T) {
 	unclearPkg.NameChecks = []cve.NameCheck{{Product: "Next.js", Ecosystem: "npm", Package: "nextjs", Verdict: "unclear"}}
 	openEnded := cve.Match{Assets: []cve.AssetHit{{Name: "billing", Version: "5.3.10", Repo: "billing", Affected: cve.Yes, OpenEnded: "no GitHub repository is known for the package"}}}
 	confirmed := cve.Match{Assets: []cve.AssetHit{{Name: "billing", Version: "5.3.10", Repo: "billing", Affected: cve.Yes, OpenEnded: "no GitHub repository is known for the package", ConfirmedBy: "govulncheck"}}}
+	otherVendor := cve.Match{Assets: []cve.AssetHit{{Name: "billing", Repo: "billing", Affected: cve.Yes, MatchedBy: cve.MatchedByNameOnly}}}
 	unreached := "a scan of billing found no call path to the vulnerable code"
 	for name, c := range map[string]struct {
 		action Action
@@ -136,6 +143,7 @@ func TestWithMatchChecks(t *testing.T) {
 		"open-ended, scanner named the fix": {Publish, nil, ran, confirmed, Publish, ""},
 		"verify becomes review":             {Verify, []string{reasonNoAdvisory}, notRan, noCallPath, Review, unreached},
 		"after an existing review":          {Review, []string{reasonNoQuote}, ran, nameOnlyPkg, Review, reasonNameOnlyPackage},
+		"other vendor's name, after verify": {Verify, []string{reasonNoAdvisory}, ran, otherVendor, Review, nameOnlyReason},
 	} {
 		got, reasons := withMatchChecks(c.action, c.failed, c.f, c.m)
 		if got != c.want {

@@ -44,7 +44,7 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-      # The SHA-256 is the linux-amd64 line of golangci-lint-2.16.0-checksums.txt on the v2.16.0 release.
+      # The SHA-256 is the linux-amd64 line of golangci-lint-2.16.0-checksums.txt on the v2.16.0 release. Keep VERSION equal to GOLANGCI_LINT_VERSION in the Makefile.
       - name: install golangci-lint
         env:
           VERSION: 2.16.0

@@ -75,8 +75,10 @@ test-go:
 test-connect: inventory
 	$(CONNECT) test /c/tests/enrich_route_test.yaml /c/tests/sink_results_test.yaml /c/tests/retriage_test.yaml
 
-# golangci-lint must be v2.16.0, the version CI installs; .golangci.yml reports only findings new since the phase branch.
+# .golangci.yml reports only findings new since the phase branch. The version matches the one ci.yml installs.
+GOLANGCI_LINT_VERSION = 2.16.0
 lint: inventory
+	@golangci-lint version 2>/dev/null | grep -q "has version $(GOLANGCI_LINT_VERSION) " || { echo "make lint needs golangci-lint v$(GOLANGCI_LINT_VERSION) on PATH (the version CI pins); install it with: go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v$(GOLANGCI_LINT_VERSION)"; exit 1; }
 	@test -z "$$(gofmt -l .)" || (gofmt -l . && exit 1)
 	go vet ./...
 	golangci-lint run ./...

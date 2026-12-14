@@ -1,0 +1,21 @@
+# Connect unit tests for ingest_nvd. The cursor read and the http call are mocked; no network or database is used.
+# Failure: a failed poll writes nothing, so the cursor is not moved and the next poll retries the window.
+# The catch also counts the failure in `nvd_poll_failures`; `connect test` cannot read metrics, so the count is not asserted here.
+# Run with `connect test` (see `make test-connect`).
+
+tests:
+  - name: a failed NVD poll produces no output
+    target_processors: '../streams/ingest_nvd.yaml#/pipeline/processors'
+    mocks:
+      /pipeline/processors/0/try/0:
+        mapping: 'root.start = "2026-12-01T00:00:00Z"'
+      /pipeline/processors/0/try/2/branch/processors/0:
+        mapping: 'root = throw("connection refused")'
+      # Never reached; replaced only because they need the cursors cache and the nvd rate limit, which this test does not load.
+      /pipeline/processors/0/try/3:
+        mapping: 'root = this'
+      /pipeline/processors/0/try/6:
+        mapping: 'root = this'
+    input_batch:
+      - content: '{}'
+    output_batches: []

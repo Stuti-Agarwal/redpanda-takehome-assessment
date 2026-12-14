@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"os"
 	"slices"
+	"strings"
 	"time"
 
 	"cvetriage/internal/graph"
@@ -47,14 +48,23 @@ func fileKeys(inventory, reachPath, vulnsPath string) ([][2]string, error) {
 	}
 	var cves []string
 	if reachPath != "" {
-		var r reach.Report
+		var (
+			r        reach.Report
+			unpinned []string
+		)
 		if err := readJSON(reachPath, &r); err != nil {
 			return nil, err
 		}
 		for _, f := range r.Findings {
 			if slices.ContainsFunc(idx.ByPackage(f.Repo, f.Module), f.Pins) {
 				cves = append(cves, f.CVE)
+			} else {
+				unpinned = append(unpinned, f.CVE+" "+f.Module)
 			}
+		}
+		if len(unpinned) > 0 {
+			// A stdlib finding pins an asset only in an inventory `scan all` wrote.
+			fmt.Fprintf(os.Stderr, "scan: %d call-path findings tie to no inventory asset and add no key: %s\n", len(unpinned), strings.Join(unpinned, ", "))
 		}
 	}
 	if vulnsPath != "" {

@@ -1,0 +1,92 @@
+# Connect unit tests for ingest_nvd. No network or database is used.
+# Failure: a failed poll writes nothing, so the cursor is not moved and the next poll retries the window.
+# The whole `try` is mocked as one failing step: any failed step (cursor read, count, page fetch) lands in the same
+# `catch`, and the mock keeps this test independent of the steps inside it.
+# Page drift (totalResults changing between pages, or a later page not starting on the last record of the page
+# before) fails the poll the same way. Pages that overlap by one record write each CVE once.
+# The catch also counts the failure in `nvd_poll_failures`; `connect test` cannot read metrics, so the count is not asserted here.
+# Run with `connect test` (see `make test-connect`).
+
+tests:
+  - name: a failed NVD poll produces no output
+    target_processors: '../streams/ingest_nvd.yaml#/pipeline/processors'
+    mocks:
+      /pipeline/processors/0:
+        mapping: 'root = throw("connection refused")'
+    input_batch:
+      - content: '{}'
+    output_batches: []
+
+  # Page drift: five records in the cursor's second, three pages of two. After
+  # page 0 is read, NVD modifies one of its records, which leaves the window:
+  # later pages report totalResults 4 and every index shifts down by one, so
+  # the record that moved from index 2 to 1 is never fetched. The poll must
+  # fail as a whole (no CVE, no cursor) so the next poll retries the window.
+  - name: a window whose totalResults changes between pages is retried
+    target_processors: '../streams/ingest_nvd.yaml#/pipeline/processors'
+    environment:
+      NVD_PAGE_SIZE: "2"
+      NVD_POLL_OVERLAP_SECONDS: "1"
+    mocks:
+      /pipeline/processors/0/try/0/branch/processors/0:
+        mapping: root = "2026-12-01T00:00:00Z"
+      /pipeline/processors/0/try/2/while/processors/1/branch/processors/0: &five_count
+        mapping: root.totalResults = 5
+      /pipeline/processors/0/try/3/branch/processors/0: *five_count
+      /pipeline/processors/0/try/4/switch/0/processors/0:
+        mapping: root = this
+      /pipeline/processors/0/try/6/while/processors/0/branch/processors/0:
+        mapping: |
+          let ids = if this.index == 0 { range(0, 5) } else { [0, 2, 3, 4] }
+          root.totalResults = $ids.length()
+          root.vulnerabilities = $ids.slice(this.index, this.index + this.size).map_each(i -> {"cve": {"id": "CVE-2026-" + (1000 + i).string()}})
+    input_batch:
+      - json_content: {}
+    output_batches: []
+
+  # The same window with nothing changed: pages of two at indexes 0, 1, 2
+  # and 3, each later one starting on the last record of the one before.
+  # Every CVE comes out once, in order.
+  - name: pages that overlap by one record write each CVE once
+    target_processors: '../streams/ingest_nvd.yaml#/pipeline/processors'
+    environment:
+      NVD_PAGE_SIZE: "2"
+      NVD_POLL_OVERLAP_SECONDS: "1"
+    mocks:
+      /pipeline/processors/0/try/0/branch/processors/0:
+        mapping: root = "2026-12-01T00:00:00Z"
+      /pipeline/processors/0/try/2/while/processors/1/branch/processors/0: *five_count
+      /pipeline/processors/0/try/3/branch/processors/0: *five_count
+      /pipeline/processors/0/try/4/switch/0/processors/0:
+        mapping: root = this
+      /pipeline/processors/0/try/6/while/processors/0/branch/processors/0:
+        mapping: |
+          root.totalResults = 5
+          root.vulnerabilities = range(0, 5).slice(this.index, this.index + this.size).map_each(i -> {"cve": {"id": "CVE-2026-" + (1000 + i).string()}})
+    input_batch:
+      - json_content: {}
+    output_batches:
+      - - json_equals: {id: CVE-2026-1000}
+        - json_equals: {id: CVE-2026-1001}
+        - json_equals: {id: CVE-2026-1002}
+        - json_equals: {id: CVE-2026-1003}
+        - json_equals: {id: CVE-2026-1004}
+
+  # The same check, on the step alone: equal totals and overlapping pages
+  # pass, the overlap written once; a first page that reports more records
+  # than the pages read (the count call answered fewer) fails, since the loop
+  # stopped before the last records; so does a later page that does not
+  # start on the last record of the page before, though the totals match
+  # (one record left the window and another arrived).
+  - name: overlapping pages pass once each; a larger first page or a shifted page fails
+    target_processors: '../streams/ingest_nvd.yaml#/pipeline/processors/0/try/7'
+    environment:
+      NVD_PAGE_SIZE: "2"
+    input_batches:
+      - - json_content: {pages: [{totalResults: 3, vulnerabilities: [{cve: {id: a}}, {cve: {id: b}}]}, {totalResults: 3, vulnerabilities: [{cve: {id: b}}, {cve: {id: c}}]}]}
+      - - json_content: {pages: [{totalResults: 5, vulnerabilities: [{cve: {id: a}}, {cve: {id: b}}]}, {totalResults: 5, vulnerabilities: [{cve: {id: b}}, {cve: {id: c}}]}]}
+      - - json_content: {pages: [{totalResults: 3, vulnerabilities: [{cve: {id: a}}, {cve: {id: b}}]}, {totalResults: 3, vulnerabilities: [{cve: {id: c}}, {cve: {id: d}}]}]}
+    output_batches:
+      - - json_equals: [{id: a}, {id: b}, {id: c}]
+      - - bloblang: errored()
+      - - bloblang: errored()

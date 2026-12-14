@@ -454,6 +454,56 @@ func TestFailedAlertIsSentOnReplay(t *testing.T) {
 	}
 }
 
+// Oldest reports the oldest record in hand across partitions, moves on as
+// records finish, and reports the zero time once none is left.
+func TestOldestIsTheOldestUnfinishedRecord(t *testing.T) {
+	base := time.Unix(1_765_000_000, 0)
+	at := func(r *kgo.Record, sec int) *kgo.Record {
+		r.Timestamp = base.Add(time.Duration(sec) * time.Second)
+		return r
+	}
+	var (
+		mu         sync.Mutex
+		oldest     time.Time
+		seen       = map[int64]time.Time{}
+		in, looked sync.WaitGroup
+	)
+	in.Add(2)
+	looked.Add(2)
+	handle := func(ctx context.Context, r *kgo.Record) ([]*kgo.Record, error) {
+		look := func() {
+			mu.Lock()
+			seen[r.Offset] = oldest
+			mu.Unlock()
+		}
+		if r.Offset == 6 {
+			look()
+			return result(ctx, r)
+		}
+		// The first poll's two records wait for each other before they look
+		// and again after, so both partitions are in hand when they look.
+		in.Done()
+		in.Wait()
+		look()
+		looked.Done()
+		looked.Wait()
+		return result(ctx, r)
+	}
+	c, run := start(t, handle, fetch(at(rec(0, 5), 2), at(rec(1, 9), 1)), fetch(at(rec(0, 6), 3)))
+	c.Oldest = func(ts time.Time) {
+		mu.Lock()
+		oldest = ts
+		mu.Unlock()
+	}
+	if _, err := run(); err != nil {
+		t.Fatal(err)
+	}
+	want := map[int64]time.Time{5: base.Add(time.Second), 9: base.Add(time.Second), 6: base.Add(3 * time.Second)}
+	if fmt.Sprint(seen) != fmt.Sprint(want) || !oldest.IsZero() {
+		t.Errorf("oldest while handling: %v, want %v; after the run: %v, want zero", seen, want, oldest)
+	}
+}
+
 // BeforeBatch runs once per poll, before that poll's records and after
 // every record of the poll before has finished.
 func TestBeforeBatchRunsOncePerPoll(t *testing.T) {
@@ -528,5 +578,68 @@ func TestUnsendableDLQFailsTheRun(t *testing.T) {
 	fake, err := run()
 	if !errors.Is(err, kerr.TopicAuthorizationFailed) || len(fake.events) != 0 {
 		t.Errorf("err %v, events %v", err, fake.events)
+	}
+}
+
+// revokeWhenStarted calls Revoked for partition 0 once its record is in the
+// handler, and returns the events seen when Revoked came back.
+func revokeWhenStarted(c *Consumer, fake *fakeClient, started <-chan struct{}) <-chan []string {
+	seen := make(chan []string, 1)
+	go func() {
+		<-started
+		c.Revoked(context.Background(), nil, map[string][]int32{"cve.priority": {0}})
+		fake.mu.Lock()
+		seen <- append([]string(nil), fake.events...)
+		fake.mu.Unlock()
+	}()
+	return seen
+}
+
+// A rebalance takes partition 0 while its record is in a long model call:
+// the call is cancelled and the record left uncommitted for the new owner,
+// while partition 1 carries on.
+func TestRevokeCancelsTheRecordInFlight(t *testing.T) {
+	started := make(chan struct{})
+	var once sync.Once
+	c, run := start(t, func(ctx context.Context, in *kgo.Record) ([]*kgo.Record, error) {
+		if in.Partition == 0 {
+			once.Do(func() { close(started) })
+			<-ctx.Done() // the model call runs until the partition is revoked
+			return nil, ctx.Err()
+		}
+		return result(ctx, in)
+	}, fetch(rec(0, 5), rec(1, 6)))
+	fake := c.Client.(*fakeClient)
+	seen := revokeWhenStarted(c, fake, started)
+	if _, err := run(); err != nil {
+		t.Fatal(err)
+	}
+	<-seen
+	if got := strings.Join(fake.events, ", "); got != "produce triage.results, commit 1/6" {
+		t.Errorf("events %q, want only partition 1's record produced and committed", got)
+	}
+}
+
+// A record whose call returns as the revoke arrives is finished, and
+// Revoked returns only after its commit, so the new owner starts after it.
+// The next record of the batch is left to the new owner.
+func TestRevokeWaitsForAHandledRecord(t *testing.T) {
+	started := make(chan struct{})
+	c, run := start(t, func(ctx context.Context, in *kgo.Record) ([]*kgo.Record, error) {
+		if in.Offset == 6 {
+			t.Error("the record after the revoke was started")
+			return nil, nil
+		}
+		close(started)
+		<-ctx.Done() // the answer arrives just as the revoke does
+		return result(ctx, in)
+	}, fetch(rec(0, 5), rec(0, 6)))
+	fake := c.Client.(*fakeClient)
+	seen := revokeWhenStarted(c, fake, started)
+	if _, err := run(); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(<-seen, ", "); got != "produce triage.results, commit 0/5" {
+		t.Errorf("when Revoked returned: %q, want the record produced and committed", got)
 	}
 }

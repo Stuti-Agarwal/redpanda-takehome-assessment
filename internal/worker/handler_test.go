@@ -1,13 +1,15 @@
 // Output fan-out table: every result goes to the results topic; an alert only when a CVE becomes P1, whatever its status.
-// Malformed input returns a permanent error; a skip produces nothing; a pipeline error is passed on for retry.
+// Malformed input returns a permanent error; a skip produces nothing; a pipeline error is passed on for retry. Per-record lines are Debug, with one Info summary of the counts.
 // Result JSON round-trips and carries version, prompt_version, input_hash and review_reason.
 
 package worker
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"strings"
 	"testing"
 
@@ -156,6 +158,75 @@ func TestHandle(t *testing.T) {
 	}
 }
 
+type fakeVersions struct {
+	stored int64
+	err    error
+}
+
+func (f fakeVersions) Version(context.Context, string) (int64, error) { return f.stored, f.err }
+
+// A lane replayed from the start holds versions older than the stored
+// result. The sink would drop their results, so the pipeline, and with it
+// every model call, must not run for them, and each one is counted.
+func TestHandleSkipsOlderThanStored(t *testing.T) {
+	in := &kgo.Record{Value: []byte(`{"id":"CVE-2026-10001","description":"A flaw.","version":42}`)}
+	ctx := context.Background()
+	down := errors.New("database down")
+	for name, c := range map[string]struct {
+		v       fakeVersions
+		runs    bool
+		wantErr error
+	}{
+		"older than stored": {fakeVersions{stored: 43}, false, nil},
+		"equal to stored":   {fakeVersions{stored: 42}, true, nil},
+		"newer than stored": {fakeVersions{stored: 41}, true, nil},
+		"none stored":       {fakeVersions{}, true, nil},
+		"lookup failed":     {fakeVersions{err: down}, false, down},
+	} {
+		r := &fakeRunner{skip: true}
+		reg := prometheus.NewRegistry()
+		h := &Handler{Pipeline: r, Topics: topics, Versions: c.v, Metrics: ops.NewMetrics(reg)}
+		out, err := h.Handle(ctx, in)
+		if !errors.Is(err, c.wantErr) || retry.IsPermanent(err) || out != nil {
+			t.Errorf("%s: out %v, err %v; want err %v, retryable", name, out, err, c.wantErr)
+		}
+		if ran := r.got.ID != ""; ran != c.runs {
+			t.Errorf("%s: pipeline ran = %v, want %v", name, ran, c.runs)
+		}
+		want := 0.0
+		if name == "older than stored" {
+			want = 1
+		}
+		if got := counter(t, reg, "triage_records_stale_total"); got != want {
+			t.Errorf("%s: triage_records_stale_total = %v, want %v", name, got, want)
+		}
+		// A stale skip, like the pipeline's own skip, counts in the summary line.
+		wantSkipped := 1
+		if c.wantErr != nil {
+			wantSkipped = 0
+		}
+		if h.skipped != wantSkipped {
+			t.Errorf("%s: summary skipped = %d, want %d", name, h.skipped, wantSkipped)
+		}
+	}
+}
+
+// counter reads a counter without labels from reg.
+func counter(t *testing.T, reg *prometheus.Registry, name string) float64 {
+	t.Helper()
+	mfs, err := reg.Gather()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, mf := range mfs {
+		if mf.GetName() == name {
+			return mf.GetMetric()[0].GetCounter().GetValue()
+		}
+	}
+	t.Fatalf("metric %s not registered", name)
+	return 0
+}
+
 // The optional fix: a proposal is attached to the result and also written
 // to the fix topic; without one the outputs are unchanged.
 func TestFixProposalIsAttachedAndPublished(t *testing.T) {
@@ -201,5 +272,33 @@ func TestFixProposalIsAttachedAndPublished(t *testing.T) {
 	h = &Handler{Pipeline: &fakeRunner{res: bump}, Topics: all}
 	if out, err := h.Handle(context.Background(), in); err != nil || len(out) != 1 || strings.Contains(string(out[0].Value), `"fix"`) {
 		t.Errorf("off: %d records, err %v", len(out), err)
+	}
+}
+
+// Per-record lines are Debug; at Info the log has one summary line with
+// the counts since the last one, and none for a quiet minute.
+func TestSummaryReplacesPerRecordInfoLines(t *testing.T) {
+	var buf bytes.Buffer
+	h := &Handler{Topics: topics, Log: slog.New(slog.NewTextHandler(&buf, nil))}
+	in := &kgo.Record{Value: []byte(`{"id":"CVE-2026-10001","description":"A flaw.","version":42}`)}
+	ctx := context.Background()
+	for _, r := range []*fakeRunner{
+		{skip: true},
+		{res: cve.Result{CVEID: "CVE-2026-10001", Status: cve.StatusPublished}},
+		{res: cve.Result{CVEID: "CVE-2026-10001", Status: cve.StatusReview}},
+	} {
+		h.Pipeline = r
+		if _, err := h.Handle(ctx, in); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if buf.Len() != 0 {
+		t.Errorf("per-record lines at Info: %s", buf.String())
+	}
+	h.logSummary()
+	h.logSummary()
+	if got := strings.TrimSpace(buf.String()); strings.Count(got, "\n") != 0 ||
+		!strings.Contains(got, `level=INFO msg="records handled" skipped=1 triaged=2 published=1`) {
+		t.Errorf("summary: %q", got)
 	}
 }

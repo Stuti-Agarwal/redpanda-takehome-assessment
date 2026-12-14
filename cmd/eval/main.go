@@ -265,8 +265,8 @@ func (noFetch) Advisories(context.Context, []cve.Reference, string) []cve.Docume
 type never struct{}
 
 func (never) Listed(context.Context, string) (bool, error) { return false, nil }
-func (never) Prior(context.Context, string) (string, string, string, string, error) {
-	return "", "", "", "", nil
+func (never) Prior(context.Context, string) (string, string, string, string, float64, error) {
+	return "", "", "", "", 0, nil
 }
 
 // loadSample reads a recorded NVD API response and projects its first n

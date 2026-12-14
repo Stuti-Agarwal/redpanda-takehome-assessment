@@ -1,0 +1,216 @@
+# Prometheus alert rules for the stack: load with `rule_files: [ops/alerts.yml]`.
+# Scrape the workers (worker-priority:9100, worker-standard:9100) and Connect (connect:4195) from inside the compose network,
+# in one job named triage: ConnectDown selects Connect by that job and instance.
+# Each rule's runbook is a row of the table under "Operating it" in README.md.
+# internal/ops/alerts_test.go checks every rule has expr, for, summary and runbook, and that every metric
+# named here is one the worker registers (ops.NewMetrics), a Connect pipeline declares (connect/streams), or
+# Connect's redpanda input sets (redpanda_lag, for an input with a consumer group), or up, which Prometheus
+# writes per target.
+#
+# Thresholds: a failure counter alerts on any increase (> 0); there is no count to derive, one failure is one
+# too many to miss. In increase(...[1h]) the range is not a threshold: any range spanning two scrapes sees
+# every increase, and the range only sets how long the alert stays up after the last one. 1h is the KEV poll
+# interval (KEV_POLL_INTERVAL), the slowest of the feeds (NVD_POLL_INTERVAL is 2m), so a feed that fails on
+# every poll keeps its alert up for the whole outage; the other counters use the same range so all clear on
+# one clock. Poll KEV less often, widen the range to match.
+#
+# for: 0m wherever the signal already carries its own wait (named on the rule) or is a counter that moved:
+# a second wait would only delay a failure that has happened.
+
+groups:
+  - name: cvetriage-worker
+    rules:
+      - alert: TriageModelDown
+        expr: triage_breaker_open == 1
+        # The breaker opens only after BREAKER_FAILURES (3) failed calls in a
+        # row, so the debounce is already in the worker.
+        for: 0m
+        annotations:
+          summary: "{{ $labels.instance }}: model circuit breaker open, records wait in the lane"
+          runbook: "README.md#operating-it (row: Model down)"
+
+      - alert: TriageLaneBacklog
+        # 86400 s is one day: capacity is counted per day, so a record that has
+        # waited a day means the lane did not clear a day's arrivals in a day
+        # (README "Capacity and limits", "When the lane-age alert fires").
+        # The value is 0 when nothing waits, hence the second clause.
+        expr: time() - triage_lane_oldest_record_timestamp_seconds > 86400 and triage_lane_oldest_record_timestamp_seconds > 0
+        # The threshold is itself a duration.
+        for: 0m
+        annotations:
+          summary: "{{ $labels.lane }}: the oldest unfinished record was written to the lane more than a day ago"
+          runbook: "README.md#operating-it (row: Lane backlog)"
+
+      - alert: TriageLaneStalled
+        # TriageLaneBacklog reads only records a worker has fetched, so a
+        # consumer wedged before fetching (lost group membership, a stuck
+        # poll) leaves it at 0. The lag is read from the broker instead
+        # (committed offset against high watermark): records wait and no
+        # replica of the lane holds one. max by lane, so one idle replica
+        # beside a busy one does not fire it.
+        expr: max(triage_lane_lag_records) by (lane) > 0 and max(triage_lane_oldest_record_timestamp_seconds) by (lane) == 0
+        # The lag is read every minute (lagEvery) and scraped every minute,
+        # so after a lane drains it can show records for up to 2m while the
+        # oldest-record gauge is already 0. 3m is that plus one scrape. A
+        # failed commit, or a late one that sets the offset back after a
+        # rebalance (internal/kafka/consumer.go), also leaves lag with nothing
+        # in hand until that partition commits again; on an idle lane that
+        # fires it, and a worker restart re-reads and commits past it.
+        for: 3m
+        annotations:
+          summary: "{{ $labels.lane }}: records wait on the lane and no worker has fetched one"
+          runbook: "README.md#operating-it (row: Lane stalled)"
+
+      - alert: TriageWorkerDown
+        # Each worker sets its lane's series at start, so a missing series is
+        # a dead or unscraped worker, not an idle one. Fires only when every
+        # replica of a lane is down.
+        expr: absent(triage_lane_oldest_record_timestamp_seconds{lane="cve.priority"}) or absent(triage_lane_oldest_record_timestamp_seconds{lane="cve.standard"})
+        # A failed scrape ends the series at once (a staleness marker), so the
+        # rule can fire one scrape after the worker dies. Two of Prometheus's
+        # default 1m scrape intervals: one missed scrape alone does not page.
+        # Scrape faster, shorten it to match.
+        for: 2m
+        annotations:
+          summary: "No worker is exporting its lane: a lane has no running worker"
+          runbook: "README.md#operating-it (row: Worker down)"
+
+      - alert: TriageDeadLetters
+        expr: increase(triage_records_total{outcome="dlq"}[1h]) > 0
+        for: 0m
+        annotations:
+          summary: "{{ $labels.instance }} dead-lettered a record: its CVE gets no row"
+          runbook: "README.md#operating-it (row: Dead letters)"
+
+      - alert: TriageInventoryReloadFailed
+        expr: increase(triage_inventory_reload_failures_total[1h]) > 0
+        for: 0m
+        annotations:
+          summary: "{{ $labels.instance }}: inventory reload failed at step {{ $labels.step }}, serving the inventory it had"
+          runbook: "README.md#operating-it (row: Stale inventory)"
+
+  - name: cvetriage-connect
+    rules:
+      - alert: ConnectDown
+        # Every rule in this group reads a series only Connect exports, so a
+        # Connect that is down or not scraped leaves them all silent, P1AlertsHeld
+        # included. up is the series Prometheus writes per target; absent covers
+        # a scrape config that lost the target. job and instance are the scrape
+        # recipe's (docs/operations.md, "Prometheus, as an override"): rename
+        # either there, rename it here.
+        expr: up{job="triage", instance="connect:4195"} == 0 or absent(up{job="triage", instance="connect:4195"})
+        # As TriageWorkerDown: two of Prometheus's default 1m scrape intervals,
+        # so one missed scrape alone does not page. Scrape faster, shorten it.
+        for: 2m
+        annotations:
+          summary: "Connect is down or not scraped: no Connect alert can fire, P1AlertsHeld included"
+          runbook: "README.md#operating-it (row: Connect down)"
+
+      - alert: ResultsDeadLettered
+        expr: increase(triage_results_dead_lettered[1h]) > 0
+        for: 0m
+        annotations:
+          summary: "The results sink dead-lettered a result: its CVE gets no row"
+          runbook: "README.md#operating-it (row: Dead letters)"
+
+      - alert: P1AlertRejected
+        # The alerts sink dead-letters only a payload the webhook refuses (400,
+        # 413, 415, 422) or a record with no cve_id or triaged_at; either way
+        # that P1 reached nobody. A refused payload carries dlq-topic, so
+        # `make replay-dlq` sends it again once the payload is fixed. A record
+        # with no cve_id or triaged_at has no dlq-topic, so replay-dlq skips
+        # it: the worker wrote a bad result, a bug to report with the record.
+        expr: increase(triage_alerts_dead_lettered[1h]) > 0
+        for: 0m
+        annotations:
+          summary: "The alerts sink dead-lettered a P1 alert: nobody was told about it"
+          runbook: "README.md#operating-it (row: P1 alert rejected)"
+
+      - alert: P1AlertsHeld
+        # redpanda_lag is the unread count per partition of the sink-alerts
+        # group, the only reader of triage.alerts. An outage, a revoked token
+        # or a deleted webhook is retried, so the alerts wait there unsent.
+        expr: sum(redpanda_lag{topic="triage.alerts"}) > 0
+        # A healthy post ends within its 10 s timeout, and the input commits
+        # and refreshes its lag every 5 s (Connect defaults), so lag left over
+        # two default 1m scrapes is an alert the webhook has not taken. A burst
+        # of P1s that takes over 2m to post fires too: that is the delay.
+        for: 2m
+        annotations:
+          summary: "{{ $value }} P1 alert(s) waiting in triage.alerts: the webhook is not taking them"
+          runbook: "README.md#operating-it (row: P1 alerts held)"
+
+      - alert: NVDPollFailing
+        expr: increase(nvd_poll_failures[1h]) > 0
+        for: 0m
+        annotations:
+          summary: "NVD poll failed; no new CVEs until a poll succeeds. The Connect log says why: a fetch error, or a window that moved between pages, which heals on the next poll"
+          runbook: "README.md#operating-it (row: NVD outage)"
+
+      - alert: EPSSLookupFailing
+        expr: increase(enrich_epss_failures[1h]) > 0
+        for: 0m
+        annotations:
+          summary: "EPSS lookups failing: records route without EPSS"
+          runbook: "README.md#operating-it (row: EPSS outage)"
+
+      - alert: KEVFetchFailing
+        expr: increase(kev_fetch_failures[1h]) > 0
+        for: 0m
+        annotations:
+          summary: "KEV fetch failed: new KEV adds are not flagged"
+          runbook: "README.md#operating-it (row: KEV feed outage)"
+
+      - alert: KEVInvalidIDs
+        expr: increase(kev_invalid_ids[1h]) > 0
+        for: 0m
+        annotations:
+          summary: "The KEV snapshot has an entry with no valid CVE id: that CVE is not flagged as KEV"
+          runbook: "README.md#operating-it (row: KEV entry without a CVE id)"
+
+      - alert: KEVWithdrawn
+        # CISA takes an entry off the list rarely, and the CVE keeps its KEV flag until
+        # a person acts, so any one is worth a page. The gauge is read once a
+        # KEV poll and stays up until the kev row goes, so no wait.
+        expr: kev_withdrawn > 0
+        for: 0m
+        annotations:
+          summary: "{{ $value }} CVE(s) left the KEV list but are still stored as KEV: they keep the KEV flag, and P1 where KEV gave it"
+          runbook: "README.md#operating-it (row: KEV entry withdrawn)"
+
+      - alert: KEVWithdrawnCountFailing
+        # While the count fails, kev_withdrawn keeps its last value, so
+        # KEVWithdrawn cannot fire.
+        expr: increase(kev_withdrawn_count_failures[1h]) > 0
+        for: 0m
+        annotations:
+          summary: "The KEV withdrawn count failed: KEVWithdrawn is blind until it reads again"
+          runbook: "README.md#operating-it (row: KEV entry withdrawn)"
+
+      - alert: EnrichRecordErrors
+        expr: increase(enrich_record_errors[1h]) > 0
+        for: 0m
+        annotations:
+          summary: "Routing could not process a record: it carries the error in its enrich-error header"
+          runbook: "README.md#operating-it (row: Record routing could not process)"
+
+      - alert: KEVRerunStopped
+        # stopped="true" is the point retriage refuses the next due send
+        # (connect/streams/kev_reruns.yaml): the round of 5 sends is used and
+        # nothing will heal it without a person, so any one is worth a page.
+        expr: kev_reruns_not_landed{stopped="true"} > 0
+        # The gauge already waits out the whole round (15 h of sends, then
+        # the next send's due time) before it counts a rerun as stopped.
+        for: 0m
+        annotations:
+          summary: "{{ $value }} KEV rerun(s) used their round of sends and never landed: the CVE keeps its pre-KEV priority"
+          runbook: "README.md#operating-it (row: Stuck KEV rerun)"
+
+      - alert: KEVRerunCountFailing
+        # While the count fails, kev_reruns_not_landed keeps its last value,
+        # so KEVRerunStopped cannot fire.
+        expr: increase(kev_rerun_count_failures[1h]) > 0
+        for: 0m
+        annotations:
+          summary: "The KEV rerun count failed: KEVRerunStopped is blind until it reads again"
+          runbook: "README.md#operating-it (row: Stuck KEV rerun)"

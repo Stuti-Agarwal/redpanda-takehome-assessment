@@ -43,6 +43,15 @@ pipeline:
             "from": v.version.or(""),
             "to_excl": v.lessThan.or(""),
             "to_incl": v.lessThanOrEqual.or("")
+          }),
+          # The worker reads a lone version as a start, not an exact version,
+          # when the default is affected, and a version in an unaffected
+          # range as not affected (the Linux CNA lists fixes this way).
+          "default_status": d.defaultStatus.or(""),
+          "unaffected": d.versions.or([]).filter(v -> v.status.or("") == "unaffected").map_each(v -> {
+            "from": v.version.or(""),
+            "to_excl": v.lessThan.or(""),
+            "to_incl": v.lessThanOrEqual.or("")
           })
         })
         root.reason = this.reason.or("")
@@ -149,7 +158,7 @@ pipeline:
 
         meta no_product_data = $no_product_data
         # Empty means "not decided yet": the EPSS score is needed.
-        meta lane = match {
+        let lane = match {
           this.vuln_status == "Rejected" => "ignored",
           this.description == "" => "ignored",
           $stale && this.reason == "" && !$product_hit => "ignored",
@@ -163,6 +172,15 @@ pipeline:
           # not run.
           this.signals.kev && ($vendor_hit || $no_product_data) => "priority",
           _ => ""
+        }
+        meta lane = $lane
+        # Why a record is not triaged, kept on it in cve.ignored so it can be
+        # found and replayed. Step 5 names the reasons for the lanes it decides.
+        root.ignored_reason = match {
+          $lane != "ignored" => deleted(),
+          this.vuln_status == "Rejected" => "rejected",
+          this.description == "" => "no_description",
+          _ => "old"
         }
 
     # 4. EPSS: probability of exploitation in the next 30 days, asked for
@@ -183,21 +201,35 @@ pipeline:
               timeout: 15s
               retries: 3
               backoff_on: [429, 503]
+          # EPSS being down must not stop triage: record the failure, carry
+          # on with a score of 0 and flag the record, so step 5 does not
+          # read the 0 as a real score. Caught here, inside the branch, so
+          # only an EPSS failure is reported as one.
+          - catch:
+              - log:
+                  level: WARN
+                  message: "EPSS lookup failed for ${! meta(\"kafka_key\") }: ${! error() }"
+              - metric:
+                  type: counter
+                  name: enrich_epss_failures
+              - mapping: |
+                  meta epss_failed = true
+                  root = {}
         result_map: |
+          meta epss_failed = metadata("epss_failed")
           root.signals.epss = this.data.index(0).epss.number().catch(0)
-    # EPSS being down must not stop triage: record the failure and carry on
-    # with a score of 0. KEV and the inventory still route the record.
-    - catch:
-        - log:
-            level: WARN
-            message: "EPSS lookup failed for ${! meta(\"kafka_key\") }: ${! error() }"
-        - mapping: root = this
 
     # 5. The remaining lanes.
     - mapping: |
         root = this
+        let epss_failed = @epss_failed == true
         let lane = match {
           @lane != "" => @lane,
+          # EPSS is down and the record may be ours: triage it rather than
+          # read the missing score as 0. Records ours by no signal stay
+          # ignored, labelled, for a replay once EPSS is back: sending them
+          # all would put the whole feed on one model slot for the outage.
+          $epss_failed && (this.signals.vendor_hit || @no_product_data) => "standard",
           this.signals.epss >= ${EPSS_PRIORITY:0.1} => "priority",
           # Not a product we list. A vendor we buy from is a weak link (one
           # vendor's monthly batch is hundreds of CVEs), and with no product
@@ -210,11 +242,37 @@ pipeline:
           this.reason != "" => "standard",
           _ => "ignored"
         }
-        # Why a record from one of our vendors was not triaged, kept on the
-        # record in cve.ignored so it can be found and replayed. Only for
-        # records this step decided: rejected and old ones have their own cause.
-        root.ignored_reason = if @lane == "" && $lane == "ignored" && this.signals.vendor_hit { "vendor_only_no_signal" } else { deleted() }
+        # Let through while EPSS was down: the 0 is not a score, and the worker
+        # must not read it as one (cve.Signals.EPSSUnavailable).
+        root.signals.epss_unavailable = if $epss_failed && $lane == "standard" { true } else { deleted() }
+        # Why the record was not triaged (see step 3), for the records this
+        # step decided.
+        if @lane == "" && $lane == "ignored" {
+          root.ignored_reason = match {
+            $epss_failed => "epss_unavailable",
+            this.signals.vendor_hit => "vendor_only_no_signal",
+            @no_product_data => "no_product_data_no_signal",
+            _ => "not_in_inventory"
+          }
+        }
         meta lane = $lane
+
+    # 6. A record a step above could not process (a malformed NVD record)
+    #    still goes to the lane its metadata names, else to cve.ignored,
+    #    which keeps the error in the enrich-error header and, when the
+    #    body is a JSON object, says ignored_reason: processing_error. A
+    #    body that is not JSON is kept as it came.
+    - catch:
+        - log:
+            level: WARN
+            message: "could not enrich ${! meta(\"kafka_key\") }: ${! error() }"
+        - metric:
+            type: counter
+            name: enrich_record_errors
+        - mapping: |
+            meta "enrich-error" = error()
+            let ignored = !["priority", "standard"].contains(@lane.or(""))
+            root = if $ignored && this.catch(null).type() == "object" { this.merge({"ignored_reason": "processing_error"}) } else { content() }
 
 output:
   switch:
@@ -231,10 +289,12 @@ output:
             seed_brokers: ["${REDPANDA_BROKERS:redpanda:9092}"]
             topic: cve.standard
             key: ${! this.id }
-      # Everything else, including records a mapping could not process, is
-      # kept for audit rather than dropped.
+      # Everything else, including records a step could not process (step
+      # 6), is kept for audit rather than dropped.
       - output:
           redpanda:
             seed_brokers: ["${REDPANDA_BROKERS:redpanda:9092}"]
             topic: cve.ignored
             key: ${! meta("kafka_key") }
+            metadata:
+              include_patterns: ["^enrich-error$"]

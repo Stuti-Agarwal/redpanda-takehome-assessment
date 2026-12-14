@@ -21,6 +21,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/prometheus/client_golang/prometheus"
+	"github.com/twmb/franz-go/pkg/kgo"
 	"golang.org/x/sync/errgroup"
 
 	"cvetriage/internal/config"
@@ -78,17 +79,14 @@ func run(ctx context.Context, getenv func(string) string) error {
 	log := ops.NewLogger(os.Stdout, cfg.LogLevel, "worker").With("lane", cfg.Kafka.InputTopic)
 	log.Info("starting", "config", cfg.Redacted())
 	metrics := ops.NewMetrics(prometheus.DefaultRegisterer)
+	// The series exists from start, so TriageWorkerDown's absent() means a dead worker, not an idle one.
+	metrics.LaneOldest.WithLabelValues(cfg.Kafka.InputTopic).Set(0)
 
 	db, err := store.New(ctx, cfg.DSN)
 	if err != nil {
 		return err
 	}
 	defer db.Close()
-	client, err := kafka.NewClient(cfg.Kafka)
-	if err != nil {
-		return err
-	}
-	defer client.Close()
 
 	// One breaker guards the model endpoint. While it is open the consumer
 	// waits instead of failing records, so an outage grows consumer lag
@@ -117,32 +115,6 @@ func run(ctx context.Context, getenv func(string) string) error {
 	}
 	model.OnCanary = func(ok bool) { metrics.Canaries.WithLabelValues(strconv.FormatBool(ok)).Inc() }
 	verifier := verifierFor(cfg, model)
-	// Strict precedence at the model: with one call at a time on the server,
-	// the standard lane holds each call back while the priority lane has
-	// records left, so a KEV hit waits for at most the one call in flight.
-	if cfg.Kafka.YieldToGroup != "" {
-		// Resuming lags the priority lane's last commit by at most this,
-		// 1/40 of the fastest CPU call measured (40 s, README), and a held
-		// call costs the broker one lag lookup (four requests) per second.
-		const lagRecheck = time.Second
-		model.Yield = kafka.Precedence{
-			Lag:   kafka.GroupLag(client, cfg.Kafka.YieldToGroup),
-			Every: lagRecheck,
-			OnError: func(err error) {
-				log.Warn("priority lane lag check failed, not waiting for it", "group", cfg.Kafka.YieldToGroup, "err", err)
-				metrics.LagCheckErrors.Inc()
-			},
-			OnHold: func(held bool) {
-				if held {
-					metrics.Yielding.Inc()
-				} else {
-					metrics.Yielding.Dec()
-				}
-			},
-		}.Wait
-		// A verifier on the same server shares model's hooks (Client.For), so it
-		// yields too; one on another server does not compete for this call.
-	}
 
 	fetcher := fetch.New(cfg.Fetch, log)
 	fetcher.OnFailure = metrics.FetchFailures.Inc
@@ -163,6 +135,9 @@ func run(ctx context.Context, getenv func(string) string) error {
 		if cfg.ReachPath != "" {
 			if scans, err = reach.Load(cfg.ReachPath); err != nil {
 				return nil, err
+			}
+			if ids := scans.Unpinned(inventory); len(ids) > 0 {
+				log.Warn("call-path findings tie to no inventory asset, so they lift no priority", "count", len(ids), "cves", ids)
 			}
 		}
 		// Optional: an OSV report (`scan vulns`). Unset means no report.
@@ -185,7 +160,7 @@ func run(ctx context.Context, getenv func(string) string) error {
 			Observe:      observeCall(metrics, log, cfg.VerifyRetry.Attempts),
 		}), nil
 	}
-	pipeline, err := worker.NewReloading(ctx, graphStore.Version, build, log)
+	pipeline, err := worker.NewReloading(ctx, graphStore.Version, build, log, metrics)
 	if err != nil {
 		return notMigrated(err)
 	}
@@ -205,6 +180,7 @@ func run(ctx context.Context, getenv func(string) string) error {
 		Topics:   worker.Topics{Results: cfg.Kafka.ResultsTopic, Alerts: cfg.Kafka.AlertsTopic, Fixes: cfg.Kafka.FixTopic},
 		Metrics:  metrics,
 		Log:      log,
+		Versions: db,
 	}
 	if cfg.FixDir != "" {
 		// One GitHub API call; fix.Fixer bounds a whole pull request (up to
@@ -219,7 +195,6 @@ func run(ctx context.Context, getenv func(string) string) error {
 		}}.For
 	}
 	consumer := &kafka.Consumer{
-		Client:   client,
 		Handle:   handler.Handle,
 		DLQTopic: cfg.Kafka.DLQTopic,
 		Retry:    retry.Policy{Attempts: cfg.Retry.Attempts, Base: cfg.Retry.Base, Max: cfg.Retry.Max},
@@ -260,7 +235,48 @@ func run(ctx context.Context, getenv func(string) string) error {
 			metrics.Records.WithLabelValues(outcome).Inc()
 			metrics.HandlerSeconds.Observe(took.Seconds())
 		},
+		Oldest: func(ts time.Time) {
+			at := 0.0
+			if !ts.IsZero() {
+				at = float64(ts.UnixMilli()) / 1000
+			}
+			metrics.LaneOldest.WithLabelValues(cfg.Kafka.InputTopic).Set(at)
+		},
 		Log: log,
+	}
+	// Made after the consumer, whose Revoked it calls on a rebalance.
+	client, err := kafka.NewClient(cfg.Kafka, log, kgo.OnPartitionsRevoked(consumer.Revoked))
+	if err != nil {
+		return err
+	}
+	defer client.Close()
+	consumer.Client = client
+
+	// Strict precedence at the model: with one call at a time on the server,
+	// the standard lane holds each call back while the priority lane has
+	// records left, so a KEV hit waits for at most the one call in flight.
+	if cfg.Kafka.YieldToGroup != "" {
+		// Resuming lags the priority lane's last commit by at most this,
+		// 1/40 of the fastest CPU call measured (40 s, README), and a held
+		// call costs the broker one lag lookup (four requests) per second.
+		const lagRecheck = time.Second
+		model.Yield = kafka.Precedence{
+			Lag:   kafka.GroupLag(client, cfg.Kafka.YieldToGroup, true),
+			Every: lagRecheck,
+			OnError: func(err error) {
+				log.Warn("priority lane lag check failed, not waiting for it", "group", cfg.Kafka.YieldToGroup, "err", err)
+				metrics.LagCheckErrors.Inc()
+			},
+			OnHold: func(held bool) {
+				if held {
+					metrics.Yielding.Inc()
+				} else {
+					metrics.Yielding.Dec()
+				}
+			},
+		}.Wait
+		// A verifier on the same server shares model's hooks (Client.For), so it
+		// yields too; one on another server does not compete for this call.
 	}
 
 	ready := func(ctx context.Context) error {
@@ -274,9 +290,48 @@ func run(ctx context.Context, getenv func(string) string) error {
 		return consumer.Run(ctx)
 	})
 	g.Go(func() error {
+		watchLag(ctx, client, cfg.Kafka.Group, metrics.LaneLag.WithLabelValues(cfg.Kafka.InputTopic), log)
+		return nil
+	})
+	g.Go(func() error {
 		return ops.ListenAndServe(ctx, cfg.OpsAddr, ops.Handler(prometheus.DefaultGatherer, ready, cfg.Pprof))
 	})
+	g.Go(func() error { handler.LogSummary(ctx); return nil })
 	return g.Wait()
+}
+
+// lagEvery is how often the lane lag is read from the broker: Prometheus's
+// default 1m scrape interval, which TriageWorkerDown also assumes. A fresher
+// value is never scraped. Scrape faster, shorten it to match.
+const lagEvery = time.Minute
+
+// watchLag sets gauge to the lane's group lag every lagEvery until ctx ends.
+// It reads the broker, not the consumer, so a consumer wedged before its
+// next fetch still shows the records waiting for it. shortcut: kadm counts a
+// partition with no commit only while a member holds it, so a lane that has
+// never committed and whose consumer never joined reads 0; list the topic's
+// offsets as well if a worker is ever seen stuck before its first join.
+func watchLag(ctx context.Context, cl *kgo.Client, group string, gauge prometheus.Gauge, log *slog.Logger) {
+	lag := kafka.GroupLag(cl, group, false)
+	tick := time.NewTicker(lagEvery)
+	defer tick.Stop()
+	for {
+		// GroupLag bounds each read well inside lagEvery, so reads never overlap.
+		n, err := lag(ctx)
+		switch {
+		case ctx.Err() != nil:
+			return
+		case err != nil:
+			log.Warn("lane lag not read; the gauge keeps its last value", "err", err)
+		default:
+			gauge.Set(float64(n))
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+		}
+	}
 }
 
 // notMigrated points at the fix when the first query finds no table

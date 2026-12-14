@@ -82,8 +82,10 @@ const (
 	reasonNameOnlyPackage = "matched only on a package name with no publisher; confirm it is the same software"
 	reasonUnclearName     = "possible match not confirmed: "
 	reasonOpenEnded       = "affected only through a range with no upper bound that release notes did not close; confirm whether a fix exists: "
+	reasonEPSSUnavailable = "EPSS was unavailable when the record was routed, so the rules took it as possibly high; check the score"
 	reasonRejectedYes     = "the package-context check rejected the model's yes; confirm it: "
 	reasonKEVNotAffected  = "the CVE is known exploited and we hold the product, but the versions say none we run is affected; confirm it, since a wrong range reading would drop it to P4"
+	reasonVersionFloor    = "only the least Go version the build may use is known (a go.mod go line, no toolchain line), so the versions cannot clear it; confirm the Go it is built with: "
 	reasonUnsettledBound  = "a range was dropped: its quote words a version as another bound than the reading gave, and the check could not settle which: "
 )
 
@@ -103,6 +105,10 @@ const (
 //     was neither confirmed nor rejected (see linkNames).
 //   - open-ended: an affected asset is held only by a range with no upper
 //     bound, and release notes did not close it (see judgeHit, FixFromNotes).
+//   - version floor: an asset known only by the least Go version its build
+//     may use, which the versions therefore could not clear (floorAssets).
+//   - EPSS unavailable: the lookup failed at routing, so the rules took the
+//     score as possibly high (see FallbackPriority); only for a CVE we hold that is not known exploited.
 //   - rejected yes: the context check overruled the model's yes on a name
 //     (see RejectedFirstYes); the note names the package, what the check
 //     found and what the recheck said.
@@ -131,6 +137,12 @@ func withMatchChecks(action Action, failed []string, f Facts, m cve.Match) (Acti
 	}
 	if open := openEndedAssets(m); open != "" {
 		review = append(review, reasonOpenEnded+truncate(open, 200))
+	}
+	if floor := floorAssets(m); floor != "" {
+		review = append(review, reasonVersionFloor+truncate(floor, 200))
+	}
+	if f.EPSSUnknown && f.InInventory && !f.KEV { // KEV pins the priority; EPSS cannot move it
+		review = append(review, reasonEPSSUnavailable)
 	}
 	for _, c := range m.NameChecks {
 		if RejectedFirstYes(c) {
@@ -200,6 +212,18 @@ func openEndedAssets(m cve.Match) string {
 	for _, h := range m.Assets {
 		if h.OpenEnded != "" && h.Affected == cve.Yes && h.ConfirmedBy == "" {
 			out = append(out, h.Name+" "+h.Version+" ("+h.OpenEnded+")")
+		}
+	}
+	return strings.Join(out, ", ")
+}
+
+// floorAssets lists the assets whose version is only a floor and that the
+// versions could not settle (see match.NotBelowFloor).
+func floorAssets(m cve.Match) string {
+	var out []string
+	for _, h := range m.Assets {
+		if h.VersionFloor && h.Affected == cve.Unknown {
+			out = append(out, h.Name+" "+h.Version)
 		}
 	}
 	return strings.Join(out, ", ")

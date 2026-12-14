@@ -41,10 +41,18 @@ type Finding struct {
 
 // Pins reports whether a, an asset match.Inventory.ByPackage returned for
 // the finding's repository and module, is the go.mod and version the scan
-// saw. A module that go.mod replaces or the scanning host's stdlib fails.
+// saw. A module that go.mod replaces fails, and so does the scanning host's
+// stdlib unless it is the Go the go.mod builds with: the toolchain line's
+// version, or with only a go line (a floor) any version at or above it.
 func (f Finding) Pins(a match.Asset) bool {
 	found := strings.TrimPrefix(f.FoundVersion, "v")
-	return (f.Source == "" || f.Source == a.Source) && (found == "" || found == a.Version)
+	if f.Source != "" && f.Source != a.Source {
+		return false
+	}
+	if c, ok := match.Compare(found, a.Version); a.VersionFloor && ok {
+		return c >= 0
+	}
+	return found == "" || found == a.Version
 }
 
 // The parts of govulncheck's messages that are read here. The format is

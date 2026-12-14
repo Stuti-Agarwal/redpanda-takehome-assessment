@@ -193,6 +193,9 @@ type AssetHit struct {
 	// Dev: the manifest lists the package for development only (see
 	// match.Asset.Dev).
 	Dev bool `json:"dev,omitempty"`
+	// VersionFloor: Version is only the least the build may use (see
+	// match.Asset.VersionFloor), so it is never judged not affected.
+	VersionFloor bool `json:"version_floor,omitempty"`
 }
 
 // NameCheck is one question "is this scanned package the advisory's

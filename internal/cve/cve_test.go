@@ -100,6 +100,9 @@ func TestInputHash(t *testing.T) {
 	r = base
 	r.Reason = "kev_added"
 	changed["reason"] = r
+	r = base
+	r.Signals.EPSSUnavailable = true // decided with EPSS unknown, so EPSS coming back must re-run it
+	changed["epss_unavailable"] = r
 	for name, rec := range changed {
 		if rec.InputHash(false) == h {
 			t.Errorf("hash did not change with %s", name)

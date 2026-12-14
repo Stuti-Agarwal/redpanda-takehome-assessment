@@ -17,6 +17,7 @@ import (
 
 	"cvetriage/internal/cve"
 	"cvetriage/internal/graph"
+	"cvetriage/internal/match"
 	"cvetriage/internal/osv"
 	"cvetriage/internal/reach"
 )
@@ -447,4 +448,59 @@ type noAdvisories struct{}
 
 func (noAdvisories) RoundTrip(*http.Request) (*http.Response, error) {
 	return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{"results":[{}]}`)), Header: http.Header{}}, nil
+}
+
+// A govulncheck finding on the standard library gets a Go toolchain asset in
+// the inventory `scan all` writes, so the worker ties it to that go.mod. The
+// seed go.mod has only a go line, so the asset is that floor, and the host's
+// Go above it pins it.
+func TestAllGivesStdlibFindingsAnAsset(t *testing.T) {
+	stubGo(t)
+	scanModule = func(context.Context, string, []string) ([]reach.Finding, error) {
+		return []reach.Finding{{CVE: "CVE-2024-24790", Module: "stdlib", Package: "net/netip", FoundVersion: "v1.27.2", FixedVersion: "v1.27.3", Reachable: cve.Yes}}, nil
+	}
+	out := t.TempDir()
+	if err := all([]string{"-config", "../../seed/repos.json", "-out", out, "-offline", "-only", "payments"}); err != nil {
+		t.Fatal(err)
+	}
+	inv, err := match.Load(filepath.Join(out, "inventory.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := inv.ByPackage("payments", "stdlib")
+	if len(got) != 1 || got[0].Version != "1.27" || !got[0].VersionFloor || got[0].Vendor != "golang" || got[0].Product != "go" {
+		t.Fatalf("stdlib assets = %+v, want one golang/go 1.27, a floor", got)
+	}
+	scans, err := reach.Load(filepath.Join(out, "reach.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ids := scans.Unpinned(inv); len(ids) != 0 {
+		t.Errorf("unpinned findings = %v, want none", ids)
+	}
+}
+
+// The stdlib asset takes go.mod's toolchain line as the Go it builds with,
+// and its go line only as a floor.
+func TestStdlibAssetVersionFromGoMod(t *testing.T) {
+	for _, tc := range []struct {
+		gomod, want string
+		floor       bool
+	}{
+		{"module m\n\ngo 1.27\n\ntoolchain go1.27.5\n", "1.27.5", false},
+		{"module m\n\ngo 1.27.1\n", "1.27.1", true},
+		{"module m\n\ngo 1.27.1\ntoolchain default\n", "1.27.1", true},
+	} {
+		dir := t.TempDir()
+		if err := os.MkdirAll(filepath.Join(dir, "svc"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "svc", "go.mod"), []byte(tc.gomod), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		got := stdlibAssets(dir, "r", []reach.Finding{{Module: "stdlib", FoundVersion: "v1.27.9", Source: "svc/go.mod"}})
+		if len(got) != 1 || got[0].Version != tc.want || got[0].VersionFloor != tc.floor || got[0].Name != "r/svc/go.mod:stdlib@"+tc.want {
+			t.Errorf("%q: assets %+v, want version %s, floor %v", tc.gomod, got, tc.want, tc.floor)
+		}
+	}
 }

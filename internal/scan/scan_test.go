@@ -837,7 +837,7 @@ func TestDeps(t *testing.T) {
 		t.Error("unreadable input must give no pairs")
 	}
 	// Through Scan: pairs carry the lockfile's path and come out sorted.
-	_, deps, err := ScanWithDeps(sampleRepo, "")
+	_, deps, _, err := ScanWithDeps(sampleRepo, "")
 	if err != nil {
 		t.Fatal(err)
 	}

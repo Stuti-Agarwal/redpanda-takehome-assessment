@@ -1,7 +1,7 @@
 // Integration tests of retriage's SQL against real Postgres (skipped without TEST_DSN), read from connect/streams/retriage.yaml.
 // The lookup sends a stored row back from its stored record and asks NVD only for a CVE with none; it keeps sending the row
 // until the results sink stores a result with signals.kev true, the only write that sets the row's kev flag.
-// The NVD fetch backoff: 1, 2, 4, 8, 12 hours, then 1 hour again, and nothing while a fetch is not due.
+// The send backoff: 1, 2, 4, 8, 12 hours, then 1 hour again, and nothing while a send is not due; a rerun stops after one round.
 
 package store
 
@@ -46,7 +46,7 @@ func TestKEVRefetchBackoff(t *testing.T) {
 			t.Fatal(err)
 		}
 		var attempts int
-		if err := s.pool.QueryRow(ctx, claim, id, "1h").Scan(&attempts); err != nil || attempts != n {
+		if err := s.pool.QueryRow(ctx, claim, id, "1h", false).Scan(&attempts); err != nil || attempts != n {
 			t.Fatalf("claim %d: attempts %d, %v", n, attempts, err)
 		}
 		// The stored wait is half a poll short of the schedule (see retriage.yaml).
@@ -63,14 +63,36 @@ func TestKEVRefetchBackoff(t *testing.T) {
 		}
 	}
 	// Not due yet: no claim, so no NVD call.
-	rows, err := s.pool.Query(ctx, claim, id, "1h")
+	if claimed(t, s, claim, id, false) {
+		t.Error("a fetch that is not due was claimed")
+	}
+}
+
+// A rerun that never lands costs a model run per send, so it gets one round
+// of the schedule (5 sends) and then stops, even when the next is due.
+func TestKEVRerunStopsAfterOneRound(t *testing.T) {
+	s := open(t)
+	ctx := context.Background()
+	claim := retriageSQL(t, "INSERT INTO kev_refetch")
+	const id = "CVE-2026-10001"
+	for n := 1; n <= 6; n++ {
+		if _, err := s.pool.Exec(ctx, `UPDATE kev_refetch SET next_at = now()`); err != nil {
+			t.Fatal(err)
+		}
+		if got := claimed(t, s, claim, id, true); got != (n <= 5) {
+			t.Fatalf("rerun send %d claimed %v, want %v", n, got, n <= 5)
+		}
+	}
+}
+
+func claimed(t *testing.T, s *Store, claim, id string, rerun bool) bool {
+	t.Helper()
+	rows, err := s.pool.Query(context.Background(), claim, id, "1h", rerun)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if rows.Next() {
-		t.Error("a fetch that is not due was claimed")
-	}
-	rows.Close()
+	defer rows.Close()
+	return rows.Next()
 }
 
 func TestKEVLookupAndFlag(t *testing.T) {

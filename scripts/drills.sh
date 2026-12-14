@@ -20,7 +20,7 @@ missing() { keys cve.priority > /tmp/uc1.want; keys cve.standard >> /tmp/uc1.wan
 drained() { [ "$(lag triage-priority)" = 0 ] && [ "$(lag triage-standard)" = 0 ] && [ "$(lag sink-results)" = 0 ]; }
 state()   { echo "results=$(count triage.results) rows=$(pg 'select count(*) from triage') dlq=$(count triage.dlq) lag=$(lag triage-priority)/$(lag triage-standard)"; }
 # KEV reruns not landed yet: the CVE is on the KEV list, but its stored result still says signals.kev false.
-# retriage sends these again on every KEV run; one that stays listed for hours has a result that is not being stored.
+# retriage sends these again on a backoff for one round (5 sends over 15 h), then stops; one that stays listed for hours has a result that is not being stored.
 # Also lists a row an older retriage flagged at enqueue (kev column true, result false). internal/store/stuck_kev_test.go runs this line against Postgres.
 stuck_kev="select t.cve_id from triage t join kev k on k.cve_id = t.cve_id where not coalesce((t.payload->'signals'->>'kev')::bool, false) order by t.cve_id"
 
@@ -30,7 +30,7 @@ status)
   pg "select status, priority, count(*) from triage group by 1, 2 order by 1, 2"
   echo "board=$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:${API_PORT:-8080}/") api=$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:${API_PORT:-8080}/api/cves")"
   echo "lane CVEs without a row: $(missing)"
-  # List only: retriage re-sends them each KEV run; `make retriage-all` re-runs them now (the kev table changes their input hash).
+  # List only: retriage re-sends them for one round of its backoff; `make retriage-all` re-runs them now (the kev table changes their input hash).
   echo "KEV reruns not landed: $(pg "$stuck_kev" | tr '\n' ' ')"
   ;;
 

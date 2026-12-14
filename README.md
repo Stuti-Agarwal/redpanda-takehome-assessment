@@ -267,7 +267,15 @@ When the advisory names no fix that orders against the version in use (the actio
 
 **What the verdict cannot know:** behaviour that changes with no API change; breakage in the fixed version's own dependencies; anything the release notes leave out; releases between the two versions (only the fixed version's page is read); packages whose notes are not GitHub releases. No code is compared: `scan` does not yet diff the exported API of the two versions (Go's `apidiff` could; see `docs/tradeoffs.md`). Runtime floors (npm `engines`, `requires-python`, the `go` directive) are not checked, because the lockfile records them for the installed version only.
 
-`go run ./cmd/eval breaking [-model <name>]` scores it on `eval/breaking_rows.json` (12 draft bumps of real packages with their recorded release notes). One label was corrected on 13 December 2026, after model runs had been seen: requests 2.31.0 to 2.32.0, from `no` to `yes`, because its notes drop CPython 3.7 and the prompt counts a dropped runtime as breaking. Re-scored from the five saved runs of 12 and 13 December, with no new model call: `gemma4:e4b` and `qwen3.5:9b` answered `no` there and fall from 10 to 9 right, with wrong `no` from 1 to 2; `qwen3.5:4b`, `gemma4:12b` and `nuextract3` answered `likely`, wrong under both labels, and stay at 10, 10 and 9 right. No run can get the row right: a same-major bump is `no` by rule and notes only raise it to `likely`.
+`go run ./cmd/eval breaking [-model <name>]` scores it on `eval/breaking_rows.json` (12 draft bumps of real packages with their recorded release notes). One label changed on 13 December 2026, after model runs had been seen: requests 2.31.0 to 2.32.0, whose notes drop CPython 3.7, went from `no` to `yes`, then to `likely`. `likely` is how the other two same-major bumps that raise a runtime floor are labelled: `golang.org/x/text` 0.4.0 (its `go` directive goes from 1.11 to 1.17) and pyyaml 5.4 (drops Python 3.5). Re-scored from the five saved runs of 12 and 13 December, with no new model call (right of 12, then wrong `no`, under `no` → `yes` → `likely`):
+
+| Run | Answer on the row | Right | Wrong `no` |
+|---|---|---|---|
+| `gemma4:e4b` | `no` | 10 → 9 → 9 | 1 → 2 → 2 |
+| `qwen3.5:9b` | `no` | 10 → 9 → 9 | 1 → 2 → 2 |
+| `qwen3.5:4b` | `likely` | 10 → 10 → 11 | 1 → 1 → 1 |
+| `gemma4:12b` | `likely` | 10 → 10 → 11 | 1 → 1 → 1 |
+| `nuextract3` | `likely` | 9 → 9 → 10 | 1 → 1 → 1 |
 
 `RELEASE_NOTES_LIVE=1 go test ./internal/triage -run Live` runs the fetch path against github.com, unauthenticated, on five rows (at most 10 page requests). Measured on 12 December 2026: the release pages of jinja2 3.1.3, logrus 1.9.3 and flask 3.0.0 were read with their notes intact; a missing tag (jinja 9.9.9) gave two 404s and the rules' verdict; lodash 4.17.21, a tag with no release, came back as a 200 page and was given to the model until the tag-page check above was added. These are web pages, not the REST API: its 60-an-hour quota stayed at 60. No rate limit was hit; a 429 is handled like a 404, with no retry.
 

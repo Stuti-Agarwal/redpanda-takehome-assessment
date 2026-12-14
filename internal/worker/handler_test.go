@@ -116,12 +116,27 @@ func TestHandle(t *testing.T) {
 	// A result round-trips through the record value.
 	want := cve.Result{CVEID: "CVE-2026-10001", Status: cve.StatusReview, ReviewReason: "the second extraction disagreed with the first",
 		Decision: cve.Decision{Priority: cve.P1, DecidedBy: "model", Rationale: "Patch billing-api."},
-		Model:    "qwen3.5:4b", PromptVersion: "v2", InputHash: "abc123", Version: 42}
+		Model:    "qwen3.5:4b", PromptVersion: "v2", InputHash: "abc123", Version: 42,
+		Sources: []cve.Document{{URL: "https://a.example/1", VendorEvidence: cve.EvidenceNVDTag}, {URL: "https://b.example/2"}}}
 	r = &fakeRunner{res: want}
-	h = &Handler{Pipeline: r, Topics: topics, Metrics: ops.NewMetrics(prometheus.NewRegistry())}
+	reg := prometheus.NewRegistry()
+	h = &Handler{Pipeline: r, Topics: topics, Metrics: ops.NewMetrics(reg)}
 	out, err := h.Handle(ctx, in)
 	if err != nil || len(out) != 2 || r.got.Version != 42 {
 		t.Fatalf("out %d records, err %v, record passed on %+v", len(out), err, r.got)
+	}
+	// Each page read is counted under its vendor evidence, "none" when it has none.
+	mfs, _ := reg.Gather()
+	counts := map[string]float64{}
+	for _, mf := range mfs {
+		if mf.GetName() == "triage_source_evidence_total" {
+			for _, m := range mf.GetMetric() {
+				counts[m.GetLabel()[0].GetValue()] = m.GetCounter().GetValue()
+			}
+		}
+	}
+	if len(counts) != 2 || counts[cve.EvidenceNVDTag] != 1 || counts["none"] != 1 {
+		t.Errorf("source evidence counts %v", counts)
 	}
 	var got cve.Result
 	if err := json.Unmarshal(out[0].Value, &got); err != nil {

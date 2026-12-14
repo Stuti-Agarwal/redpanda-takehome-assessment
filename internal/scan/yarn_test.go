@@ -5,9 +5,11 @@
 package scan
 
 import (
+	"log/slog"
 	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -97,6 +99,11 @@ pinned-by-resolution@^1.0.0:
 		if _, err := parseYarnLock([]byte(in)); err == nil {
 			t.Errorf("%s: no error", name)
 		}
+	}
+	// An alias of an alias (npm refuses one) resolves one level and is not a
+	// registry range: a header nested millions deep is one pass, not millions of calls.
+	if name, registry := yarnSpec("a@npm:b@npm:c@1.0.0"); name != "b" || registry {
+		t.Errorf("nested alias: %s registry=%v, want b and not a registry range", name, registry)
 	}
 }
 
@@ -201,6 +208,28 @@ typescript@^5.0.0:
 			t.Errorf("%s: dev without a package.json", k)
 		}
 	}
+	// Direct: the block a package.json spec leads to, from the root or a
+	// workspace. Only semver 6.3.1's range is vite's, not a manifest's.
+	direct := map[string]string{}
+	for _, a := range got {
+		if a.Direct != nil {
+			direct[a.Source+":"+a.Package+"@"+a.Version] = map[bool]string{true: "direct", false: "indirect"}[*a.Direct]
+		} else if a.Source == "web/yarn.lock" {
+			t.Errorf("%s@%s: Direct not set though package.json is there", a.Package, a.Version)
+		}
+	}
+	for k, want := range map[string]string{"web/yarn.lock:react@18.2.0": "direct", "web/yarn.lock:vite@5.0.0": "direct",
+		"web/yarn.lock:left-pad@1.3.0": "direct", "web/yarn.lock:typescript@5.0.4": "direct",
+		"web/yarn.lock:semver@6.3.1": "indirect", "web/yarn.lock:esbuild@0.21.0": "indirect"} {
+		if direct[k] != want {
+			t.Errorf("%s: %q, want %s", k, direct[k], want)
+		}
+	}
+	for k := range direct {
+		if strings.HasPrefix(k, "bare/") {
+			t.Errorf("%s: Direct set without a package.json", k)
+		}
+	}
 	if len(got) != 20 {
 		t.Errorf("got %d assets, want 20", len(got))
 	}
@@ -238,5 +267,53 @@ func TestBunDecidesOverYarn(t *testing.T) {
 	want := map[string]bool{"bun.lock:eslint": true, "bun.lock:esbuild": true, "other/yarn.lock:eslint": true, "other/yarn.lock:esbuild": false}
 	if !maps.Equal(dev, want) {
 		t.Errorf("dev = %v, want %v", dev, want)
+	}
+}
+
+// bun.lock and yarn.lock record which package needs which, so Scan returns
+// those pairs as it does for package-lock.json. A yarn block that is not
+// from a registry is not listed, and the scan says so in the log.
+func TestNodeLockfileDeps(t *testing.T) {
+	root := t.TempDir()
+	write(t, filepath.Join(root, "b", "bun.lock"), `{"lockfileVersion": 1, "packages": {
+		"react": ["react@18.2.0", "", {"dependencies": {"loose-envify": "^1.1.0", "wrap": "npm:wrap-ansi@^7.0.0"}, "optionalDependencies": {"fsevents": "~2"}}, "sha512-a"],
+		"@scope/x": ["@scope/x@1.0.0", "", {}, "sha512-b"],
+		"loose-envify": ["loose-envify@1.4.0", "", {}, "sha512-c"]}}`)
+	write(t, filepath.Join(root, "y", "yarn.lock"), `# yarn lockfile v1
+
+react@^18.0.0:
+  version "18.2.0"
+  resolved "https://registry.npmjs.org/react/-/react-18.2.0.tgz"
+  dependencies:
+    "@scope/x" "^1.0.0"
+    loose-envify "^1.1.0"
+    wrap "npm:wrap-ansi@^7.0.0"
+
+"from-git@git+https://github.com/x/from-git.git#abc":
+  version "1.0.0"
+  resolved "git+https://github.com/x/from-git.git#abc"
+`)
+	var logs strings.Builder
+	defer slog.SetDefault(slog.Default())
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+
+	_, deps, err := ScanWithDeps(root, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []Dep{
+		{Source: "b/bun.lock", From: "react", To: "fsevents"},
+		{Source: "b/bun.lock", From: "react", To: "loose-envify"},
+		{Source: "b/bun.lock", From: "react", To: "wrap-ansi"},
+		{Source: "y/yarn.lock", From: "react", To: "@scope/x"},
+		{Source: "y/yarn.lock", From: "react", To: "loose-envify"},
+		{Source: "y/yarn.lock", From: "react", To: "wrap-ansi"}, // an alias: the package it installs
+	}
+	if !slices.Equal(deps, want) {
+		t.Errorf("deps = %v\nwant %v", deps, want)
+	}
+	if !strings.Contains(logs.String(), "level=WARN") || !strings.Contains(logs.String(), "y/yarn.lock") ||
+		!strings.Contains(logs.String(), "from-git@git+https://github.com/x/from-git.git#abc") {
+		t.Errorf("want a warning naming the file and the git block, got %q", logs.String())
 	}
 }

@@ -74,6 +74,17 @@ func TestSingleRepairsOnce(t *testing.T) {
 	}
 }
 
+// The single-call repair wraps the previous answer the same way.
+func TestSingleRepairCannotBeClosedByThePreviousAnswer(t *testing.T) {
+	llm, s := single(hostileAnswer, singleJSON("Acme Server", "P2", 0.9))
+	s.docs = advisory
+	run(t, s, acme)
+	if llm.total() != 2 {
+		t.Fatalf("calls = %d, want 2", llm.total())
+	}
+	fencedRepair(t, llm.users[1])
+}
+
 func TestSingleSecondFailureLeavesNothingFromTheModel(t *testing.T) {
 	for name, bad := range map[string]string{
 		"invented product": singleJSON("Zeta Gateway 9.9.9", "P1", 0.9),
@@ -330,5 +341,20 @@ func TestSinglePromptShowsTheCallPath(t *testing.T) {
 		if got := strings.Contains(llm.users[0], `"code_scan_found_a_call_path": true`); got != c.want {
 			t.Errorf("reachable finding %v: call path in prompt %v", c.want, got)
 		}
+	}
+}
+
+// A failed answer still labels the page of the scanned module's own GitHub
+// owner: the scan's match is all that path has.
+func TestExtractionFailedMarksRepoOrg(t *testing.T) {
+	gh := scanned
+	gh.Name, gh.Package = "billing/go.mod:github.com/acme/server@5.3.10", "github.com/acme/server"
+	_, s := single("not json", "still not json")
+	s.docs, s.assets = fakeFetcher{{URL: "https://github.com/acme/server/commit/abc"}}, []match.Asset{gh}
+	s.reach = reach.NewIndex([]reach.Finding{{CVE: acme.ID, Module: gh.Package, FoundVersion: "v5.3.10", FixedVersion: "v5.3.50",
+		Reachable: cve.Yes, Repo: "billing", Source: "go.mod"}})
+	res := run(t, s, acme)
+	if res.Status != cve.StatusExtractionFailed || len(res.Sources) != 1 || res.Sources[0].VendorEvidence != cve.EvidenceRepoOrg {
+		t.Errorf("status %s, sources %+v, match %+v", res.Status, res.Sources, res.Match.Assets)
 	}
 }

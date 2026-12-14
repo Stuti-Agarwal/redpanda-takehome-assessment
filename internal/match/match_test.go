@@ -184,6 +184,31 @@ func TestLookupPrefersTheAgreeingVendor(t *testing.T) {
 	}
 }
 
+// The advisory names the product by its leading words: dev row
+// CVE-2026-59310 calls vcenter-01's "vCenter Server" "vCenter", and was
+// published as not in inventory. The same vendor is required.
+func TestLookupByLeadingWords(t *testing.T) {
+	inv, err := Load("../../seed/infrastructure.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := Match(inv, cve.Extraction{Vendor: "VMware", Product: "vCenter"})
+	if len(m.Assets) != 1 || m.Assets[0].Name != "vcenter-01" || m.Assets[0].MatchedBy != "" {
+		t.Errorf("vCenter: %+v, want a full match on vcenter-01", m.Assets)
+	}
+	for _, c := range []struct{ vendor, product string }{
+		{"Broadcom", "vCenter"}, // another vendor
+		{"", "vCenter"},         // no vendor to compare
+		{"n/a", "vCenter"},
+		{"VMware", "vCenter Server Appliance"}, // more words than ours, not fewer
+		{"VMware", "Server"},                   // a later word, not a leading one
+	} {
+		if got := inv.Lookup(c.vendor, c.product); len(got) != 0 {
+			t.Errorf("Lookup(%q, %q) = %+v, want none", c.vendor, c.product, got)
+		}
+	}
+}
+
 // The shipped alias table: the publisher's name for a product we run under
 // another name gives a full match, and a neighbouring release does not.
 func TestShippedProductAliases(t *testing.T) {

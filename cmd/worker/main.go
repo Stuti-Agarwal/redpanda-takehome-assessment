@@ -100,6 +100,10 @@ func run(ctx context.Context, getenv func(string) string) error {
 			}
 		},
 	}
+	cfg.LLM = pickEndpoint(ctx, cfg, log)
+	if err := checkContext(ctx, cfg.LLM, cfg.MinContext); err != nil {
+		return err
+	}
 	model := llm.New(cfg.LLM, breaker)
 	model.OnWait = func(d time.Duration) { metrics.LLMWait.Observe(d.Seconds()) }
 	model.OnUsage = func(prompt, completion int) {

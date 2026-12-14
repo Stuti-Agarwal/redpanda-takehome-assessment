@@ -91,6 +91,13 @@ func (h *Handler) Handle(ctx context.Context, in *kgo.Record) ([]*kgo.Record, er
 	}
 	if h.Metrics != nil {
 		h.Metrics.Results.WithLabelValues(string(res.Status), string(res.Decision.Priority)).Inc()
+		for _, d := range res.Sources {
+			evidence := d.VendorEvidence
+			if evidence == "" {
+				evidence = "none"
+			}
+			h.Metrics.SourceEvidence.WithLabelValues(evidence).Inc()
+		}
 	}
 	return outputs(res, h.Topics)
 }

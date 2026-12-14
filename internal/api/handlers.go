@@ -46,6 +46,8 @@ func (s *server) get(w http.ResponseWriter, r *http.Request) {
 type column struct {
 	Title string
 	Rows  []store.Summary
+	// Full: the column holds as many rows as its filter allows, so there may be more.
+	Full bool
 }
 
 // index serves the board: P1 and P2 columns and the review queue.
@@ -65,7 +67,7 @@ func (s *server) index(w http.ResponseWriter, r *http.Request) {
 			s.fail(w, r, err)
 			return
 		}
-		board = append(board, column{Title: c.title, Rows: rows})
+		board = append(board, column{Title: c.title, Rows: rows, Full: len(rows) == c.filter.Limit})
 	}
 	s.render(w, "index.html", board)
 }

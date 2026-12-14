@@ -1,13 +1,16 @@
 // rank: order a CVE's reference URLs by how useful they are to fetch.
-// Prefers pages on the vendor's own domain and links tagged as advisories, then GitHub advisories and commits.
+// Prefers the vendor's own pages (NVD's "Vendor Advisory" tag, the vendor's registered domain or a listed alias), then GitHub advisories and commits.
 // Skips denied hosts (aggregators, social links) via an explicit denylist.
 
 package fetch
 
 import (
+	"slices"
 	"sort"
 	"strings"
 	"unicode"
+
+	"golang.org/x/net/publicsuffix"
 
 	"cvetriage/internal/cve"
 )
@@ -19,11 +22,12 @@ var denied = []string{
 	"youtube.com", "reddit.com", "t.me", "medium.com",
 }
 
-// candidate is a reference URL with its usefulness score.
+// candidate is a reference URL with its usefulness score and its vendor
+// evidence (see vendorEvidence).
 type candidate struct {
-	url    string
-	vendor bool
-	score  int
+	url      string
+	evidence string
+	score    int
 }
 
 // rank returns the usable references, most useful first.
@@ -36,9 +40,9 @@ func rank(refs []cve.Reference, vendor string) []candidate {
 			continue
 		}
 		seen[ref.URL] = true
-		c := candidate{url: ref.URL, vendor: matchesVendor(u.Hostname(), vendor), score: 1}
+		c := candidate{url: ref.URL, evidence: vendorEvidence(u.Hostname(), ref.Tags, vendor), score: 1}
 		switch {
-		case c.vendor, hasTag(ref.Tags, "Vendor Advisory"):
+		case c.evidence != "":
 			c.score = 3
 		case u.Hostname() == "github.com" && (strings.Contains(u.Path, "/security/advisories/") || strings.Contains(u.Path, "/commit/")),
 			hasTag(ref.Tags, "Patch"), hasTag(ref.Tags, "Release Notes"):
@@ -51,24 +55,73 @@ func rank(refs []cve.Reference, vendor string) []candidate {
 	return cs
 }
 
-// matchesVendor reports whether host looks like it belongs to vendor:
-// "advisories.octopus.com" for "Octopus Deploy", "access.redhat.com" for
-// "Red Hat".
+// vendorEvidence names what makes a reference the vendor's own page, the
+// first that applies of: NVD's "Vendor Advisory" tag, a domain the vendor
+// owns under another name, the vendor's registered domain. "" when none
+// does. triage adds repo_org, which needs the matched packages.
+func vendorEvidence(host string, tags []string, vendor string) string {
+	switch {
+	case hasTag(tags, "Vendor Advisory"):
+		return cve.EvidenceNVDTag
+	case slices.Contains(vendorDomains[alnum(vendor)], registeredDomain(host)):
+		return cve.EvidenceDomainAlias
+	case matchesVendor(host, vendor):
+		return cve.EvidenceDomain
+	}
+	return ""
+}
+
+// vendorDomains lists registered domains a vendor owns under another name,
+// keyed by the vendor as alnum spells the record's vendor. Each entry needs
+// a real measured miss: a CVE whose publisher's own page the name rule did
+// not recognise, published by the vendor's own CNA (its address in the
+// record's sourceIdentifier). Measured 13 December 2026 on the NVD records
+// of 5 to 12 December and on eval/.
+var vendorDomains = map[string][]string{
+	"google": {
+		"googleblog.com", // CVE-2025-10585: chromereleases.googleblog.com, CNA chrome-cve-admin@google.com
+		"android.com",    // CVE-2026-0020: source.android.com, CNA security@android.com
+	},
+	"vmware": {"broadcom.com"}, // CVE-2026-59310: support.broadcom.com advisory, CNA security@vmware.com
+}
+
+// matchesVendor reports whether host's registered domain (the label left of
+// its public suffix) is the vendor's name: "advisories.octopus.com" for
+// "Octopus Deploy", "access.redhat.com" for "Red Hat". The vendor's name
+// anywhere else in the host does not count: anyone can register
+// "fortinet.attacker.example" or a "fortinet" tenant on a shared host.
+//
+// Rule: no length floor. On every reference of the 5 to 12 December NVD
+// records and eval/ (13 December 2026), all 319 references under a whole name
+// shorter than 4 ("ibm", "f5") or a word shorter than 5 ("hp", "sap") were
+// the vendor's own; the floors, kept from the substring rule, only dropped them.
+// shortcut: a legal-form or generic word ("inc", "se", "software") counts like
+// any other and none matched a stranger's domain in that data; add a stop
+// list when one does.
 func matchesVendor(host, vendor string) bool {
-	host = alnum(host)
+	label := registeredLabel(host)
 	words := strings.FieldsFunc(strings.ToLower(vendor), func(r rune) bool {
 		return !unicode.IsLetter(r) && !unicode.IsDigit(r)
 	})
-	if joined := strings.Join(words, ""); len(joined) >= 4 && strings.Contains(host, joined) {
-		return true
+	return label != "" && (label == strings.Join(words, "") || slices.Contains(words, label))
+}
+
+// registeredLabel is the label left of host's public suffix, letters and
+// digits only: "redhat" for "access.redhat.com", "x" for "x.readthedocs.io".
+func registeredLabel(host string) string {
+	label, _, _ := strings.Cut(registeredDomain(host), ".")
+	return alnum(label)
+}
+
+// registeredDomain is host's public suffix plus one label (ICANN and
+// private sections): "redhat.com" for "access.redhat.com". "" when host has
+// none.
+func registeredDomain(host string) string {
+	domain, err := publicsuffix.EffectiveTLDPlusOne(strings.ToLower(strings.TrimSuffix(host, ".")))
+	if err != nil {
+		return ""
 	}
-	for _, w := range words {
-		// Short words ("inc", "red") match too many unrelated hosts.
-		if len(w) >= 5 && strings.Contains(host, w) {
-			return true
-		}
-	}
-	return false
+	return domain
 }
 
 func isDenied(host string) bool {

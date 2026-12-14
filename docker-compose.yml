@@ -225,8 +225,9 @@ services:
       timeout: 5s
       retries: 20
 
-  # Downloads the model once (about 6.6 GB) into the ollama-models volume, then exits. Skipped when LLM_BASE_URL already
-  # serves LLM_MODEL, as the workers then use it (scripts/model-pull.sh). Not re-run when a worker restarts.
+  # Downloads the model once (about 6.6 GB) into the ollama-models volume, then exits; later starts find it and download
+  # nothing. It puts LLM_FALLBACK_MODEL here even when LLM_BASE_URL serves LLM_MODEL now: a worker that starts or restarts
+  # after that server goes away falls back to this one unchecked (scripts/model-pull.sh). Not re-run when a worker restarts.
   model-pull:
     image: ollama/ollama:0.40.21
     depends_on:

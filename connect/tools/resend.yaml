@@ -1,0 +1,68 @@
+# One-shot tool, not a stream: sends CVEs back through triage after the inventory or the prompts change, then exits.
+# A CVE with a stored record goes to `cve.standard` exactly as it was triaged, so the worker's input-hash and prompt-version check re-runs the model only where the inventory, the KEV flag or the prompts differ.
+# RESEND=all (`make reroute`) also writes every CVE with no stored record back to `cve.raw`, so enrich_route routes it against the new inventory; RESEND=stored (`make retriage-all`, the default) sends stored CVEs only.
+
+input:
+  read_until:
+    # Stop once the topic has been quiet for a few seconds, as replay_dlq does.
+    idle_timeout: 5s
+    input:
+      redpanda:
+        seed_brokers: ["${REDPANDA_BROKERS:redpanda:9092}"]
+        # No consumer group: every run reads the whole compacted topic, one
+        # record per CVE, from its start.
+        topics: [cve.raw]
+
+pipeline:
+  processors:
+    # This run's own writes to cve.raw come back to it: skip them, or the
+    # run never ends. Each `compose run` container has a new hostname, so a
+    # record an earlier run wrote is sent again.
+    - mapping: |
+        root = if meta("resend_run") == hostname() { deleted() } else { this }
+    # The same stored-record lookup as retriage.yaml's rerun, without its kev filter.
+    - branch:
+        processors:
+          - sql_raw:
+              driver: postgres
+              dsn: ${CONNECT_DSN}
+              query: |
+                SELECT (SELECT payload ->> 'input' FROM triage WHERE cve_id = $1) AS input
+              args_mapping: root = [ this.id ]
+        result_map: meta stored = this.index(0).input.or("")
+    # The stored record unchanged, reason included: a new reason would change
+    # the input hash and re-run the model for every stored CVE.
+    - mapping: |
+        meta route = if @stored != "" { "stored" } else { "raw" }
+        root = if @stored != "" { @stored.parse_json() } else { this }
+        meta resend_run = if @stored != "" { deleted() } else { hostname() }
+    # A failed lookup is not guessed at: the CVE is logged and left out, and
+    # running the tool again sends it (a repeat costs the worker a skip).
+    - catch:
+        - log:
+            level: ERROR
+            message: "not resent ${! meta(\"kafka_key\") }: ${! error() }"
+        - mapping: root = deleted()
+
+output:
+  switch:
+    cases:
+      # The standard lane, so a backfill never waits ahead of live priority work.
+      - check: '@route == "stored"'
+        output:
+          redpanda:
+            seed_brokers: ["${REDPANDA_BROKERS:redpanda:9092}"]
+            topic: cve.standard
+            key: ${! this.id }
+            metadata:
+              include_patterns: []
+      - check: '@route == "raw" && "${RESEND:stored}" == "all"'
+        output:
+          redpanda:
+            seed_brokers: ["${REDPANDA_BROKERS:redpanda:9092}"]
+            topic: cve.raw
+            key: ${! this.id }
+            metadata:
+              include_patterns: ["^resend_run$"]
+      - output:
+          drop: {}

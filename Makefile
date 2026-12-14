@@ -5,7 +5,8 @@
 CONNECT_IMAGE ?= docker.redpanda.com/redpandadata/connect:4.122.0
 COMPOSE ?= docker-compose
 # Lint and test only parse the configs; the DSN and webhook URL are placeholders.
-CONNECT = docker run --rm -v "$(CURDIR)/connect:/c:ro" -v "$(CURDIR)/seed:/seed:ro" \
+# The fixed hostname is the run mark connect/tests/resend_test.yaml expects.
+CONNECT = docker run --rm --hostname connect-test -v "$(CURDIR)/connect:/c:ro" -v "$(CURDIR)/seed:/seed:ro" \
 	-e CONNECT_DSN=postgres://x:y@pg/db -e ALERT_WEBHOOK_URL=http://stub/ $(CONNECT_IMAGE)
 
 SAMPLE_REPO ?= seed/sample-repo
@@ -13,7 +14,7 @@ SCAN = go run ./cmd/scan
 # The image `make repo-check` scans. It must already be in the local Docker daemon; nothing is pulled for you.
 IMAGE ?= alpine:3.14.0
 
-.PHONY: up up-offline down clean logs ps migrate migrate-status test test-go test-connect lint replay-dlq inventory repo-check repo-graph
+.PHONY: up up-offline down clean logs ps migrate migrate-status test test-go test-connect lint replay-dlq reroute retriage-all inventory repo-check repo-graph
 
 # Builds the image and starts everything. The first start downloads the model (about 3.3 GB).
 up:
@@ -73,16 +74,25 @@ test-go:
 	go test -race -count=1 ./...
 
 test-connect: inventory
-	$(CONNECT) test /c/tests/enrich_route_test.yaml /c/tests/sink_results_test.yaml /c/tests/retriage_test.yaml
+	$(CONNECT) test /c/tests/enrich_route_test.yaml /c/tests/sink_results_test.yaml /c/tests/retriage_test.yaml /c/tests/resend_test.yaml
 
 lint: inventory
 	@test -z "$$(gofmt -l .)" || (gofmt -l . && exit 1)
 	go vet ./...
-	$(CONNECT) lint --deprecated -r /c/resources.yaml '/c/streams/*.yaml' /c/offline/ingest_nvd.yaml /c/tools/replay_dlq.yaml
+	$(CONNECT) lint --deprecated -r /c/resources.yaml '/c/streams/*.yaml' /c/offline/ingest_nvd.yaml /c/tools/replay_dlq.yaml /c/tools/resend.yaml
 
 # Copies every record in triage.dlq back to the topic it came from. Run it once the cause is fixed.
 replay-dlq:
 	$(COMPOSE) run --rm --no-deps --entrypoint /redpanda-connect connect run /connect/tools/replay_dlq.yaml
+
+# After an inventory change (a new scan loaded, an asset added or upgraded): sends every stored CVE back as it was triaged, and every
+# other CVE in cve.raw back through enrich_route. The worker re-runs the model only where the inventory matches changed; see connect/tools/resend.yaml.
+reroute:
+	$(COMPOSE) run --rm --no-deps -e RESEND=all --entrypoint /redpanda-connect connect run /connect/tools/resend.yaml
+
+# After a prompt-version bump: sends every stored CVE back as it was triaged. The worker re-runs the model only where the stored prompt version differs.
+retriage-all:
+	$(COMPOSE) run --rm --no-deps -e RESEND=stored --entrypoint /redpanda-connect connect run /connect/tools/resend.yaml
 
 # Failure drills against the running stack, e.g. `make drill-status` or `make drill-poison`. See scripts/drills.sh.
 drill-%:

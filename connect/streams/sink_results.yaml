@@ -16,9 +16,13 @@ pipeline:
     # jsonb also rejects the NUL escape \u0000, so a payload holding one is
     # dead-lettered the same way. The regex skips an escaped backslash
     # followed by u0000, which is plain text that jsonb accepts.
+    # The driver sends version's JSON text as is, and bigint takes only a
+    # plain integer in int64 range, so 1.5, 2.0, 1e3 and 2^63 are all refused;
+    # int64() errors on exactly those.
     - mapping: |
         root = this
-        let ok = this.cve_id.string().re_match("^CVE-[0-9]{4}-[0-9]{4,}$") && this.version.type() == "number" &&
+        let ok = this.cve_id.string().re_match("^CVE-[0-9]{4}-[0-9]{4,}$") &&
+          this.version.type() == "number" && this.version.int64().type() == "number" &&
           ["P1", "P2", "P3", "P4"].contains(this.decision.priority) &&
           ["published", "review", "extraction_failed", "low_value"].contains(this.status) &&
           this.signals.kev.type() == "bool" &&

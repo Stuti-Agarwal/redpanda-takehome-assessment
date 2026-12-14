@@ -2,7 +2,8 @@
 # Cases: a valid result passes untouched, also when its text holds the literal characters \u0000 (an escaped
 # backslash, which jsonb accepts); a result holding a NUL escape is errored, so it goes to triage.dlq instead of
 # failing the jsonb insert (Postgres rejects \u0000) and being retried forever.
-# A skipped result is logged (the last test). Run with `connect test` (see `make test-connect`); no database is used.
+# A version bigint refuses (1.5, 2.0, 1e18, 2^63) is dead-lettered while a valid result in the same batch is written.
+# A skipped result is logged (the third test). Run with `connect test` (see `make test-connect`); no database is used.
 
 tests:
   - name: a valid result passes the schema check
@@ -41,3 +42,23 @@ tests:
     output_batches:
       - - bloblang: '@skipped == true && @stored == 1765533600123'
         - bloblang: '@skipped == null && @written == true'
+
+  # Each bad version passed the old check, then failed the insert on every retry and blocked the partition.
+  # The whole pipeline runs, with sql_raw answered as Postgres would: only a record that reaches it is written.
+  - name: a version bigint refuses is dead-lettered and a valid result is still written
+    target_processors: '../streams/sink_results.yaml#/pipeline/processors'
+    mocks:
+      /pipeline/processors/1/switch/0/processors/0/retry/processors/0/branch/processors/0:
+        mapping: 'root = [{"written": true, "stored": this.version}]'
+    input_batch:
+      - content: '{"cve_id":"CVE-2026-10001","version":1.5,"decision":{"priority":"P2"},"status":"published","signals":{"kev":false},"input_hash":"h","prompt_version":"v5","triaged_at":"2026-12-12T10:00:00Z"}'
+      - content: '{"cve_id":"CVE-2026-10001","version":2.0,"decision":{"priority":"P2"},"status":"published","signals":{"kev":false},"input_hash":"h","prompt_version":"v5","triaged_at":"2026-12-12T10:00:00Z"}'
+      - content: '{"cve_id":"CVE-2026-10001","version":1e18,"decision":{"priority":"P2"},"status":"published","signals":{"kev":false},"input_hash":"h","prompt_version":"v5","triaged_at":"2026-12-12T10:00:00Z"}'
+      - content: '{"cve_id":"CVE-2026-10001","version":9223372036854775808,"decision":{"priority":"P2"},"status":"published","signals":{"kev":false},"input_hash":"h","prompt_version":"v5","triaged_at":"2026-12-12T10:00:00Z"}'
+      - content: '{"cve_id":"CVE-2026-10001","version":1765533600123,"decision":{"priority":"P2"},"status":"published","signals":{"kev":false},"input_hash":"h","prompt_version":"v5","triaged_at":"2026-12-12T10:00:00Z"}'
+    output_batches:
+      - - bloblang: 'errored() && @written == null'
+        - bloblang: 'errored() && @written == null'
+        - bloblang: 'errored() && @written == null'
+        - bloblang: 'errored() && @written == null'
+        - bloblang: '!errored() && @written == true && this.version == 1765533600123'

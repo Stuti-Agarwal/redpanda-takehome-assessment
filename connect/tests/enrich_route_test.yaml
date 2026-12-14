@@ -165,14 +165,15 @@ tests:
       - metadata: {kafka_timestamp_ms: 4, kafka_key: d, test_epss: "0.09"}
         json_content: {id: CVE-2026-10013, published: "2099-01-01T00:00:00.000", descriptions: [{lang: en, value: "A flaw."}], affected: [{affectedData: [{vendor: Initech, product: Portal}]}], metrics: {cvssMetricV31: [{type: Primary, cvssData: {version: "3.1", baseScore: 9.8}}]}}
     output_batches:
-      # The vendor reason is only for records the vendor rule ignored.
+      # Every ignored record says why.
       - - metadata_equals: {lane: ignored}
-          bloblang: '!this.exists("ignored_reason")'
+          json_contains: {ignored_reason: rejected}
         - metadata_equals: {lane: ignored}
+          json_contains: {ignored_reason: no_description}
         - metadata_equals: {lane: ignored}
-          bloblang: '!this.exists("ignored_reason")'
+          json_contains: {ignored_reason: old}
         - metadata_equals: {lane: ignored}
-          json_contains: {signals: {epss: 0.09, vendor_hit: false, product_hit: false}}
+          json_contains: {ignored_reason: not_in_inventory, signals: {epss: 0.09, vendor_hit: false, product_hit: false}}
 
   - name: lane rule - known-exploited alone is not priority
     target_processors: '../streams/enrich_route.yaml#/pipeline/processors'
@@ -183,7 +184,7 @@ tests:
         json_content: {id: CVE-2026-10020, published: "2099-01-01T00:00:00.000", cisaExploitAdd: "2026-12-01", descriptions: [{lang: en, value: "A flaw."}], affected: [{affectedData: [{vendor: Initech, product: Portal}]}]}
     output_batches:
       - - metadata_equals: {lane: ignored}
-          json_contains: {signals: {kev: true, vendor_hit: false, product_hit: false}}
+          json_contains: {ignored_reason: not_in_inventory, signals: {kev: true, vendor_hit: false, product_hit: false}}
 
   - name: lane priority - a product we run, exploited and possibly ours, or likely to be exploited
     target_processors: '../streams/enrich_route.yaml#/pipeline/processors'
@@ -254,6 +255,7 @@ tests:
         json_content: {id: CVE-2026-10050, published: "2099-01-01T00:00:00.000", descriptions: [{lang: en, value: "A flaw."}], metrics: {cvssMetricV31: [{type: Primary, cvssData: {version: "3.1", baseScore: 6.9}}]}}
     output_batches:
       - - metadata_equals: {lane: ignored}
+          json_contains: {ignored_reason: no_product_data_no_signal}
 
   # The record names no product and is old, but a code scan found this CVE
   # in a module we build; the same record under another id is not ours.
@@ -274,7 +276,7 @@ tests:
       - - metadata_equals: {lane: standard}
           json_contains: {signals: {product_hit: true}}
         - metadata_equals: {lane: ignored}
-          json_contains: {signals: {product_hit: false}}
+          json_contains: {ignored_reason: old, signals: {product_hit: false}}
         - metadata_equals: {lane: standard}
           json_contains: {signals: {product_hit: true}}
 
@@ -292,7 +294,7 @@ tests:
       - - metadata_equals: {lane: standard}
           json_contains: {signals: {product_hit: true}}
         - metadata_equals: {lane: ignored}
-          json_contains: {signals: {product_hit: false}}
+          json_contains: {ignored_reason: old, signals: {product_hit: false}}
 
   - name: lane rule - a vendor hit alone needs a signal
     target_processors: '../streams/enrich_route.yaml#/pipeline/processors'
@@ -308,7 +310,7 @@ tests:
       # The same record, known exploited.
       - metadata: {kafka_timestamp_ms: 3, kafka_key: c}
         json_content: {id: CVE-2026-10062, published: "2099-01-01T00:00:00.000", cisaExploitAdd: "2026-12-01", descriptions: [{lang: en, value: "A flaw."}], affected: [{affectedData: [{vendor: Red Hat, product: Something New}]}], metrics: {cvssMetricV31: [{type: Primary, cvssData: {version: "3.1", baseScore: 6.9}}]}}
-      # Not our vendor: ignored without the vendor reason.
+      # Not our vendor: ignored, but not for the vendor reason.
       - metadata: {kafka_timestamp_ms: 4, kafka_key: d, test_epss: "0.09"}
         json_content: {id: CVE-2026-10063, published: "2099-01-01T00:00:00.000", descriptions: [{lang: en, value: "A flaw."}], affected: [{affectedData: [{vendor: Initech, product: Portal}]}]}
     output_batches:
@@ -318,7 +320,32 @@ tests:
           bloblang: '!this.exists("ignored_reason")'
         - metadata_equals: {lane: priority}
         - metadata_equals: {lane: ignored}
+          json_contains: {ignored_reason: not_in_inventory}
+
+  # EPSS down: a record that may be ours is triaged instead of reading the
+  # missing score as 0; one ours by no signal is ignored and labelled for a
+  # replay. Without the flag the first two were ignored as low-signal.
+  - name: lane rule - an EPSS outage fails open for records that may be ours
+    target_processors: '../streams/enrich_route.yaml#/pipeline/processors'
+    mocks: *epss
+    input_batch:
+      # Our vendor, CVSS under the threshold.
+      - metadata: {kafka_timestamp_ms: 1, kafka_key: a, test_epss: down}
+        json_content: {id: CVE-2026-10080, published: "2099-01-01T00:00:00.000", descriptions: [{lang: en, value: "A flaw."}], affected: [{affectedData: [{vendor: Red Hat, product: Something New}]}], metrics: {cvssMetricV31: [{type: Primary, cvssData: {version: "3.1", baseScore: 6.9}}]}}
+      # No product data, CVSS under the threshold.
+      - metadata: {kafka_timestamp_ms: 2, kafka_key: b, test_epss: down}
+        json_content: {id: CVE-2026-10081, published: "2099-01-01T00:00:00.000", descriptions: [{lang: en, value: "A flaw."}], metrics: {cvssMetricV31: [{type: Primary, cvssData: {version: "3.1", baseScore: 6.9}}]}}
+      # Nothing links it to us.
+      - metadata: {kafka_timestamp_ms: 3, kafka_key: c, test_epss: down}
+        json_content: {id: CVE-2026-10082, published: "2099-01-01T00:00:00.000", descriptions: [{lang: en, value: "A flaw."}], affected: [{affectedData: [{vendor: Initech, product: Portal}]}]}
+    output_batches:
+      - - metadata_equals: {lane: standard}
+          json_contains: {id: CVE-2026-10080, signals: {epss: 0, vendor_hit: true}}
           bloblang: '!this.exists("ignored_reason")'
+        - metadata_equals: {lane: standard}
+          json_contains: {id: CVE-2026-10081}
+        - metadata_equals: {lane: ignored}
+          json_contains: {id: CVE-2026-10082, ignored_reason: epss_unavailable}
 
   # A record that cannot be processed is not an EPSS failure: it carries the
   # error that stopped it, for the cve.ignored header, and a JSON one says

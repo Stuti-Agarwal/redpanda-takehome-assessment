@@ -13,7 +13,9 @@ import (
 )
 
 // parseTOMLLock reads poetry.lock and uv.lock. Both write, for every locked
-// package, a [[package]] table whose first keys are name and version.
+// package, a [[package]] table whose first keys are name and version. Poetry
+// also says whether only dev groups need it; uv.lock does not (that needs a
+// walk from the project's dev-dependencies), so its packages are never dev.
 func parseTOMLLock(b []byte) ([]Asset, error) {
 	var (
 		out     []Asset
@@ -21,13 +23,14 @@ func parseTOMLLock(b []byte) ([]Asset, error) {
 		name    string
 		version string
 		local   bool
+		dev     bool
 		seen    bool
 	)
 	flush := func() error {
 		if !in && name == "" {
 			return nil
 		}
-		defer func() { name, version, local = "", "", false }()
+		defer func() { name, version, local, dev = "", "", false, false }()
 		switch {
 		case name == "":
 			return errors.New("a [[package]] table has no name")
@@ -36,7 +39,9 @@ func parseTOMLLock(b []byte) ([]Asset, error) {
 		case version == "":
 			return fmt.Errorf("package %q has no version", name)
 		}
-		out = append(out, asset("pypi", "", name, name, version))
+		a := asset("pypi", "", name, name, version)
+		a.Dev = dev
+		out = append(out, a)
 		return nil
 	}
 	for _, line := range strings.Split(string(b), "\n") {
@@ -70,10 +75,12 @@ func parseTOMLLock(b []byte) ([]Asset, error) {
 			name = strings.Trim(value, `"'`)
 		case "version":
 			version = strings.Trim(value, `"'`)
+		case "category": // Poetry before 1.5: "main" or "dev"
+			dev = strings.Trim(value, `"'`) == "dev"
+		case "groups": // Poetry 2: the dependency groups that need the package; main is the runtime
+			dev = strings.HasSuffix(value, "]") && !strings.Contains(value, `"main"`) // an array not closed on its line stays runtime
 		case "source":
-			// uv: { registry = "..." } is a package index; virtual, editable,
-			// path and directory are code on this machine.
-			local = !strings.Contains(value, "registry") && !strings.Contains(value, "git") && !strings.Contains(value, "url")
+			local = uvLocal(value)
 		}
 	}
 	if err := flush(); err != nil {
@@ -85,8 +92,85 @@ func parseTOMLLock(b []byte) ([]Asset, error) {
 	return out, nil
 }
 
-// parsePipfileLock reads the "default" and "develop" sections, where each
-// package holds "version": "==1.2.3".
+// uvLocal says whether a uv source, `{ editable = "libs/x" }`, is code on
+// this machine (virtual, editable, path, directory), not a package index,
+// git or a URL. Only the key counts: a local path may contain "git".
+func uvLocal(source string) bool {
+	kind, _, _ := strings.Cut(strings.TrimPrefix(source, "{"), "=")
+	switch strings.TrimSpace(kind) {
+	case "virtual", "editable", "path", "directory":
+		return true
+	}
+	return false
+}
+
+// parseUVLock is parseTOMLLock plus the dev flag uv.lock leaves out: a
+// package is dev when only the dev-dependencies (dependency groups) of the
+// project's own packages lead to it (uvDev).
+func parseUVLock(b []byte) ([]Asset, error) {
+	out, err := parseTOMLLock(b)
+	if err != nil {
+		return nil, err
+	}
+	dev := uvDev(b)
+	for i := range out {
+		out[i].Dev = dev[pep503(out[i].Package)]
+	}
+	return out, nil
+}
+
+// uvDev returns the PEP 503 names only dev groups lead to. The roots are
+// the local packages (the project, its workspace members and path
+// dependencies, all runtime) and their [package.dev-dependencies], where uv
+// writes the dependency groups; a package needs its
+// dependencies and every extra in its [package.optional-dependencies],
+// read as runtime because the lockfile does not say who asks for which.
+// shortcut: packages are told apart by name, so where uv locks two versions of one name (resolution forks) both get one verdict; key by name and version if that ever hides a dev-only copy.
+func uvDev(b []byte) map[string]bool {
+	var (
+		edges        = map[string][]string{}
+		runtime, dev []string
+		name, table  string // table: "package", "optional", "dev" or "" for any other
+		inArray      bool   // inside the package's multi-line dependencies array
+	)
+	names := func(line string) (out []string) {
+		for _, part := range strings.Split(line, `name = "`)[1:] {
+			n, _, _ := strings.Cut(part, `"`)
+			out = append(out, pep503(n))
+		}
+		return out
+	}
+	for _, line := range strings.Split(string(b), "\n") {
+		line = strings.TrimSpace(line)
+		if strings.HasPrefix(line, "[") {
+			table, inArray = map[string]string{"[[package]]": "package",
+				"[package.optional-dependencies]": "optional", "[package.dev-dependencies]": "dev"}[line], false
+			continue
+		}
+		key, value, _ := strings.Cut(line, "=")
+		key, value = strings.TrimSpace(key), strings.TrimSpace(value)
+		switch {
+		case table == "package" && inArray:
+			inArray = !strings.HasPrefix(line, "]")
+			edges[name] = append(edges[name], names(line)...)
+		case table == "package" && key == "name":
+			name = pep503(strings.Trim(value, `"'`))
+		case table == "package" && key == "source" && uvLocal(value):
+			runtime = append(runtime, name)
+		case table == "package" && key == "dependencies":
+			inArray = strings.HasPrefix(value, "[") && !strings.HasSuffix(value, "]")
+			edges[name] = append(edges[name], names(value)...)
+		case table == "optional":
+			edges[name] = append(edges[name], names(line)...)
+		case table == "dev":
+			dev = append(dev, names(line)...)
+		}
+	}
+	return devOnly(edges, runtime, dev)
+}
+
+// parsePipfileLock reads the "default" and "develop" (marked dev) sections,
+// where each package holds "version": "==1.2.3".
 func parsePipfileLock(b []byte) ([]Asset, error) {
 	var lock struct {
 		Meta    json.RawMessage `json:"_meta"`
@@ -104,7 +188,7 @@ func parsePipfileLock(b []byte) ([]Asset, error) {
 		return nil, errors.New("no \"_meta\" and \"default\" sections")
 	}
 	var out []Asset
-	for _, section := range []map[string]struct {
+	for i, section := range []map[string]struct {
 		Version string `json:"version"`
 	}{lock.Default, lock.Develop} {
 		names := make([]string, 0, len(section))
@@ -117,7 +201,9 @@ func parsePipfileLock(b []byte) ([]Asset, error) {
 			if !ok {
 				continue // a VCS or path entry has no version to match on
 			}
-			out = append(out, asset("pypi", "", n, n, v))
+			a := asset("pypi", "", n, n, v)
+			a.Dev = i == 1 // develop: the Pipfile's dev-packages
+			out = append(out, a)
 		}
 	}
 	return out, nil

@@ -27,6 +27,11 @@ type Asset struct {
 	Package string `json:"package,omitempty"`
 	Source  string `json:"source,omitempty"`
 	Repo    string `json:"repo,omitempty"`
+	// Dev: the manifest lists the package for development only (an npm
+	// "dev": true entry, Composer packages-dev, Pipfile develop, a Poetry
+	// group other than main), so it is not in the runtime. Set only by a
+	// scan, and only where the manifest says.
+	Dev bool `json:"dev,omitempty"`
 	// Notes are deployment facts used to test preconditions, for example
 	// {"active_directory_auth_enabled": "yes", "internet_facing": "no"}.
 	Notes map[string]string `json:"notes,omitempty"`

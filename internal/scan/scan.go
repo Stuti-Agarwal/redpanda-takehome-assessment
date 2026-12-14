@@ -59,7 +59,7 @@ var parsers = map[string]func([]byte) ([]Asset, error){
 	"requirements.txt":  parseRequirements,
 	"composer.lock":     parseComposerLock,
 	"poetry.lock":       parseTOMLLock,
-	"uv.lock":           parseTOMLLock,
+	"uv.lock":           parseUVLock,
 	"Pipfile.lock":      parsePipfileLock,
 	"bun.lock":          parseBunLock,
 }
@@ -158,6 +158,17 @@ func ScanWithDeps(root, name string) ([]Asset, []Dep, error) {
 				}
 			}
 		}
+		if d.Name() == "yarn.lock" {
+			// Without a package.json beside it the roots are unknown, so
+			// every package stays product.
+			if manifests := yarnManifests(filepath.Dir(path)); manifests != nil {
+				blocks, _ := readYarnLock(b) // parsed without error above
+				dev := yarnDev(blocks, manifests)
+				for i := range found {
+					found[i].Dev = dev[found[i].Package+"@"+found[i].Version]
+				}
+			}
+		}
 		if depsOf := depParsers[d.Name()]; depsOf != nil {
 			for _, dep := range depsOf(b) {
 				if validName(dep.From) && validName(dep.To) {
@@ -193,7 +204,9 @@ func ScanWithDeps(root, name string) ([]Asset, []Dep, error) {
 	// lockfiles in one directory (bun can write a yarn.lock beside its
 	// bun.lock) list the same installs. One asset per directory, ecosystem,
 	// package and version is kept, from the file keepFirst picks, and it is
-	// direct if any copy was. A version only one file has is kept as is.
+	// direct if any copy was and dev only if every copy was (a runtime need
+	// anywhere in the directory makes it product code). A version only one
+	// file has is kept as is.
 	sort.Slice(assets, func(i, j int) bool {
 		if ki, kj := installKey(assets[i]), installKey(assets[j]); ki != kj {
 			return ki < kj
@@ -205,6 +218,9 @@ func ScanWithDeps(root, name string) ([]Asset, []Dep, error) {
 		if n := len(out); n > 0 && installKey(a) == installKey(out[n-1]) {
 			if a.Direct != nil && *a.Direct {
 				out[n-1].Direct = a.Direct
+			}
+			if path.Base(out[n-1].Source) != "bun.lock" || path.Base(a.Source) != "yarn.lock" {
+				out[n-1].Dev = out[n-1].Dev && a.Dev
 			}
 			continue
 		}

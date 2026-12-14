@@ -176,3 +176,43 @@ func stripTrailingCommas(b []byte) []byte {
 	}
 	return out
 }
+
+// bunDeps reads each package's dependencies and optionalDependencies, the
+// needs bun always installs; peers are left out, as npmDeps leaves them.
+func bunDeps(b []byte) []Dep {
+	var lock struct {
+		Packages map[string][]json.RawMessage `json:"packages"`
+	}
+	if json.Unmarshal(stripTrailingCommas(b), &lock) != nil {
+		return nil
+	}
+	var out []Dep
+	for _, entry := range lock.Packages {
+		var id string
+		if len(entry) == 0 || json.Unmarshal(entry[0], &id) != nil {
+			continue
+		}
+		from := id[:strings.Index(id[min(1, len(id)):], "@")+1] // the name in "name@version"
+		if from == "" {
+			continue // not name@version: parseBunLock refuses the file
+		}
+		for _, raw := range entry[1:] {
+			var info struct {
+				Dependencies         map[string]string `json:"dependencies"`
+				OptionalDependencies map[string]string `json:"optionalDependencies"`
+			}
+			if json.Unmarshal(raw, &info) != nil {
+				continue // the registry URL or the integrity string
+			}
+			for _, m := range []map[string]string{info.Dependencies, info.OptionalDependencies} {
+				for to, rng := range m {
+					if real, ok := strings.CutPrefix(rng, "npm:"); ok {
+						to, _ = yarnSpec(real) // an alias needs the package it installs
+					}
+					out = append(out, Dep{From: from, To: to})
+				}
+			}
+		}
+	}
+	return out
+}

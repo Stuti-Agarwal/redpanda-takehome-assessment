@@ -1,5 +1,5 @@
 {{/*
-  Board page: P1/P2 columns and the review list.
+  Board page: P1/P2 columns and the review list; a "+" after a count means the column is full; the footer links the API filters for what the board leaves out.
   Server-rendered with html/template (auto-escaped); refreshes every 5 seconds.
   No scripts and no inline styles, so the Content-Security-Policy can forbid both.
 */}}
@@ -17,19 +17,20 @@
   <main class="board">
     {{range .}}
     <section>
-      <h2>{{.Title}} ({{len .Rows}})</h2>
+      <h2>{{.Title}} ({{len .Rows}}{{if .Full}}+{{end}})</h2>
       {{range .Rows}}
       <article>
-        <h3><a href="/cve/{{.CVEID}}">{{.CVEID}}</a>{{if .KEV}} <span class="tag">exploited</span>{{end}}</h3>
+        <h3><a href="/cve/{{.CVEID}}">{{.CVEID}}</a> <span class="tag">{{.Priority}}</span>{{if .KEV}} <span class="tag">exploited</span>{{end}}</h3>
         <p class="meta">{{.Product}} · {{.UpdatedAt.Format "2006-01-02 15:04 MST"}}</p>
         <p>{{.Rationale}}</p>
         {{with .ReviewReason}}<p class="meta">Needs review: {{.}}</p>{{end}}
       </article>
       {{else}}
-      <p class="meta">Nothing here.</p>
+      <p class="meta">Nothing here yet. <code>make drill-status</code> shows the lane backlog.</p>
       {{end}}
     </section>
     {{end}}
   </main>
+  <footer class="meta">Not on the board (published P3 and P4, failed extractions, records stopped early), as JSON: <a href="/api/cves?priority=P3">P3</a> · <a href="/api/cves?priority=P4">P4</a> · <a href="/api/cves?status=extraction_failed">extraction failed</a> · <a href="/api/cves?status=low_value">low value</a>. Priorities come from fixed checks, not a score: see README, Reading the board.</footer>
 </body>
 </html>

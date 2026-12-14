@@ -16,6 +16,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -166,6 +167,9 @@ type github struct {
 	exists   bool   // the fix branch is already there
 	prs      []pull // pull requests on the fix branch, newest first
 	failPut  bool
+	path     string             // the manifest as it appears in request paths; "package.json" when empty
+	cancel   context.CancelFunc // called once the file is written: the deadline passes mid-sequence
+	deleted  bool               // the fix branch was deleted
 	calls    []string
 	bodies   map[string]map[string]string
 }
@@ -200,6 +204,9 @@ func (g *github) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		reply(200, found)
 		return
 	}
+	if g.path == "" {
+		g.path = "package.json"
+	}
 	switch call {
 	case "GET /repos/acme/web-app/git/ref/heads/cve-fix/CVE-2026-10001":
 		if g.exists {
@@ -211,13 +218,16 @@ func (g *github) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		reply(200, map[string]string{"default_branch": "trunk"})
 	case "GET /repos/acme/web-app/git/ref/heads/trunk":
 		reply(200, map[string]any{"object": map[string]string{"sha": "base-sha"}})
-	case "GET /repos/acme/web-app/contents/package.json?ref=trunk":
+	case "GET /repos/acme/web-app/contents/" + g.path + "?ref=trunk":
 		// GitHub wraps base64 content at 60 characters.
 		enc := base64.StdEncoding.EncodeToString([]byte(g.manifest))
 		reply(200, map[string]string{"sha": "file-sha", "content": enc[:60] + "\n" + enc[60:] + "\n"})
 	case "POST /repos/acme/web-app/git/refs":
 		reply(201, map[string]string{})
-	case "PUT /repos/acme/web-app/contents/package.json":
+	case "PUT /repos/acme/web-app/contents/" + g.path:
+		if g.cancel != nil {
+			g.cancel()
+		}
 		if g.failPut {
 			reply(403, map[string]string{"message": "Resource not accessible by personal access token " + token})
 		} else {
@@ -225,6 +235,9 @@ func (g *github) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	case "POST /repos/acme/web-app/pulls":
 		reply(201, map[string]string{"html_url": "https://github.example/acme/web-app/pull/7"})
+	case "DELETE /repos/acme/web-app/git/refs/heads/cve-fix/CVE-2026-10001":
+		g.deleted = true
+		w.WriteHeader(http.StatusNoContent)
 	default:
 		g.t.Errorf("unexpected request %s", call)
 		reply(500, nil)
@@ -256,6 +269,7 @@ func TestOpenPRRequestSequence(t *testing.T) {
 		t.Fatalf("OpenPR = %q, %v", url, err)
 	}
 	want := []string{
+		"GET /repos/acme/web-app/pulls?head=acme:cve-fix/CVE-2026-10001&state=all&per_page=1",
 		"GET /repos/acme/web-app/git/ref/heads/cve-fix/CVE-2026-10001",
 		"GET /repos/acme/web-app",
 		"GET /repos/acme/web-app/git/ref/heads/trunk",
@@ -267,15 +281,15 @@ func TestOpenPRRequestSequence(t *testing.T) {
 	if strings.Join(g.calls, "\n") != strings.Join(want, "\n") {
 		t.Errorf("requests:\n%s", strings.Join(g.calls, "\n"))
 	}
-	if b := g.bodies[want[4]]; b["ref"] != "refs/heads/cve-fix/CVE-2026-10001" || b["sha"] != "base-sha" {
+	if b := g.bodies[want[5]]; b["ref"] != "refs/heads/cve-fix/CVE-2026-10001" || b["sha"] != "base-sha" {
 		t.Errorf("branch request %v", b)
 	}
-	put := g.bodies[want[5]]
+	put := g.bodies[want[6]]
 	content, _ := base64.StdEncoding.DecodeString(put["content"])
 	if put["branch"] != "cve-fix/CVE-2026-10001" || put["sha"] != "file-sha" || string(content) != string(p.After) {
 		t.Errorf("file update %v", put)
 	}
-	if b := g.bodies[want[6]]; b["head"] != "cve-fix/CVE-2026-10001" || b["base"] != "trunk" || !strings.Contains(b["title"], "CVE-2026-10001") {
+	if b := g.bodies[want[7]]; b["head"] != "cve-fix/CVE-2026-10001" || b["base"] != "trunk" || !strings.Contains(b["title"], "CVE-2026-10001") {
 		t.Errorf("pull request %v", b)
 	}
 }
@@ -290,11 +304,34 @@ func TestFixerOpensAPullRequestOnlyForANonBreakingFix(t *testing.T) {
 	for verdict, wantPR := range map[cve.Breaking]bool{cve.BreakNo: true, cve.BreakLikely: false, cve.BreakUnknown: false, "": false} {
 		g := &github{}
 		gh, _ := newGitHub(t, g)
-		res := cve.Result{CVEID: "CVE-2026-10001", Extraction: cve.Extraction{Vendor: "fb55", Product: "css-what"},
-			Remediation: &cve.Remediation{Action: cve.ActionBump, From: "6.1.0", To: "6.2.2", Breaking: verdict}}
+		res := cve.Result{CVEID: "CVE-2026-10001", Status: cve.StatusPublished, Extraction: cve.Extraction{Vendor: "fb55", Product: "css-what"},
+			Remediation: &cve.Remediation{Action: cve.ActionBump, From: "6.1.0", To: "6.2.2", Breaking: verdict, BreakingDecidedBy: "rules"}}
 		got := Fixer{Dir: dir, GitHub: gh, Log: slog.New(slog.NewTextHandler(io.Discard, nil))}.For(context.Background(), res)
 		if got == nil || got.Diff == "" || (got.PullRequest != "") != wantPR || (len(g.calls) > 0) != wantPR {
 			t.Errorf("verdict %q: %+v, %d requests", verdict, got, len(g.calls))
+		}
+		if body := g.bodies["POST /repos/acme/web-app/pulls"]["body"]; wantPR && !strings.Contains(body, "Breaking change: no (decided by rules)") {
+			t.Errorf("the pull request does not state its verdict: %s", body)
+		}
+	}
+}
+
+// Only a published result is final. One sent to review (say the second
+// extraction disputed the fixed version) or whose extraction failed asks a
+// person first: it keeps its diff and opens no pull request.
+func TestFixerOpensAPullRequestOnlyForAPublishedResult(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "package.json"), []byte(npm), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for status, wantPR := range map[cve.Status]bool{cve.StatusPublished: true, cve.StatusReview: false, cve.StatusExtractionFailed: false, "": false} {
+		g := &github{}
+		gh, _ := newGitHub(t, g)
+		res := cve.Result{CVEID: "CVE-2026-10001", Status: status, Extraction: cve.Extraction{Vendor: "fb55", Product: "css-what"},
+			Remediation: &cve.Remediation{Action: cve.ActionBump, From: "6.1.0", To: "6.2.2", Breaking: cve.BreakNo}}
+		got := Fixer{Dir: dir, GitHub: gh, Log: slog.New(slog.NewTextHandler(io.Discard, nil))}.For(context.Background(), res)
+		if got == nil || got.Diff == "" || (got.PullRequest != "") != wantPR || (len(g.calls) > 0) != wantPR {
+			t.Errorf("status %q: %+v, %d requests", status, got, len(g.calls))
 		}
 	}
 }
@@ -311,6 +348,9 @@ func TestOpenPRReturnsTheExistingPullRequest(t *testing.T) {
 		"branch with an open PR":   {g: github{exists: true, prs: []pull{{"https://github.example/acme/web-app/pull/3", "open"}}}, want: "https://github.example/acme/web-app/pull/3"},
 		"branch with a merged PR":  {g: github{exists: true, prs: []pull{{"https://github.example/acme/web-app/pull/2", "closed"}}}, want: "https://github.example/acme/web-app/pull/2"},
 		"branch with no PR at all": {g: github{exists: true}, wantErr: true},
+		// A person closed the pull request and deleted its branch: that is
+		// their answer, and the next change to the CVE must not reopen it.
+		"closed PR, branch deleted": {g: github{prs: []pull{{"https://github.example/acme/web-app/pull/4", "closed"}}}, want: "https://github.example/acme/web-app/pull/4"},
 	} {
 		g := &tc.g
 		gh, p := newGitHub(t, g)
@@ -318,8 +358,12 @@ func TestOpenPRReturnsTheExistingPullRequest(t *testing.T) {
 		if url != tc.want || (err != nil) != tc.wantErr {
 			t.Errorf("%s: url %q, err %v", name, url, err)
 		}
-		if g.exists && len(g.calls) != 2 { // the branch, then its pull requests: no writes
-			t.Errorf("%s: requests %v", name, g.calls)
+		if g.exists || len(g.prs) > 0 {
+			for _, c := range g.calls {
+				if !strings.HasPrefix(c, "GET ") {
+					t.Errorf("%s: wrote %s", name, c)
+				}
+			}
 		}
 	}
 }
@@ -379,6 +423,7 @@ func TestTokenNeverAppearsInErrorsOrLogs(t *testing.T) {
 	}
 	res := cve.Result{
 		CVEID:       "CVE-2026-10001",
+		Status:      cve.StatusPublished,
 		Extraction:  cve.Extraction{Vendor: "fb55", Product: "css-what"},
 		Remediation: &cve.Remediation{Action: cve.ActionBump, From: "6.1.0", To: "6.2.2", Breaking: cve.BreakNo},
 	}
@@ -391,8 +436,8 @@ func TestTokenNeverAppearsInErrorsOrLogs(t *testing.T) {
 		t.Fatalf("refused write: %v", err)
 	}
 	fix := Fixer{Dir: dir, GitHub: gh, Log: log}.For(context.Background(), res)
-	if fix == nil || fix.Diff == "" || fix.PullRequest != "" {
-		t.Errorf("a failed pull request must leave the diff on the result: %+v", fix)
+	if fix == nil || fix.Diff == "" || fix.PullRequest != "" || !strings.Contains(fix.PullRequestError, "status 403") {
+		t.Errorf("a failed pull request must leave the diff on the result and say why: %+v", fix)
 	}
 
 	// The server is gone: the transport error carries the URL.
@@ -592,6 +637,8 @@ func (g *repos) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		reply(200, map[string]any{"object": map[string]string{"sha": "base-sha"}})
 	case rest == "contents/go.mod" && r.Method == http.MethodGet:
 		reply(200, map[string]string{"sha": "file-sha", "content": base64.StdEncoding.EncodeToString([]byte(mod))})
+	case rest == "pulls" && r.Method == http.MethodGet:
+		reply(200, []any{})
 	case rest == "git/refs", rest == "contents/go.mod":
 		reply(201, map[string]string{})
 	case rest == "pulls":
@@ -622,7 +669,7 @@ func TestFixerOpensOnePullRequestPerRepository(t *testing.T) {
 		t.Fatal(err)
 	}
 	result := func() cve.Result {
-		res := cve.Result{CVEID: "CVE-2021-38561",
+		res := cve.Result{CVEID: "CVE-2021-38561", Status: cve.StatusPublished,
 			Remediation: &cve.Remediation{Action: cve.ActionBump, From: "0.3.5", To: "0.3.7", Breaking: cve.BreakNo}}
 		for _, repo := range []string{"payments", "search", "web", "reports"} {
 			a := cve.AssetHit{Name: repo + "/go.mod:golang.org/x/text@" + versions[repo], Version: versions[repo], Affected: cve.Yes,
@@ -646,6 +693,15 @@ func TestFixerOpensOnePullRequestPerRepository(t *testing.T) {
 	gh := GitHub{API: srv.URL, Token: token, Client: srv.Client(), Repo: "payments=acme/payments, search=acme/search,reports=acme/reports"}
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 
+	// Opening is a POST to /pulls; each one is first looked up with a GET.
+	opened := func(calls []string) (n int) {
+		for _, c := range calls {
+			if strings.HasPrefix(c, "POST ") && strings.HasSuffix(c, "/pulls") {
+				n++
+			}
+		}
+		return n
+	}
 	res := result()
 	out := Fixer{Dir: dir, GitHub: gh, Log: log}.For(context.Background(), res)
 	a := res.Remediation.Assets
@@ -664,7 +720,7 @@ func TestFixerOpensOnePullRequestPerRepository(t *testing.T) {
 	if a[4].PullRequest != "" || a[4].File != "tool/go.mod" || a[4].Diff == "" {
 		t.Errorf("a second manifest in payments must keep only its diff: %+v", a[4])
 	}
-	if pulls := strings.Count(strings.Join(g.calls, "\n"), "/pulls"); pulls != 2 {
+	if pulls := opened(g.calls); pulls != 2 {
 		t.Errorf("%d pull requests opened, want 2:\n%s", pulls, strings.Join(g.calls, "\n"))
 	}
 
@@ -673,7 +729,86 @@ func TestFixerOpensOnePullRequestPerRepository(t *testing.T) {
 	gh.Repo = "acme/payments"
 	res = result()
 	out = Fixer{Dir: dir, GitHub: gh, Log: log}.For(context.Background(), res)
-	if out.PullRequest == "" || res.Remediation.Assets[1].PullRequest != "" || strings.Count(strings.Join(g.calls, "\n"), "/pulls") != 1 {
+	if out.PullRequest == "" || res.Remediation.Assets[1].PullRequest != "" || opened(g.calls) != 1 {
 		t.Errorf("one repository: %+v, %v", out, g.calls)
+	}
+}
+
+// A failure after the branch is created deletes it again, even when the
+// deadline that failed is the one the request carried: a branch left with no
+// pull request would stop every later run (OpenPR's "exists with no pull
+// request").
+func TestOpenPRDeletesTheBranchItCreatedWhenItFails(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	for name, g := range map[string]*github{
+		"refused write":            {failPut: true},
+		"deadline mid-sequence":    {cancel: cancel},
+		"failure before the write": {manifest: strings.Replace(npm, `"css-what": "6.1.0"`, `"css-what": "6.2.2"`, 1)},
+	} {
+		gh, p := newGitHub(t, g)
+		_, err := gh.OpenPR(ctx, "CVE-2026-10001", p)
+		created := slices.Contains(g.calls, "POST /repos/acme/web-app/git/refs")
+		if err == nil || g.deleted != created {
+			t.Errorf("%s: err %v, branch created %v, deleted %v\n%s", name, err, created, g.deleted, strings.Join(g.calls, "\n"))
+		}
+	}
+}
+
+// The pull request states the verdict it was opened under, with what decided
+// it and the first reason, instead of a fixed claim about semver.
+func TestPullRequestBodyStatesTheVerdict(t *testing.T) {
+	g := &github{}
+	gh, p := newGitHub(t, g)
+	p.Breaking, p.DecidedBy, p.Reasons = cve.BreakNo, "model", []string{"release notes of 6.2.2 read; they change nothing @someone", "second"}
+	if _, err := gh.OpenPR(context.Background(), "CVE-2026-10001", p); err != nil {
+		t.Fatal(err)
+	}
+	body := g.bodies["POST /repos/acme/web-app/pulls"]["body"]
+	for _, want := range []string{"Breaking change: no (decided by model)", "`release notes of 6.2.2 read; they change nothing @someone`"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("body lacks %q:\n%s", want, body)
+		}
+	}
+	if strings.Contains(body, "semantic versioning") || strings.Contains(body, "second") {
+		t.Errorf("body:\n%s", body)
+	}
+}
+
+// A manifest path with characters that mean something in a URL reaches
+// GitHub as that path, escaped segment by segment.
+func TestOpenPREscapesTheManifestPath(t *testing.T) {
+	g := &github{path: "web%231%20app/package.json"}
+	gh, p := newGitHub(t, g)
+	p.File = "web#1 app/package.json"
+	if url, err := gh.OpenPR(context.Background(), "CVE-2026-10001", p); err != nil || url == "" {
+		t.Errorf("OpenPR = %q, %v\n%s", url, err, strings.Join(g.calls, "\n"))
+	}
+}
+
+// The first asset is an image (no manifest) and repository search pins the
+// package at another version, so there is no top-level proposal. search's
+// own diff still opens its pull request.
+func TestFixerOpensAssetPullRequestsWithNoTopLevelProposal(t *testing.T) {
+	dir := t.TempDir()
+	mod := "module example.com/search\n\ngo 1.27\n\nrequire golang.org/x/text v0.3.6\n"
+	os.Mkdir(filepath.Join(dir, "search"), 0o700)
+	if err := os.WriteFile(filepath.Join(dir, "search", "go.mod"), []byte(mod), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	g := &repos{t: t, mods: map[string]string{"search": mod}}
+	srv := httptest.NewServer(g)
+	t.Cleanup(srv.Close)
+	gh := GitHub{API: srv.URL, Token: token, Client: srv.Client(), Repo: "search=acme/search"}
+	img := cve.AssetHit{Name: "image:app@0.3.5", Version: "0.3.5", Affected: cve.Yes}
+	search := cve.AssetHit{Name: "search/go.mod:golang.org/x/text@0.3.6", Version: "0.3.6", Affected: cve.Yes, Package: "golang.org/x/text", Source: "go.mod", Repo: "search"}
+	res := cve.Result{CVEID: "CVE-2021-38561", Status: cve.StatusPublished,
+		Match: cve.Match{Assets: []cve.AssetHit{img, search}},
+		Remediation: &cve.Remediation{Action: cve.ActionBump, From: "0.3.5", To: "0.3.7", Breaking: cve.BreakNo, Assets: []cve.AssetFix{
+			{Asset: img.Name, From: "0.3.5", To: "0.3.7", Breaking: cve.BreakNo},
+			{Asset: search.Name, Package: search.Package, From: "0.3.6", To: "0.3.7", Breaking: cve.BreakNo}}}}
+	out := Fixer{Dir: dir, GitHub: gh, Log: slog.New(slog.NewTextHandler(io.Discard, nil))}.For(context.Background(), res)
+	if a := res.Remediation.Assets[1]; out != nil || a.Diff == "" || a.PullRequest != "https://github.example/acme/search/pull/1" {
+		t.Errorf("top level %+v, search %+v\n%s", out, a, strings.Join(g.calls, "\n"))
 	}
 }

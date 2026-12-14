@@ -10,8 +10,6 @@ import (
 	"flag"
 	"fmt"
 	"os"
-	"path/filepath"
-	"strings"
 
 	"cvetriage/internal/match"
 	"cvetriage/internal/scan"
@@ -42,12 +40,7 @@ func inventory(args []string) error {
 		assets = found
 	}
 	for _, sbom := range sboms {
-		b, err := os.ReadFile(sbom)
-		if err != nil {
-			return err
-		}
-		name := filepath.Base(sbom)
-		found, err := scan.CycloneDX(b, strings.TrimSuffix(name, filepath.Ext(name)), name)
+		found, err := scan.CycloneDXFile(sbom)
 		if err != nil {
 			return err
 		}

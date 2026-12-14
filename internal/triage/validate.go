@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"cvetriage/internal/cve"
 )
@@ -53,6 +54,39 @@ func quoteSaysMore(quote string, names ...string) bool {
 		}
 	}
 	return strings.TrimSpace(q) != ""
+}
+
+// quoteIn is the one check every model quote passes: it is minQuoteWords
+// words or more, holds more than names, and is in one of the sources with a
+// word boundary at each end, so "e" or "allows" found inside a page is not a
+// quote of it.
+func quoteIn(quote string, sources []Source, names ...string) bool {
+	n := normalizeText(quote)
+	if len(strings.Fields(n)) < minQuoteWords || !quoteSaysMore(quote, names...) {
+		return false
+	}
+	return slices.ContainsFunc(sources, func(s Source) bool { return atWordBounds(normalizeText(s.Text), n) })
+}
+
+// atWordBounds reports whether sub occurs in text with no letter or digit
+// joined to either end.
+func atWordBounds(text, sub string) bool {
+	word := func(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) }
+	first, _ := utf8.DecodeRuneInString(sub)
+	last, _ := utf8.DecodeLastRuneInString(sub)
+	for from := 0; ; {
+		i := strings.Index(text[from:], sub)
+		if i < 0 {
+			return false
+		}
+		start, end := from+i, from+i+len(sub)
+		before, _ := utf8.DecodeLastRuneInString(text[:start])
+		after, _ := utf8.DecodeRuneInString(text[end:])
+		if !(start > 0 && word(before) && word(first)) && !(end < len(text) && word(after) && word(last)) {
+			return true
+		}
+		from = start + 1
+	}
 }
 
 // words lower-cases s and keeps its runs of letters and digits, one space apart.

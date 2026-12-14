@@ -23,7 +23,8 @@ import (
 // v3: every name of a CVE in one call, rule filters first.
 // v4: the recheck wraps the first answer as untrusted data.
 // v5: a "no" needs a quote from the sources, like a "yes".
-const LinkPromptVersion = "link-v5"
+// v6: a quote is minQuoteWords words or more, found on word boundaries.
+const LinkPromptVersion = "link-v6"
 
 // Prompts and SinglePrompts are what a result stores as its prompt version
 // in multi and single mode. Both modes ask the same-package, breaking-change
@@ -48,7 +49,7 @@ Give exactly one answer for every id. same_package:
 - "yes" only if the sources show the advisory is about this exact package in this ecosystem: they name the package, its registry page or its repository.
 - "no" only if the sources show it is other software, or software for another ecosystem or language: quote the text that shows it.
 - "unclear" if the sources do not settle it. A similar name alone is never enough for "yes".
-quote: text copied word for word from a source that supports your answer for that package, or "" if there is none.`
+quote: one unbroken run of ` + quoteLength + ` copied word for word from a source that supports your answer for that package, or "" if there is none.`
 
 type linkAnswer struct {
 	ID          int    `json:"id"`
@@ -275,7 +276,7 @@ func RejectedFirstYes(c cve.NameCheck) bool {
 // judgeLink applies the quote guards to one answer.
 func judgeLink(ans linkAnswer, eco, pkg string, sources []Source) (verdict, quote, note string) {
 	n := normalizeText(ans.Quote)
-	found := quoteSaysMore(ans.Quote, pkg) && slices.ContainsFunc(sources, func(s Source) bool { return strings.Contains(normalizeText(s.Text), n) })
+	found := quoteIn(ans.Quote, sources, pkg)
 	switch ans.SamePackage {
 	case "yes":
 		// A wrong yes can raise a priority, so it must point at the text.

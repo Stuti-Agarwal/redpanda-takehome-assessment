@@ -20,7 +20,8 @@ import (
 // v5.1: the v5 prompt text; a P1 now needs KEV or a call path.
 // v5.2: the same text; a CVE pinned only in template code is at most P2.
 // v5.3: the same text; dev dependencies are at most P2 and test folders at most P3.
-const PromptVersion = "v5.3"
+// v5.4: the extraction repair wraps the previous answer as untrusted data.
+const PromptVersion = "v5.4"
 
 var (
 	//go:embed prompts/route.json
@@ -88,9 +89,13 @@ rationale: one or two sentences a busy engineer can act on, naming the affected 
 
 // wrapUntrusted marks text as data. The delimiter characters are removed
 // from the text first, so nothing inside can end the block early and have
-// the rest read as instructions.
+// the rest read as instructions. One pass is not enough: removing ">>>"
+// from "<<>>><" joins a new "<<<", so it repeats until none is left. Single
+// "<" and ">" stay, because version ranges such as "< 2.4.1" need them.
 func wrapUntrusted(label, text string) string {
-	text = strings.NewReplacer("<<<", "", ">>>", "").Replace(text)
+	for strip := strings.NewReplacer("<<<", "", ">>>", ""); strings.Contains(text, "<<<") || strings.Contains(text, ">>>"); {
+		text = strip.Replace(text)
+	}
 	return fmt.Sprintf("<<<SOURCE %s>>>\n%s\n<<<END SOURCE>>>", label, text)
 }
 

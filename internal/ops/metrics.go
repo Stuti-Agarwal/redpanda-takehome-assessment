@@ -1,5 +1,5 @@
 // Metrics struct and NewMetrics: Prometheus counters and histograms on an injected registry.
-// Covers records by outcome, LLM latency and errors, repair attempts, results by status, fetch failures, breaker state, canaries after a model 5xx, inventory reload failures, the time the served inventory was built and the timestamp of the oldest unfinished lane record.
+// Covers records by outcome, LLM latency and errors, repair attempts, results by status, pages by vendor evidence, fetch failures, breaker state, canaries after a model 5xx, inventory reload failures, the time the served inventory was built and the timestamp of the oldest unfinished lane record.
 // Passed into adapters and glue; pure logic packages take none.
 
 package ops
@@ -17,6 +17,7 @@ type Metrics struct {
 	LLMTokens      *prometheus.CounterVec   // by direction: prompt, completion; what a hosted model bills
 	Repairs        prometheus.Counter       // extraction repair attempts
 	Results        *prometheus.CounterVec   // by status and priority
+	SourceEvidence *prometheus.CounterVec   // pages read, by vendor evidence: nvd_tag, repo_org, domain_alias, domain, none
 	FetchFailures  prometheus.Counter       // advisory fetches that failed
 	BreakerOpen    prometheus.Gauge         // 1 while the model is considered down
 	Canaries       *prometheus.CounterVec   // canaries sent after a model 5xx, by answered: true (the record is suspect), false (held)
@@ -47,6 +48,8 @@ func NewMetrics(reg prometheus.Registerer) *Metrics {
 			Name: "triage_repairs_total", Help: "Extraction repair attempts after invalid output."}),
 		Results: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "triage_results_total", Help: "Results by status and priority."}, []string{"status", "priority"}),
+		SourceEvidence: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "triage_source_evidence_total", Help: "Advisory pages read for each result, by what makes each the vendor's own page (none when nothing does)."}, []string{"evidence"}),
 		FetchFailures: prometheus.NewCounter(prometheus.CounterOpts{
 			Name: "triage_fetch_failures_total", Help: "Advisory fetches that failed."}),
 		BreakerOpen: prometheus.NewGauge(prometheus.GaugeOpts{
@@ -61,6 +64,6 @@ func NewMetrics(reg prometheus.Registerer) *Metrics {
 			Name: "triage_lane_oldest_record_timestamp_seconds", Help: "Unix time the oldest record the worker fetched from its lane and has not finished was written to the lane; 0 when none is waiting. Alert on its age."}, []string{"lane"}),
 	}
 	reg.MustRegister(m.Records, m.HandlerSeconds, m.LLMSeconds, m.LLMWait, m.LLMErrors, m.LLMTokens, m.Repairs,
-		m.Results, m.FetchFailures, m.BreakerOpen, m.Canaries, m.ReloadFailures, m.InventoryAt, m.LaneOldest)
+		m.Results, m.SourceEvidence, m.FetchFailures, m.BreakerOpen, m.Canaries, m.ReloadFailures, m.InventoryAt, m.LaneOldest)
 	return m
 }

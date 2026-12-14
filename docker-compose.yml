@@ -29,8 +29,17 @@ x-worker-env: &worker-env
   # Real pull requests need both of these and FIX_MANIFEST_DIR; either one alone does nothing.
   FIX_REPO: ${FIX_REPO:-}
   GITHUB_TOKEN: ${GITHUB_TOKEN:-}
+  # The bundled Ollama with the text-only build that fits its memory limit. The host's Ollama (the GPU on a Mac) is an
+  # opt-in (README, "Which model server"): set LLM_BASE_URL and LLM_MODEL to it, and the two fallback settings to these
+  # defaults; each worker then uses the host if it lists LLM_MODEL at start (cmd/worker/endpoint.go), else the fallback.
   LLM_BASE_URL: ${LLM_BASE_URL:-http://ollama:11434/v1}
-  LLM_MODEL: ${LLM_MODEL:-qwen3.5:4b}
+  LLM_MODEL: ${LLM_MODEL:-gemma4:e4b-it-q4_K_M-text}
+  LLM_FALLBACK_URL: ${LLM_FALLBACK_URL:-}
+  LLM_FALLBACK_MODEL: ${LLM_FALLBACK_MODEL:-}
+  # The prompts are sized for the bundled Ollama's context (FETCH_MAX_CHARS): the worker refuses to start on an Ollama
+  # that runs its model with less (#19's host run at Ollama's 4096 default dead-lettered 3 of 5). 0 turns the check off,
+  # for an endpoint that is not Ollama.
+  LLM_MIN_CONTEXT: ${LLM_MIN_CONTEXT:-${OLLAMA_CONTEXT_LENGTH:-8192}}
   LLM_API_KEY: ${LLM_API_KEY:-}
   LLM_REASONING_EFFORT: ${LLM_REASONING_EFFORT:-none}
   LLM_MAX_TOKENS_FIELD: ${LLM_MAX_TOKENS_FIELD:-max_tokens}
@@ -200,14 +209,19 @@ services:
   ollama:
     image: ollama/ollama:0.40.21
     environment:
-      # The default context (4k without a GPU) silently cuts a long advisory
-      # prompt. Prompts of about 3,900 tokens were seen on the sample, plus
+      # The default context (4k without a GPU) refuses a long advisory prompt
+      # with status 400. Prompts of about 3,900 tokens were seen on the sample, plus
       # up to 1,024 for the answer.
       OLLAMA_CONTEXT_LENGTH: ${OLLAMA_CONTEXT_LENGTH:-8192}
       OLLAMA_KEEP_ALIVE: 30m
     volumes:
       - ollama-models:/root/.ollama
-    # The model with an 8k context uses about 5.5 GB.
+    # gemma4:e4b-it-q4_K_M as published does not load under this limit on CPU: Ollama turns off mmap there and loads the
+    # model (5.6 GiB of buffers), its image/audio projector (0.9 GiB) and draft model, and the cgroup killed every load
+    # (13 December 2026, colima, 6 CPUs, 8k context).
+    # gemma4:e4b-it-q4_K_M-text, the default LLM_MODEL (built by model-pull from the same download, without the projector and
+    # draft model) loads at 6.3 GB. On the five demo CVEs the cgroup still killed llama-server twice while it answered; the
+    # workers' retries covered both, so nothing was dead-lettered, at 141 s per CVE (wall clock, both workers sharing the one server).
     mem_limit: 7g
     restart: unless-stopped
     healthcheck:
@@ -216,8 +230,10 @@ services:
       timeout: 5s
       retries: 20
 
-  # Downloads the model once (about 3.3 GB) into the ollama-models volume, then exits.
-  # Skipped when LLM_BASE_URL points anywhere else: that model is never read from here.
+  # Downloads the model once (about 6.6 GB) into the ollama-models volume, then exits; later starts find it and download
+  # nothing. It stocks the model this server serves: LLM_MODEL by default, or with the host opt-in LLM_FALLBACK_MODEL even
+  # when the host serves LLM_MODEL now, since a worker that starts or restarts after the host goes away falls back to this
+  # one unchecked (scripts/model-pull.sh). Not re-run when a worker restarts.
   model-pull:
     image: ollama/ollama:0.40.21
     depends_on:
@@ -225,11 +241,14 @@ services:
     environment:
       OLLAMA_HOST: http://ollama:11434
       LLM_BASE_URL: ${LLM_BASE_URL:-http://ollama:11434/v1}
-      LLM_MODEL: ${LLM_MODEL:-qwen3.5:4b}
-    entrypoint:
-      - /bin/sh
-      - -c
-      - case "$$LLM_BASE_URL" in http://ollama:*) exec ollama pull "$$LLM_MODEL";; *) echo "LLM_BASE_URL is not the bundled ollama, nothing to pull";; esac
+      LLM_MODEL: ${LLM_MODEL:-gemma4:e4b-it-q4_K_M-text}
+      LLM_FALLBACK_URL: ${LLM_FALLBACK_URL:-}
+      LLM_FALLBACK_MODEL: ${LLM_FALLBACK_MODEL:-}
+    volumes:
+      # Read-only: a -text build reads the downloaded model file the server names; the server does the writing.
+      - ollama-models:/root/.ollama:ro
+      - ./scripts/model-pull.sh:/model-pull.sh:ro
+    entrypoint: ["/bin/sh", "/model-pull.sh"]
 
   # Stand-in for a chat or pager webhook: prints each alert it receives.
   # Used when ALERT_WEBHOOK_URL is not set; see `docker-compose logs webhook`.
@@ -276,6 +295,10 @@ services:
       CVSS_STANDARD: ${CVSS_STANDARD:-7.0}
       EPSS_PRIORITY: ${EPSS_PRIORITY:-0.1}
       NVD_SAMPLE_PATH: ${NVD_SAMPLE_PATH:-/seed/nvd_demo.json}
+      # 90% of mem_limit 512m, Connect's own rule for its benchmark runs
+      # (connect/benchmarking/aws/runner/scenario.go:116-120): 0.9 x 512 = 460.8,
+      # rounded down. The Go heap then collects before the cgroup kills the process.
+      GOMEMLIMIT: 460MiB
     volumes:
       - ./connect:/connect:ro
       - ./seed:/seed:ro

@@ -1,5 +1,5 @@
-# Connect unit tests for the mappings in enrich_route and the NVD window and page list in ingest_nvd.
-# Cases: CVSS choice order (4.0 > 3.1 > 3.0, Primary first), projection and version stamp, EPSS string to number, every lane rule.
+# Connect unit tests for the mappings in enrich_route and for ingest_nvd: the window, its narrowing to one page of new records, the page loop and a failed page.
+# Cases: CVSS choice order (4.0 > 3.1 > 3.0, Primary first), projection and version stamp, a NUL dropped from the projection, EPSS string to number, every lane rule.
 # Run with `connect test` (see `make test-connect`); the EPSS call is mocked, so no network is used.
 
 tests:
@@ -8,32 +8,143 @@ tests:
     input_batch:
       - json_content: {start: "2026-12-01T00:00:00Z"}
     output_batches:
-      - - json_equals: {start: "2026-11-30T23:55:00Z", end: "2026-12-01T23:55:00Z"}
+      - - json_equals: {cursor: "2026-12-01T00:00:00Z", start: "2026-11-30T23:55:00Z", end: "2026-12-01T23:55:00Z"}
 
-  - name: page list covers a final partial page
-    target_processors: '../streams/ingest_nvd.yaml#/pipeline/processors/0/try/4'
+  # The whole poll against a fake NVD (the count and page calls are mocked).
+  # Page size 2 and a 1 s overlap keep the windows small. The cursor is
+  # 2026-12-01T00:00:00Z (unix 1796083200); the fake holds one record a
+  # second from cursor - 5 s to cursor + 5 s, so the uncapped window holds
+  # 6 new records, three pages. Narrowed, the poll writes cursor - 1 s (the
+  # overlap), cursor and cursor + 1 s, and saves cursor + 1 s.
+  - name: a window with more than a page of new records is narrowed to one page
+    target_processors: '../streams/ingest_nvd.yaml#/pipeline/processors/0'
+    environment:
+      NVD_PAGE_SIZE: "2"
+      NVD_POLL_OVERLAP_SECONDS: "1"
+    mocks:
+      /pipeline/processors/0/try/0/branch/processors/0:
+        mapping: root = "2026-12-01T00:00:00Z"
+      /pipeline/processors/0/try/2/while/processors/1/branch/processors/0: &spread_count
+        mapping: |
+          let a = this.start.ts_parse("2006-01-02T15:04:05Z").ts_unix() - 1796083200
+          let b = this.end.ts_parse("2006-01-02T15:04:05Z").ts_unix() - 1796083200
+          root.totalResults = range(-5, 6).filter(s -> s >= $a && s <= $b).length()
+      /pipeline/processors/0/try/3/branch/processors/0: *spread_count
+      /pipeline/processors/0/try/4/switch/0/processors/0:
+        mapping: root = this
+      /pipeline/processors/0/try/6/while/processors/0/branch/processors/0:
+        mapping: |
+          let a = this.start.ts_parse("2006-01-02T15:04:05Z").ts_unix() - 1796083200
+          let b = this.end.ts_parse("2006-01-02T15:04:05Z").ts_unix() - 1796083200
+          root.vulnerabilities = range(-5, 6).filter(s -> s >= $a && s <= $b).slice(this.index, this.index + this.size).map_each(s -> {"cve": {"id": "CVE-2026-" + (1000 + s).string()}})
+    input_batch:
+      - json_content: {}
+    output_batches:
+      - - json_equals: {id: CVE-2026-999}
+        - json_equals: {id: CVE-2026-1000}
+        - json_equals: {id: CVE-2026-1001}
+          metadata_equals: {cursor: "2026-12-01T00:00:01Z"}
+
+  # Five records stamped in the cursor's own second: the window cannot be
+  # narrowed below 1 s, so the loop ends there and the poll fetches all
+  # five (three pages) and saves cursor + 1 s.
+  - name: a second holding more than a page ends the narrowing and is fetched whole
+    target_processors: '../streams/ingest_nvd.yaml#/pipeline/processors/0'
+    environment:
+      NVD_PAGE_SIZE: "2"
+      NVD_POLL_OVERLAP_SECONDS: "1"
+    mocks:
+      /pipeline/processors/0/try/0/branch/processors/0:
+        mapping: root = "2026-12-01T00:00:00Z"
+      /pipeline/processors/0/try/2/while/processors/1/branch/processors/0: &dense_count
+        mapping: |
+          let a = this.start.ts_parse("2006-01-02T15:04:05Z").ts_unix() - 1796083200
+          let b = this.end.ts_parse("2006-01-02T15:04:05Z").ts_unix() - 1796083200
+          root.totalResults = [0, 0, 0, 0, 0, 3].filter(s -> s >= $a && s <= $b).length()
+      /pipeline/processors/0/try/3/branch/processors/0: *dense_count
+      /pipeline/processors/0/try/4/switch/0/processors/0:
+        mapping: root = this
+      /pipeline/processors/0/try/6/while/processors/0/branch/processors/0:
+        mapping: |
+          let a = this.start.ts_parse("2006-01-02T15:04:05Z").ts_unix() - 1796083200
+          let b = this.end.ts_parse("2006-01-02T15:04:05Z").ts_unix() - 1796083200
+          root.vulnerabilities = [0, 0, 0, 0, 0, 3].filter(s -> s >= $a && s <= $b).slice(this.index, this.index + this.size).map_each(s -> {"cve": {"id": "CVE-2026-" + (1000 + s).string()}})
+    input_batch:
+      - json_content: {}
+    output_batches:
+      - - json_equals: {id: CVE-2026-1000}
+        - json_equals: {id: CVE-2026-1000}
+        - json_equals: {id: CVE-2026-1000}
+        - json_equals: {id: CVE-2026-1000}
+        - json_equals: {id: CVE-2026-1000}
+          metadata_equals: {cursor: "2026-12-01T00:00:01Z"}
+
+  # A failed page must drop the whole window. The dense second above is
+  # three pages; page 0 fails. Nothing may reach the output (no raw page to
+  # cve.raw, no cursor), so the next poll retries the window.
+  - name: a failed first page drops the whole window
+    target_processors: '../streams/ingest_nvd.yaml#/pipeline/processors'
+    environment:
+      NVD_PAGE_SIZE: "2"
+      NVD_POLL_OVERLAP_SECONDS: "1"
+    mocks:
+      /pipeline/processors/0/try/0/branch/processors/0:
+        mapping: root = "2026-12-01T00:00:00Z"
+      /pipeline/processors/0/try/2/while/processors/1/branch/processors/0: *dense_count
+      /pipeline/processors/0/try/3/branch/processors/0: *dense_count
+      /pipeline/processors/0/try/4/switch/0/processors/0:
+        mapping: root = this
+      /pipeline/processors/0/try/6/while/processors/0/branch/processors/0: &first_page_fails
+        mapping: |
+          root = if this.index == 0 { throw("NVD answered 503") } else {
+            {"vulnerabilities": range(0, this.size).map_each(i -> {"cve": {"id": "CVE-2026-1000"}})}
+          }
+    input_batch:
+      - json_content: {}
+    output_batches: []
+
+  - name: the page loop covers a final partial page
+    target_processors: '../streams/ingest_nvd.yaml#/pipeline/processors/0/try/6'
     environment:
       NVD_PAGE_SIZE: "100"
-    input_batch:
-      - json_content: {start: "2026-12-01T00:00:00Z", end: "2026-12-02T00:00:00Z", total: 178}
-      - json_content: {start: "2026-12-01T00:00:00Z", end: "2026-12-02T00:00:00Z", total: 200}
-      - json_content: {start: "2026-12-01T00:00:00Z", end: "2026-12-02T00:00:00Z", total: 1}
+    mocks:
+      /pipeline/processors/0/try/6/while/processors/0/branch/processors/0:
+        mapping: root = this
+    # One batch per poll, as in the stream: `while` checks a batch's first message.
+    input_batches:
+      - - json_content: {start: "2026-12-01T00:00:00Z", end: "2026-12-02T00:00:00Z", total: 178, pages: []}
+      - - json_content: {start: "2026-12-01T00:00:00Z", end: "2026-12-02T00:00:00Z", total: 200, pages: []}
+      - - json_content: {start: "2026-12-01T00:00:00Z", end: "2026-12-02T00:00:00Z", total: 1, pages: []}
     output_batches:
-      - - bloblang: 'this.map_each(p -> p.index) == [0, 100] && this.all(p -> p.size == 100 && p.start == "2026-12-01T00:00:00Z" && p.end == "2026-12-02T00:00:00Z")'
-          metadata_equals: {end: "2026-12-02T00:00:00Z"}
-        - bloblang: 'this.map_each(p -> p.index) == [0, 100]'
-        - bloblang: 'this.map_each(p -> p.index) == [0]'
+      - - bloblang: 'this.pages.map_each(p -> p.index) == [0, 100] && this.pages.all(p -> p.size == 100 && p.start == "2026-12-01T00:00:00Z" && p.end == "2026-12-02T00:00:00Z")'
+      - - bloblang: 'this.pages.map_each(p -> p.index) == [0, 100]'
+      - - bloblang: 'this.pages.map_each(p -> p.index) == [0]'
 
-  - name: an empty window fetches no page
+  # A count answer without a numeric totalResults must fail the poll (the
+  # catch logs it and the cursor stays), not pass a null total on to the
+  # page loop, which would quietly fetch nothing.
+  - name: a non-numeric count fails the poll
     target_processors: '../streams/ingest_nvd.yaml#/pipeline/processors/0/try/3'
     mocks:
-      /pipeline/processors/0/try/3/switch/0/processors/0:
+      /pipeline/processors/0/try/3/branch/processors/0:
+        mapping: 'root = if this.start == "missing" { {} } else { {"totalResults": "many"} }'
+    input_batches:
+      - - json_content: {start: "missing", end: "2026-12-02T00:00:00Z"}
+      - - json_content: {start: "2026-12-01T00:00:00Z", end: "2026-12-02T00:00:00Z"}
+    output_batches:
+      - - bloblang: errored()
+      - - bloblang: errored()
+
+  - name: an empty window fetches no page
+    target_processors: '../streams/ingest_nvd.yaml#/pipeline/processors/0/try/4'
+    mocks:
+      /pipeline/processors/0/try/4/switch/0/processors/0:
         mapping: root = this
     input_batch:
-      - json_content: {start: "2026-12-01T00:00:00Z", end: "2026-12-02T00:00:00Z", total: 0}
-      - json_content: {start: "2026-12-01T00:00:00Z", end: "2026-12-02T00:00:00Z", total: 3}
+      - json_content: {start: "2026-12-01T00:00:00Z", end: "2026-12-02T00:00:00Z", new: 0, total: 0}
+      - json_content: {start: "2026-12-01T00:00:00Z", end: "2026-12-02T00:00:00Z", new: 3, total: 3}
     output_batches:
-      - - json_equals: {start: "2026-12-01T00:00:00Z", end: "2026-12-02T00:00:00Z", total: 3}
+      - - json_equals: {start: "2026-12-01T00:00:00Z", end: "2026-12-02T00:00:00Z", new: 3, total: 3}
 
   # ---- enrich_route, step 1: projection and the CVSS choice ----
 
@@ -96,6 +207,16 @@ tests:
             version: 0
             signals: {kev: false, epss: 0, cvss_version: "", cvss_score: 0}
 
+  # Postgres jsonb refuses a NUL (\u0000), and sink_results dead-letters a result holding one. The literal
+  # characters \u0000 (an escaped backslash) are plain text and stay.
+  - name: a NUL in a projected string is dropped, the literal text \u0000 is kept
+    target_processors: '../streams/enrich_route.yaml#/pipeline/processors/0'
+    input_batch:
+      - metadata: {kafka_timestamp_ms: 0}
+        content: '{"id":"CVE-2026-10003","descriptions":[{"lang":"en","value":"a\u0000flaw, a null byte (\\u0000) in a path"}],"affected":[{"affectedData":[{"vendor":"x\u0000","product":"y","versions":[{"version":"1\u0000.0","status":"affected"}]}]}]}'
+    output_batches:
+      - - bloblang: '!errored() && this.description == "aflaw, a null byte (\\u0000) in a path" && this.affected.0.vendor == "x" && this.affected.0.ranges.0.from == "1.0" && this.version == 0 && this.signals.cvss_score == 0'
+
   - name: CVSS choice prefers 4.0, then 3.1, then 3.0, and Primary inside a version
     target_processors: '../streams/enrich_route.yaml#/pipeline/processors/0'
     input_batch:
@@ -147,7 +268,7 @@ tests:
         mapping: |
           let keys = file("/seed/keys.json").parse_json()
           root.vendor_hit = $keys.any(k -> k.index(0) == "vendor" && this.vendors.contains(k.index(1)))
-          root.product_hit = $keys.any(k -> (k.index(0) == "product" && this.products.contains(k.index(1))) || (k.index(0) == "stem" && this.stems.contains(k.index(1))) || (k.index(0) == "cve" && k.index(1) == this.cve)) || env("TEST_CVE_KEYS").or("").split(",").contains(this.cve)
+          root.product_hit = $keys.any(k -> (k.index(0) == "product" && this.products.contains(k.index(1))) || (k.index(0) == "stem" && this.stems.contains(k.index(1))) || (k.index(0) == "cve" && k.index(1) == this.cve) || (k.index(0) == "word" && this.words.contains(k.index(1))) || (k.index(0) == "prefix" && this.prefixes.contains(k.index(1)))) || env("TEST_CVE_KEYS").or("").split(",").contains(this.cve)
       /pipeline/processors/3/branch/processors/0:
         mapping: |
           root = if meta("test_epss") == "down" { throw("epss is down") } else { {"data": [{"epss": meta("test_epss").or("0")}]} }
@@ -214,6 +335,39 @@ tests:
         - metadata_equals: {lane: priority}
         - metadata_equals: {lane: priority}
           json_contains: {signals: {epss: 0.1}}
+
+  # The worker's candidates reach these too (match.Inventory.Candidates and
+  # Lookup): spring-core and tomcat-embed-core by their first word under a
+  # vendor that owns them (Spring, and Apache through the inventory's alias), the
+  # hand-written vCenter Server by its leading word under the same vendor.
+  # CVSS is low and EPSS is 0, so only product_hit can route them.
+  - name: lane priority - a product named by a package's first word or a product's leading words
+    target_processors: '../streams/enrich_route.yaml#/pipeline/processors'
+    mocks: *epss
+    input_batch:
+      - metadata: {kafka_timestamp_ms: 1, kafka_key: a}
+        json_content: {id: CVE-2026-10060, published: "2099-01-01T00:00:00.000", descriptions: [{lang: en, value: "A flaw."}], affected: [{affectedData: [{vendor: Spring, product: Spring Framework}]}], metrics: {cvssMetricV31: [{type: Primary, cvssData: {version: "3.1", baseScore: 5.9}}]}}
+      - metadata: {kafka_timestamp_ms: 2, kafka_key: b}
+        json_content: {id: CVE-2026-10061, published: "2099-01-01T00:00:00.000", descriptions: [{lang: en, value: "A flaw."}], affected: [{affectedData: [{vendor: Apache Software Foundation, product: Apache Tomcat}]}], metrics: {cvssMetricV31: [{type: Primary, cvssData: {version: "3.1", baseScore: 5.3}}]}}
+      - metadata: {kafka_timestamp_ms: 3, kafka_key: c}
+        json_content: {id: CVE-2026-10062, published: "2099-01-01T00:00:00.000", descriptions: [{lang: en, value: "A flaw."}], affected: [{affectedData: [{vendor: VMware, product: vCenter}]}], metrics: {cvssMetricV31: [{type: Primary, cvssData: {version: "3.1", baseScore: 4.3}}]}}
+      # The leading-word key needs the same vendor.
+      - metadata: {kafka_timestamp_ms: 4, kafka_key: d}
+        json_content: {id: CVE-2026-10063, published: "2099-01-01T00:00:00.000", descriptions: [{lang: en, value: "A flaw."}], affected: [{affectedData: [{vendor: Initech, product: vCenter}]}], metrics: {cvssMetricV31: [{type: Primary, cvssData: {version: "3.1", baseScore: 4.3}}]}}
+      # The first-word key needs a vendor that owns the package (match.Inventory.Owners).
+      - metadata: {kafka_timestamp_ms: 5, kafka_key: e}
+        json_content: {id: CVE-2026-10064, published: "2099-01-01T00:00:00.000", descriptions: [{lang: en, value: "A flaw."}], affected: [{affectedData: [{vendor: Initech, product: Spring Framework}]}], metrics: {cvssMetricV31: [{type: Primary, cvssData: {version: "3.1", baseScore: 5.9}}]}}
+    output_batches:
+      - - metadata_equals: {lane: priority}
+          json_contains: {signals: {epss: 0, vendor_hit: false, product_hit: true}}
+        - metadata_equals: {lane: priority}
+          json_contains: {signals: {epss: 0, vendor_hit: false, product_hit: true}}
+        - metadata_equals: {lane: priority}
+          json_contains: {signals: {epss: 0, vendor_hit: true, product_hit: true}}
+        - metadata_equals: {lane: ignored}
+          json_contains: {signals: {product_hit: false}}
+        - metadata_equals: {lane: ignored}
+          json_contains: {signals: {product_hit: false}}
 
   - name: lane standard - our vendor with a severe score, severe with no product data, re-queued, or an old CVE in a product we run
     target_processors: '../streams/enrich_route.yaml#/pipeline/processors'

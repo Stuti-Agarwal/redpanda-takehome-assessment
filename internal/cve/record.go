@@ -69,10 +69,27 @@ type Document struct {
 	Text      string    `json:"-"`
 	Hash      string    `json:"hash"`
 	FetchedAt time.Time `json:"fetched_at"`
-	// VendorDomain is true when the page is hosted on a domain that matches
-	// the vendor. Only those pages count as a high-quality source.
-	VendorDomain bool `json:"vendor_domain"`
+	// VendorEvidence says what makes this the vendor's own page, or is
+	// empty: one of the Evidence constants below. It is recorded on the
+	// result and counted in a metric; no check reads it yet.
+	VendorEvidence string `json:"vendor_evidence"`
 }
+
+// Kinds of vendor evidence on a page, set by fetch (all but repo_org) and
+// triage (repo_org, which needs the matched packages).
+const (
+	// EvidenceNVDTag: NVD tagged the reference "Vendor Advisory". NVD sets
+	// the tag, not the page's author.
+	EvidenceNVDTag = "nvd_tag"
+	// EvidenceRepoOrg: a github.com/<org>/ page whose org owns the GitHub
+	// repository of a matched Go module.
+	EvidenceRepoOrg = "repo_org"
+	// EvidenceDomainAlias: the page's registered domain is one the vendor owns
+	// under another name (fetch's vendorDomains table).
+	EvidenceDomainAlias = "domain_alias"
+	// EvidenceDomain: the page's registered domain is the vendor's name.
+	EvidenceDomain = "domain"
+)
 
 var idPattern = regexp.MustCompile(`^CVE-\d{4}-\d{4,}$`)
 

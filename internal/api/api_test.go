@@ -2,6 +2,7 @@
 // A script tag inside a rationale or a quote is rendered escaped; a link that is not https is not rendered as a link.
 // Security headers are present on every response; every request reaches the store with a deadline; internal errors are not leaked.
 // The board marks a full column with "+", tags each card with its priority and links what it leaves out; the detail page says yes, no or unknown and explains each fix action.
+// Every P1 is in the P1 column whatever its status, tagged with it, and not in the review column.
 
 package api
 
@@ -29,7 +30,8 @@ type fakeStore struct {
 	err      error
 	deadline time.Duration // time left on the last request's context
 	gets     int
-	fill     bool // List returns as many rows as the filter allows
+	fill     bool                               // List returns as many rows as the filter allows
+	list     func(store.Filter) []store.Summary // when set, List's rows per filter
 }
 
 func (f *fakeStore) note(ctx context.Context) {
@@ -41,6 +43,9 @@ func (f *fakeStore) note(ctx context.Context) {
 func (f *fakeStore) List(ctx context.Context, fl store.Filter) ([]store.Summary, error) {
 	f.note(ctx)
 	f.filters = append(f.filters, fl)
+	if f.list != nil {
+		return f.list(fl), f.err
+	}
 	if f.fill {
 		return slices.Repeat([]store.Summary{f.detail.Summary}, fl.Limit), f.err
 	}
@@ -330,5 +335,41 @@ func TestDetailExplainsTheVerdict(t *testing.T) {
 		if !strings.Contains(body, "In inventory: no · affected: unknown · precondition met: unknown") {
 			t.Errorf("%s: an empty match is not shown as no and unknown", action)
 		}
+	}
+}
+
+// A P1 waiting for review or whose extraction failed is in the P1 column,
+// tagged with its status, and the review column leaves P1 out, so a review
+// P1 cannot sink under newer P2-P4 reviews.
+func TestBoardShowsEveryP1(t *testing.T) {
+	p1Review := store.Summary{CVEID: "CVE-2026-10011", Priority: "P1", Status: "review"}
+	p1Failed := store.Summary{CVEID: "CVE-2026-10012", Priority: "P1", Status: "extraction_failed"}
+	p2Review := store.Summary{CVEID: "CVE-2026-10013", Priority: "P2", Status: "review"}
+	s := &fakeStore{list: func(f store.Filter) []store.Summary {
+		switch {
+		case f.Priority == "P1" && f.Status == "":
+			return []store.Summary{p1Review, p1Failed}
+		case f.Status == "review":
+			return []store.Summary{p1Review, p2Review}
+		}
+		return nil
+	}}
+	_, body := get(t, s, "/")
+	sections := strings.Split(body, "<section>")
+	if len(sections) != 4 {
+		t.Fatalf("%d columns, want 3", len(sections)-1)
+	}
+	p1, review := sections[1], sections[3]
+	for _, want := range []string{
+		"P1: patch now (2)",
+		`CVE-2026-10011</a> <span class="tag">P1</span> <span class="tag">review</span>`,
+		`CVE-2026-10012</a> <span class="tag">P1</span> <span class="tag">extraction_failed</span>`,
+	} {
+		if !strings.Contains(p1, want) {
+			t.Errorf("P1 column lacks %s", want)
+		}
+	}
+	if strings.Contains(review, "CVE-2026-10011") || !strings.Contains(review, "Needs review (1)") || !strings.Contains(review, "CVE-2026-10013") {
+		t.Errorf("review column should hold the P2 only:\n%s", review)
 	}
 }

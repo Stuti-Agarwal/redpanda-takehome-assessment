@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -50,13 +51,15 @@ type column struct {
 	Full bool
 }
 
-// index serves the board: P1 and P2 columns and the review queue.
+// index serves the board: P1 and P2 columns and the review queue. The P1
+// column holds every P1 whatever its status, so a P1 waiting for review or
+// whose extraction failed is never hidden; the review queue leaves P1 out.
 func (s *server) index(w http.ResponseWriter, r *http.Request) {
 	columns := []struct {
 		title  string
 		filter store.Filter
 	}{
-		{"P1: patch now", store.Filter{Priority: "P1", Status: "published", Limit: 50}},
+		{"P1: patch now", store.Filter{Priority: "P1", Limit: 50}},
 		{"P2: patch this cycle", store.Filter{Priority: "P2", Status: "published", Limit: 50}},
 		{"Needs review", store.Filter{Status: "review", Limit: 50}},
 	}
@@ -67,7 +70,13 @@ func (s *server) index(w http.ResponseWriter, r *http.Request) {
 			s.fail(w, r, err)
 			return
 		}
-		board = append(board, column{Title: c.title, Rows: rows, Full: len(rows) == c.filter.Limit})
+		full := len(rows) == c.filter.Limit
+		if c.filter.Priority == "" {
+			// shortcut: P1 rows are dropped after the query, so the review column can show fewer
+			// than its limit while more reviews exist (still marked +); filter in SQL if that bites.
+			rows = slices.DeleteFunc(rows, func(r store.Summary) bool { return r.Priority == "P1" })
+		}
+		board = append(board, column{Title: c.title, Rows: rows, Full: full})
 	}
 	s.render(w, "index.html", board)
 }

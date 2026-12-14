@@ -3,12 +3,16 @@
 # kev key and kev.events key, retriage reads date_added) plus the rest of the stored entry.
 # Failure: a failed fetch must write nothing, so no errored record reaches the kev table or kev.events.
 # Bad ids: an entry whose cveID is missing or not a CVE id is dropped, the rest still come out.
+# Withdrawn count: the records come out unchanged whether the count finds withdrawn rows or fails
+# (the query itself is tested against Postgres in internal/store/kev_withdrawn_test.go).
 # Run with `connect test` (see `make test-connect`).
 
 tests:
   - name: a KEV snapshot becomes one projected record per entry
     target_processors: '../streams/ingest_kev.yaml#/pipeline/processors'
     mocks:
+      /pipeline/processors/0/try/1/branch/processors/0/try/0:
+        mapping: 'root = [{"n": 0, "ids": ""}]'
       /pipeline/processors/0/try/0:
         mapping: |
           root = {"vulnerabilities": [
@@ -24,6 +28,8 @@ tests:
   - name: a failed KEV fetch produces no output
     target_processors: '../streams/ingest_kev.yaml#/pipeline/processors'
     mocks:
+      /pipeline/processors/0/try/1/branch/processors/0/try/0:
+        mapping: 'root = [{"n": 0, "ids": ""}]'
       /pipeline/processors/0/try/0:
         mapping: 'root = throw("connection refused")'
     input_batch:
@@ -33,6 +39,8 @@ tests:
   - name: KEV entries without a valid CVE id are dropped
     target_processors: '../streams/ingest_kev.yaml#/pipeline/processors'
     mocks:
+      /pipeline/processors/0/try/1/branch/processors/0/try/0:
+        mapping: 'root = [{"n": 0, "ids": ""}]'
       /pipeline/processors/0/try/0:
         mapping: |
           root = {"vulnerabilities": [
@@ -44,3 +52,33 @@ tests:
       - content: '{}'
     output_batches:
       - - json_equals: {cve_id: CVE-2026-20003, date_added: "2026-12-03", due_date: "2026-12-24", ransomware: Unknown}
+
+  - name: the withdrawn count leaves the snapshot's records as they are
+    target_processors: '../streams/ingest_kev.yaml#/pipeline/processors'
+    mocks:
+      /pipeline/processors/0/try/1/branch/processors/0/try/0:
+        mapping: 'root = [{"n": 1, "ids": "CVE-2026-20009"}]'
+      /pipeline/processors/0/try/0:
+        mapping: |
+          root = {"vulnerabilities": [
+            {"cveID": "CVE-2026-20001", "dateAdded": "2026-12-01", "dueDate": "2026-12-22", "knownRansomwareCampaignUse": "Known"}
+          ]}
+    input_batch:
+      - content: '{}'
+    output_batches:
+      - - json_equals: {cve_id: CVE-2026-20001, date_added: "2026-12-01", due_date: "2026-12-22", ransomware: Known}
+
+  - name: a failed withdrawn count does not hold back the snapshot
+    target_processors: '../streams/ingest_kev.yaml#/pipeline/processors'
+    mocks:
+      /pipeline/processors/0/try/1/branch/processors/0/try/0:
+        mapping: 'root = throw("connection refused")'
+      /pipeline/processors/0/try/0:
+        mapping: |
+          root = {"vulnerabilities": [
+            {"cveID": "CVE-2026-20001", "dateAdded": "2026-12-01", "dueDate": "2026-12-22", "knownRansomwareCampaignUse": "Known"}
+          ]}
+    input_batch:
+      - content: '{}'
+    output_batches:
+      - - json_equals: {cve_id: CVE-2026-20001, date_added: "2026-12-01", due_date: "2026-12-22", ransomware: Known}

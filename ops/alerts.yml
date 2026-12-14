@@ -151,6 +151,25 @@ groups:
           summary: "The KEV snapshot has an entry with no valid CVE id: that CVE is not flagged as KEV"
           runbook: "README.md#operating-it (row: KEV entry without a CVE id)"
 
+      - alert: KEVWithdrawn
+        # CISA takes an entry off the list rarely, and the CVE keeps its KEV flag until
+        # a person acts, so any one is worth a page. The gauge is read once a
+        # KEV poll and stays up until the kev row goes, so no wait.
+        expr: kev_withdrawn > 0
+        for: 0m
+        annotations:
+          summary: "{{ $value }} CVE(s) left the KEV list but are still stored as KEV: they keep the KEV flag, and P1 where KEV gave it"
+          runbook: "README.md#operating-it (row: KEV entry withdrawn)"
+
+      - alert: KEVWithdrawnCountFailing
+        # While the count fails, kev_withdrawn keeps its last value, so
+        # KEVWithdrawn cannot fire.
+        expr: increase(kev_withdrawn_count_failures[1h]) > 0
+        for: 0m
+        annotations:
+          summary: "The KEV withdrawn count failed: KEVWithdrawn is blind until it reads again"
+          runbook: "README.md#operating-it (row: KEV entry withdrawn)"
+
       - alert: EnrichRecordErrors
         expr: increase(enrich_record_errors[1h]) > 0
         for: 0m

@@ -1,6 +1,8 @@
 # Consume `triage.alerts`: every result that became P1, whatever its status (published, review or extraction failed).
-# POST a short message (CVE, product, rationale) to ALERT_WEBHOOK_URL with retries.
+# POST a short message (CVE, product, rationale, idempotency key) to ALERT_WEBHOOK_URL.
 # Separate from the results sink so a slow webhook never delays the database.
+# An outage (connection error, 5xx, 408, 429) is retried until the webhook answers; a request the webhook rejects
+# (any other 4xx) would get the same answer every time, so it goes to `triage.dlq` instead of blocking the partition.
 
 input:
   redpanda:
@@ -10,18 +12,85 @@ input:
 
 pipeline:
   processors:
+    # The idempotency key below needs both fields; a record without them is
+    # dead-lettered rather than posted with a key that cannot dedupe it.
     - mapping: |
-        root.text = "P1 %s: %s %s. %s".format(
-          this.cve_id, this.extraction.vendor.or(""), this.extraction.product.or(""), this.decision.rationale.or("")
-        )
-        root.cve_id = this.cve_id
+        root = if this.cve_id.type() != "string" || this.version.type() != "number" {
+          throw("alert has no cve_id or version")
+        } else { this }
+
+    - switch:
+        - check: '!errored()'
+          processors:
+            # Retried until the webhook answers, like the results sink: an
+            # outage backs alerts up in the topic and never dead-letters them.
+            - retry:
+                backoff:
+                  max_elapsed_time: 0s
+                processors:
+                  # The branch posts the payload and keeps the alert record
+                  # itself as the message, so a dead letter can be replayed.
+                  - branch:
+                      request_map: |
+                        root.text = "P1 %s: %s %s. %s".format(
+                          this.cve_id, this.extraction.vendor.or(""), this.extraction.product.or(""), this.decision.rationale.or("")
+                        )
+                        root.cve_id = this.cve_id
+                        # The worker writes an alert when a CVE becomes P1 at one
+                        # version (its cve.raw append time), so a resend of that
+                        # alert (worker replay, retry after a timeout, DLQ replay)
+                        # has the same pair and a new NVD change has a new version.
+                        root.idempotency_key = this.cve_id + "/" + this.version.string()
+                      processors:
+                        # One attempt per pass: the retry above does every retry,
+                        # so the status can decide whether to retry at all.
+                        - http:
+                            url: ${ALERT_WEBHOOK_URL}
+                            verb: POST
+                            headers:
+                              Content-Type: application/json
+                            timeout: 10s
+                            retries: 0
+                        - catch:
+                            - mapping: meta webhook_error = error()
+                      # 408 and 429 mean "try again later" (RFC 9110, RFC 6585);
+                      # any other 4xx is a request the webhook will never take.
+                      # metadata() reads the branch result; @ would read the alert.
+                      # The dead letter names the status only: the error text holds
+                      # the webhook URL, whose path is the secret for chat webhooks.
+                      result_map: |
+                        let failure = metadata("webhook_error")
+                        let code = metadata("http_status_code").or(0).number()
+                        let rejected = $failure != null && $code >= 400 && $code < 500 && ![408, 429].contains($code)
+                        meta webhook_rejected = if $rejected { "webhook rejected the alert with HTTP " + $code.string() }
+                        root = if $failure != null && !$rejected { throw($failure) }
+            # Out of the retry, a rejected alert becomes an error so the output
+            # dead-letters it; dlq-topic lets `make replay-dlq` send it again
+            # once the webhook is fixed; the replay posts the same idempotency
+            # key, so a receiver that dedupes on it shows the alert once.
+            - mutation: |
+                meta "dlq-topic" = if @webhook_rejected != null { @kafka_topic }
+            - mutation: |
+                root = if @webhook_rejected != null { throw(@webhook_rejected) }
 
 output:
-  http_client:
-    url: ${ALERT_WEBHOOK_URL}
-    verb: POST
-    headers:
-      Content-Type: application/json
-    timeout: 10s
-    retries: 5
-    backoff_on: [429, 503]
+  switch:
+    cases:
+      - check: errored()
+        output:
+          redpanda:
+            seed_brokers: ["${REDPANDA_BROKERS:redpanda:9092}"]
+            topic: triage.dlq
+            key: ${! meta("kafka_key") }
+            # Same headers the worker's dead letters carry.
+            metadata:
+              include_patterns: ["^dlq-(error|topic)$"]
+          processors:
+            - mapping: |
+                meta "dlq-error" = error()
+            - log:
+                level: WARN
+                message: 'alert for ${! meta("kafka_key") } dead-lettered: ${! meta("dlq-error") }'
+      # Posted alerts are done.
+      - output:
+          drop: {}

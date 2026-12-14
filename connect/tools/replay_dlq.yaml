@@ -22,8 +22,8 @@ input:
     # the run is copied again when it shares a fetch with the stopping record
     # or with an older one; the run still ends at the first fetch that starts
     # with one. Stop at the end offsets read at start if that ever matters.
-    # The start time is the host clock and timestamps are the producers'
-    # clocks, so this assumes both run on the same machine.
+    # The start time is read in the Connect container and timestamps are the
+    # producers' clocks, so this assumes the producers share its Docker host.
     check: '@replay_in_run'
     input:
       redpanda:

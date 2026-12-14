@@ -1,6 +1,6 @@
 // Consumer and Handler type: poll, process each partition in order (partitions in parallel); per record: produce outputs, wait for acks, then commit.
 // Gate blocks processing while a dependency is down, so the backlog waits in Redpanda instead of flooding the DLQ. BeforeBatch runs once per poll, before its records.
-// Transient handler errors are retried, then sent to the DLQ; knows nothing about CVEs.
+// Transient handler errors are retried, then sent to the DLQ, as is a record whose output the broker refuses for good; knows nothing about CVEs.
 
 package kafka
 
@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/twmb/franz-go/pkg/kerr"
 	"github.com/twmb/franz-go/pkg/kgo"
 
 	"cvetriage/internal/retry"
@@ -71,7 +72,9 @@ type Consumer struct {
 // Run processes records until ctx is cancelled (returns nil) or a broker
 // write fails (returns the error). On a write failure the process should
 // exit: nothing was committed for the failed record, so a restart resumes
-// from the last committed offset and replays it.
+// from the last committed offset and replays it. A write the broker refuses
+// for good (too large, not authorized) sends the input to the dead-letter
+// topic instead, since a replay would fail the same way.
 func (c *Consumer) Run(ctx context.Context) error {
 	for {
 		fetches := c.Client.PollRecords(ctx, maxPollRecords)
@@ -182,12 +185,34 @@ func (c *Consumer) processPartition(ctx context.Context, recs []*kgo.Record) err
 		// the record uncommitted, so the replay sends them (see outputs in
 		// internal/worker for why the result goes last).
 		for _, r := range out {
-			if perr := c.Client.ProduceSync(ctx, r).FirstErr(); perr != nil {
+			perr := c.Client.ProduceSync(ctx, r).FirstErr()
+			if perr == nil {
+				continue
+			}
+			if ctx.Err() != nil {
+				return nil
+			}
+			perr = fmt.Errorf("produce for %s[%d]@%d to %s: %w", rec.Topic, rec.Partition, rec.Offset, r.Topic, perr)
+			// A broker refusal no retry can change (too large, not authorized)
+			// would fail every replay of this offset: dead-letter the input.
+			// Errors outside kerr (network, timeouts) may pass, so they still fail the run.
+			var kerror *kerr.Error
+			if herr != nil || !errors.As(perr, &kerror) || kerror.Retriable {
+				return perr
+			}
+			c.Log.Error("output refused, sending record to dead-letter topic",
+				"topic", rec.Topic, "partition", rec.Partition, "offset", rec.Offset,
+				"key", string(rec.Key), "err", perr)
+			if derr := c.Client.ProduceSync(ctx, dlqRecord(c.DLQTopic, rec, perr, attempts)).FirstErr(); derr != nil {
 				if ctx.Err() != nil {
 					return nil
 				}
-				return fmt.Errorf("produce for %s[%d]@%d: %w", rec.Topic, rec.Partition, rec.Offset, perr)
+				c.Log.Error("dead-letter write failed too, leaving record uncommitted",
+					"topic", rec.Topic, "partition", rec.Partition, "offset", rec.Offset, "err", derr)
+				return perr
 			}
+			outcome = "dlq"
+			break
 		}
 		if c.Observe != nil {
 			c.Observe(outcome, time.Since(start))

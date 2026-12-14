@@ -1293,6 +1293,34 @@ func TestAndBelowDoesNotClearTheAsset(t *testing.T) {
 	}
 }
 
+// The bounds question only moves ranges that judge an asset we hold under
+// the extracted name, directly or through a close name the model links, so
+// a CVE for a product we do not run is not asked.
+func TestBoundsAskedOnlyForAHeldProduct(t *testing.T) {
+	for name, c := range map[string]struct {
+		product string
+		assets  []match.Asset
+		calls   int
+	}{
+		"not held":   {"Zorbex Relay", nil, 0},
+		"close name": {"Next.js", []match.Asset{pkg("npm", "next", "5.3.10")}, 1},
+	} {
+		text := c.product + " 5.3.10 and below is affected"
+		rec := advisoryFor(c.product)
+		rec.Description += " " + text + "."
+		ext := cve.Extraction{Product: c.product, AttackVector: "network", AffectedRanges: []cve.Range{{ToExcl: "5.3.10"}},
+			Evidence: []cve.Evidence{{Field: "affected_ranges", Quote: text, Source: "nvd"}}}
+		b, _ := json.Marshal(ext)
+		llm := linkLLM(c.product, yes(quoteNext))
+		llm.answers["extract"] = []string{string(b)}
+		llm.answers["bounds"] = []string{`{"answers":[{"id":1,"bound":"through","words":"` + text[:len(text)-len(" is affected")] + `"}]}`}
+		res := run(t, setup{llm: llm, assets: c.assets}, rec)
+		if llm.calls["bounds"] != c.calls || res.Match.InInventory != (c.calls == 1) {
+			t.Errorf("%s: %d bounds calls, in inventory %v; want %d", name, llm.calls["bounds"], res.Match.InInventory, c.calls)
+		}
+	}
+}
+
 // Only the range's own quote can move its bound: another sentence that words
 // the same version as an upper bound is about another product. Read across
 // every source, "Acme Client through 5.3.0" turned "Acme Server 5.3.0 and

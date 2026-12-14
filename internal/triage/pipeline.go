@@ -431,8 +431,12 @@ func (p *Pipeline) extractionFailed(ctx context.Context, res *cve.Result, sc sca
 // breaking-change. The error is a failed model call or the context's.
 func (p *Pipeline) matchInventory(ctx context.Context, rec cve.Record, ext cve.Extraction, class cve.AssetClass, sources []Source, sc scanResult, res *cve.Result, facts Facts) (Facts, error) {
 	var err error
-	if ext, facts.Unsettled, err = p.settleBounds(ctx, ext); err != nil {
-		return facts, err
+	// The extracted ranges judge only assets held under the extracted name,
+	// so a CVE we hold nothing under it for does not pay for the question.
+	if p.heldUnder(rec, ext) {
+		if ext, facts.Unsettled, err = p.settleBounds(ctx, ext); err != nil {
+			return facts, err
+		}
 	}
 	res.Extraction.AffectedRanges = ext.AffectedRanges
 	if ext, err = p.settlePreconditions(ctx, ext); err != nil {
@@ -792,4 +796,21 @@ func FirstVendor(rec cve.Record) string {
 		}
 	}
 	return ""
+}
+
+// heldUnder reports whether an asset may be judged on the extracted ranges:
+// one the extracted name matches, or one linkNames may ask about under that
+// name (the only one whose links take the extracted ranges).
+func (p *Pipeline) heldUnder(rec cve.Record, ext cve.Extraction) bool {
+	if match.Match(p.d.Inventory, ext).InInventory || len(p.sameName(ext.Product)) > 0 {
+		return true
+	}
+	vendors := []string{ext.Vendor}
+	for _, a := range rec.Affected {
+		if a.Product == ext.Product {
+			vendors = append(vendors, a.Vendor)
+		}
+	}
+	asks, _ := p.d.Inventory.Candidates(vendors, ext.Product)
+	return len(asks) > 0
 }

@@ -30,7 +30,9 @@ import (
 // neither stored nor shown to the decide step.
 // v5.7: the same text on top of v5.6; a version the publisher marks unaffected
 // is not affected, and a lone version under defaultStatus affected starts a
-// range.
+// range. The bounds question is asked only when an asset is held under the
+// extracted name (heldUnder), so a CVE we do not run keeps the model's ranges
+// as read.
 const PromptVersion = "v5.7"
 
 var (

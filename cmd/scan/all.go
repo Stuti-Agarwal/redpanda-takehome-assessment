@@ -25,7 +25,9 @@ import (
 	"golang.org/x/sync/errgroup"
 
 	"cvetriage/internal/graph"
+	"cvetriage/internal/match"
 	"cvetriage/internal/osv"
+	"cvetriage/internal/reach"
 	"cvetriage/internal/scan"
 )
 
@@ -276,13 +278,13 @@ func scanSource(ctx context.Context, s Source, o options) (graph.Snapshot, error
 			return snap, err
 		}
 	}
-	assets, deps, err := scan.ScanWithDeps(dir, s.Name)
+	assets, deps, unread, err := scan.ScanWithDeps(dir, s.Name)
 	if err != nil {
 		// One unreadable manifest: the rest of the repository is not a
 		// complete inventory, and a partial one would hide packages.
 		return snap, err
 	}
-	snap.Assets, snap.Deps = assets, deps
+	snap.Assets, snap.Deps, snap.Unread = assets, deps, unread
 	// Without the module graph the Go packages only lack DEPENDS_ON edges;
 	// the inventory is complete, so the source is not marked stale.
 	if !o.offline {
@@ -324,6 +326,7 @@ func scanSource(ctx context.Context, s Source, o options) (graph.Snapshot, error
 		default:
 			snap.Findings, snap.ReachScanned = report.Findings, true
 		}
+		snap.Assets = append(snap.Assets, stdlibAssets(s.Name, snap.Findings)...)
 	}
 	return snap, nil
 }
@@ -445,11 +448,12 @@ func all(args []string) error {
 		return err
 	}
 	findings, vulns := graph.Reports(result)
-	stale := 0
+	stale, unread := 0, 0
 	for _, s := range result.Sources {
 		if s.Stale {
 			stale++
 		}
+		unread += len(s.Unread)
 	}
 	files := map[string]any{"scan.json": result, "reach.json": findings}
 	if *offline {
@@ -473,8 +477,8 @@ func all(args []string) error {
 	if err := replaceFile(filepath.Join(*out, "inventory.json"), inventory); err != nil {
 		return err
 	}
-	fmt.Fprintf(os.Stderr, "scan: %d sources (%d stale), %d assets, %d findings, %d OSV entries written to %s\n",
-		len(result.Sources), stale, len(assets), len(findings.Findings), len(vulns.Vulns), *out)
+	fmt.Fprintf(os.Stderr, "scan: %d sources (%d stale), %d unread manifests, %d assets, %d findings, %d OSV entries written to %s\n",
+		len(result.Sources), stale, unread, len(assets), len(findings.Findings), len(vulns.Vulns), *out)
 	if stale == len(result.Sources) {
 		return errors.New("every source failed")
 	}
@@ -492,4 +496,28 @@ func replaceFile(path string, b []byte) error {
 		return err
 	}
 	return os.Rename(tmp, path)
+}
+
+// stdlibAssets gives each go.mod with a govulncheck finding on the standard
+// library one asset, the Go toolchain at the version govulncheck saw, so the
+// finding ties to an asset (reach.Finding.Pins) instead of to nothing.
+// shortcut: the version is the scanning host's toolchain, not the one the
+// service is built with, and a module with no stdlib finding gets no asset;
+// read govulncheck's config go_version for every module when Go CVEs must be
+// matched by version too.
+func stdlibAssets(repo string, findings []reach.Finding) []scan.Asset {
+	var out []scan.Asset
+	for _, f := range findings {
+		v := strings.TrimPrefix(f.FoundVersion, "v")
+		name := repo + "/" + f.Source + ":stdlib@" + v
+		if f.Module != "stdlib" || v == "" || slices.ContainsFunc(out, func(a scan.Asset) bool { return a.Name == name }) {
+			continue
+		}
+		out = append(out, scan.Asset{
+			Asset: match.Asset{Name: name, Vendor: "golang", Product: "go", Version: v, Ecosystem: "go",
+				Package: "stdlib", Source: f.Source, Repo: repo},
+			OSVEcosystem: "Go", OSVName: "stdlib",
+		})
+	}
+	return out
 }

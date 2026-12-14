@@ -1641,3 +1641,28 @@ func TestKEVNotAffectedByVersionGoesToReview(t *testing.T) {
 		}
 	}
 }
+
+// CVE-2026-46316 (eval/nvd_eval.json) as the route projection carries it: the
+// Linux CNA's git-hash entry, and its semver entry with defaultStatus affected,
+// "6.10" affected and the fixed stable lines unaffected. 6.11.5 is on an
+// unfixed line, so it is affected; read as an exact version, "6.10" cleared it.
+func TestPublisherDefaultAffectedAndUnaffected(t *testing.T) {
+	rec := cve.Record{ID: "CVE-2026-46316", Affected: []cve.Affected{
+		{Vendor: "Linux", Product: "Linux", DefaultStatus: "unaffected", Ranges: []cve.Range{
+			{From: "8201d1028caa4fae88e222c4e8cf541fdf45b821", ToExcl: "b7b72e88046328c9fdc638fe887d4240257dd5dc"}}},
+		{Vendor: "Linux", Product: "Linux", DefaultStatus: "affected", Ranges: []cve.Range{{From: "6.10"}},
+			Unaffected: []cve.Range{{From: "0", ToExcl: "6.10"}, {From: "6.12.93", ToIncl: "6.12.*"},
+				{From: "6.18.35", ToIncl: "6.18.*"}, {From: "7.0.12", ToIncl: "7.0.*"}, {From: "7.1", ToIncl: "*"}}},
+	}}
+	for v, want := range map[string]cve.Tri{"6.11.5": cve.Yes, "6.12.50": cve.Yes, "6.12.95": cve.No, "6.9.2": cve.No, "7.2": cve.No} {
+		kernel := match.Asset{Name: "host-kernel", Vendor: "Linux", Product: "Linux", Version: v}
+		p := setup{llm: &fakeLLM{}, assets: []match.Asset{kernel}}.pipeline(t)
+		h := cve.AssetHit{Name: kernel.Name, Version: v}
+		if err := p.judgeHit(context.Background(), rec, nil, &h); err != nil {
+			t.Fatal(err)
+		}
+		if h.Affected != want {
+			t.Errorf("Linux kernel %s: affected %s, want %s", v, h.Affected, want)
+		}
+	}
+}

@@ -26,7 +26,10 @@ import (
 // v5.6: the same text; a KEV CVE we hold keeps its class ceiling and goes to
 // review when the versions say not affected, and a range is no longer
 // rewritten from wording anywhere in the sources (settleBounds asks).
-const PromptVersion = "v5.6"
+// v5.7: the same text; a version the publisher marks unaffected is not
+// affected, and a lone version under defaultStatus affected starts a range
+// (after v5.6 on fix/derive-constants).
+const PromptVersion = "v5.7"
 
 var (
 	//go:embed prompts/route.json

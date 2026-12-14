@@ -605,6 +605,13 @@ func (p *Pipeline) judge(ctx context.Context, rec cve.Record, text []cve.Range, 
 func (p *Pipeline) judgeHit(ctx context.Context, rec cve.Record, text []cve.Range, h *cve.AssetHit) error {
 	pub := p.publisherRanges(rec, []cve.AssetHit{*h})
 	h.OpenEnded, h.NotesFix = "", ""
+	// The publisher marks this very version not affected: nothing to weigh.
+	for _, a := range p.publisherEntries(rec, []cve.AssetHit{*h}) {
+		if match.Unaffected(h.Version, a.Unaffected) {
+			h.Affected = cve.No
+			return nil
+		}
+	}
 	affected, open := match.Affected(h.Version, text, pub, "")
 	h.Affected = affected
 	if !open {
@@ -683,21 +690,31 @@ func (p *Pipeline) inventoryHash(rec cve.Record, hits []cve.AssetHit) string {
 // publisherRanges returns the affected ranges the publisher lists for the
 // product that matched these assets; ranges of another product in the same
 // CVE are left out. A lone version with no upper bound names exactly that
-// version in the CVE record format, so it is closed rather than left open.
+// version in the CVE record format, so it is closed rather than left open,
+// unless the product's default status is affected: then every version no
+// entry marks unaffected is affected, and the lone version is where it starts.
 func (p *Pipeline) publisherRanges(rec cve.Record, matched []cve.AssetHit) []cve.Range {
 	var out []cve.Range
-	for _, a := range rec.Affected {
-		same := slices.ContainsFunc(p.d.Inventory.Lookup(a.Vendor, a.Product), func(asset match.Asset) bool {
-			return slices.ContainsFunc(matched, func(h cve.AssetHit) bool { return h.Name == asset.Name })
-		})
-		if !same {
-			continue
-		}
+	for _, a := range p.publisherEntries(rec, matched) {
 		for _, r := range a.Ranges {
-			if r.ToExcl == "" && r.ToIncl == "" && !strings.ContainsAny(r.From, "<>=") {
+			if a.DefaultStatus != "affected" && r.ToExcl == "" && r.ToIncl == "" && !strings.ContainsAny(r.From, "<>=") {
 				r.ToIncl = r.From
 			}
 			out = append(out, r)
+		}
+	}
+	return out
+}
+
+// publisherEntries returns the publisher's entries for the product that
+// matched these assets.
+func (p *Pipeline) publisherEntries(rec cve.Record, matched []cve.AssetHit) []cve.Affected {
+	var out []cve.Affected
+	for _, a := range rec.Affected {
+		if slices.ContainsFunc(p.d.Inventory.Lookup(a.Vendor, a.Product), func(asset match.Asset) bool {
+			return slices.ContainsFunc(matched, func(h cve.AssetHit) bool { return h.Name == asset.Name })
+		}) {
+			out = append(out, a)
 		}
 	}
 	return out

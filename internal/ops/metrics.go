@@ -33,6 +33,9 @@ type Metrics struct {
 	// the worker is down or unscraped, not idle: TriageWorkerDown in
 	// ops/alerts.yml, where its for: 2m is derived.
 	LaneOldest *prometheus.GaugeVec // by lane: unix time the oldest fetched, unfinished record was written to the lane; 0 when none
+	// LaneLag is read from the broker (kafka.Lag), so it counts the records
+	// waiting even when the consumer fetches nothing and LaneOldest reads 0.
+	LaneLag *prometheus.GaugeVec // by lane: records past the group's committed offset
 }
 
 // NewMetrics creates the metrics and registers them on reg.
@@ -83,11 +86,13 @@ func NewMetrics(reg prometheus.Registerer) *Metrics {
 			Name: "triage_inventory_loaded_timestamp_seconds", Help: "Unix time the inventory the worker serves was built."}),
 		LaneOldest: prometheus.NewGaugeVec(prometheus.GaugeOpts{
 			Name: "triage_lane_oldest_record_timestamp_seconds", Help: "Unix time the oldest record the worker fetched from its lane and has not finished was written to the lane; 0 when none is waiting. Alert on its age."}, []string{"lane"}),
+		LaneLag: prometheus.NewGaugeVec(prometheus.GaugeOpts{
+			Name: "triage_lane_lag_records", Help: "Records on the lane past the consumer group's committed offset (high watermark minus committed, summed over partitions), read from the broker every minute."}, []string{"lane"}),
 	}
 	reg.MustRegister(m.StaleSkips)
 	reg.MustRegister(m.Records, m.HandlerSeconds, m.LLMSeconds, m.LLMWait, m.LLMErrors, m.LLMTokens, m.Repairs,
 		m.Results, m.SourceEvidence, m.FetchFailures, m.BreakerOpen, m.Canaries, m.VerifyFailures, m.Holds, m.Yielding, m.LagCheckErrors,
-		m.ReloadFailures, m.InventoryAt, m.LaneOldest)
+		m.ReloadFailures, m.InventoryAt, m.LaneOldest, m.LaneLag)
 	// increase() cannot see a series' first sample, so a labelled counter
 	// an alert reads (ops/alerts.yml) is exported at 0 from start; else the
 	// first dead letter or failed reload would not fire.

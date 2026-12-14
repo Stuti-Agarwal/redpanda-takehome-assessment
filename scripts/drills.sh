@@ -91,15 +91,21 @@ redpanda-restart)
 
 model-down)
   # MODEL_STOP / MODEL_START take the model away; the default is the bundled Ollama.
+  # The model goes first: a record produced before the stop can be answered in the gap, and then the breaker never opens.
   echo "expect: the breaker opens; records wait in the lane; the dead-letter count does not move; work resumes by itself when the model is back"
-  echo "before: $(state) breaker=$(metric worker-priority triage_breaker_open)"
-  produce cve.raw CVE-2026-990104 "$(sed 's/CVE-2026-990106/CVE-2026-990104/' scripts/fixtures/ssrf_raw.json)"
+  d0=$(count triage.dlq)
+  echo "before: $(state) breaker=$(metric worker-priority triage_breaker_open)/$(metric worker-standard triage_breaker_open)"
   sh -c "${MODEL_STOP:-$COMPOSE stop ollama}"
-  sleep 60
-  echo "down 60s: $(state) breaker=$(metric worker-priority triage_breaker_open)/$(metric worker-standard triage_breaker_open)"
+  produce cve.raw CVE-2026-990104 "$(sed 's/CVE-2026-990106/CVE-2026-990104/' scripts/fixtures/ssrf_raw.json)"
+  # WAIT bounds a record's whole triage, so it also covers BREAKER_FAILURES calls that each hang up to LLM_TIMEOUT.
+  opened=0
+  wait_for "${WAIT:-1800}" "a worker's breaker to open" sh -c ". scripts/lib.sh; [ \"\$(metric worker-priority triage_breaker_open)\" = 1 ] || [ \"\$(metric worker-standard triage_breaker_open)\" = 1 ]" && opened=1
+  echo "down:   $(state) breaker=$(metric worker-priority triage_breaker_open)/$(metric worker-standard triage_breaker_open)"
   sh -c "${MODEL_START:-$COMPOSE start ollama}"
-  wait_for "${WAIT:-1800}" "the held record to become a row" sh -c ". scripts/lib.sh; [ -n \"\$(pg \"select 1 from triage where cve_id = 'CVE-2026-990104'\")\" ]"
+  [ "$opened" = 1 ] || { echo "FAIL: no breaker opened while the model was down"; exit 1; }
+  wait_for "${WAIT:-1800}" "the held record to become a row" sh -c ". scripts/lib.sh; [ -n \"\$(pg \"select 1 from triage where cve_id = 'CVE-2026-990104'\")\" ]" || exit 1
   echo "after:  $(state) breaker=$(metric worker-priority triage_breaker_open)/$(metric worker-standard triage_breaker_open)"
+  [ "$(count triage.dlq)" = "$d0" ] || { echo "FAIL: dead letters moved $d0 -> $(count triage.dlq)"; exit 1; }
   ;;
 
 poison)

@@ -46,6 +46,11 @@ type Affected struct {
 	Vendor  string  `json:"vendor"`
 	Product string  `json:"product"`
 	Ranges  []Range `json:"ranges,omitempty"`
+	// DefaultStatus is the publisher's status for a version no entry lists:
+	// "affected", "unaffected" or "" (CVE record format `defaultStatus`).
+	DefaultStatus string `json:"default_status,omitempty"`
+	// Unaffected are the ranges the publisher marks not affected.
+	Unaffected []Range `json:"unaffected,omitempty"`
 }
 
 // Signals are the cheap, structured facts added before any model call.

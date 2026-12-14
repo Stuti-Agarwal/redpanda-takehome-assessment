@@ -7,8 +7,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"slices"
 
 	"cvetriage/internal/cve"
+	"cvetriage/internal/match"
 )
 
 // Report is one scan of one repository.
@@ -67,4 +69,25 @@ func (ix *Index) Findings(cveID string) []Finding {
 		return nil
 	}
 	return ix.byCVE[cveID]
+}
+
+// Unpinned returns, sorted, the CVE ids of findings that tie to no asset of
+// inv (Finding.Pins): a standard-library finding when the inventory has no
+// toolchain asset (`scan inventory` makes none; `scan all` does), or a
+// module go.mod replaces. Such a finding lifts nothing, so the caller says so.
+func (ix *Index) Unpinned(inv *match.Inventory) []string {
+	if ix == nil {
+		return nil
+	}
+	var ids []string
+	for id, fs := range ix.byCVE {
+		for _, f := range fs {
+			if !slices.ContainsFunc(inv.ByPackage(f.Repo, f.Module), f.Pins) {
+				ids = append(ids, id)
+				break
+			}
+		}
+	}
+	slices.Sort(ids)
+	return ids
 }

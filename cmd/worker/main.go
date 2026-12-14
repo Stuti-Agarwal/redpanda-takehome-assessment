@@ -21,6 +21,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/prometheus/client_golang/prometheus"
+	"github.com/twmb/franz-go/pkg/kgo"
 	"golang.org/x/sync/errgroup"
 
 	"cvetriage/internal/config"
@@ -166,6 +167,9 @@ func run(ctx context.Context, getenv func(string) string) error {
 			if scans, err = reach.Load(cfg.ReachPath); err != nil {
 				return nil, err
 			}
+			if ids := scans.Unpinned(inventory); len(ids) > 0 {
+				log.Warn("call-path findings tie to no inventory asset, so they lift no priority", "count", len(ids), "cves", ids)
+			}
 		}
 		// Optional: an OSV report (`scan vulns`). Unset means no report.
 		var vulns *osv.Index
@@ -284,6 +288,10 @@ func run(ctx context.Context, getenv func(string) string) error {
 		return consumer.Run(ctx)
 	})
 	g.Go(func() error {
+		watchLag(ctx, client, cfg.Kafka.Group, cfg.Kafka.InputTopic, metrics.LaneLag.WithLabelValues(cfg.Kafka.InputTopic), log)
+		return nil
+	})
+	g.Go(func() error {
 		return ops.ListenAndServe(ctx, cfg.OpsAddr, ops.Handler(prometheus.DefaultGatherer, ready, cfg.Pprof))
 	})
 	g.Go(func() error { handler.LogSummary(ctx); return nil })
@@ -299,6 +307,38 @@ func notMigrated(err error) error {
 		return fmt.Errorf("the schema is not migrated: run `make migrate` (or the migrate binary): %w", err)
 	}
 	return err
+}
+
+// lagEvery is how often the lane lag is read from the broker: Prometheus's
+// default 1m scrape interval, which TriageWorkerDown also assumes. A fresher
+// value is never scraped. Scrape faster, shorten it to match.
+const lagEvery = time.Minute
+
+// watchLag sets gauge to the lane's group lag every lagEvery until ctx ends.
+// It reads the broker, not the consumer, so a consumer wedged before its
+// next fetch still shows the records waiting for it.
+func watchLag(ctx context.Context, cl *kgo.Client, group, topic string, gauge prometheus.Gauge, log *slog.Logger) {
+	tick := time.NewTicker(lagEvery)
+	defer tick.Stop()
+	for {
+		// Bounded by the interval, so one slow read never overlaps the next.
+		lctx, cancel := context.WithTimeout(ctx, lagEvery)
+		n, err := kafka.Lag(lctx, cl, group, topic)
+		cancel()
+		switch {
+		case ctx.Err() != nil:
+			return
+		case err != nil:
+			log.Warn("lane lag not read; the gauge keeps its last value", "err", err)
+		default:
+			gauge.Set(float64(n))
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+		}
+	}
 }
 
 // observeCall turns the pipeline's report of each model call into metrics,

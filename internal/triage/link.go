@@ -20,7 +20,9 @@ import (
 
 // LinkPromptVersion is the version of the same-package prompt and schema.
 // It is part of the stored prompt version, so a change re-triages.
-const LinkPromptVersion = "link-v3" // v3: every name of a CVE in one call, rule filters first
+// v3: every name of a CVE in one call, rule filters first.
+// v4: the recheck wraps the first answer as untrusted data.
+const LinkPromptVersion = "link-v4"
 
 // Prompts and SinglePrompts are what a result stores as its prompt version
 // in multi and single mode. Both modes ask the same-package, breaking-change

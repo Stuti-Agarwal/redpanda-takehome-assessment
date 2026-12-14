@@ -432,6 +432,37 @@ func TestExtractedNameDoesNotOverridePublisherMatch(t *testing.T) {
 	}
 }
 
+// openRange is a CVE whose text gives product a range with no upper bound,
+// so judgeHit asks the release notes of the asset's repository, which name
+// the fix in 5.3.8 (TestOpenEndedRange).
+func openRange(rec cve.Record, product string) (cve.Record, *fakeLLM, releasesPage) {
+	said := product + " 5.0.0 and later is affected"
+	rec.Description += " " + said + "."
+	ext := cve.Extraction{Product: product, AttackVector: "network", Confidence: 0.9, AffectedRanges: []cve.Range{{From: "5.0.0"}},
+		Evidence: []cve.Evidence{{Field: "affected_ranges", Quote: said, Source: "nvd"}}}
+	b, _ := json.Marshal(ext)
+	fixed := "Security fix for " + rec.ID + " in the parser"
+	l := &fakeLLM{answers: map[string][]string{"route": {routeVendor}, "extract": {string(b)}, "decide": {decideJSON("P3")},
+		"notes": {notesJSON("fixed", fixed, "5.3.8")}, "fixline": {`{"fixes_itself":"yes"}`}}}
+	return rec, l, releasesPage("Releases github-actions released this 02 Oct 10:12 v5.3.8 Bug fixes " + fixed + ". ")
+}
+
+var goMod = match.Asset{Name: "billing/go.mod:github.com/acme/server@5.3.10", Vendor: "Acme", Product: "Acme Server", Version: "5.3.10",
+	Ecosystem: "go", Package: "github.com/acme/server", Source: "go.mod", Repo: "billing"}
+
+// goNext is a close name of Next.js the model links on quoteGoNext, which
+// linkedAdvisory holds.
+var goNext = match.Asset{Name: "shop/go.mod:github.com/vercel/next@5.3.10", Product: "github.com/vercel/next", Version: "5.3.10",
+	Ecosystem: "go", Package: "github.com/vercel/next", Source: "go.mod", Repo: "shop"}
+
+const quoteGoNext = "The Go module github.com/vercel/next is affected"
+
+func linkedAdvisory() cve.Record {
+	rec := advisoryFor("Next.js")
+	rec.Description += " " + quoteGoNext + "."
+	return rec
+}
+
 // A failed call anywhere in the record is an error, so the worker holds it:
 // a result stored without that answer would be skipped on every replay. An
 // unusable answer is not: the record is stored with the rules' fallback.
@@ -446,6 +477,22 @@ func TestDependencyFailureIsAnError(t *testing.T) {
 	notExtracted.answers["extract"] = []string{"Sorry, I could not find a product."}
 	unreadable := goodLLM(0.9, "P2")
 	unreadable.answers["decide"] = []string{"Patch it soon."}
+	// A failed release-notes call on an open range, reached from the name
+	// match (judge) and from a close name the model links (linkNames).
+	openFail := func(step string, rec cve.Record, product string, a match.Asset, link string) (setup, cve.Record) {
+		rec, l, page := openRange(rec, product)
+		if link != "" {
+			l.answers["link"] = []string{yes(link)}
+		}
+		return setup{llm: failing(l, step), assets: []match.Asset{a}, notes: page}, rec
+	}
+	notesDown, notesRec := openFail("notes", acme, "Acme Server", goMod, "")
+	lineDown, lineRec := openFail("fixline", acme, "Acme Server", goMod, "")
+	const named = "The Go module github.com/vercel/next is affected"
+	linked := advisoryFor("Next.js")
+	linked.Description += " " + named + "."
+	linkedDown, linkedRec := openFail("notes", linked, "Next.js", match.Asset{Name: "shop/go.mod:github.com/vercel/next@5.3.10",
+		Product: "github.com/vercel/next", Version: "5.3.10", Ecosystem: "go", Package: "github.com/vercel/next", Source: "go.mod", Repo: "shop"}, named)
 	for _, c := range []struct {
 		name string
 		s    setup
@@ -458,6 +505,9 @@ func TestDependencyFailureIsAnError(t *testing.T) {
 		{"link call", setup{llm: failing(linkLLM("Next.js", ""), "link"), assets: []match.Asset{pkg("npm", "next", "5.3.10")}}, advisoryFor("Next.js"), down},
 		{"release-notes call", setup{llm: failing(goodLLM(0.9, "P2"), "breaking"), assets: []match.Asset{jinja}, vulns: ix, notes: recorded(t, "jinja2_3.1.3")}, other, down},
 		{"release-notes call after a failed extraction", setup{llm: failing(notExtracted, "breaking"), assets: []match.Asset{jinja}, vulns: ix, notes: recorded(t, "jinja2_3.1.3")}, other, down},
+		{"release-notes call on an open range", notesDown, notesRec, down},
+		{"release-notes line check on an open range", lineDown, lineRec, down},
+		{"release-notes call on a linked name's open range", linkedDown, linkedRec, down},
 		{"decide call", setup{llm: failing(goodLLM(0.9, "P2"), "decide")}, acme, down},
 		{"unreadable decide answer", setup{llm: unreadable}, acme, nil},
 	} {
@@ -470,6 +520,27 @@ func TestDependencyFailureIsAnError(t *testing.T) {
 				t.Errorf("decision %+v, want the rules' fallback", res.Decision)
 			}
 		})
+	}
+}
+
+// A failed release-notes call is not kept: once the model is back, the next
+// run asks again and finds the fix. The asset is a close name the model
+// links, so this also shows linkNames reaches the release notes.
+func TestFailedNotesCallIsNotCached(t *testing.T) {
+	rec, l, page := openRange(linkedAdvisory(), "Next.js")
+	l.answers["link"] = []string{yes(quoteGoNext)}
+	l.errs = map[string]error{"fixline": errors.New("connection refused")}
+	p := setup{llm: l, assets: []match.Asset{goNext}, notes: page}.pipeline(t)
+	if _, _, err := p.Run(context.Background(), rec); err == nil {
+		t.Fatal("Run with the line check down: no error")
+	}
+	l.errs = nil
+	res, _, err := p.Run(context.Background(), rec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a := res.Match.Assets; len(a) != 1 || a[0].LinkedBy != "model" || a[0].NotesFix != "5.3.8" || l.calls["notes"] != 2 || l.calls["fixline"] != 2 {
+		t.Errorf("assets %+v after %d notes and %d line-check calls; want the linked asset fixed in 5.3.8 after 2 of each", a, l.calls["notes"], l.calls["fixline"])
 	}
 }
 
@@ -980,8 +1051,6 @@ func TestOpenEndedRange(t *testing.T) {
 		}
 		return releasesPage(s)
 	}
-	goMod := match.Asset{Name: "billing/go.mod:github.com/acme/server@5.3.10", Vendor: "Acme", Product: "Acme Server", Version: "5.3.10",
-		Ecosystem: "go", Package: "github.com/acme/server", Source: "go.mod", Repo: "billing"}
 	for name, c := range map[string]struct {
 		asset    match.Asset
 		notes    Fetcher

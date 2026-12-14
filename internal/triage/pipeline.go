@@ -326,7 +326,10 @@ func (p *Pipeline) matchInventory(ctx context.Context, rec cve.Record, ext cve.E
 	// product together (match.Affected): either may say yes or no, a range
 	// bounded at both ends outweighs one that is not, and a range with no
 	// upper bound counts only when nothing says where the flaw ends.
-	res.Match = p.judge(ctx, rec, ext.AffectedRanges, match.Match(p.d.Inventory, ext))
+	var err error
+	if res.Match, err = p.judge(ctx, rec, ext.AffectedRanges, match.Match(p.d.Inventory, ext)); err != nil {
+		return facts, err
+	}
 	// The model may name a component (WebKitGTK) where the publisher names
 	// the product we run (RHEL 9), or one product of several. Its answer
 	// can add to the match, never remove the publisher's: every publisher
@@ -337,11 +340,14 @@ func (p *Pipeline) matchInventory(ctx context.Context, rec cve.Record, ext cve.E
 	other := cve.Extraction{Preconditions: ext.Preconditions, Mitigation: ext.Mitigation}
 	for _, a := range rec.Affected {
 		other.Vendor, other.Product = a.Vendor, a.Product
-		res.Match = merge(res.Match, p.judge(ctx, rec, nil, match.Match(p.d.Inventory, other)))
+		judged, err := p.judge(ctx, rec, nil, match.Match(p.d.Inventory, other))
+		if err != nil {
+			return facts, err
+		}
+		res.Match = merge(res.Match, judged)
 	}
 	// Packages whose name is only close to the advisory's: the model says
 	// whether they are the same software, code decides the rest.
-	var err error
 	if res.Match, err = p.linkNames(ctx, rec, ext, sources, res.Match, sc.hits, facts.KEV); err != nil {
 		return facts, err
 	}
@@ -457,16 +463,19 @@ func merge(m, add cve.Match) cve.Match {
 	return m
 }
 
-// judge judges each asset of m again with judgeHit and sums up m.
-func (p *Pipeline) judge(ctx context.Context, rec cve.Record, text []cve.Range, m cve.Match) cve.Match {
+// judge judges each asset of m again with judgeHit and sums up m. The
+// error is judgeHit's.
+func (p *Pipeline) judge(ctx context.Context, rec cve.Record, text []cve.Range, m cve.Match) (cve.Match, error) {
 	if !m.InInventory {
-		return m
+		return m, nil
 	}
 	m.Assets = slices.Clone(m.Assets)
 	m.Affected, m.PreconditionMet = cve.No, cve.No
 	for i := range m.Assets {
 		h := &m.Assets[i]
-		p.judgeHit(ctx, rec, text, h)
+		if err := p.judgeHit(ctx, rec, text, h); err != nil {
+			return m, err
+		}
 		if h.Affected == cve.Yes || h.Affected == cve.Unknown && m.Affected == cve.No {
 			m.Affected = h.Affected
 		}
@@ -474,22 +483,26 @@ func (p *Pipeline) judge(ctx context.Context, rec cve.Record, text []cve.Range, 
 			m.PreconditionMet = h.Precondition
 		}
 	}
-	return m
+	return m, nil
 }
 
 // judgeHit sets whether h is affected from the text's ranges and the
 // publisher's for its product. When only a range with no upper bound holds
 // h's version, the package's release notes may name the fix that closes it;
-// if they do not, h.OpenEnded says why and the result goes to review.
-func (p *Pipeline) judgeHit(ctx context.Context, rec cve.Record, text []cve.Range, h *cve.AssetHit) {
+// if they do not, h.OpenEnded says why and the result goes to review. The
+// error is a failed release-notes model call (FixFromNotes).
+func (p *Pipeline) judgeHit(ctx context.Context, rec cve.Record, text []cve.Range, h *cve.AssetHit) error {
 	pub := p.publisherRanges(rec, []cve.AssetHit{*h})
 	h.OpenEnded, h.NotesFix = "", ""
 	affected, open := match.Affected(h.Version, text, pub, "")
 	h.Affected = affected
 	if !open {
-		return
+		return nil
 	}
-	fixes, why := p.FixFromNotes(ctx, rec.ID, *h)
+	fixes, why, err := p.FixFromNotes(ctx, rec.ID, *h)
+	if err != nil {
+		return err
+	}
 	if len(fixes) > 0 {
 		fix := match.FixFor(h.Version, fixes)
 		h.Affected, open = match.Affected(h.Version, text, pub, fix)
@@ -502,6 +515,7 @@ func (p *Pipeline) judgeHit(ctx context.Context, rec cve.Record, text []cve.Rang
 	if open {
 		h.OpenEnded = why
 	}
+	return nil
 }
 
 // publisherProductInInventory reports whether any product named by the

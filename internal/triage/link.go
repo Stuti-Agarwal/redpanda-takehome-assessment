@@ -379,7 +379,9 @@ func (p *Pipeline) linkNames(ctx context.Context, rec cve.Record, ext cve.Extrac
 			}
 			for _, a := range assets {
 				h := match.Hit(a, judged)
-				p.judgeHit(ctx, rec, judged.AffectedRanges, &h)
+				if err := p.judgeHit(ctx, rec, judged.AffectedRanges, &h); err != nil {
+					return m, err
+				}
 				m = merge(m, cve.Match{Assets: []cve.AssetHit{h}})
 			}
 			for i := range m.Assets {

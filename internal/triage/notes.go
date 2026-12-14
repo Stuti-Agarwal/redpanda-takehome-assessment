@@ -100,28 +100,30 @@ func releases(page string) []release {
 
 // FixFromNotes returns every version whose release notes say it fixes
 // cveID (one per release line when the project backports), or none and
-// why not. It reads the package's GitHub releases page, the
-// source the breaking-change step reads, through the same fetcher.
+// why not. It reads the package's GitHub releases page, the source the
+// breaking-change step reads, through the same fetcher. A failed model call
+// is returned as the error and is not cached, so the worker holds the
+// record and asks again.
 //
 // shortcut: reads the first releases page only, cut to FETCH_MAX_CHARS; a fix
 // in an older release is not found and the result goes to review. Page back
 // through "?page=N" if that sends too much to review.
-func (p *Pipeline) FixFromNotes(ctx context.Context, cveID string, a cve.AssetHit) (fixes []string, why string) {
+func (p *Pipeline) FixFromNotes(ctx context.Context, cveID string, a cve.AssetHit) (fixes []string, why string, err error) {
 	if !p.o.ReleaseNotes {
-		return nil, "reading release notes is switched off (RELEASE_NOTES_FETCH)"
+		return nil, "reading release notes is switched off (RELEASE_NOTES_FETCH)", nil
 	}
 	repo := p.repository(cveID, a)
 	if repo == "" {
-		return nil, "no GitHub repository is known for the package"
+		return nil, "no GitHub repository is known for the package", nil
 	}
 	key := strings.ToLower(repo + "\x00" + cveID)
 	if v, ok := p.notes.Load(key); ok {
 		r := v.(notesResult)
-		return r.fixes, r.why
+		return r.fixes, r.why, nil
 	}
 	docs := p.d.Fetcher.Advisories(ctx, []cve.Reference{{URL: repo + "/releases"}}, "")
 	if len(docs) == 0 {
-		return nil, "the releases page of " + repo + " could not be fetched"
+		return nil, "the releases page of " + repo + " could not be fetched", nil
 	}
 	id := strings.ToLower(cveID)
 	var named []release
@@ -137,7 +139,7 @@ func (p *Pipeline) FixFromNotes(ctx context.Context, cveID string, a cve.AssetHi
 		facts, _ := json.Marshal(map[string]string{"cve": cveID, "package": a.Package})
 		raw, err := p.call(ctx, p.d.Verifier, "notes", notesSystem, "FACTS "+string(facts)+"\n\n"+sourcesBlock(notes), notesSchema)
 		if err != nil {
-			return nil, "the release-notes model call failed"
+			return nil, "the release-notes model call failed", err
 		}
 		ans, err := ParseJSON[notesAnswer](raw)
 		if err != nil {
@@ -145,14 +147,17 @@ func (p *Pipeline) FixFromNotes(ctx context.Context, cveID string, a cve.AssetHi
 		}
 		r = judgeNotes(ans, cveID, named)
 		if r.why == "" {
-			if r.why = p.checkFixLines(ctx, cveID, ans.Fixes, named); r.why != "" {
+			if r.why, err = p.checkFixLines(ctx, cveID, ans.Fixes, named); err != nil {
+				return nil, "the release-notes line check failed", err
+			}
+			if r.why != "" {
 				r.fixes = nil
 			}
 		}
 	}
 	// shortcut: kept in this process and never emptied, like the breaking answers.
 	p.notes.Store(key, r)
-	return r.fixes, r.why
+	return r.fixes, r.why, nil
 }
 
 // judgeNotes accepts a "fixed" answer only when every release it lists is
@@ -190,8 +195,8 @@ func judgeNotes(ans notesAnswer, cveID string, named []release) notesResult {
 // or an answer that does not parse, sends the result to review. The line is
 // sent with its section, from the heading up to the line, so "[CVE-X] flaw"
 // under "Security fixes" can be judged. fixes have passed judgeNotes, so
-// each release is in named.
-func (p *Pipeline) checkFixLines(ctx context.Context, cveID string, fixes []notesFix, named []release) string {
+// each release is in named. A failed model call is returned as the error.
+func (p *Pipeline) checkFixLines(ctx context.Context, cveID string, fixes []notesFix, named []release) (string, error) {
 	var checked []string
 	for _, f := range fixes {
 		version := tagToVersion(f.Release)
@@ -208,16 +213,16 @@ func (p *Pipeline) checkFixLines(ctx context.Context, cveID string, fixes []note
 		line = append(line, Source{Name: "line of release " + version, Text: f.Quote})
 		raw, err := p.call(ctx, p.d.Verifier, "fixline", fixLineSystem, "FACTS "+string(facts)+"\n\n"+sourcesBlock(line), fixLineSchema)
 		if err != nil {
-			return "the release-notes line check failed"
+			return "", err
 		}
 		ans, err := ParseJSON[struct {
 			FixesItself string `json:"fixes_itself"`
 		}](raw)
 		if err != nil || ans.FixesItself != "yes" {
-			return "the model listed " + version + " as fixing " + cveID + ", but on a second reading its line does not say that release fixes it: " + f.Quote
+			return "the model listed " + version + " as fixing " + cveID + ", but on a second reading its line does not say that release fixes it: " + f.Quote, nil
 		}
 	}
-	return ""
+	return "", nil
 }
 
 // section returns the release's text from the last place f's heading

@@ -1,6 +1,6 @@
 # Running and operating the stack
 
-The detail behind the README's [Run it](../README.md#run-it), [Reading the board](../README.md#reading-the-board) and [Operating it](../README.md#operating-it): the model servers, the detail page, dead letters, how outages are handled, the failure drills, the hosted mode, migrations, services and topics.
+The detail behind the README's [Run it](../README.md#run-it), [Reading the board](../README.md#reading-the-board) and [Operating it](../README.md#operating-it): the model servers, the detail page, dead letters, how outages are handled, a Prometheus override, the failure drills, the hosted mode, migrations, services and topics.
 
 ## Model servers
 
@@ -71,6 +71,32 @@ Read the causes with `docker-compose exec redpanda rpk topic consume triage.dlq 
 **Old records are skipped.** A worker group that stays empty for `group_offset_retention_sec` (7 days by default) loses its offsets and re-reads its lane from the start. That replay is cheap. Before the pipeline runs, a worker skips every record older than the stored result for its CVE: it logs the skip at Debug and counts it in `triage_records_stale_total` (and as `skipped` in `triage_records_total`). A record equal to the stored one makes no model call unless its inputs or the prompts changed. CVSS and EPSS count only as their score band (`cve.ScoreBand`), so a score that drifts inside its band costs no model call. The results sink keeps its own version guard for races.
 
 **The webhook URL is in the connect logs.** When a post to `ALERT_WEBHOOK_URL` fails, Connect 4.122.0's `http` processor logs the URL with its path; it redacts only the userinfo and the query. Here the logs stay on the same host as `.env`, which already holds the URL. Anyone who ships the container logs off the host must redact that path first, since a Slack-style webhook keeps its secret there.
+
+## Prometheus, as an override
+
+No Prometheus ships; this recipe runs one beside the stack with the shipped rules. It is not run here yet (an alert seen firing: pending). Put two files beside `docker-compose.yml`:
+
+```yaml
+# ops/prometheus.yml
+rule_files: [/etc/prometheus/alerts.yml]
+scrape_configs:
+  - job_name: triage
+    static_configs:
+      - targets: ["worker-priority:9100", "worker-standard:9100", "connect:4195"]
+```
+
+```yaml
+# docker-compose.override.yml (merge with yours)
+services:
+  prometheus:
+    image: prom/prometheus:v3.17.0@sha256:a6f2ddb4d32d78318cb4b13444db5bc15121785be19b74599ae1067a9a20761c   # the image CI checks the rules with
+    volumes:
+      - ./ops/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./ops/alerts.yml:/etc/prometheus/alerts.yml:ro
+    ports: ["127.0.0.1:9090:9090"]
+```
+
+`docker-compose up -d prometheus`, then http://127.0.0.1:9090/alerts lists every rule and its state. `make drill-model-down` should turn `TriageModelDown` to firing once the breaker opens, within two minutes at Prometheus's default 1m scrape and evaluation intervals. Sending alerts on needs an Alertmanager, not included.
 
 ## Failure drills
 

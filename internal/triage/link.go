@@ -23,11 +23,11 @@ import (
 const LinkPromptVersion = "link-v3" // v3: every name of a CVE in one call, rule filters first
 
 // Prompts and SinglePrompts are what a result stores as its prompt version
-// in multi and single mode. Both modes ask the same-package and
-// breaking-change questions, so both carry those versions.
+// in multi and single mode. Both modes ask the same-package, breaking-change
+// and release-notes fix questions, so both carry those versions.
 const (
-	Prompts       = PromptVersion + "+" + LinkPromptVersion + "+" + BreakingPromptVersion
-	SinglePrompts = SinglePromptVersion + "+" + LinkPromptVersion + "+" + BreakingPromptVersion
+	Prompts       = PromptVersion + "+" + LinkPromptVersion + "+" + BreakingPromptVersion + "+" + NotesPromptVersion
+	SinglePrompts = SinglePromptVersion + "+" + LinkPromptVersion + "+" + BreakingPromptVersion + "+" + NotesPromptVersion
 )
 
 // maxNameChecks caps the names one CVE puts to the model: the owner's
@@ -378,7 +378,9 @@ func (p *Pipeline) linkNames(ctx context.Context, rec cve.Record, ext cve.Extrac
 				judged.AffectedRanges = ext.AffectedRanges
 			}
 			for _, a := range assets {
-				m = merge(m, cve.Match{Assets: []cve.AssetHit{match.Hit(a, judged)}})
+				h := match.Hit(a, judged)
+				p.judgeHit(ctx, rec, judged.AffectedRanges, &h)
+				m = merge(m, cve.Match{Assets: []cve.AssetHit{h}})
 			}
 			for i := range m.Assets {
 				if mine(m.Assets[i]) {

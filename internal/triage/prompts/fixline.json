@@ -1,0 +1,8 @@
+{
+  "type": "object",
+  "properties": {
+    "fixes_itself": { "type": "string", "enum": ["yes", "no"] }
+  },
+  "required": ["fixes_itself"],
+  "additionalProperties": false
+}

@@ -267,7 +267,9 @@ func (p *Pipeline) runSingle(ctx context.Context, rec cve.Record, sources []Sour
 		// rationale. The priority comes from the rules and the publisher's
 		// own product data.
 		res.AssetClass = cve.ClassUnknown
-		p.extractionFailed(ctx, &res, sc, holders, facts, "The model's answer failed validation twice; decided by rules and needs a human look.")
+		if err := p.extractionFailed(ctx, &res, sc, holders, facts, "The model's answer failed validation twice; decided by rules and needs a human look."); err != nil {
+			return cve.Result{}, false, err
+		}
 		return res, false, nil
 	}
 	res.AssetClass = got.class

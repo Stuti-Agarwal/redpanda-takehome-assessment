@@ -1,5 +1,5 @@
 // Metrics struct and NewMetrics: Prometheus counters and histograms on an injected registry.
-// Covers records by outcome, LLM latency and errors, repair attempts, results by status, pages by vendor evidence, fetch failures, breaker state, canaries after a model 5xx.
+// Covers records by outcome, LLM latency and errors, repair attempts, results by status, pages by vendor evidence, fetch failures, breaker state, canaries after a model 5xx, verify failures by reason, hold rounds.
 // Passed into adapters and glue; pure logic packages take none.
 
 package ops
@@ -22,6 +22,8 @@ type Metrics struct {
 	FetchFailures  prometheus.Counter       // advisory fetches that failed
 	BreakerOpen    prometheus.Gauge         // 1 while the model is considered down
 	Canaries       *prometheus.CounterVec   // canaries sent after a model 5xx, by answered: true (the record is suspect), false (held)
+	VerifyFailures *prometheus.CounterVec   // by reason: timeout, rate_limit, 5xx, other (each failed try), exhausted (verify gave up, result sent to review)
+	Holds          prometheus.Counter       // hold rounds: a record waiting for a dependency to come back
 }
 
 // NewMetrics creates the metrics and registers them on reg.
@@ -56,9 +58,13 @@ func NewMetrics(reg prometheus.Registerer) *Metrics {
 			Name: "triage_breaker_open", Help: "1 while the model is considered down."}),
 		Canaries: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "triage_model_canaries_total", Help: "Canary calls sent after a model server error, by whether the server answered."}, []string{"answered"}),
+		VerifyFailures: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "triage_verify_failures_total", Help: "Failed tries of the second extraction by reason, and verify steps that gave up (exhausted)."}, []string{"reason"}),
+		Holds: prometheus.NewCounter(prometheus.CounterOpts{
+			Name: "triage_record_holds_total", Help: "Hold rounds: a record failed because a dependency was down and waits to be tried again."}),
 	}
 	reg.MustRegister(m.StaleSkips)
 	reg.MustRegister(m.Records, m.HandlerSeconds, m.LLMSeconds, m.LLMWait, m.LLMErrors, m.LLMTokens, m.Repairs,
-		m.Results, m.SourceEvidence, m.FetchFailures, m.BreakerOpen, m.Canaries)
+		m.Results, m.SourceEvidence, m.FetchFailures, m.BreakerOpen, m.Canaries, m.VerifyFailures, m.Holds)
 	return m
 }

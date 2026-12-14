@@ -1,6 +1,5 @@
--- Retry state of the NVD fetch that retriage makes for a CVE added to KEV with no stored record to re-triage from.
--- One row per CVE: fetches made so far and when the next is due. The schedule itself is in connect/streams/retriage.yaml.
--- retriage also sets triage.kev on a stored row it sends back to the worker, so the sink is no longer the only writer of that table.
+-- Retry state of retriage's sends for a CVE added to KEV: the NVD fetch for one with no stored record, or the rerun of a stored one.
+-- One row per CVE: sends made so far and when the next is due. The schedule itself is in connect/streams/retriage.yaml.
 
 -- +goose Up
 CREATE TABLE IF NOT EXISTS kev_refetch (

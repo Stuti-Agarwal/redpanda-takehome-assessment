@@ -82,7 +82,7 @@ func scoreBreaking(ctx context.Context, model triage.LLM, rows []breakingRow, ou
 		p := triage.New(triage.Deps{LLM: model, Fetcher: recordedNotes(row.Notes),
 			Vulns: osv.NewIndex([]osv.Vuln{{Repo: "eval", Source: "eval", Package: row.Package, CVEs: []string{"CVE-0000-0000"}, Repository: row.Repository}}),
 		}, triage.Options{ReleaseNotes: model != nil})
-		got := p.Breaking(ctx, "CVE-0000-0000", hit, row.To)
+		got, _ := p.Breaking(ctx, "CVE-0000-0000", hit, row.To) // a failed call is in the last reason
 		if got.Breaking == row.Expect {
 			right++
 		} else if got.Breaking == cve.BreakNo {

@@ -100,16 +100,17 @@ func inPackageContext(quote, pkg string) bool {
 // SamePackages asks, in one call, whether each scanned package in checks
 // (Product, Ecosystem and Package set) is the software the sources call
 // its Product, and fills in Verdict ("yes", "no" or "unclear"), Quote, Note
-// and By. A failed call, an unreadable answer, a missing answer and a "yes"
-// whose quote is not in the sources or does not name the package are all
-// unclear, with the reason in Note. The unclear names are asked once more,
+// and By. An unreadable answer, a missing answer and a "yes" whose quote
+// is not in the sources or does not name the package are all unclear, with
+// the reason in Note. A failed call is returned as the error, so the worker
+// holds the record (checks are then unclear, noted as the failed call). The unclear names are asked once more,
 // together, with the first answer and the reasons attached as in the
 // extraction repair; only a second unclear stays unclear, and Note then
 // gives both reasons. A first yes rejected only because its quote names the
 // package as a word links only on a recheck yes that passes the guards,
 // marked By LinkedOnRecheck; otherwise it stays unclear, with a note naming
 // the package, the check and the recheck (RejectedFirstYes).
-func (p *Pipeline) SamePackages(ctx context.Context, checks []cve.NameCheck, sources []Source) {
+func (p *Pipeline) SamePackages(ctx context.Context, checks []cve.NameCheck, sources []Source) error {
 	var ask []int
 	for i := range checks {
 		c := &checks[i]
@@ -127,10 +128,13 @@ func (p *Pipeline) SamePackages(ctx context.Context, checks []cve.NameCheck, sou
 		ask = append(ask, i)
 	}
 	if len(ask) == 0 {
-		return
+		return nil
 	}
 	system, user, schema := linkPrompt(checks, ask, sources)
-	raw := p.askLinks(ctx, system, user, schema, sources, checks, ask)
+	raw, err := p.askLinks(ctx, system, user, schema, sources, checks, ask)
+	if err != nil {
+		return err
+	}
 	var again []int
 	for _, i := range ask {
 		if checks[i].Verdict == "unclear" {
@@ -148,7 +152,9 @@ func (p *Pipeline) SamePackages(ctx context.Context, checks []cve.NameCheck, sou
 		if raw != "" {
 			user += "\n\n" + repairMessage(raw, reasons)
 		}
-		p.askLinks(ctx, system, user, schema, sources, checks, again)
+		if _, err := p.askLinks(ctx, system, user, schema, sources, checks, again); err != nil {
+			return err
+		}
 		for _, i := range again {
 			c := &checks[i]
 			switch {
@@ -189,6 +195,7 @@ func (p *Pipeline) SamePackages(ctx context.Context, checks []cve.NameCheck, sou
 			p.links.Store(linkKey(c), c)
 		}
 	}
+	return nil
 }
 
 // namedIn reports whether a source names c's package (see namedRe).
@@ -203,8 +210,8 @@ func linkKey(c cve.NameCheck) string {
 
 // askLinks makes one same-package call for the checks at idx, applies the
 // quote guards to each answer and fills in the checks. It returns the
-// model's answer, empty when the call failed.
-func (p *Pipeline) askLinks(ctx context.Context, system, user string, schema []byte, sources []Source, checks []cve.NameCheck, idx []int) (raw string) {
+// model's answer, or the call's error.
+func (p *Pipeline) askLinks(ctx context.Context, system, user string, schema []byte, sources []Source, checks []cve.NameCheck, idx []int) (string, error) {
 	set := func(verdict, quote, note string) {
 		for _, i := range idx {
 			checks[i].Verdict, checks[i].Quote, checks[i].Note = verdict, quote, note
@@ -213,7 +220,7 @@ func (p *Pipeline) askLinks(ctx context.Context, system, user string, schema []b
 	raw, err := p.call(ctx, p.d.Verifier, "link", system, user, schema)
 	if err != nil {
 		set("unclear", "", "the model call failed: "+truncate(err.Error(), 120))
-		return ""
+		return "", err
 	}
 	ans, err := ParseJSON[struct {
 		Answers []linkAnswer `json:"answers"`
@@ -221,7 +228,7 @@ func (p *Pipeline) askLinks(ctx context.Context, system, user string, schema []b
 	if err != nil {
 		p.observe(Call{Step: "link", Outcome: OutcomeInvalidJSON})
 		set("unclear", "", "the model's answer could not be read")
-		return raw
+		return raw, nil
 	}
 	for _, i := range idx {
 		c := &checks[i]
@@ -232,7 +239,7 @@ func (p *Pipeline) askLinks(ctx context.Context, system, user string, schema []b
 		}
 		c.Verdict, c.Quote, c.Note = judgeLink(ans.Answers[j], c.Ecosystem, c.Package, sources)
 	}
-	return raw
+	return raw, nil
 }
 
 // wordOnly is judgeLink's note for a yes whose quote names pkg only as a word.
@@ -284,6 +291,11 @@ func judgeLink(ans linkAnswer, eco, pkg string, sources []Source) (verdict, quot
 	return ans.SamePackage, ans.Quote, ""
 }
 
+// sameName returns every asset of product name, whatever its vendor: the
+// matches on the name alone that linkNames asks the model about.
+// inventoryHash hashes the same set, so a change to it re-runs the triage.
+func (p *Pipeline) sameName(name string) []match.Asset { return p.d.Inventory.Lookup("", name) }
+
 // linkNames settles every candidate for the product names of one CVE, and
 // every package matched on the exact name with no vendor to compare, and
 // returns the match with the outcome applied:
@@ -295,8 +307,8 @@ func judgeLink(ans linkAnswer, eco, pkg string, sources []Source) (verdict, quot
 // Assets a scan already tied to the CVE (hits) and assets matched with a
 // vendor on both sides are left alone. The rules below settle what they
 // can before any model call; the rest, up to maxNameChecks, go to the
-// model in one call (SamePackages).
-func (p *Pipeline) linkNames(ctx context.Context, rec cve.Record, ext cve.Extraction, sources []Source, m cve.Match, hits []cve.AssetHit, kev bool) cve.Match {
+// model in one call (SamePackages), whose failed call is returned.
+func (p *Pipeline) linkNames(ctx context.Context, rec cve.Record, ext cve.Extraction, sources []Source, m cve.Match, hits []cve.AssetHit, kev bool) (cve.Match, error) {
 	names := []string{ext.Product}
 	vendors := map[string][]string{ext.Product: {ext.Vendor}} // the vendors named with each product
 	for _, a := range rec.Affected {
@@ -313,7 +325,7 @@ func (p *Pipeline) linkNames(ctx context.Context, rec cve.Record, ext cve.Extrac
 		found := len(asks) // asks past this index are exact-name matches
 		// The same name with no vendor to compare on one side is asked too:
 		// a bare name alone does not show it is the same software.
-		for _, a := range p.d.Inventory.Lookup("", name) {
+		for _, a := range p.sameName(name) {
 			same := func(h cve.AssetHit) bool { return h.Name == a.Name && h.NameOnly }
 			if slices.ContainsFunc(m.Assets, same) && !slices.ContainsFunc(asks, func(c match.Asset) bool { return c.Name == a.Name }) {
 				asks = append(asks, a)
@@ -367,7 +379,9 @@ func (p *Pipeline) linkNames(ctx context.Context, rec cve.Record, ext cve.Extrac
 	for j, i := range ask {
 		asked[j] = checks[i]
 	}
-	p.SamePackages(ctx, asked, sources)
+	if err := p.SamePackages(ctx, asked, sources); err != nil {
+		return m, err
+	}
 	for j, i := range ask {
 		checks[i] = asked[j]
 	}
@@ -389,7 +403,9 @@ func (p *Pipeline) linkNames(ctx context.Context, rec cve.Record, ext cve.Extrac
 			}
 			for _, a := range assets {
 				h := match.Hit(a, judged)
-				p.judgeHit(ctx, rec, judged.AffectedRanges, &h)
+				if err := p.judgeHit(ctx, rec, judged.AffectedRanges, &h); err != nil {
+					return m, err
+				}
 				m = merge(m, cve.Match{Assets: []cve.AssetHit{h}})
 			}
 			for i := range m.Assets {
@@ -405,7 +421,7 @@ func (p *Pipeline) linkNames(ctx context.Context, rec cve.Record, ext cve.Extrac
 		}
 	}
 	m.NameChecksDropped = dropped
-	return m
+	return m, nil
 }
 
 // osvNamesAnother reports whether the OSV report ties this CVE to a scanned

@@ -1,9 +1,11 @@
 # Prometheus alert rules for the stack: load with `rule_files: [ops/alerts.yml]`.
-# Scrape the workers (worker-priority:9100, worker-standard:9100) and Connect (connect:4195) from inside the compose network.
+# Scrape the workers (worker-priority:9100, worker-standard:9100) and Connect (connect:4195) from inside the compose network,
+# in one job named triage: ConnectDown selects Connect by that job and instance.
 # Each rule's runbook is a row of the table under "Operating it" in README.md.
 # internal/ops/alerts_test.go checks every rule has expr, for, summary and runbook, and that every metric
 # named here is one the worker registers (ops.NewMetrics), a Connect pipeline declares (connect/streams), or
-# Connect's redpanda input sets (redpanda_lag, for an input with a consumer group).
+# Connect's redpanda input sets (redpanda_lag, for an input with a consumer group), or up, which Prometheus
+# writes per target.
 #
 # Thresholds: a failure counter alerts on any increase (> 0); there is no count to derive, one failure is one
 # too many to miss. In increase(...[1h]) the range is not a threshold: any range spanning two scrapes sees
@@ -89,6 +91,21 @@ groups:
 
   - name: cvetriage-connect
     rules:
+      - alert: ConnectDown
+        # Every rule in this group reads a series only Connect exports, so a
+        # Connect that is down or not scraped leaves them all silent, P1AlertsHeld
+        # included. up is the series Prometheus writes per target; absent covers
+        # a scrape config that lost the target. job and instance are the scrape
+        # recipe's (docs/operations.md, "Prometheus, as an override"): rename
+        # either there, rename it here.
+        expr: up{job="triage", instance="connect:4195"} == 0 or absent(up{job="triage", instance="connect:4195"})
+        # As TriageWorkerDown: two of Prometheus's default 1m scrape intervals,
+        # so one missed scrape alone does not page. Scrape faster, shorten it.
+        for: 2m
+        annotations:
+          summary: "Connect is down or not scraped: no Connect alert can fire, P1AlertsHeld included"
+          runbook: "README.md#operating-it (row: Connect down)"
+
       - alert: ResultsDeadLettered
         expr: increase(triage_results_dead_lettered[1h]) > 0
         for: 0m

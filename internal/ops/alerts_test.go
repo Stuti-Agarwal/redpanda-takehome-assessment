@@ -1,6 +1,7 @@
 // Checks ops/alerts.yml without promtool: every rule has expr, for, a summary and a README runbook, and every metric an
 // expr names is one NewMetrics registers, a Connect pipeline declares, or a Connect redpanda input with a consumer group
-// sets (redpanda_lag, on a topic it reads), so a renamed metric or topic fails here. A worker counter read with
+// sets (redpanda_lag, on a topic it reads), or up, which Prometheus writes per target, so a renamed metric or topic
+// fails here. A worker counter read with
 // increase() must be exported at 0 from start, since increase() cannot see a series' first sample.
 
 package ops
@@ -100,6 +101,8 @@ var (
 	// increase(name{a="b",...}[range]): the series it reads.
 	increaseOf = regexp.MustCompile(`increase\(([a-zA-Z_:][a-zA-Z0-9_:]*)(?:\{([^}]*)\})?\[`)
 	matcher    = regexp.MustCompile(`(\w+)="([^"]*)"`)
+	// up{...}: Prometheus writes it for every scrape target, so no exporter declares it.
+	upOf = regexp.MustCompile(`up\{([^}]*)\}`)
 	// redpanda_lag{...topic="t"...}: the topic whose lag a rule reads.
 	lagOf = regexp.MustCompile(`redpanda_lag\{[^}]*topic="([^"]+)"`)
 )
@@ -179,7 +182,7 @@ func TestAlertRules(t *testing.T) {
 					continue
 				}
 				names++
-				if !reg.names[m[1]] && !connect[m[1]] {
+				if !reg.names[m[1]] && !connect[m[1]] && m[1] != "up" {
 					t.Errorf("%s: %s is not registered by NewMetrics nor declared in connect/streams", r.Alert, m[1])
 				}
 			}
@@ -201,4 +204,44 @@ func TestAlertRules(t *testing.T) {
 	if len(seen) == 0 {
 		t.Fatal("no rules in ops/alerts.yml")
 	}
+}
+
+// Every Connect rule reads a series only Connect exports, so a Connect that
+// is down or unscraped silences them all (P1AlertsHeld among them). One rule
+// must fire on its up being 0 and on up being absent, for a compose service
+// named connect.
+func TestConnectDownIsWatched(t *testing.T) {
+	raw, err := os.ReadFile("../../ops/alerts.yml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var file struct {
+		Groups []struct {
+			Rules []struct{ Alert, Expr string }
+		}
+	}
+	if err := yaml.Unmarshal(raw, &file); err != nil {
+		t.Fatal(err)
+	}
+	compose, err := os.ReadFile("../../docker-compose.yml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var stack struct{ Services map[string]any }
+	if err := yaml.Unmarshal(compose, &stack); err != nil {
+		t.Fatal(err)
+	}
+	for _, g := range file.Groups {
+		for _, r := range g.Rules {
+			for _, m := range upOf.FindAllStringSubmatch(r.Expr, -1) {
+				sel := "up{" + m[1] + "}"
+				inst := regexp.MustCompile(`instance="([^":]+):\d+"`).FindStringSubmatch(m[1])
+				if inst != nil && inst[1] == "connect" && stack.Services["connect"] != nil &&
+					strings.Contains(r.Expr, sel+" == 0") && strings.Contains(r.Expr, "absent("+sel+")") {
+					return
+				}
+			}
+		}
+	}
+	t.Error(`no rule fires on up{instance="connect:<port>"} == 0 and on its absence`)
 }

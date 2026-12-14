@@ -6,6 +6,8 @@ package triage
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"slices"
@@ -179,6 +181,9 @@ func (p *Pipeline) Run(ctx context.Context, rec cve.Record) (res cve.Result, ski
 		}
 		hash += holdersHash(holders)
 	}
+	var sc scanResult
+	sc.hits, sc.fix, sc.ordered = p.scanHits(rec.ID)
+	hash += p.inventoryHash(rec, sc.hits)
 	priorHash, priorPrompt, priorPriority, err := p.d.Seen.Prior(ctx, rec.ID)
 	if err != nil {
 		return cve.Result{}, false, fmt.Errorf("prior lookup: %w", err)
@@ -219,8 +224,6 @@ func (p *Pipeline) Run(ctx context.Context, rec cve.Record) (res cve.Result, ski
 	// keeps its P1 even if extraction fails.
 	// A code scan that found this CVE in a module we build is the same
 	// answer from better evidence: the module path and version, not a name.
-	var sc scanResult
-	sc.hits, sc.fix, sc.ordered = p.scanHits(rec.ID)
 	known := p.publisherProductInInventory(rec) || len(sc.hits) > 0
 	facts := Facts{KEV: kev, InInventory: known, EPSS: rec.Signals.EPSS, CVSS: rec.Signals.CVSSScore,
 		Affected: cve.Unknown, Precondition: cve.Unknown}
@@ -560,6 +563,45 @@ func (p *Pipeline) publisherProductInInventory(rec cve.Record) bool {
 		}
 	}
 	return false
+}
+
+// inventoryHash puts the inventory entries the triage reads before any model
+// call into the input hash: the publisher's products we run, every asset of
+// those product names whatever its vendor (sameName), the packages with a
+// close name, and the scan hits. A new match or a new version is then
+// a new input. Sorted, so the order of the inventory file does not matter.
+// "" when nothing matches, so the hash of a CVE we do not run is unchanged.
+// shortcut: an asset that matches only a name the model extracts, not one the
+// record lists, is not covered (that name is known only after the model
+// runs); hash match.Match on it too if such assets turn out to be common.
+func (p *Pipeline) inventoryHash(rec cve.Record, hits []cve.AssetHit) string {
+	var facts []string
+	add := func(v any) {
+		b, _ := json.Marshal(v) // plain structs and string maps: cannot fail
+		facts = append(facts, string(b))
+	}
+	for _, a := range rec.Affected {
+		for _, x := range p.d.Inventory.Lookup(a.Vendor, a.Product) {
+			add(x)
+		}
+		for _, x := range p.sameName(a.Product) {
+			add(x)
+		}
+		// The same call as the candidate check in Run, so the hash covers what it reads.
+		c, _ := p.d.Inventory.Candidates([]string{a.Vendor}, a.Product)
+		for _, x := range c {
+			add(x)
+		}
+	}
+	for _, h := range hits {
+		add(h)
+	}
+	if len(facts) == 0 {
+		return ""
+	}
+	slices.Sort(facts)
+	sum := sha256.Sum256([]byte(strings.Join(slices.Compact(facts), "\n")))
+	return "+inventory:" + hex.EncodeToString(sum[:])
 }
 
 // publisherRanges returns the affected ranges the publisher lists for the

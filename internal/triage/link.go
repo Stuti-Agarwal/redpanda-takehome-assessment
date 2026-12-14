@@ -291,6 +291,11 @@ func judgeLink(ans linkAnswer, eco, pkg string, sources []Source) (verdict, quot
 	return ans.SamePackage, ans.Quote, ""
 }
 
+// sameName returns every asset of product name, whatever its vendor: the
+// matches on the name alone that linkNames asks the model about.
+// inventoryHash hashes the same set, so a change to it re-runs the triage.
+func (p *Pipeline) sameName(name string) []match.Asset { return p.d.Inventory.Lookup("", name) }
+
 // linkNames settles every candidate for the product names of one CVE, and
 // every package matched on the exact name with no vendor to compare, and
 // returns the match with the outcome applied:
@@ -320,7 +325,7 @@ func (p *Pipeline) linkNames(ctx context.Context, rec cve.Record, ext cve.Extrac
 		found := len(asks) // asks past this index are exact-name matches
 		// The same name with no vendor to compare on one side is asked too:
 		// a bare name alone does not show it is the same software.
-		for _, a := range p.d.Inventory.Lookup("", name) {
+		for _, a := range p.sameName(name) {
 			same := func(h cve.AssetHit) bool { return h.Name == a.Name && h.NameOnly }
 			if slices.ContainsFunc(m.Assets, same) && !slices.ContainsFunc(asks, func(c match.Asset) bool { return c.Name == a.Name }) {
 				asks = append(asks, a)

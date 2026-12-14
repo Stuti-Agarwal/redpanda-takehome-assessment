@@ -228,7 +228,7 @@ func TestSingleOtherProductGoesToReview(t *testing.T) {
 }
 
 func TestModeSwitchDoesNotReuseTheOtherModesSkip(t *testing.T) {
-	hash := acme.InputHash(false)
+	hash := run(t, setup{llm: goodLLM(0.9, "P2")}, acme).InputHash
 	for name, c := range map[string]struct {
 		mode, stored string
 		skip         bool

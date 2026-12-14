@@ -2,21 +2,27 @@
 // gave up is counted as exhausted.
 // checkRequestShape: a 400 at start stops the worker, a down server does not.
 // verifierFor: a verifier on the main endpoint shares its slots and counts tokens.
+// notMigrated: only an undefined-table error gets the `make migrate` hint.
 
 package main
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/prometheus/client_golang/prometheus"
 
 	"cvetriage/internal/config"
@@ -108,5 +114,27 @@ func TestVerifierSharesEndpoint(t *testing.T) {
 	}
 	if tokens.Load() != 10 {
 		t.Errorf("tokens counted = %d, want 10 (both calls)", tokens.Load())
+	}
+}
+
+// Only a missing table (42P01) means the schema is not migrated; a refused
+// connection or another database error must not be told to migrate.
+func TestNotMigrated(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		err  error
+		hint bool
+	}{
+		{"undefined table", fmt.Errorf("load version: %w", &pgconn.PgError{Code: "42P01", Message: `relation "load_version" does not exist`}), true},
+		{"permission denied", &pgconn.PgError{Code: "42501", Message: "permission denied for table load_version"}, false},
+		{"connection refused", fmt.Errorf("ping database: %w", &net.OpError{Op: "dial", Net: "tcp", Err: syscall.ECONNREFUSED}), false},
+	} {
+		got := notMigrated(tc.err)
+		if !errors.Is(got, tc.err) {
+			t.Errorf("%s: %v does not wrap the original error", tc.name, got)
+		}
+		if strings.Contains(got.Error(), "make migrate") != tc.hint {
+			t.Errorf("%s: %q, want hint %v", tc.name, got, tc.hint)
+		}
 	}
 }

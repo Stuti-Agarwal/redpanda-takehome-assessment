@@ -19,6 +19,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/prometheus/client_golang/prometheus"
 	"golang.org/x/sync/errgroup"
 
@@ -156,7 +157,7 @@ func run(ctx context.Context, getenv func(string) string) error {
 	}
 	pipeline, err := worker.NewReloading(ctx, graphStore.Version, build, log)
 	if err != nil {
-		return err
+		return notMigrated(err)
 	}
 
 	// The worker reads the database at the start of every record (KEV and
@@ -236,6 +237,17 @@ func run(ctx context.Context, getenv func(string) string) error {
 		return ops.ListenAndServe(ctx, cfg.OpsAddr, ops.Handler(prometheus.DefaultGatherer, ready, cfg.Pprof))
 	})
 	return g.Wait()
+}
+
+// notMigrated points at the fix when the first query finds no table
+// (SQLSTATE 42P01, undefined_table): the database was never migrated. Every
+// other error, a refused connection included, is returned unchanged.
+func notMigrated(err error) error {
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && pgErr.Code == "42P01" {
+		return fmt.Errorf("the schema is not migrated: run `make migrate` (or the migrate binary): %w", err)
+	}
+	return err
 }
 
 // observeCall turns the pipeline's report of each model call into metrics,

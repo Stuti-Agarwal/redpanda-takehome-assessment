@@ -216,6 +216,11 @@ func run(ctx context.Context, getenv func(string) string) error {
 					log.Warn("database unreachable, holding records")
 					warned = true
 				}
+				// Bounds, not a derivation: resuming waits at most this long,
+				// small next to a record's seconds of model time, and a held
+				// worker sends one ping per lane partition (3, dev/topics.sh)
+				// per wait. shortcut: 2 s is not measured, revisit if the
+				// drills show resuming lags a database restart.
 				select {
 				case <-ctx.Done():
 					return ctx.Err()

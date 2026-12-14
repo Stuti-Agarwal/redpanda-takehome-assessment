@@ -88,8 +88,12 @@ func (c *Consumer) Run(ctx context.Context) error {
 				c.Log.Error("fetch failed", "topic", e.Topic, "partition", e.Partition, "err", e.Err)
 			}
 			// A persistent fetch error (bad credentials, missing topic)
-			// returns at once on every poll. Pause so it cannot spin a CPU
-			// and flood the log.
+			// comes back every time franz-go retries, which it backs off
+			// from about 250 ms up to 5 s (kgo's default RetryBackoffFn).
+			// The pause caps the log at one line per error per second during
+			// the short early backoffs, and delays a recovered fetch by at
+			// most 1 s. shortcut: 1 s is not measured, revisit if fetch
+			// errors still flood the log.
 			select {
 			case <-ctx.Done():
 				return nil
@@ -204,6 +208,9 @@ func (c *Consumer) processPartition(ctx context.Context, recs []*kgo.Record) err
 		// guard absorb. BlockRebalanceOnPoll would prevent it, but would
 		// stall every rebalance for the minutes one record takes.
 		// shortcut: one commit request per record, fine while a record costs seconds of model time; batch per poll if records ever get cheap.
+		// 10 s is franz-go's per-request deadline (kgo RequestTimeoutOverhead
+		// default): one commit attempt, not kgo's 30 s of retries, because
+		// a lost commit costs only a replay.
 		commitCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 		err := c.Client.CommitRecords(commitCtx, rec)
 		cancel()

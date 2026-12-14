@@ -43,6 +43,9 @@ func Handler(reg prometheus.Gatherer, ready func(context.Context) error, profile
 		w.WriteHeader(http.StatusOK)
 	})
 	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, r *http.Request) {
+		// Under Probe's 4 s, so a slow dependency reaches the healthcheck
+		// as a 503 that names it, not as a client timeout that names
+		// nothing. The 1 s left covers a loopback round trip.
 		ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
 		defer cancel()
 		if err := ready(ctx); err != nil {
@@ -88,6 +91,8 @@ func ListenAndServe(ctx context.Context, addr string, h http.Handler) error {
 // machine. The binaries call it for `<binary> healthcheck [path]`, because the
 // runtime image has no shell or curl for a container healthcheck to use.
 func Probe(opsAddr, path string) error {
+	// Under the compose healthcheck's 5 s timeout, so the probe reports its
+	// own error before Docker kills it.
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 	defer cancel()
 	return Get(ctx, opsAddr, path)

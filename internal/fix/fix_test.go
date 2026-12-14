@@ -23,9 +23,10 @@ import (
 )
 
 const (
-	goMod = "module example.com/app\n\ngo 1.27\n\nrequire (\n\tgithub.com/acme/lib v1.4.2\n\tgithub.com/other/dep v0.3.1 // indirect\n)\n"
-	npm   = "{\n  \"name\": \"web-app\",\n  \"version\": \"1.4.2\",\n  \"dependencies\": {\n    \"css-what\": \"6.1.0\",\n    \"lodash\": \"^4.17.20\",\n    \"tiny\": \"~0.2.3\",\n    \"zero\": \"^0.2.3\"\n  }\n}\n"
-	pip   = "# pinned\nDjango==4.2.1\nrequests>=2.31.0\ntyping_extensions==4.9.0 ; python_version < \"3.12\"\n"
+	goMod    = "module example.com/app\n\ngo 1.27\n\nrequire (\n\tgithub.com/acme/lib v1.4.2\n\tgithub.com/other/dep v0.3.1 // indirect\n)\n"
+	goModInc = "module example.com/app\n\ngo 1.27\n\nrequire github.com/docker/docker v20.10.7+incompatible\n"
+	npm      = "{\n  \"name\": \"web-app\",\n  \"version\": \"1.4.2\",\n  \"dependencies\": {\n    \"css-what\": \"6.1.0\",\n    \"lodash\": \"^4.17.20\",\n    \"tiny\": \"~0.2.3\",\n    \"zero\": \"^0.2.3\"\n  }\n}\n"
+	pip      = "# pinned\nDjango==4.2.1\nrequests>=2.31.0\ntyping_extensions==4.9.0 ; python_version < \"3.12\"\n"
 )
 
 func TestProposeChangesExactlyOneLine(t *testing.T) {
@@ -35,11 +36,14 @@ func TestProposeChangesExactlyOneLine(t *testing.T) {
 	}{
 		"go.mod":             {goMod, "go.mod", "github.com/acme/lib", "1.4.2", "1.4.9", "-\tgithub.com/acme/lib v1.4.2", "+\tgithub.com/acme/lib v1.4.9"},
 		"go.mod, v prefixes": {goMod, "go.mod", "github.com/other/dep", "v0.3.1", "v0.3.2", "-\tgithub.com/other/dep v0.3.1 // indirect", "+\tgithub.com/other/dep v0.3.2 // indirect"},
-		"package.json pin":   {npm, "package.json", "css-what", "6.1.0", "6.2.2", `-    "css-what": "6.1.0",`, `+    "css-what": "6.2.2",`},
-		"tilde keeps prefix": {npm, "package.json", "tiny", "0.2.3", "0.3.0", `-    "tiny": "~0.2.3",`, `+    "tiny": "~0.3.0",`},
-		"caret on 0.x":       {npm, "package.json", "zero", "0.2.3", "0.3.0", `-    "zero": "^0.2.3"`, `+    "zero": "^0.3.0"`},
-		"requirements pin":   {pip, "requirements.txt", "django", "4.2.1", "4.2.17", "-Django==4.2.1", "+Django==4.2.17"},
-		"pep 503 name":       {pip, "requirements.txt", "typing-extensions", "4.9.0", "4.12.2", `-typing_extensions==4.9.0 ; python_version < "3.12"`, `+typing_extensions==4.12.2 ; python_version < "3.12"`},
+		// The inventory drops "+incompatible" from the version and OSV keeps it on the fix; the line keeps its own suffix.
+		"go.mod +incompatible":           {goModInc, "go.mod", "github.com/docker/docker", "20.10.7", "20.10.11+incompatible", "-require github.com/docker/docker v20.10.7+incompatible", "+require github.com/docker/docker v20.10.11+incompatible"},
+		"go.mod +incompatible, bare fix": {goModInc, "go.mod", "github.com/docker/docker", "20.10.7", "20.10.11", "-require github.com/docker/docker v20.10.7+incompatible", "+require github.com/docker/docker v20.10.11+incompatible"},
+		"package.json pin":               {npm, "package.json", "css-what", "6.1.0", "6.2.2", `-    "css-what": "6.1.0",`, `+    "css-what": "6.2.2",`},
+		"tilde keeps prefix":             {npm, "package.json", "tiny", "0.2.3", "0.3.0", `-    "tiny": "~0.2.3",`, `+    "tiny": "~0.3.0",`},
+		"caret on 0.x":                   {npm, "package.json", "zero", "0.2.3", "0.3.0", `-    "zero": "^0.2.3"`, `+    "zero": "^0.3.0"`},
+		"requirements pin":               {pip, "requirements.txt", "django", "4.2.1", "4.2.17", "-Django==4.2.1", "+Django==4.2.17"},
+		"pep 503 name":                   {pip, "requirements.txt", "typing-extensions", "4.9.0", "4.12.2", `-typing_extensions==4.9.0 ; python_version < "3.12"`, `+typing_extensions==4.12.2 ; python_version < "3.12"`},
 	} {
 		diff, ok := Propose([]byte(c.manifest), c.kind, c.pkg, c.from, c.to)
 		if !ok {

@@ -396,6 +396,51 @@ func TestExtractionFailure(t *testing.T) {
 	}
 }
 
+// EPSS was down when the record was routed: its 0 is not a score. The rules
+// do not lower the priority for it, the model is shown no score, and a
+// person is asked to check it.
+func TestUnknownEPSSDoesNotLowerThePriority(t *testing.T) {
+	rec := acme
+	rec.Signals = cve.Signals{CVSSScore: 6.9, EPSSUnavailable: true}
+	llm := &fakeLLM{errs: map[string]error{"decide": errors.New("timeout")}, answers: map[string][]string{
+		"route": {routeVendor}, "extract": {extractionJSON("Acme Server", 0.9, "5.3.50")}}}
+	res := run(t, setup{llm: llm}, rec)
+	// CVSS 6.9 with a real EPSS of 0 is P4; an unknown EPSS may be 0.5 or
+	// more, which the rules make P2.
+	if res.Decision.DecidedBy != "rules" || res.Decision.Priority != cve.P2 {
+		t.Errorf("decision %+v, want P2 by rules", res.Decision)
+	}
+	if res.Status != cve.StatusReview || !strings.Contains(res.ReviewReason, reasonEPSSUnavailable) {
+		t.Errorf("status %s, review reason %q", res.Status, res.ReviewReason)
+	}
+	if all := strings.Join(llm.users, ""); !strings.Contains(all, `"epss": null`) || strings.Contains(all, `"epss": 0`) {
+		t.Error("the decide prompt must show EPSS as null, not 0")
+	}
+}
+
+// A KEV rerun can carry the flag from the stored input; KEV pins the
+// priority, so the unknown EPSS sends nothing to review.
+func TestUnknownEPSSDoesNotReviewAnExploitedCVE(t *testing.T) {
+	rec := acme
+	rec.Signals.EPSSUnavailable = true
+	res := run(t, setup{llm: goodLLM(0.9, "P1"), kev: fakeKEV{listed: true}}, rec)
+	if res.Decision.Priority != cve.P1 || strings.Contains(res.ReviewReason, reasonEPSSUnavailable) {
+		t.Errorf("priority %s, review reason %q", res.Decision.Priority, res.ReviewReason)
+	}
+}
+
+// The rules also decide when extraction fails; the page says why the
+// priority does not use EPSS.
+func TestUnknownEPSSIsNotedWhenExtractionFails(t *testing.T) {
+	rec := acme
+	rec.Signals = cve.Signals{CVSSScore: 6.9, EPSSUnavailable: true}
+	llm := &fakeLLM{answers: map[string][]string{"route": {routeVendor}, "extract": {"Sorry, I could not find a product."}}}
+	res := run(t, setup{llm: llm}, rec)
+	if res.Status != cve.StatusExtractionFailed || !slices.Contains(res.FailedChecks, reasonEPSSUnavailable) {
+		t.Errorf("status %s, failed checks %q", res.Status, res.FailedChecks)
+	}
+}
+
 // Regression (phase 4, widened after CVE-2026-146739): the model naming a
 // component the inventory does not hold (WebKitGTK) must not cancel the
 // publisher's match on a product we run (RHEL 9). The asset stays in the

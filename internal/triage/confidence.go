@@ -77,6 +77,7 @@ const (
 	reasonNameOnlyPackage = "matched only on a package name with no publisher; confirm it is the same software"
 	reasonUnclearName     = "possible match not confirmed: "
 	reasonOpenEnded       = "affected only through a range with no upper bound that release notes did not close; confirm whether a fix exists: "
+	reasonEPSSUnavailable = "EPSS was unavailable when the record was routed, so the rules took it as possibly high; check the score"
 	reasonRejectedYes     = "the package-context check rejected the model's yes; confirm it: "
 )
 
@@ -92,6 +93,8 @@ const (
 //     was neither confirmed nor rejected (see linkNames).
 //   - open-ended: an affected asset is held only by a range with no upper
 //     bound, and release notes did not close it (see judgeHit, FixFromNotes).
+//   - EPSS unavailable: the lookup failed at routing, so the rules took the
+//     score as possibly high (see FallbackPriority); only for a CVE we hold that is not known exploited.
 //   - rejected yes: the context check overruled the model's yes on a name
 //     (see RejectedFirstYes); the note names the package, what the check
 //     found and what the recheck said.
@@ -111,6 +114,9 @@ func withMatchChecks(action Action, failed []string, f Facts, m cve.Match) (Acti
 	}
 	if open := openEndedAssets(m); open != "" {
 		review = append(review, reasonOpenEnded+truncate(open, 200))
+	}
+	if f.EPSSUnknown && f.InInventory && !f.KEV { // KEV pins the priority; EPSS cannot move it
+		review = append(review, reasonEPSSUnavailable)
 	}
 	for _, c := range m.NameChecks {
 		if RejectedFirstYes(c) {

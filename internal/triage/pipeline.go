@@ -205,7 +205,7 @@ func (p *Pipeline) Run(ctx context.Context, rec cve.Record) (res cve.Result, ski
 	sc.hits, sc.fix, sc.ordered = p.scanHits(rec.ID)
 	known := p.publisherProductInInventory(rec) || len(sc.hits) > 0
 	facts := Facts{KEV: kev, InInventory: known, EPSS: rec.Signals.EPSS, CVSS: rec.Signals.CVSSScore,
-		Affected: cve.Unknown, Precondition: cve.Unknown}
+		Affected: cve.Unknown, Precondition: cve.Unknown, EPSSUnknown: rec.Signals.EPSSUnavailable}
 	// A package with a close name is reason enough to read the advisory.
 	candidate := slices.ContainsFunc(rec.Affected, func(a cve.Affected) bool { return len(p.d.Inventory.Candidates(a.Product)) > 0 })
 
@@ -301,6 +301,9 @@ func (p *Pipeline) extractionFailed(ctx context.Context, res *cve.Result, sc sca
 		p.fixVerdicts(ctx, res)
 	}
 	res.Decision = cve.Decision{Priority: FallbackPriority(facts), DecidedBy: "rules", Rationale: rationale}
+	if facts.EPSSUnknown && !facts.KEV {
+		res.FailedChecks = append(res.FailedChecks, reasonEPSSUnavailable)
+	}
 	res.Match.BlastRadius = blastRadius(holders, res.Match.Assets)
 	res.Decision.Rationale += holdersNote(res.Match.BlastRadius) + classNote(facts, res.Match)
 }

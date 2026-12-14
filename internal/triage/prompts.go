@@ -131,8 +131,17 @@ func decidePrompt(rec cve.Record, ext cve.Extraction, m cve.Match, rem *cve.Reme
 		Match       cve.Match        `json:"inventory_match"`
 		Remediation *cve.Remediation `json:"remediation"`
 		KEV         bool             `json:"known_exploited"`
-		EPSS        float64          `json:"epss"`
+		EPSS        *float64         `json:"epss"`
 		CVSS        float64          `json:"cvss_score"`
-	}{rec.ID, ext, m, rem, f.KEV, f.EPSS, f.CVSS}, "", " ")
+	}{rec.ID, ext, m, rem, f.KEV, epssFact(f), f.CVSS}, "", " ")
 	return decideSystem, wrapUntrusted("facts", string(facts)), decideSchema
+}
+
+// epssFact is the EPSS score shown to the model: null when the lookup
+// failed, so the model does not read the 0 as a low score.
+func epssFact(f Facts) *float64 {
+	if f.EPSSUnknown {
+		return nil
+	}
+	return &f.EPSS
 }

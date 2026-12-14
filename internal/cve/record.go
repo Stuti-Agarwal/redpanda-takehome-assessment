@@ -55,6 +55,9 @@ type Signals struct {
 	EPSS        float64 `json:"epss"`
 	CVSSVersion string  `json:"cvss_version,omitempty"`
 	CVSSScore   float64 `json:"cvss_score,omitempty"`
+	// EPSSUnavailable: the EPSS lookup failed when the record was routed,
+	// so EPSS is unknown and its 0 is not a score. Not in InputHash.
+	EPSSUnavailable bool `json:"epss_unavailable,omitempty"`
 }
 
 // Document is the text of a fetched advisory page.

@@ -83,7 +83,7 @@ linters:
 issues:
   max-issues-per-linter: 0
   max-same-issues: 0
-  # shortcut: reports only findings on lines changed since the branch left the phase branch, so the 96 findings already in the code (run without this line to list them) do not fail lint; fixing them now would touch files that open PRs also change. Remove this line once those PRs are merged and the 96 are fixed in one pass.
+  # shortcut: reports only findings on lines changed since the branch left the phase branch, so the 143 findings already in the code (phase branch plus this PR, 13 Dec) (run without this line to list them) do not fail lint; fixing them now would touch files that open PRs also change. Remove this line once those PRs are merged and those findings are fixed in one pass.
   new-from-merge-base: origin/feature/merge-reach-confidence
 formatters:
   enable:

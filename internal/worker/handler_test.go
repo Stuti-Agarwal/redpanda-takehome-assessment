@@ -150,7 +150,7 @@ func (f fakeVersions) Version(context.Context, string) (int64, error) { return f
 
 // A lane replayed from the start holds versions older than the stored
 // result. The sink would drop their results, so the pipeline, and with it
-// every model call, must not run for them.
+// every model call, must not run for them, and each one is counted.
 func TestHandleSkipsOlderThanStored(t *testing.T) {
 	in := &kgo.Record{Value: []byte(`{"id":"CVE-2026-10001","description":"A flaw.","version":42}`)}
 	ctx := context.Background()
@@ -167,7 +167,8 @@ func TestHandleSkipsOlderThanStored(t *testing.T) {
 		"lookup failed":     {fakeVersions{err: down}, false, down},
 	} {
 		r := &fakeRunner{skip: true}
-		h := &Handler{Pipeline: r, Topics: topics, Versions: c.v}
+		reg := prometheus.NewRegistry()
+		h := &Handler{Pipeline: r, Topics: topics, Versions: c.v, Metrics: ops.NewMetrics(reg)}
 		out, err := h.Handle(ctx, in)
 		if !errors.Is(err, c.wantErr) || retry.IsPermanent(err) || out != nil {
 			t.Errorf("%s: out %v, err %v; want err %v, retryable", name, out, err, c.wantErr)
@@ -175,7 +176,30 @@ func TestHandleSkipsOlderThanStored(t *testing.T) {
 		if ran := r.got.ID != ""; ran != c.runs {
 			t.Errorf("%s: pipeline ran = %v, want %v", name, ran, c.runs)
 		}
+		want := 0.0
+		if name == "older than stored" {
+			want = 1
+		}
+		if got := counter(t, reg, "triage_records_stale_total"); got != want {
+			t.Errorf("%s: triage_records_stale_total = %v, want %v", name, got, want)
+		}
 	}
+}
+
+// counter reads a counter without labels from reg.
+func counter(t *testing.T, reg *prometheus.Registry, name string) float64 {
+	t.Helper()
+	mfs, err := reg.Gather()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, mf := range mfs {
+		if mf.GetName() == name {
+			return mf.GetMetric()[0].GetCounter().GetValue()
+		}
+	}
+	t.Fatalf("metric %s not registered", name)
+	return 0
 }
 
 // The optional fix: a proposal is attached to the result and also written

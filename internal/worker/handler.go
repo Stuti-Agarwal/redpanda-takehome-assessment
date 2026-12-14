@@ -61,8 +61,11 @@ func (h *Handler) Handle(ctx context.Context, in *kgo.Record) ([]*kgo.Record, er
 		// would drop this result; deciding it here saves the model calls when
 		// a lane is replayed from the start. The sink keeps the guard for races.
 		if stored > rec.Version {
+			if h.Metrics != nil {
+				h.Metrics.StaleSkips.Inc()
+			}
 			if h.Log != nil {
-				h.Log.Debug("older than the stored result, skipped", "cve", rec.ID, "version", rec.Version, "stored", stored)
+				h.Log.Info("older than the stored result, skipped", "cve", rec.ID, "version", rec.Version, "stored", stored)
 			}
 			return nil, nil
 		}

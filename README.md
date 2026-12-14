@@ -27,11 +27,12 @@ With the host's Ollama on a Mac GPU (below), one run took 85 s from `up` to the 
 
 What to expect:
 
-- **First start:** the one-time model download (about 6.6 GB) decides it. Measured with the earlier 3.3 GB model: every service healthy 4 min 36 s after a clean start, 4 min 30 s of which was the download at 12 MB/s; not yet measured with the 6.6 GB model. Later starts take under a minute.
+- **First start:** the one-time model download (about 6.6 GB) decides it. Measured with the earlier 3.3 GB model: every service healthy 4 min 36 s after a clean start, 4 min 30 s of which was the download at 12 MB/s; not yet measured with the 6.6 GB model. Later starts take under a minute. If `model-pull` fails, `docker-compose logs model-pull` names the setting to check.
+- **Disk:** the model (about 6.6 GB) in the `ollama` volume, plus the images and the topics; measured total: pending. `make clean` frees it.
 - **The board stays empty at first:** a CVE appears only when its triage finishes. On the bundled CPU model the five demo CVEs the model reads took 141 to 283 s each; `make drill-status` shows the lane backlog meanwhile. Six of the eleven are ignored by rule and never appear on the board.
 - **Which model server:** the bundled Ollama (`LLM_BASE_URL=http://ollama:11434/v1`) with `LLM_MODEL=gemma4:e4b-it-q4_K_M-text`, the published tag without the image/audio projector and draft model, which do not fit the bundled server's 7 GB limit. It runs on CPU inside the Docker VM. `model-pull` builds it on the first start. Leave `LLM_MAX_CONCURRENCY` at 1: Ollama serves one call at a time.
 - **The host's Ollama, opt-in (the GPU on a Mac, where Docker cannot use it):** `ollama pull gemma4:e4b-it-q4_K_M`, run it with `OLLAMA_CONTEXT_LENGTH=8192 ollama serve`, and set `LLM_BASE_URL=http://host.docker.internal:11434/v1`, `LLM_MODEL=gemma4:e4b-it-q4_K_M`, `LLM_FALLBACK_URL=http://ollama:11434/v1` and `LLM_FALLBACK_MODEL=gemma4:e4b-it-q4_K_M-text` in `.env`. Each worker uses the host when it lists the model, else the bundled server, and logs its choice (`model endpoint chosen`). colima, Docker Desktop, Linux and the measured speeds: [Model servers](docs/operations.md#model-servers).
-- **Settings:** `.env.example` lists every setting compose passes, with its default, including the second-extraction model (`VERIFY_MODEL`, `VERIFY_BASE_URL`, `VERIFY_API_KEY`); `model-pull` also fetches `VERIFY_MODEL` when it runs in the bundled Ollama. `make up` polls the live NVD API, starting two hours back.
+- **Settings:** `.env.example` lists every setting compose passes, with its default, including the second-extraction model (`VERIFY_MODEL`, `VERIFY_BASE_URL`, `VERIFY_API_KEY`); `model-pull` also fetches `VERIFY_MODEL` when it runs in the bundled Ollama. `make up` polls the live NVD API, starting two hours back, with no API key, under NVD's keyless limit of 5 requests per 30 s (`connect/resources.yaml`).
 
 | Command | What it does |
 |---|---|
@@ -44,7 +45,7 @@ What to expect:
 
 ## Reading the board
 
-The board at http://127.0.0.1:8080/ has three columns: **P1: patch now** (published P1), **P2: patch this cycle** (published P2) and **Needs review** (everything waiting for a person, whatever its priority). Each column shows at most 50 cards; a count ending in `+` means the API holds more. The page reloads every 5 seconds. A card shows the CVE, its priority, an `exploited` tag when the CVE is on CISA's known-exploited (KEV) list, the product, the rationale and, for a review, why a person must look.
+The board at http://127.0.0.1:8080/ has three columns: **P1: patch now** (every P1; one not yet published carries its status, such as `review`, as a tag), **P2: patch this cycle** (published P2) and **Needs review** (everything else waiting for a person). Each column shows at most 50 cards; a count ending in `+` means the API holds more. The page reloads every 5 seconds. A card shows the CVE, its priority, an `exploited` tag when the CVE is on CISA's known-exploited (KEV) list, the product, the assets it affects and the fix version when known, the rationale and, for a review, why a person must look.
 
 **How the priority is set.** Rules bound the model: exploited and ours is P1; not ours, or a version we run is already fixed, is P4; otherwise a P1 needs a call path from our code ([Reachability](docs/inventory.md#reachability)), so advisory text alone tops out at P2; ours but not in the configuration the attack needs is at most P3; template, dev-only and test-only code is capped lower. Inside those bounds the model picks the level; when the model fails, severity and EPSS pick it.
 
@@ -61,7 +62,9 @@ Out of the box the stack triages for a sample company: the assets declared in `s
                    "notes": { "internet_facing": "yes" } } ] }
    ```
 
-2. **Your code:** a checkout under `seed/`, such as `seed/my-repo/`.
+   Each asset needs `name`, `product` and the exact version you run (`11.1.2`; a range or `11.x` cannot be compared, so whether it is affected stays unknown); a worker refuses to start on an asset without `name` or `product`. `vendor` narrows the match. Use the vendor and product as NVD records name them (`affected` in the record): names are compared as lowercase letters and digits, so `palo_alto_networks` and "Palo Alto Networks" agree; another spelling needs an `aliases` entry.
+
+2. **Your code:** a checkout under `seed/`, such as `seed/my-repo/`. The `inventory` service scans one `-repo`; several repositories need `make repo-graph` ([Several repositories](docs/inventory.md#several-repositories-the-dependency-graph)).
 3. **An override.** Compose reads `docker-compose.override.yml` beside `docker-compose.yml` by itself. Add `"-sbom", "/seed/<file>.cdx.json"` for an SBOM ([Where the inventory comes from](docs/inventory.md#where-the-inventory-comes-from)).
 
    ```yaml
@@ -71,14 +74,14 @@ Out of the box the stack triages for a sample company: the assets declared in `s
        command: ["inventory", "-repo", "/seed/my-repo", "-merge", "/seed/my-assets.json", "-out", "/gen/inventory.json"]
    ```
 
-4. **Your alert receiver:** set `ALERT_WEBHOOK_URL` in `.env` to your chat or pager webhook. Each CVE that becomes P1 is POSTed there; the default is a stand-in that only prints them.
-5. `make up` (not `make up-offline`: its recorded CVEs were chosen for the sample). No Go is needed on the host. `docker-compose config inventory` shows the command the stack will run.
+4. **Your alert receiver:** set `ALERT_WEBHOOK_URL` in `.env` to your chat or pager webhook. Each CVE that becomes P1, in review or not, is POSTed there as JSON: `{"text": "P1 (review) CVE-…: Fortinet FortiOS. <rationale>", "cve_id": "CVE-…", "idempotency_key": "<cve>/<version>"}`, the same key on a resend. No auth header is sent: the secret goes in the URL, as Slack and Teams webhooks carry it; PagerDuty's Events API wants its own body, so put a relay in front. Test it first: with the URL set, `make up-offline` posts CVE-2025-59718 as a P1 once its triage finishes. The default receiver is a stand-in that only prints the posts.
+5. `make up` (not `make up-offline`: its recorded CVEs were chosen for the sample). No Go is needed on the host. `docker-compose config inventory` shows the command the stack will run. A measured run of these steps: pending.
 
 With Go on the host, [the repository check](docs/inventory.md#the-repository-check) also adds reachability and OSV: `make repo-check SAMPLE_REPO=seed/my-repo ASSETS=seed/my-assets.json SBOM= IMAGE=<an image in the local daemon>` (`SBOM=` names your SBOM, or none), then start with the line it prints, using `make up`. It sends each package name and version to api.osv.dev: put patterns for private names in `seed/osv_skip.json` first, or set `OSV_OFFLINE=1`. After you change the inventory on a running stack, run `make reroute` so CVEs already seen are checked against it.
 
 ## Operating it
 
-One row per failure: what you see, the metric, the alert rule and what to do. Workers export metrics on their ops port (`worker-priority:9100/metrics`, `worker-standard:9100/metrics`), Connect on `connect:4195/metrics`; none is published outside the compose network. Read them from inside it, as the drills do: `docker-compose exec -T connect wget -qO- http://worker-priority:9100/metrics`. No Prometheus ships; the rules do. Scrape these three targets from inside the compose network and load `ops/alerts.yml` (`rule_files: [ops/alerts.yml]`). Each rule's `runbook` annotation names its row below. Every alert fires on the first occurrence (`== 1`, `> 0`), except lane age, whose day is derived under [Capacity and limits](#capacity-and-limits), and worker down, which waits two scrapes. In `increase(…[1h])` the range only sets how long an alert stays up after the last failure; any range that spans two scrapes sees every increase.
+One row per failure: what you see, the metric, the alert rule and what to do. Workers export metrics on their ops port (`worker-priority:9100/metrics`, `worker-standard:9100/metrics`), Connect on `connect:4195/metrics`; none is published outside the compose network. Read them from inside it, as the drills do: `docker-compose exec -T connect wget -qO- http://worker-priority:9100/metrics`. No Prometheus ships; the rules do ([a compose override that runs one](docs/operations.md#prometheus-as-an-override)). Scrape these three targets from inside the compose network and load `ops/alerts.yml` (`rule_files: [ops/alerts.yml]`). Each rule's `runbook` annotation names its row below. Every alert fires on the first occurrence (`== 1`, `> 0`), except lane age, whose day is derived under [Capacity and limits](#capacity-and-limits), and worker down, which waits two scrapes. In `increase(…[1h])` the range only sets how long an alert stays up after the last failure; any range that spans two scrapes sees every increase.
 
 | Failure | Symptom | Metric | Alert | Runbook |
 |---|---|---|---|---|
@@ -164,6 +167,7 @@ Every figure below starts from the two measured runs under Speed, in [Model serv
 - Reachability covers Go only ([Reachability](docs/inventory.md#reachability)).
 - Lockfiles and names the scan misses are listed under "Known misses" in [Where the inventory comes from](docs/inventory.md#where-the-inventory-comes-from).
 - Real pull requests have been tested against a stand-in server only, never against GitHub.
+- An existing Redpanda cluster: compose sets `KAFKA_BROKERS` and `REDPANDA_BROKERS` to the bundled `redpanda:9092`. The workers read `KAFKA_TLS` and `KAFKA_SASL_*` (SCRAM-SHA-256), but compose does not pass them, the Connect pipelines have no TLS or SASL settings, and neither was tested against a secured cluster.
 
 ## Developer workflow
 

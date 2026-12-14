@@ -1,4 +1,4 @@
-# Every 2 minutes: read the cursor, build a lastModified window (capped at 24 h), ask NVD for the result count, then fetch each page under the rate limit.
+# Every 2 minutes: read the cursor, build a lastModified window (capped at 24 h), narrow it to one page of new records, ask NVD for the result count, then fetch each page under the rate limit.
 # Explode `vulnerabilities` into one message per CVE, keyed by CVE ID.
 # Output is sequential: write to `cve.raw` first, then save the cursor, so a crash replays the window instead of skipping it.
 
@@ -33,25 +33,51 @@ pipeline:
         #    others is harmless: the worker skips a CVE whose input is unchanged.
         - mapping: |
             let start_ts = this.start.ts_parse("2006-01-02T15:04:05Z").ts_unix() - ${NVD_POLL_OVERLAP_SECONDS:300}
+            root.cursor = this.start
             root.start = $start_ts.ts_format("2006-01-02T15:04:05Z", "UTC")
             root.end = [now().ts_unix(), $start_ts + 86400].min().ts_format("2006-01-02T15:04:05Z", "UTC")
+
+        # 2b. Every page of a window is held in memory until the whole window
+        #     is written, so narrow the window to one page of new records:
+        #     count [cursor, end] and, while it holds more than a page, halve
+        #     end toward the cursor and count again. Only the new part is
+        #     counted, so a dense overlap cannot pin the cursor in place. A
+        #     poll then holds one page of new records plus the overlap.
+        #     It stops at 1 s, the cursor's resolution, so it always ends; a
+        #     single second holding more than a page is fetched whole and
+        #     logged in step 4.
+        - while:
+            at_least_once: true
+            check: '!errored() && this.new > ${NVD_PAGE_SIZE:2000} && this.end.ts_parse("2006-01-02T15:04:05Z").ts_unix() - this.cursor.ts_parse("2006-01-02T15:04:05Z").ts_unix() > 1'
+            processors:
+              - mapping: |
+                  let c = this.cursor.ts_parse("2006-01-02T15:04:05Z").ts_unix()
+                  root = this
+                  root.end = if this.exists("new") {
+                    ($c + ((this.end.ts_parse("2006-01-02T15:04:05Z").ts_unix() - $c) / 2).floor()).ts_format("2006-01-02T15:04:05Z", "UTC")
+                  } else { this.end }
+              - branch:
+                  request_map: 'root = {"start": this.cursor, "end": this.end}'
+                  processors:
+                    - http: &nvd_count
+                        url: ${NVD_URL:https://services.nvd.nist.gov/rest/json/cves/2.0}?lastModStartDate=${! this.start }&lastModEndDate=${! this.end }&resultsPerPage=1
+                        verb: GET
+                        headers:
+                          User-Agent: ${HTTP_USER_AGENT:cve-triage/0.1}
+                        rate_limit: nvd
+                        timeout: 30s
+                        retries: 4
+                        backoff_on: [429, 503]
+                  result_map: root.new = this.totalResults.number()
 
         # 3. Ask how many results the window holds.
         - branch:
             processors:
-              - http:
-                  url: ${NVD_URL:https://services.nvd.nist.gov/rest/json/cves/2.0}?lastModStartDate=${! this.start }&lastModEndDate=${! this.end }&resultsPerPage=1
-                  verb: GET
-                  headers:
-                    User-Agent: ${HTTP_USER_AGENT:cve-triage/0.1}
-                  rate_limit: nvd
-                  timeout: 30s
-                  retries: 4
-                  backoff_on: [429, 503]
+              - http: *nvd_count # the same count call as step 2b
             result_map: root.total = this.totalResults
 
         # 4. Nothing new: move the cursor here (there is no output to wait
-        #    for) and stop.
+        #    for) and stop. A second too dense to narrow (step 2b) is logged.
         - switch:
             - check: this.total == 0
               processors:
@@ -61,6 +87,11 @@ pipeline:
                     key: nvd_last_mod
                     value: ${! this.end }
                 - mapping: root = deleted()
+            - check: this.new > ${NVD_PAGE_SIZE:2000}
+              processors:
+                - log:
+                    level: WARN
+                    message: "NVD stamped ${! this.new } records in the second after ${! this.cursor }, more than one page; this poll holds all ${! this.total } in memory"
 
         # 5. One message per page, so a burst above the page size is fetched
         #    completely.

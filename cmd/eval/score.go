@@ -91,6 +91,66 @@ func testSplit(labels []label, kev map[string]bool) []string {
 	return test
 }
 
+// runSplit prints the test list split.rule gives, as the JSON split.test
+// holds, so a relabelling rewrites the list instead of hand-editing it.
+func runSplit(args []string, out io.Writer) error {
+	fs := flag.NewFlagSet("split", flag.ContinueOnError)
+	labelsPath := fs.String("labels", "eval/labels.json", "labelled CVEs")
+	samples := fs.String("samples", defaultSamples, "recorded NVD responses holding the labelled CVEs")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	lf, err := readLabels(*labelsPath)
+	if err != nil {
+		return err
+	}
+	records, err := readRecords(*samples)
+	if err != nil {
+		return err
+	}
+	kev := map[string]bool{}
+	for id, r := range records {
+		kev[id] = r.Signals.KEV
+	}
+	b, err := json.Marshal(testSplit(lf.Labels, kev))
+	if err != nil {
+		return err
+	}
+	_, err = fmt.Fprintln(out, string(b))
+	return err
+}
+
+// defaultSamples are the recorded NVD responses that hold every labelled CVE.
+const defaultSamples = "seed/nvd_demo.json,seed/nvd_sample.json,eval/nvd_eval.json"
+
+// readLabels reads a labels file (eval/labels.json or a copy of it).
+func readLabels(path string) (labelFile, error) {
+	var lf labelFile
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return lf, err
+	}
+	if err := json.Unmarshal(b, &lf); err != nil {
+		return lf, fmt.Errorf("decode %s: %w", path, err)
+	}
+	return lf, nil
+}
+
+// readRecords loads the comma-separated recorded NVD responses, by CVE id.
+func readRecords(samples string) (map[string]cve.Record, error) {
+	records := map[string]cve.Record{}
+	for _, path := range strings.Split(samples, ",") {
+		recs, err := loadRecords(path)
+		if err != nil {
+			return nil, err
+		}
+		for _, rec := range recs {
+			records[rec.ID] = rec
+		}
+	}
+	return records, nil
+}
+
 // label is what a careful reader says the right answer is for one CVE.
 // A lane of "ignored" means the worker never sees the record, so the
 // triage fields are empty and the label is not scored.
@@ -264,7 +324,7 @@ func runScore(ctx context.Context, args []string, out io.Writer) error {
 	baseURL := fs.String("base-url", "http://localhost:11434/v1", "OpenAI-compatible endpoint")
 	apiKey := fs.String("api-key", os.Getenv("LLM_API_KEY"), "API key, if the endpoint needs one")
 	labelsPath := fs.String("labels", "eval/labels.json", "labelled CVEs")
-	samples := fs.String("samples", "seed/nvd_demo.json,seed/nvd_sample.json,eval/nvd_eval.json", "recorded NVD responses holding the labelled CVEs")
+	samples := fs.String("samples", defaultSamples, "recorded NVD responses holding the labelled CVEs")
 	split := fs.String("split", "all", "which scored rows to run: all, dev or test")
 	only := fs.String("only", "", "run only these CVE ids (comma separated), for a quick screen; accuracy on so few rows is not a result")
 	save := fs.String("save", "", "write every result to this JSON file, so a run can be scored again without the model")
@@ -282,13 +342,9 @@ func runScore(ctx context.Context, args []string, out io.Writer) error {
 	if err := m.check(); err != nil {
 		return err
 	}
-	b, err := os.ReadFile(*labelsPath)
+	lf, err := readLabels(*labelsPath)
 	if err != nil {
 		return err
-	}
-	var lf labelFile
-	if err := json.Unmarshal(b, &lf); err != nil {
-		return fmt.Errorf("decode %s: %w", *labelsPath, err)
 	}
 	rows, scored, laneOnly, dev, test, err := lf.pick(*split)
 	if err != nil {
@@ -302,15 +358,9 @@ func runScore(ctx context.Context, args []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	records := map[string]cve.Record{}
-	for _, path := range strings.Split(*samples, ",") {
-		recs, err := loadRecords(path)
-		if err != nil {
-			return err
-		}
-		for _, rec := range recs {
-			records[rec.ID] = rec
-		}
+	records, err := readRecords(*samples)
+	if err != nil {
+		return err
 	}
 
 	client, used := m.client(*baseURL, *model, *apiKey)

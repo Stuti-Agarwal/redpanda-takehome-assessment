@@ -11,7 +11,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -122,13 +121,9 @@ func TestLabelsFileMatchesTheSeedData(t *testing.T) {
 	actions := []string{string(cve.ActionBump), string(cve.ActionUpgrade), string(cve.ActionMitigate), string(cve.ActionCodeChanges), "none"}
 	// Both label files get the same checks.
 	for _, path := range []string{"../../eval/labels.json", "../../eval/labels.fable.json"} {
-		b, err := os.ReadFile(path)
+		lf, err := readLabels(path)
 		if err != nil {
 			t.Fatal(err)
-		}
-		var lf labelFile
-		if err := json.Unmarshal(b, &lf); err != nil {
-			t.Fatalf("%s: %v", path, err)
 		}
 		for _, l := range lf.Labels {
 			if _, ok := recs[l.CVEID]; !ok {
@@ -164,18 +159,15 @@ func TestLabelsFileMatchesTheSeedData(t *testing.T) {
 	}
 }
 
+// testSamples is defaultSamples from this package's directory.
+var testSamples = "../../" + strings.ReplaceAll(defaultSamples, ",", ",../../")
+
 // seedRecords loads every recorded NVD record `eval score` reads by default.
 func seedRecords(t *testing.T) map[string]cve.Record {
 	t.Helper()
-	recs := map[string]cve.Record{}
-	for _, path := range []string{"../../seed/nvd_demo.json", "../../seed/nvd_sample.json", "../../eval/nvd_eval.json"} {
-		list, err := loadRecords(path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, r := range list {
-			recs[r.ID] = r
-		}
+	recs, err := readRecords(testSamples)
+	if err != nil {
+		t.Fatal(err)
 	}
 	return recs
 }
@@ -218,20 +210,16 @@ func TestSplitFollowsItsRule(t *testing.T) {
 	}
 	files := map[string]labelFile{}
 	for _, path := range []string{"../../eval/labels.json", "../../eval/labels.fable.json"} {
-		b, err := os.ReadFile(path)
+		lf, err := readLabels(path)
 		if err != nil {
 			t.Fatal(err)
-		}
-		var lf labelFile
-		if err := json.Unmarshal(b, &lf); err != nil {
-			t.Fatalf("%s: %v", path, err)
 		}
 		files[path] = lf
 	}
 	lf := files["../../eval/labels.json"]
 	if off := offSplit(lf.Labels, lf.Split.Test, kev); len(off) > 0 {
 		want, _ := json.Marshal(testSplit(lf.Labels, kev))
-		t.Errorf("eval/labels.json split.test is off its rule on %d rows:\n%s\nthe rule gives \"test\": %s", len(off), strings.Join(off, "\n"), want)
+		t.Errorf("eval/labels.json split.test is off its rule on %d rows:\n%s\nthe rule gives \"test\" (`go run ./cmd/eval split` prints it): %s", len(off), strings.Join(off, "\n"), want)
 	}
 	// labels.fable.json copies the list so runs on either file use the same rows.
 	if fable := files["../../eval/labels.fable.json"].Split.Test; !slices.Equal(fable, lf.Split.Test) {
@@ -304,5 +292,21 @@ func TestSystemOneDeciders(t *testing.T) {
 	}
 	if _, err := deciderFor("systemone:", ""); err == nil {
 		t.Error("a decider with no model name must be refused")
+	}
+}
+
+// `eval split` prints the list split.test must hold.
+func TestSplitCommandPrintsTheRuleList(t *testing.T) {
+	lf, err := readLabels("../../eval/labels.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	if err := run(context.Background(), []string{"split", "-labels", "../../eval/labels.json", "-samples", testSamples}, &out); err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	if err := json.Unmarshal(out.Bytes(), &got); err != nil || !slices.Equal(got, lf.Split.Test) {
+		t.Errorf("eval split printed %s (%v), want split.test %v", out.String(), err, lf.Split.Test)
 	}
 }

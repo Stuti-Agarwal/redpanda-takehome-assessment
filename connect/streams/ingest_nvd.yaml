@@ -31,6 +31,10 @@ pipeline:
         #    record a little after the lastModified time it stamps on it, and
         #    the overlap reads such a record on the next poll. Re-reading the
         #    others is harmless: the worker skips a CVE whose input is unchanged.
+        #    shortcut: the 300 s default is not derived; NVD's lag between the
+        #    lastModified it stamps and the record showing up was never
+        #    measured. Log how far before the cursor each new record's
+        #    lastModified falls, and set the overlap above the largest seen.
         - mapping: |
             let start_ts = this.start.ts_parse("2006-01-02T15:04:05Z").ts_unix() - ${NVD_POLL_OVERLAP_SECONDS:300}
             root.cursor = this.start
@@ -136,9 +140,19 @@ pipeline:
             root = this.enumerated().map_each(e -> {"cve": e.value, "cursor": if e.index == $last { @end } else { null }})
         - unarchive:
             format: json_array
+        # A NUL anywhere in a CVE is dropped here: Postgres jsonb refuses it,
+        # so sink_results would dead-letter the triage result of that CVE.
         - mapping: |
+            map strip_nul {
+              root = match {
+                this.type() == "string" => this.replace_all("\x00", "")
+                this.type() == "object" => this.map_each(kv -> kv.value.apply("strip_nul"))
+                this.type() == "array" => this.map_each(v -> v.apply("strip_nul"))
+                _ => this
+              }
+            }
             meta cursor = this.cursor
-            root = this.cve
+            root = this.cve.apply("strip_nul")
     - catch:
         - log:
             level: WARN

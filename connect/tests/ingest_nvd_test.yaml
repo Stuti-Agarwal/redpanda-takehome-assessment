@@ -1,0 +1,12 @@
+# Connect unit test for the last step of ingest_nvd: a NUL escape anywhere in a CVE is dropped before the CVE is
+# written to cve.raw, so its triage result never reaches sink_results holding one (Postgres jsonb refuses \u0000,
+# and sink_results dead-letters such a result). The literal characters \u0000 (an escaped backslash) are kept.
+# Run with `connect test` (see `make test-connect`); NVD is not called.
+
+tests:
+  - name: a NUL in a CVE is dropped, the literal text \u0000 is kept
+    target_processors: '../streams/ingest_nvd.yaml#/pipeline/processors/0/try/10'
+    input_batch:
+      - content: '{"cursor":"2026-12-12T10:00:00Z","cve":{"id":"CVE-2026-10001","descriptions":[{"lang":"en","value":"a\u0000flaw"}],"configurations":[{"nodes":[{"cpeMatch":[{"criteria":"cpe:2.3:a:x:y\u0000:1"}]}]}],"note":"a null byte (\\u0000) in a path","n":7}}'
+    output_batches:
+      - - bloblang: '!errored() && @cursor == "2026-12-12T10:00:00Z" && this.id == "CVE-2026-10001" && this.descriptions.0.value == "aflaw" && this.configurations.0.nodes.0.cpeMatch.0.criteria == "cpe:2.3:a:x:y:1" && this.note == "a null byte (\\u0000) in a path" && this.n == 7'

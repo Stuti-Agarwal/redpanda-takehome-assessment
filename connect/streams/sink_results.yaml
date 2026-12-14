@@ -53,16 +53,14 @@ pipeline:
                         - sql_raw:
                             driver: postgres
                             dsn: ${CONNECT_DSN}
-                            # updated_at is when the row was stored, by the database clock the
-                            # API reads, so a `since` poll also lists a result stored late (a
-                            # stalled sink, a DLQ replay) or by a worker whose clock is behind;
-                            # the worker's time stays in the payload as triaged_at. The outer SELECT
+                            # triaged_at arrives as an ISO 8601 string, which TIMESTAMPTZ
+                            # accepts; an epoch number would be rejected. The outer SELECT
                             # sees the table as it was before the INSERT, so `stored` is the
                             # version that blocked the write when nothing was written.
                             query: |
                               WITH written AS (
                                 INSERT INTO triage (cve_id, priority, status, kev, input_hash, prompt_version, version, payload, updated_at)
-                                VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, now())
+                                VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9::timestamptz)
                                 ON CONFLICT (cve_id) DO UPDATE SET
                                   priority = EXCLUDED.priority, status = EXCLUDED.status,
                                   kev = EXCLUDED.kev, input_hash = EXCLUDED.input_hash, prompt_version = EXCLUDED.prompt_version,
@@ -75,7 +73,7 @@ pipeline:
                               root = [
                                 this.cve_id, this.decision.priority, this.status,
                                 this.signals.kev, this.input_hash, this.prompt_version, this.version,
-                                content().string()
+                                content().string(), this.triaged_at
                               ]
                       result_map: |
                         meta written = this.index(0).written

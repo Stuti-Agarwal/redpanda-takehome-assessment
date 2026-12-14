@@ -434,7 +434,7 @@ func runScore(ctx context.Context, args []string, out io.Writer) error {
 		}
 	}
 	fmt.Fprintf(out, "rows: %d scored, %d lane-only, %d dev, %d test\n", scored, laneOnly, dev, test)
-	fmt.Fprintf(out, "model %s, mode %s, split %s, prompts %s, decider %s, pages %q: %d CVEs run\n", client.Model(), *m.mode, *split, promptVersion(*m.mode), *decider, *pagesDir, len(got))
+	_, _ = fmt.Fprintf(out, "model %s, mode %s, split %s, prompts %s, decider %s, pages %q: %d CVEs run\n", client.Model(), *m.mode, *split, promptVersion(*m.mode), *decider, *pagesDir, len(got))
 	if n := len(got); n > 0 {
 		fmt.Fprintf(out, "per CVE: %.1f calls, %d tokens in, %d tokens out, %.1f s; estimated cost per 1,000 CVEs: %s\n",
 			float64(calls)/float64(n), used.in/n, used.out/n, seconds/float64(n), m.cost(*used, n))

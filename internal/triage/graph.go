@@ -24,7 +24,8 @@ func holdersHash(holders []graph.Affected) string {
 	}
 	h := sha256.New()
 	for _, a := range holders {
-		fmt.Fprintf(h, "%s\x00%s\x00%s\x00%v\x00%s\n", a.Asset, a.Repo, strings.Join(a.Services, ","), a.Stale, a.Fixed)
+		// hash.Hash's Write never returns an error.
+		_, _ = fmt.Fprintf(h, "%s\x00%s\x00%s\x00%v\x00%s\n", a.Asset, a.Repo, strings.Join(a.Services, ","), a.Stale, a.Fixed)
 	}
 	return "+holders:" + hex.EncodeToString(h.Sum(nil))[:16]
 }

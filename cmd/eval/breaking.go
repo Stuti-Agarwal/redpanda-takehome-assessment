@@ -67,7 +67,7 @@ func runBreaking(ctx context.Context, args []string, out io.Writer) error {
 		client = llm.New(config.LLM{BaseURL: *baseURL, Model: *model, APIKey: *apiKey, Timeout: *timeout, MaxTokens: 1024, ReasoningEffort: *effort}, nil)
 	}
 	right, wrongNo := scoreBreaking(ctx, client, file.Rows, out)
-	fmt.Fprintf(out, "%s on %d rows (%s): %d right; %d wrong \"no\" (the answer that allows a pull request)\n",
+	_, _ = fmt.Fprintf(out, "%s on %d rows (%s): %d right; %d wrong \"no\" (the answer that allows a pull request)\n",
 		map[bool]string{true: "rules alone", false: *model}[*model == ""], len(file.Rows), file.Status, right, wrongNo)
 	return ctx.Err()
 }
@@ -76,24 +76,25 @@ func runBreaking(ctx context.Context, args []string, out io.Writer) error {
 // notes are not read. wrongNo counts a "no" where anything else was expected.
 func scoreBreaking(ctx context.Context, model triage.LLM, rows []breakingRow, out io.Writer) (right, wrongNo int) {
 	tw := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(tw, "package\tstep\texpected\tgot\tby\tlast reason")
+	_, _ = fmt.Fprintln(tw, "package\tstep\texpected\tgot\tby\tlast reason")
 	for _, row := range rows {
 		hit := cve.AssetHit{Name: row.Package, Package: row.Package, Ecosystem: row.Ecosystem, Version: row.From, Repo: "eval", Source: "eval"}
 		p := triage.New(triage.Deps{LLM: model, Fetcher: recordedNotes(row.Notes),
 			Vulns: osv.NewIndex([]osv.Vuln{{Repo: "eval", Source: "eval", Package: row.Package, CVEs: []string{"CVE-0000-0000"}, Repository: row.Repository}}),
 		}, triage.Options{ReleaseNotes: model != nil})
 		got := p.Breaking(ctx, "CVE-0000-0000", hit, row.To)
-		if got.Breaking == row.Expect {
+		switch got.Breaking {
+		case row.Expect:
 			right++
-		} else if got.Breaking == cve.BreakNo {
+		case cve.BreakNo:
 			wrongNo++
 		}
 		reason := got.BreakingReasons[len(got.BreakingReasons)-1]
 		if len(reason) > 110 {
 			reason = reason[:110] + "..."
 		}
-		fmt.Fprintf(tw, "%s\t%s to %s\t%s\t%s\t%s\t%s\n", row.Package, row.From, row.To, row.Expect, got.Breaking, got.BreakingDecidedBy, reason)
+		_, _ = fmt.Fprintf(tw, "%s\t%s to %s\t%s\t%s\t%s\t%s\n", row.Package, row.From, row.To, row.Expect, got.Breaking, got.BreakingDecidedBy, reason)
 	}
-	tw.Flush()
+	_ = tw.Flush()
 	return right, wrongNo
 }

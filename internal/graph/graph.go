@@ -44,13 +44,7 @@ type Result struct {
 
 // Node kinds and edge kinds.
 const (
-	KindRepo     = "repo"
-	KindService  = "service"
-	KindManifest = "manifest"
-	KindPackage  = "package"
-	KindImage    = "image"
-	KindVuln     = "vulnerability"
-	KindSymbol   = "symbol"
+	KindRepo, KindService, KindManifest, KindPackage, KindImage, KindVuln, KindSymbol = "repo", "service", "manifest", "package", "image", "vulnerability", "symbol"
 
 	Contains  = "CONTAINS"   // repo -> manifest
 	Declares  = "DECLARES"   // manifest -> package it pins (attrs: the asset; direct true, false or absent)

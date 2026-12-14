@@ -22,7 +22,9 @@ import (
 func TestLoadConfig(t *testing.T) {
 	write := func(body string) string {
 		p := filepath.Join(t.TempDir(), "repos.json")
-		os.WriteFile(p, []byte(body), 0o600)
+		if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
 		return p
 	}
 	p := write(`{"sources": [
@@ -77,8 +79,12 @@ func git(t *testing.T, dir string, args ...string) {
 func TestCloneRunsNothingFromTheRepository(t *testing.T) {
 	origin := t.TempDir()
 	git(t, origin, "init", "-q", "-b", "main")
-	os.WriteFile(filepath.Join(origin, "go.mod"), []byte("module example.com/x\n"), 0o600)
-	os.WriteFile(filepath.Join(origin, ".gitmodules"), []byte("[submodule \"sub\"]\n\tpath = sub\n\turl = https://example.invalid/sub.git\n"), 0o600)
+	if err := os.WriteFile(filepath.Join(origin, "go.mod"), []byte("module example.com/x\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(origin, ".gitmodules"), []byte("[submodule \"sub\"]\n\tpath = sub\n\turl = https://example.invalid/sub.git\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	git(t, origin, "add", ".")
 	git(t, origin, "commit", "-q", "-m", "one")
 
@@ -90,8 +96,12 @@ func TestCloneRunsNothingFromTheRepository(t *testing.T) {
 	defer func(old string) { gitProtocols = old }(gitProtocols)
 	gitProtocols = "file"
 	// A stale file from an earlier clone must not survive.
-	os.MkdirAll(filepath.Join(cache, "x"), 0o700)
-	os.WriteFile(filepath.Join(cache, "x", "old.txt"), nil, 0o600)
+	if err := os.MkdirAll(filepath.Join(cache, "x"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(cache, "x", "old.txt"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
 
 	dir, commit, err := clone(context.Background(), cache, src)
 	if err != nil {
@@ -115,11 +125,19 @@ func TestCloneRunsNothingFromTheRepository(t *testing.T) {
 
 	// The next run fetches into the kept copy instead of cloning again, and
 	// leaves nothing of what the run before left.
-	os.WriteFile(filepath.Join(origin, "go.mod"), []byte("module example.com/y\n"), 0o600)
+	if err := os.WriteFile(filepath.Join(origin, "go.mod"), []byte("module example.com/y\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	git(t, origin, "commit", "-q", "-am", "two")
-	os.WriteFile(filepath.Join(dir, ".git", "kept"), nil, 0o600) // gone if cloned again
-	os.WriteFile(filepath.Join(dir, "untracked.txt"), nil, 0o600)
-	os.WriteFile(filepath.Join(dir, ".gitmodules"), []byte("edited"), 0o600)
+	if err := os.WriteFile(filepath.Join(dir, ".git", "kept"), nil, 0o600); err != nil { // gone if cloned again
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "untracked.txt"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, ".gitmodules"), []byte("edited"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	dir, second, err := clone(context.Background(), cache, src)
 	if err != nil {
 		t.Fatal(err)
@@ -144,7 +162,9 @@ func TestCloneRunsNothingFromTheRepository(t *testing.T) {
 	}
 
 	// A copy that cannot be fetched into is replaced by a fresh clone.
-	os.WriteFile(filepath.Join(dir, ".git", "HEAD"), []byte("broken"), 0o600)
+	if err := os.WriteFile(filepath.Join(dir, ".git", "HEAD"), []byte("broken"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	if _, third, err := clone(context.Background(), cache, src); err != nil || third != second {
 		t.Errorf("after a broken copy: %q %v", third, err)
 	}
@@ -225,7 +245,9 @@ func TestAllWritesTheWorkersFilesFromTheGraph(t *testing.T) {
 	stubGo(t)
 	out := t.TempDir()
 	// Left by an earlier run that did ask OSV.
-	os.WriteFile(filepath.Join(out, "vulns.json"), []byte(`{"vulns": []}`), 0o600)
+	if err := os.WriteFile(filepath.Join(out, "vulns.json"), []byte(`{"vulns": []}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	if err := all([]string{"-config", "../../seed/repos.json", "-out", out, "-offline", "-merge", "../../seed/infrastructure.json"}); err != nil {
 		t.Fatal(err)
 	}

@@ -61,7 +61,7 @@ func (s *Store) Load(ctx context.Context, r Result, keys [][2]string) error {
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback(ctx)
+	defer func() { _ = tx.Rollback(ctx) }() // undoes an early return, a no-op after Commit; the error returned is the one that stopped it
 	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`, loadLock); err != nil {
 		return err
 	}
@@ -101,7 +101,7 @@ func (s *Store) loadSource(ctx context.Context, source string, nodes []Node, edg
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback(ctx)
+	defer func() { _ = tx.Rollback(ctx) }() // undoes an early return, a no-op after Commit; the error returned is the one that stopped it
 	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`, loadLock); err != nil {
 		return err
 	}
@@ -247,7 +247,11 @@ func (s *Store) BlastRadius(ctx context.Context, cveID string) ([]Affected, erro
 				return nil, fmt.Errorf("blast radius %s: edge to %s: %w", cveID, st.Path[len(st.Path)-1], err)
 			}
 			var fix struct{ Fixed string }
-			json.Unmarshal(linked[st.Path[1]].EdgeAttrs, &fix)
+			if l, ok := linked[st.Path[1]]; ok {
+				if err := json.Unmarshal(l.EdgeAttrs, &fix); err != nil {
+					return nil, fmt.Errorf("blast radius %s: edge to %s: %w", cveID, st.Path[1], err)
+				}
+			}
 			a := &Affected{Asset: asset.Name, Package: asset.Package, Version: asset.Version, Direct: asset.Direct,
 				LinkedBy: linked[st.Path[1]].By, Fixed: fix.Fixed, Path: st.Path}
 			if st.ScannedAt != nil {
@@ -269,7 +273,9 @@ func (s *Store) BlastRadius(ctx context.Context, cveID string) ([]Affected, erro
 						Owner string
 						Stale bool
 					}
-					json.Unmarshal(st.NodeAttrs, &repo)
+					if err := json.Unmarshal(st.NodeAttrs, &repo); err != nil {
+						return nil, fmt.Errorf("blast radius %s: repository %s: %w", cveID, st.Name, err)
+					}
 					if a.Repo == "" {
 						a.Repo, a.Owner, a.Stale, a.Path = st.Name, repo.Owner, repo.Stale, st.Path
 					}
@@ -332,7 +338,9 @@ func (s *Store) OpenCVEs(ctx context.Context, repo string) ([]OpenCVE, error) {
 		}
 		seen[st.Name+"\x00"+pkg] = true
 		var fix struct{ Fixed string }
-		json.Unmarshal(st.EdgeAttrs, &fix)
+		if err := json.Unmarshal(st.EdgeAttrs, &fix); err != nil {
+			return nil, fmt.Errorf("open CVEs of %s: edge to %s: %w", repo, pkg, err)
+		}
 		// "pkg:<ecosystem>/<name>@<version>"; an npm name can hold "/" and "@".
 		_, rest, _ := strings.Cut(pkg, "/")
 		at := strings.LastIndex(rest, "@")

@@ -65,7 +65,9 @@ github.com/b/two@v0.3.0+incompatible github.com/c/three@v1.0.0
 	}
 
 	// A go.mod that is a link is not read.
-	os.Remove(filepath.Join(root, "go.mod"))
+	if err := os.Remove(filepath.Join(root, "go.mod")); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.Symlink(filepath.Join(root, "tool", "go.mod"), filepath.Join(root, "go.mod")); err != nil {
 		t.Fatal(err)
 	}

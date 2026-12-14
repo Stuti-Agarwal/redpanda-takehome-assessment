@@ -52,7 +52,7 @@ func (f *fakeStore) Get(ctx context.Context, id string) (store.Detail, error) {
 	return f.detail, nil
 }
 
-func (*fakeStore) History(context.Context, string) ([]store.Change, error) {
+func (f *fakeStore) History(context.Context, string) ([]store.Change, error) {
 	return []store.Change{{Priority: "P1", Status: "published", Reason: "<b>kev_added</b>", ChangedAt: time.Unix(0, 0)}}, nil
 }
 
@@ -64,14 +64,10 @@ func hostile() *fakeStore {
 	res := cve.Result{
 		CVEID:    "CVE-2026-10001",
 		Decision: cve.Decision{Priority: cve.P1, Rationale: script + ` Patch "billing-api" now.`, DecidedBy: "model"},
-		Extraction: cve.Extraction{
-			Product:  `Acme<img src=x onerror=alert(1)>`,
-			Evidence: []cve.Evidence{{Field: "fixed_versions", Quote: `"><script>alert(2)</script>`, Source: "advisory"}},
-		},
-		Fix: &cve.Fix{
-			File: "package.json", Package: "acme", From: "1.2.3", To: "1.2.4",
-			Diff: "--- a/package.json\n-    \"acme\": \"1.2.3\"<script>alert(5)</script>\n",
-		},
+		Extraction: cve.Extraction{Product: `Acme<img src=x onerror=alert(1)>`,
+			Evidence: []cve.Evidence{{Field: "fixed_versions", Quote: `"><script>alert(2)</script>`, Source: "advisory"}}},
+		Fix: &cve.Fix{File: "package.json", Package: "acme", From: "1.2.3", To: "1.2.4",
+			Diff: "--- a/package.json\n-    \"acme\": \"1.2.3\"<script>alert(5)</script>\n"},
 		Sources: []cve.Document{
 			{URL: "https://acme.example/advisory?id=1"},
 			{URL: "javascript:alert(3)"},

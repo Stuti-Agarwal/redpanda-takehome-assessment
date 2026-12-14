@@ -99,7 +99,7 @@ func (f *Fetcher) Fetch(ctx context.Context, rawURL string) (cve.Document, error
 	if err != nil {
 		return cve.Document{}, fmt.Errorf("fetch %s: %w", u.Hostname(), err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }() // read only: a close error loses nothing
 	if resp.StatusCode != http.StatusOK {
 		return cve.Document{}, fmt.Errorf("fetch %s: status %d", u.Hostname(), resp.StatusCode)
 	}

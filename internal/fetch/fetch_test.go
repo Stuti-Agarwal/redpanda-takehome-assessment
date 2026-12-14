@@ -128,7 +128,7 @@ func TestFetchRedirects(t *testing.T) {
 		case "/once":
 			http.Redirect(w, r, "/page", http.StatusFound)
 		default:
-			fmt.Fprint(w, "Advisory text at ", r.URL.Path)
+			_, _ = fmt.Fprint(w, "Advisory text at ", r.URL.Path)
 		}
 	}))
 	// The refused targets are private addresses, so a weakened redirect
@@ -162,21 +162,21 @@ func TestFetchLimits(t *testing.T) {
 		switch r.URL.Path {
 		case "/big":
 			w.Header().Set("Content-Type", "text/plain")
-			io.WriteString(w, strings.Repeat("a", 50_000))
+			_, _ = io.WriteString(w, strings.Repeat("a", 50_000))
 		case "/pdf":
 			w.Header().Set("Content-Type", "application/pdf")
-			io.WriteString(w, "%PDF-1.7")
+			_, _ = io.WriteString(w, "%PDF-1.7")
 		case "/json":
 			w.Header().Set("Content-Type", "application/json")
-			io.WriteString(w, `{"text":"hello"}`)
+			_, _ = io.WriteString(w, `{"text":"hello"}`)
 		case "/missing":
 			http.NotFound(w, r)
 		case "/empty":
 			w.Header().Set("Content-Type", "text/html")
-			io.WriteString(w, "<html><script>render()</script></html>")
+			_, _ = io.WriteString(w, "<html><script>render()</script></html>")
 		default:
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
-			io.WriteString(w, "<html><body><p>Fixed in 5.3.50.</p></body></html>")
+			_, _ = io.WriteString(w, "<html><body><p>Fixed in 5.3.50.</p></body></html>")
 		}
 	}))
 	ctx := context.Background()
@@ -210,7 +210,7 @@ func TestAdvisoriesSkipsFailures(t *testing.T) {
 			http.Error(w, "boom", http.StatusInternalServerError)
 			return
 		}
-		fmt.Fprint(w, "Advisory text at ", r.URL.Path)
+		_, _ = fmt.Fprint(w, "Advisory text at ", r.URL.Path)
 	}))
 	failures := 0
 	f.OnFailure = func() { failures++ }

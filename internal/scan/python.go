@@ -44,7 +44,7 @@ func parseTOMLLock(b []byte) ([]Asset, error) {
 		out = append(out, a)
 		return nil
 	}
-	for line := range strings.SplitSeq(string(b), "\n") {
+	for _, line := range strings.Split(string(b), "\n") {
 		line = strings.TrimSpace(line)
 		if strings.HasPrefix(line, "[") {
 			if line == "[[package]]" {
@@ -140,13 +140,11 @@ func uvDev(b []byte) map[string]bool {
 		}
 		return out
 	}
-	for line := range strings.SplitSeq(string(b), "\n") {
+	for _, line := range strings.Split(string(b), "\n") {
 		line = strings.TrimSpace(line)
 		if strings.HasPrefix(line, "[") {
-			table, inArray = map[string]string{
-				"[[package]]":                     "package",
-				"[package.optional-dependencies]": "optional", "[package.dev-dependencies]": "dev",
-			}[line], false
+			table, inArray = map[string]string{"[[package]]": "package",
+				"[package.optional-dependencies]": "optional", "[package.dev-dependencies]": "dev"}[line], false
 			continue
 		}
 		key, value, _ := strings.Cut(line, "=")
@@ -227,7 +225,7 @@ func pyprojectDirect(b []byte) map[string]bool {
 			direct[pep503(requirement)] = true
 		}
 	}
-	for line := range strings.SplitSeq(string(b), "\n") {
+	for _, line := range strings.Split(string(b), "\n") {
 		line = strings.TrimSpace(line)
 		switch {
 		case line == "" || strings.HasPrefix(line, "#"):
@@ -243,12 +241,12 @@ func pyprojectDirect(b []byte) map[string]bool {
 			_, value, _ := strings.Cut(line, "=")
 			value = strings.TrimPrefix(strings.TrimSpace(value), "[")
 			if rest, closed := strings.CutSuffix(value, "]"); closed {
-				for r := range strings.SplitSeq(rest, ",") {
+				for _, r := range strings.Split(rest, ",") {
 					add(r)
 				}
 			} else {
 				inArray = true
-				for r := range strings.SplitSeq(value, ",") {
+				for _, r := range strings.Split(value, ",") {
 					add(r)
 				}
 			}

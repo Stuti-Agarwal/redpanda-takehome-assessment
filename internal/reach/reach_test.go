@@ -19,7 +19,7 @@ func parseFile(t *testing.T, name string) *Index {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }() // read only: a close error loses nothing
 	got, err := Parse(f)
 	if err != nil {
 		t.Fatal(err)
@@ -122,7 +122,9 @@ func TestLookupStrongestWinsAndLoadIsCautious(t *testing.T) {
 	}
 
 	path := filepath.Join(t.TempDir(), "reach.json")
-	os.WriteFile(path, []byte(`{"repo":"shop","findings":[{"cve":"CVE-3","module":"m","reachable":"nope"}]}`), 0o600)
+	if err := os.WriteFile(path, []byte(`{"repo":"shop","findings":[{"cve":"CVE-3","module":"m","reachable":"nope"}]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	ix, err := Load(path)
 	if err != nil {
 		t.Fatal(err)

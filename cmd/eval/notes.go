@@ -65,7 +65,7 @@ func runNotes(ctx context.Context, args []string, out io.Writer) error {
 	}
 	client := llm.New(config.LLM{BaseURL: *baseURL, Model: *model, APIKey: *apiKey, Timeout: *timeout, MaxTokens: 1024, ReasoningEffort: *effort}, nil)
 	right, wrong, missed, review := scoreNotes(ctx, client, file.Pages, file.Rows, out)
-	fmt.Fprintf(out, "%s on %d rows (%s): %d right; %d with a release not expected (the answer that can clear an asset); %d with some expected releases missing; %d sent to review where a release was expected\n",
+	_, _ = fmt.Fprintf(out, "%s on %d rows (%s): %d right; %d with a release not expected (the answer that can clear an asset); %d with some expected releases missing; %d sent to review where a release was expected\n",
 		*model, len(file.Rows), file.Status, right, wrong, missed, review)
 	return ctx.Err()
 }
@@ -77,7 +77,7 @@ func runNotes(ctx context.Context, args []string, out io.Writer) error {
 // where one was expected.
 func scoreNotes(ctx context.Context, model triage.LLM, pages map[string]notesPage, rows []notesRow, out io.Writer) (right, wrong, missed, review int) {
 	tw := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(tw, "cve\trepository\texpected\tgot\twhy not")
+	_, _ = fmt.Fprintln(tw, "cve\trepository\texpected\tgot\twhy not")
 	for _, row := range rows {
 		hit := cve.AssetHit{Name: row.Repository, Package: row.Repository, Ecosystem: "eval", Repo: "eval", Source: "eval"}
 		p := triage.New(triage.Deps{LLM: model, Fetcher: recordedNotes(pages[row.Repository].Text),
@@ -98,8 +98,8 @@ func scoreNotes(ctx context.Context, model triage.LLM, pages map[string]notesPag
 		if len(why) > 110 {
 			why = why[:110] + "..."
 		}
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", row.CVE, row.Repository, strings.Join(row.Expect, ","), strings.Join(got, ","), why)
+		_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", row.CVE, row.Repository, strings.Join(row.Expect, ","), strings.Join(got, ","), why)
 	}
-	tw.Flush()
+	_ = tw.Flush()
 	return right, wrong, missed, review
 }

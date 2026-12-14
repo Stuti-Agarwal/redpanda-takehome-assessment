@@ -98,7 +98,9 @@ func TestCheckSendsOnlyPackageIdentity(t *testing.T) {
 	}
 	// Names on the skip list are never sent: with all of them listed, no request is made.
 	path := filepath.Join(t.TempDir(), "skip.json")
-	os.WriteFile(path, []byte(`{"skip": ["^(?:jinja2|apk-tools|markupsafe)$", "^org\\.apache\\..+$"]}`), 0o600)
+	if err := os.WriteFile(path, []byte(`{"skip": ["^(?:jinja2|apk-tools|markupsafe)$", "^org\\.apache\\..+$"]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	skip, err := loadSkip(path)
 	if err != nil {
 		t.Fatal(err)
@@ -126,8 +128,12 @@ func TestReachFailsWhenNothingCouldBeScanned(t *testing.T) {
 	repo := t.TempDir()
 	// b/testdata/c is a fixture the go command never builds: not scanned.
 	for _, dir := range []string{"a", "b", "b/testdata/c"} {
-		os.MkdirAll(filepath.Join(repo, dir), 0o700)
-		os.WriteFile(filepath.Join(repo, dir, "go.mod"), []byte("module example.com/"+dir+"\n"), 0o600)
+		if err := os.MkdirAll(filepath.Join(repo, dir), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(repo, dir, "go.mod"), []byte("module example.com/"+dir+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
 	}
 	out := filepath.Join(t.TempDir(), "reach.json")
 

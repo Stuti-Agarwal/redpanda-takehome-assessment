@@ -107,10 +107,8 @@ func Parse(r io.Reader) ([]Finding, error) {
 			k := key{m.Finding.OSV, top.Module}
 			f := byKey[k]
 			if f == nil {
-				f = &Finding{
-					Module: top.Module, FoundVersion: top.Version,
-					FixedVersion: m.Finding.FixedVersion, Reachable: cve.No,
-				}
+				f = &Finding{Module: top.Module, FoundVersion: top.Version,
+					FixedVersion: m.Finding.FixedVersion, Reachable: cve.No}
 				byKey[k] = f
 			}
 			if top.Package != "" {

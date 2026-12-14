@@ -164,7 +164,7 @@ func (c *Client) post(ctx context.Context, body []byte) (string, error) {
 	if err != nil {
 		return "", serverDown(fmt.Errorf("model call: %w", err))
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }() // read only: a close error loses nothing
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes))
 	if err != nil {
 		return "", serverDown(fmt.Errorf("read model response: %w", err))
@@ -200,7 +200,7 @@ func (c *Client) Ping(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("model ping: %w", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }() // read only: a close error loses nothing
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes))
 	if err != nil || resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("model ping: status %d", resp.StatusCode)

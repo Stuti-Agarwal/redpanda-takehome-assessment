@@ -41,10 +41,11 @@ func npmDeps(b []byte) []Dep {
 	}
 	var out []Dep
 	for path, p := range lock.Packages {
-		_, from, ok := strings.CutLast(path, "node_modules/")
-		if !ok {
+		i := strings.LastIndex(path, "node_modules/")
+		if i < 0 {
 			continue // the project itself: its dependencies are the direct ones
 		}
+		from := path[i+len("node_modules/"):]
 		if p.Name != "" {
 			from = p.Name
 		}
@@ -72,7 +73,7 @@ func tomlDeps(b []byte) []Dep {
 			out = append(out, Dep{From: pep503(name), To: pep503(to)})
 		}
 	}
-	for line := range strings.SplitSeq(string(b), "\n") {
+	for _, line := range strings.Split(string(b), "\n") {
 		line = strings.TrimSpace(line)
 		switch {
 		case line == "[[package]]":

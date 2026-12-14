@@ -212,7 +212,7 @@ func (c Client) call(ctx context.Context, method, path string, in, out any) erro
 		if err != nil {
 			return fmt.Errorf("osv: %s %s: %w", method, path, err)
 		}
-		defer resp.Body.Close()
+		defer func() { _ = resp.Body.Close() }() // read only: a close error loses nothing
 		b, err := io.ReadAll(io.LimitReader(resp.Body, maxBody+1))
 		switch {
 		case err != nil:

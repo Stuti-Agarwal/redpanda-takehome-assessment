@@ -184,13 +184,13 @@ func (g GitHub) call(ctx context.Context, method, url string, body, out any) (st
 	if err != nil {
 		return 0, fmt.Errorf("fix: %s %s: %w", method, strings.TrimPrefix(url, g.API), err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()    // read only: a close error loses nothing
 	limited := io.LimitReader(resp.Body, 2<<20) // a manifest is at most 1 MiB, base64 adds a third
 	if out != nil && resp.StatusCode/100 == 2 {
 		if err := json.NewDecoder(limited).Decode(out); err != nil {
 			return resp.StatusCode, fmt.Errorf("fix: %s %s: unreadable answer", method, strings.TrimPrefix(url, g.API))
 		}
 	}
-	io.Copy(io.Discard, limited)
+	_, _ = io.Copy(io.Discard, limited) // drains the rest so the connection is reused; the answer is already decoded
 	return resp.StatusCode, nil
 }

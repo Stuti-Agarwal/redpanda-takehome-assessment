@@ -205,30 +205,30 @@ func score(labels []label, got map[string]outcome) report {
 // before any number, so a figure cannot be quoted without the caveat.
 func (r report) print(w io.Writer, status string) {
 	if status != statusReviewed {
-		fmt.Fprintf(w, "LABELS ARE DRAFT (status: %q). These numbers are a first reading, not a result.\n\n", status)
+		_, _ = fmt.Fprintf(w, "LABELS ARE DRAFT (status: %q). These numbers are a first reading, not a result.\n\n", status)
 	}
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
 	if r.right != nil {
-		fmt.Fprintln(tw, "field\tright")
+		_, _ = fmt.Fprintln(tw, "field\tright")
 		for _, f := range fields {
-			fmt.Fprintf(tw, "%s\t%s\n", f, pct(r.right[f], r.scored))
+			_, _ = fmt.Fprintf(tw, "%s\t%s\n", f, pct(r.right[f], r.scored))
 		}
 	}
-	fmt.Fprintln(tw, "\npriority: labelled (rows) against the pipeline's answer (columns)")
+	_, _ = fmt.Fprintln(tw, "\npriority: labelled (rows) against the pipeline's answer (columns)")
 	cols := []string{"P1", "P2", "P3", "P4", "none"}
-	fmt.Fprintln(tw, "\t"+strings.Join(cols, "\t"))
+	_, _ = fmt.Fprintln(tw, "\t"+strings.Join(cols, "\t"))
 	for _, want := range cols[:4] {
 		row := want
 		for _, got := range cols {
 			row += fmt.Sprintf("\t%d", r.confusion[[2]string{want, got}])
 		}
-		fmt.Fprintln(tw, row)
+		_, _ = fmt.Fprintln(tw, row)
 	}
-	fmt.Fprintln(tw, "\nmismatches\ncve\tfield\tlabelled\tgot")
+	_, _ = fmt.Fprintln(tw, "\nmismatches\ncve\tfield\tlabelled\tgot")
 	for _, m := range r.mismatches {
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", m.id, m.field, m.want, m.got)
+		_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", m.id, m.field, m.want, m.got)
 	}
-	tw.Flush()
+	_ = tw.Flush()
 }
 
 // norm compares names the way the inventory does: case and punctuation
@@ -362,13 +362,13 @@ func runScore(ctx context.Context, args []string, out io.Writer) error {
 			return err
 		}
 	}
-	fmt.Fprintf(out, "rows: %d scored, %d lane-only, %d dev, %d test\n", scored, laneOnly, dev, test)
-	fmt.Fprintf(out, "model %s, mode %s, split %s, prompts %s, decider %s: %d CVEs run\n", client.Model(), *m.mode, *split, promptVersion(*m.mode), *decider, len(got))
+	_, _ = fmt.Fprintf(out, "rows: %d scored, %d lane-only, %d dev, %d test\n", scored, laneOnly, dev, test)
+	_, _ = fmt.Fprintf(out, "model %s, mode %s, split %s, prompts %s, decider %s: %d CVEs run\n", client.Model(), *m.mode, *split, promptVersion(*m.mode), *decider, len(got))
 	if n := len(got); n > 0 {
-		fmt.Fprintf(out, "per CVE: %.1f calls, %d tokens in, %d tokens out, %.1f s; estimated cost per 1,000 CVEs: %s\n",
+		_, _ = fmt.Fprintf(out, "per CVE: %.1f calls, %d tokens in, %d tokens out, %.1f s; estimated cost per 1,000 CVEs: %s\n",
 			float64(calls)/float64(n), used.in/n, used.out/n, seconds/float64(n), m.cost(*used, n))
 	}
-	fmt.Fprintf(out, "extraction: %s of first answers passed validation, %d repair calls, %d answers were not valid JSON\n",
+	_, _ = fmt.Fprintf(out, "extraction: %s of first answers passed validation, %d repair calls, %d answers were not valid JSON\n",
 		pct(steps.first-steps.firstInvalid, steps.first), steps.repairs, steps.invalidJSON)
 	if len(steps.reasons) > 0 {
 		keys := make([]string, 0, len(steps.reasons))
@@ -376,14 +376,14 @@ func runScore(ctx context.Context, args []string, out io.Writer) error {
 			keys = append(keys, k)
 		}
 		sort.Slice(keys, func(i, j int) bool { return steps.reasons[keys[i]] > steps.reasons[keys[j]] })
-		fmt.Fprintln(out, "why answers were rejected (every attempt counted):")
+		_, _ = fmt.Fprintln(out, "why answers were rejected (every attempt counted):")
 		for _, k := range keys {
-			fmt.Fprintf(out, "  %3d  %s\n", steps.reasons[k], k)
+			_, _ = fmt.Fprintf(out, "  %3d  %s\n", steps.reasons[k], k)
 		}
 	}
 	r := score(rows, got)
 	if scored < minScored {
-		fmt.Fprintf(out, "\nNO ACCURACY PRINTED: the label file holds %d scored rows and %d are needed.\n", scored, minScored)
+		_, _ = fmt.Fprintf(out, "\nNO ACCURACY PRINTED: the label file holds %d scored rows and %d are needed.\n", scored, minScored)
 		r.right = nil
 	}
 	r.print(out, lf.Status)
@@ -408,12 +408,12 @@ func runScore(ctx context.Context, args []string, out io.Writer) error {
 			published = append(published, l)
 		}
 	}
-	fmt.Fprintf(out, "\noutcomes: %d published, %d review (%d from a rejected first \"yes\"), %d other; %d CVEs with a package linked on recheck; %d went through the second extraction\n",
+	_, _ = fmt.Fprintf(out, "\noutcomes: %d published, %d review (%d from a rejected first \"yes\"), %d other; %d CVEs with a package linked on recheck; %d went through the second extraction\n",
 		counts[cve.StatusPublished], counts[cve.StatusReview], rejected, len(rows)-counts[cve.StatusPublished]-counts[cve.StatusReview], onRecheck, verified)
 	if pr := score(published, got); r.right != nil && pr.scored > 0 {
-		fmt.Fprintf(out, "published rows only (%d):\n", pr.scored)
+		_, _ = fmt.Fprintf(out, "published rows only (%d):\n", pr.scored)
 		for _, f := range fields {
-			fmt.Fprintf(out, "  %-22s %s\n", f, pct(pr.right[f], pr.scored))
+			_, _ = fmt.Fprintf(out, "  %-22s %s\n", f, pct(pr.right[f], pr.scored))
 		}
 	}
 	return nil
@@ -499,7 +499,7 @@ func deciderFor(name, baseURL string) (func(context.Context, string, triage.Fact
 		if err != nil {
 			return "", err
 		}
-		defer resp.Body.Close()
+		defer func() { _ = resp.Body.Close() }() // read only: a close error loses nothing
 		var out struct {
 			Answers map[string]struct {
 				Choice        string             `json:"choice"`

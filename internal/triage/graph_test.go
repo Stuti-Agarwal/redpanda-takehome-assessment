@@ -24,19 +24,13 @@ func (g fakeGraph) BlastRadius(context.Context, string) ([]graph.Affected, error
 
 // The same module in two repositories at two versions.
 var (
-	inPayments = match.Asset{
-		Name: "payments/go.mod:acme.example/server@5.3.9", Vendor: "Acme", Product: "Acme Server", Version: "5.3.9", Ecosystem: "go",
-		Package: "acme.example/server", Source: "go.mod", Repo: "payments",
-	}
+	inPayments = match.Asset{Name: "payments/go.mod:acme.example/server@5.3.9", Vendor: "Acme", Product: "Acme Server", Version: "5.3.9", Ecosystem: "go",
+		Package: "acme.example/server", Source: "go.mod", Repo: "payments"}
 	holders = []graph.Affected{
-		{
-			Repo: "billing", Owner: "team-bill", Services: []string{"invoices"}, Asset: scanned.Name, Package: "acme.example/server", Version: "5.3.10",
-			LinkedBy: "govulncheck", Fixed: "5.3.50", Path: []string{"vuln:" + acme.ID, "pkg:go/acme.example/server@5.3.10", "manifest:billing/go.mod", "repo:billing"},
-		},
-		{
-			Repo: "payments", Asset: inPayments.Name, Package: "acme.example/server", Version: "5.3.9", LinkedBy: "govulncheck", Fixed: "5.3.50",
-			Path: []string{"vuln:" + acme.ID, "pkg:go/acme.example/server@5.3.9", "manifest:payments/go.mod", "repo:payments"},
-		},
+		{Repo: "billing", Owner: "team-bill", Services: []string{"invoices"}, Asset: scanned.Name, Package: "acme.example/server", Version: "5.3.10",
+			LinkedBy: "govulncheck", Fixed: "5.3.50", Path: []string{"vuln:" + acme.ID, "pkg:go/acme.example/server@5.3.10", "manifest:billing/go.mod", "repo:billing"}},
+		{Repo: "payments", Asset: inPayments.Name, Package: "acme.example/server", Version: "5.3.9", LinkedBy: "govulncheck", Fixed: "5.3.50",
+			Path: []string{"vuln:" + acme.ID, "pkg:go/acme.example/server@5.3.9", "manifest:payments/go.mod", "repo:payments"}},
 	}
 )
 
@@ -63,10 +57,8 @@ func TestWorstCaseAcrossRepositories(t *testing.T) {
 		"none, one scan stale":  {cve.No, cve.No, stale, "a scan of billing, payments found no call path to the vulnerable code from a stale scan; "},
 		"one could not be told": {cve.No, cve.Unknown, holders, ""},
 	} {
-		res := run(t, setup{
-			llm: goodLLM(0.9, "P2"), docs: advisory, reach: twoRepos(c.billing, c.payments), assets: []match.Asset{scanned, inPayments},
-			graph: fakeGraph{holders: c.holders},
-		}, acme)
+		res := run(t, setup{llm: goodLLM(0.9, "P2"), docs: advisory, reach: twoRepos(c.billing, c.payments), assets: []match.Asset{scanned, inPayments},
+			graph: fakeGraph{holders: c.holders}}, acme)
 		if res.Decision.Priority != cve.P2 {
 			t.Errorf("%s: priority %s, want P2", name, res.Decision.Priority)
 		}
@@ -118,10 +110,8 @@ func TestRetriageWhenTheAffectedSetChanges(t *testing.T) {
 	stale[1].Stale = true
 	newService := append([]graph.Affected(nil), holders...)
 	newService[1].Services = []string{"checkout"}
-	for name, h := range map[string][]graph.Affected{
-		"a third repository": third, "one fewer": holders[:1], "a scan went stale": stale,
-		"a service now runs it": newService, "the graph is gone": nil,
-	} {
+	for name, h := range map[string][]graph.Affected{"a third repository": third, "one fewer": holders[:1], "a scan went stale": stale,
+		"a service now runs it": newService, "the graph is gone": nil} {
 		if skipped(with(h)) {
 			t.Errorf("%s: the stored result was kept", name)
 		}

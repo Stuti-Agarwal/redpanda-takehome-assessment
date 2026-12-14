@@ -305,10 +305,13 @@ func TestFixerOpensAPullRequestOnlyForANonBreakingFix(t *testing.T) {
 		g := &github{}
 		gh, _ := newGitHub(t, g)
 		res := cve.Result{CVEID: "CVE-2026-10001", Status: cve.StatusPublished, Extraction: cve.Extraction{Vendor: "fb55", Product: "css-what"},
-			Remediation: &cve.Remediation{Action: cve.ActionBump, From: "6.1.0", To: "6.2.2", Breaking: verdict}}
+			Remediation: &cve.Remediation{Action: cve.ActionBump, From: "6.1.0", To: "6.2.2", Breaking: verdict, BreakingDecidedBy: "rules"}}
 		got := Fixer{Dir: dir, GitHub: gh, Log: slog.New(slog.NewTextHandler(io.Discard, nil))}.For(context.Background(), res)
 		if got == nil || got.Diff == "" || (got.PullRequest != "") != wantPR || (len(g.calls) > 0) != wantPR {
 			t.Errorf("verdict %q: %+v, %d requests", verdict, got, len(g.calls))
+		}
+		if body := g.bodies["POST /repos/acme/web-app/pulls"]["body"]; wantPR && !strings.Contains(body, "Breaking change: no (decided by rules)") {
+			t.Errorf("the pull request does not state its verdict: %s", body)
 		}
 	}
 }
@@ -433,8 +436,8 @@ func TestTokenNeverAppearsInErrorsOrLogs(t *testing.T) {
 		t.Fatalf("refused write: %v", err)
 	}
 	fix := Fixer{Dir: dir, GitHub: gh, Log: log}.For(context.Background(), res)
-	if fix == nil || fix.Diff == "" || fix.PullRequest != "" {
-		t.Errorf("a failed pull request must leave the diff on the result: %+v", fix)
+	if fix == nil || fix.Diff == "" || fix.PullRequest != "" || !strings.Contains(fix.PullRequestError, "status 403") {
+		t.Errorf("a failed pull request must leave the diff on the result and say why: %+v", fix)
 	}
 
 	// The server is gone: the transport error carries the URL.
@@ -780,5 +783,32 @@ func TestOpenPREscapesTheManifestPath(t *testing.T) {
 	p.File = "web#1 app/package.json"
 	if url, err := gh.OpenPR(context.Background(), "CVE-2026-10001", p); err != nil || url == "" {
 		t.Errorf("OpenPR = %q, %v\n%s", url, err, strings.Join(g.calls, "\n"))
+	}
+}
+
+// The first asset is an image (no manifest) and repository search pins the
+// package at another version, so there is no top-level proposal. search's
+// own diff still opens its pull request.
+func TestFixerOpensAssetPullRequestsWithNoTopLevelProposal(t *testing.T) {
+	dir := t.TempDir()
+	mod := "module example.com/search\n\ngo 1.27\n\nrequire golang.org/x/text v0.3.6\n"
+	os.Mkdir(filepath.Join(dir, "search"), 0o700)
+	if err := os.WriteFile(filepath.Join(dir, "search", "go.mod"), []byte(mod), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	g := &repos{t: t, mods: map[string]string{"search": mod}}
+	srv := httptest.NewServer(g)
+	t.Cleanup(srv.Close)
+	gh := GitHub{API: srv.URL, Token: token, Client: srv.Client(), Repo: "search=acme/search"}
+	img := cve.AssetHit{Name: "image:app@0.3.5", Version: "0.3.5", Affected: cve.Yes}
+	search := cve.AssetHit{Name: "search/go.mod:golang.org/x/text@0.3.6", Version: "0.3.6", Affected: cve.Yes, Package: "golang.org/x/text", Source: "go.mod", Repo: "search"}
+	res := cve.Result{CVEID: "CVE-2021-38561", Status: cve.StatusPublished,
+		Match: cve.Match{Assets: []cve.AssetHit{img, search}},
+		Remediation: &cve.Remediation{Action: cve.ActionBump, From: "0.3.5", To: "0.3.7", Breaking: cve.BreakNo, Assets: []cve.AssetFix{
+			{Asset: img.Name, From: "0.3.5", To: "0.3.7", Breaking: cve.BreakNo},
+			{Asset: search.Name, Package: search.Package, From: "0.3.6", To: "0.3.7", Breaking: cve.BreakNo}}}}
+	out := Fixer{Dir: dir, GitHub: gh, Log: slog.New(slog.NewTextHandler(io.Discard, nil))}.For(context.Background(), res)
+	if a := res.Remediation.Assets[1]; out != nil || a.Diff == "" || a.PullRequest != "https://github.example/acme/search/pull/1" {
+		t.Errorf("top level %+v, search %+v\n%s", out, a, strings.Join(g.calls, "\n"))
 	}
 }

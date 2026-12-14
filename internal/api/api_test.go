@@ -242,3 +242,34 @@ func TestInternalErrorsAreNotLeaked(t *testing.T) {
 		t.Errorf("panic: status %d, body %s", w.Code, w.Body.String())
 	}
 }
+
+// Every pull request opened for a fix is a link on the page, the per-asset
+// ones included, and one that failed says why instead of looking like a dry
+// run.
+func TestDetailShowsPullRequests(t *testing.T) {
+	s := hostile()
+	var res cve.Result
+	if err := json.Unmarshal(s.detail.Payload, &res); err != nil {
+		t.Fatal(err)
+	}
+	res.Fix.PullRequest = "https://github.example/acme/web/pull/1"
+	res.Remediation = &cve.Remediation{Action: cve.ActionBump, From: "1.2.3", To: "1.2.4", Assets: []cve.AssetFix{
+		{Asset: "search", PullRequest: "https://github.example/acme/search/pull/2"},
+		{Asset: "billing", PullRequestError: "fix: PUT /repos/acme/billing/contents/go.mod: status 403" + script},
+		{Asset: "evil", PullRequest: "javascript:alert(6)"},
+	}}
+	s.detail.Payload, _ = json.Marshal(res)
+	_, body := get(t, s, "/cve/CVE-2026-10001")
+	for _, want := range []string{
+		`<a href="https://github.example/acme/web/pull/1" rel="noopener noreferrer">`,
+		`<a href="https://github.example/acme/search/pull/2" rel="noopener noreferrer">`,
+		"Pull request not opened: fix: PUT /repos/acme/billing/contents/go.mod: status 403&lt;script&gt;",
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("page lacks %s", want)
+		}
+	}
+	if strings.Contains(body, `href="javascript:`) {
+		t.Error("a javascript: pull request URL is linked")
+	}
+}

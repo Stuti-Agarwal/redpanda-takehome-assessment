@@ -300,6 +300,8 @@ type AssetFix struct {
 	// PullRequest is the pull request opened in this asset's repository,
 	// when FIX_REPO names one per scanned repository.
 	PullRequest string `json:"pull_request,omitempty"`
+	// PullRequestError says why opening that pull request failed.
+	PullRequestError string `json:"pull_request_error,omitempty"`
 }
 
 // Remediation is a fix suggestion. The version to move to is computed
@@ -330,6 +332,8 @@ type Fix struct {
 	Breaking Breaking `json:"breaking,omitempty"`
 	// PullRequest is set only when opening real pull requests was switched on.
 	PullRequest string `json:"pull_request,omitempty"`
+	// PullRequestError says why opening the pull request failed.
+	PullRequestError string `json:"pull_request_error,omitempty"`
 }
 
 // Decision is the final call on one CVE.

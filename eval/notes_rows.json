@@ -1,0 +1,1015 @@
+{
+  "pages": {
+    "https://github.com/CarbonPHP/carbon": {
+      "url": "https://github.com/CarbonPHP/carbon/releases",
+      "fetched": "2026-12-13",
+      "text": "Releases · CarbonPHP/carbon · GitHub Skip to content You signed in with another tab or window. Reload to refresh your session. You signed out in another tab or window. Reload to refresh your session. You switched accounts on another tab or window. Reload to refresh your session. Dismiss alert Collapse sidebar Releases · CarbonPHP/carbon 3.15.2 3.15.2 Latest Latest Compare Choose a tag to compare Sorry, something went wrong. Filter Loading Sorry, something went wrong. Uh oh! There was an error while loading. Please reload this page . No results found View all tags kylekatarnls released this 02 Dec 10:36 3.15.2 43b1607 This commit was created on GitHub.com and signed with GitHub’s verified signature . GPG key ID: B5690EEEBB952194 Verified Learn about vigilant mode . What's Changed CVE-2026-140253 CarbonInterval::fromString() takes quadratic time in the number of parts (CPU exhaustion from a long duration string) by @localhost8080 in GHSA-5m4p-gmwq-gpww CVE-2026-141398 isoFormat() and translatedFormat() take quadratic time in the length of the format string by @localhost8080 in GHSA-2v85-79j8-g549 Update timezones in tests by @kylekatarnls in #160 Update dev dependencies by @kylekatarnls in #161 Fix docblocks that cause false positives in static analysis of subclasses by @alies-dev in #162 Fix timezone tests for America/Vancouver staying on UTC-7 by @mattiasgeniar in #164 Add a static cache for translation file include by @kylekatarnls in #167 Drop an assertion that cannot run after the expected exception by @dylanpulver in briannesbitt/Carbon#3403 fix: support fractional timezone hour offsets by @pcbeingused33 in briannesbitt/Carbon#3406 Read numeric Japanese and Korean dates from locale by @b84330808 in briannesbitt/Carbon#3404 Fix lookalike letters from another alphabet in sh and mk by @bardrop in briannesbitt/Carbon#3409 Read Chinese, Japanese and Korean units in parseFromLocale by @b84330808 in briannesbitt/Carbon#3410 Fix millisUntil() and microsUntil() by @NotAFlightRisk in briannesbitt/Carbon#3411 New Contributors @alies-dev made their first contribution in #162 @mattiasgeniar made their first contribution in #164 @pcbeingused33 made their first contribution in briannesbitt/Carbon#3406 @b84330808 made their first contribution in briannesbitt/Carbon#3404 @bardrop made their first contribution in briannesbitt/Carbon#3409 @NotAFlightRisk made their first contribution in briannesbitt/Carbon#3411 Full Changelog : 3.15.1...3.15.2 Contributors mattiasgeniar, localhost8080, and 7 other contributors Assets 2 Loading Uh oh! There was an error while loading. Please reload this page . 3.15.1 3.15.1 Compare Choose a tag to compare Sorry, something went wrong. Filter Loading Sorry, something went wrong. Uh oh! There was an error while loading. Please reload this page . No results found View all tags kylekatarnls released this 25 Oct 14:41 3.15.1 ce0e563 This commit was created on GitHub.com and signed with GitHub’s verified signature . GPG key ID: B5690EEEBB952194 Verified Learn about vigilant mode . What's Changed Fix Russian millisecond and microsecond plural forms by @smotim in #158 Fix Arabic plural forms for counts above 100 by @123mousab in briannesbitt/Carbon#3397 Only match ASCII digits when locating era tokens by @kamthorn in briannesbitt/Carbon#3399 Keep the time in weekYear() and isoWeekYear() setters by @mkantautas in briannesbitt/Carbon#3398 New Contributors @smotim made their first contribution in #158 @mkantautas made their first contribution in briannesbitt/Carbon#3398 Full Changelog : 3.15.0...3.15.1 Contributors kamthorn, 123mousab, and 2 other contributors Assets 3 Loading Uh oh! There was an error while loading. Please reload this page . 3.15.0 3.15.0 Compare Choose a tag to compare Sorry, something went wrong. Filter Loading Sorry, something went wrong. Uh oh! There was an error while loading. Please reload this page . No results found View all tags kylekatarnls released this 18 Oct 18:30 3.15.0 217d385 This commit was created on GitHub.com and signed with GitHub’s verified signature . GPG key ID: B5690EEEBB952194 Verified Learn about vigilant mode . What's Changed Interoperation with PHP \\Time\\Duration class (briannesbitt/Carbon#3383 ) Add CarbonInterval toDuration /fromDuration for Time\\Duration (PHP 8.6) by @sergioperezcheco and @kylekatarnls in #155 Add diffAsDuration() method to CarbonImmutable and Carbon classes and support for Duration parameter in multiple methods by @kylekatarnls in #156 new CarbonInterval() / CarbonInterval::make() / new CarbonPeriod() CarbonInterval equalTo() / greaterThan() / lessThan() / isBetween() / etc. Carbon/CarbonImmutable add() / sub() / round() / floor() / ceil() Carbon/CarbonImmutable carbonize() / roundUnit() / floorUnit() / ceilUnit() Carbon/CarbonImmutable isStartOf*() / isEndOfUnit*() Carbon/CarbonImmutable stepBy() / toPeriod() / range() Fix millisecond timestamps before 1970 by @SulimanAbdulrazzaq in briannesbitt/Carbon#3381 Fix day of year parsing in createFromIsoFormat by @kevin9327 in briannesbitt/Carbon#3382 Add #[NoDiscard] on CarbonImmutable modifiers by @orcnd in briannesbitt/Carbon#3380 Add moment.js era tokens to isoFormat() by @kamthorn in briannesbitt/Carbon#3378 Fix Arabic locale data by @123mousab in briannesbitt/Carbon#3386 Fix callable meridiem masked by fallback locale by @chengkangzai in briannesbitt/Carbon#3387 Fix parsing tomorrow in Arabic locales by @123mousab in briannesbitt/Carbon#3388 Parse moment.js era tokens in createFromIsoFormat() by @kamthorn in briannesbitt/Carbon#3384 Fix memory leak in CarbonPeriod by @alex-laty in briannesbitt/Carbon#3389 Update sponsors by @github-actions[bot] in briannesbitt/Carbon#3391 New Contributors @SulimanAbdulrazzaq made their first contribution in briannesbitt/Carbon#3381 @kevin9327 made their first contribution in briannesbitt/Carbon#3382 @orcnd made their first contribution in briannesbitt/Carbon#3380 @123mousab made their first contribution in briannesbitt/Carbon#3386 @chengkangzai made their first contribution in briannesbitt/Carbon#3387 @alex-laty made their first contribution in briannesbitt/Carbon#3389 @sergioperezcheco made their first contribution in briannesbitt/Carbon#3392 Full Changelog : 3.14.2...3.15.0 Contributors kamthorn, orcnd, and 7 other contributors Assets 3 Loading Uh oh! There was an error while loading. Please reload this page . 3.14.2 3.14.2 Compare Choose a tag to compare Sorry, something went wrong. Filter Loading Sorry, something went wrong. Uh oh! There was an error while loading. Please reload this page . No results found View all tags kylekatarnls released this 02 Oct 09:06 3.14.2 94cfc34 This commit was created on GitHub.com and signed with GitHub’s verified signature . GPG key ID: B5690EEEBB952194 Verified Learn about vigilant mode . What's Changed Fix first character after macro expansion in isoFormat() by @kamthorn in briannesbitt/Carbon#3369 Fix CLDR pattern letters left in locale formats by @kamthorn in briannesbitt/Carbon#3370 Add Thai digits (alt_numbers) to th locale by @kamthorn in briannesbitt/Carbon#3375 Upgrade PHPMD to v3 by @kylekatarnls in #152 New Contributors @kamthorn made their first contribution in briannesbitt/Carbon#3369 Full Changelog : 3.14.1...3.14.2 Contributors kamthorn and kylekatarnls A"
+    },
+    "https://github.com/DieTechniker/secon-tool": {
+      "url": "https://github.com/DieTechniker/secon-tool/releases",
+      "fetched": "2026-12-13",
+      "text": "Releases · DieTechniker/secon-tool · GitHub Skip to content You signed in with another tab or window. Reload to refresh your session. You signed out in another tab or window. Reload to refresh your session. You switched accounts on another tab or window. Reload to refresh your session. Dismiss alert Collapse sidebar Releases · DieTechniker/secon-tool 1.2.3 1.2.3 Latest Latest Compare Choose a tag to compare Sorry, something went wrong. Filter Loading Sorry, something went wrong. Uh oh! There was an error while loading. Please reload this page . No results found View all tags loetifuss released this 13 Jun 08:13 1.2.3 e01fde7 This commit was created on GitHub.com and signed with GitHub’s verified signature . GPG key ID: B5690EEEBB952194 Verified Learn about vigilant mode . What's Changed Check basic constraints for issuer certificates by @loetifuss in #62 Full Changelog : 1.2.2...1.2.3 Contributors loetifuss Assets 2 Loading Uh oh! There was an error while loading. Please reload this page . 1.2.2 1.2.2 Compare Choose a tag to compare Sorry, something went wrong. Filter Loading Sorry, something went wrong. Uh oh! There was an error while loading. Please reload this page . No results found View all tags loetifuss released this 11 Jun 07:19 1.2.2 f76e75d This commit was created on GitHub.com and signed with GitHub’s verified signature . GPG key ID: B5690EEEBB952194 Verified Learn about vigilant mode . What's Changed add guard against messages with empty signature by @loetifuss in #60 Full Changelog : 1.2.1...1.2.2 Contributors loetifuss Assets 2 Loading Uh oh! There was an error while loading. Please reload this page . Release 1.2.1 Release 1.2.1 Compare Choose a tag to compare Sorry, something went wrong. Filter Loading Sorry, something went wrong. Uh oh! There was an error while loading. Please reload this page . No results found View all tags loetifuss released this 01 Dec 19:50 1.2.1 7d26e57 This commit was created on GitHub.com and signed with GitHub’s verified signature . GPG key ID: B5690EEEBB952194 Verified Learn about vigilant mode . Update build.gradle.kts Assets 2 Loading Uh oh! There was an error while loading. Please reload this page . 1.2.0 1.2.0 Compare Choose a tag to compare Sorry, something went wrong. Filter Loading Sorry, something went wrong. Uh oh! There was an error while loading. Please reload this page . No results found View all tags loetifuss released this 24 Mar 09:48 1.2.0 97ea49d This commit was created on GitHub.com and signed with GitHub’s verified signature . The key has expired. GPG key ID: 4AEE18F83AFDEB23 Expired Verified Learn about vigilant mode . #47 certificates used for signature are now embedded into the message. Recipients will automatically use these certificates to validate the signature, Assets 2 Loading Uh oh! There was an error while loading. Please reload this page . 1 person reacted 0 Join discussion 1.1.1 1.1.1 Compare Choose a tag to compare Sorry, something went wrong. Filter Loading Sorry, something went wrong. Uh oh! There was an error while loading. Please reload this page . No results found View all tags loetifuss released this 18 Jan 19:59 1.1.1 4467ad8 This commit was created on GitHub.com and signed with GitHub’s verified signature . The key has expired. GPG key ID: 4AEE18F83AFDEB23 Expired Verified Learn about vigilant mode . Updated Bouncycastle dependency to 1.70 (addresses CVE-2020-28052 ) Assets 2 Loading Uh oh! There was an error while loading. Please reload this page . 1.1.0 1.1.0 Compare Choose a tag to compare Sorry, something went wrong. Filter Loading Sorry, something went wrong. Uh oh! There was an error while loading. Please reload this page . No results found View all tags loetifuss released this 06 Jan 07:59 1.1.0 2ed8389 This commit was created on GitHub.com and signed with GitHub’s verified signature . The key has expired. GPG key ID: 4AEE18F83AFDEB23 Expired Verified Learn about vigilant mode . Add support for managing multiple private keys to support renewal of certificates #35 Fixes NameNotFoundException on unknown insurance corp id #38 Assets 2 Loading Uh oh! There was an error while loading. Please reload this page . 1.0.2 1.0.2 Compare Choose a tag to compare Sorry, something went wrong. Filter Loading Sorry, something went wrong. Uh oh! There was an error while loading. Please reload this page . No results found View all tags loetifuss released this 27 Oct 19:14 1.0.2 b949552 This commit was created on GitHub.com and signed with GitHub’s verified signature . The key has expired. GPG key ID: 4AEE18F83AFDEB23 Expired Verified Learn about vigilant mode . Fixes issue with key encryption for 4096 bit keys: #31 Assets 2 Loading Uh oh! There was an error while loading. Please reload this page . 1.0.1 1.0.1 Compare Choose a tag to compare Sorry, something went wrong. Filter Loading Sorry, something went wrong. Uh oh! There was an error while loading. Please reload this page . No results found View all tags loetifuss released this 13 Oct 12:21 1.0.1 64660da This commit was created on GitHub.com and signed with GitHub’s verified signature . The key has expired. GPG key ID: 4AEE18F83AFDEB23 Expired Verified Learn about vigilant mode . Fixes issue with compile dependencies: #27 Assets 2 Loading Uh oh! There was an error while loading. Please reload this page . 1.0.0 1.0.0 Compare Choose a tag to compare Sorry, something went wrong. Filter Loading Sorry, something went wrong. Uh oh! There was an error while loading. Please reload this page . No results found View all tags loetifuss released this 07 Oct 09:03 1.0.0 151fec3 This commit was created on GitHub.com and signed with GitHub’s verified signature . The key has expired. GPG key ID: 4AEE18F83AFDEB23 Expired Verified Learn about vigilant mode . Initial release of secon-tool Assets 2 Loading Uh oh! There was an error while loading. Please reload this page . You can’t perform that action at this time."
+    },
+    "https://github.com/expressjs/express": {
+      "url": "https://github.com/expressjs/express/releases",
+      "fetched": "2026-12-13",
+      "text": "Releases · expressjs/express · GitHub Skip to content You signed in with another tab or window. Reload to refresh your session. You signed out in another tab or window. Reload to refresh your session. You switched accounts on another tab or window. Reload to refresh your session. Dismiss alert Collapse sidebar Releases · expressjs/express v5.3.0 v5.3.0 Latest Latest Compare Choose a tag to compare Sorry, something went wrong. Filter Loading Sorry, something went wrong. Uh oh! There was an error while loading. Please reload this page . No results found View all tags UlisesGascon released this 09 Oct 12:50 v5.3.0 cf6722b This commit was created on GitHub.com and signed with GitHub’s verified signature . GPG key ID: B5690EEEBB952194 Verified Learn about vigilant mode . Highlights 🐞 Bug fixes Fixed HTTP header conflict between Content-Length and Transfer-Encoding in res.send - by @YuryShkoda in #4893 Fixed the behavior of res.send() to prevent conflicts between Content-Length and Transfer-Encoding HTTP headers in responses. The Content-Length header in res.send() is now only added when a Transfer-Encoding header is not present, complying with the HTTP specification that states both headers should not coexist in the same response. ETag generation is unaffected by the presence of a Transfer-Encoding header - by @cuishuang in #7459 Upgrade qs to ^6.16.0 , which fixes CVE-2026-2391 (GHSA-w7fw-mjwx-w883 ), CVE-2026-82417 (GHSA-4mjr-xmp4-gh2g ) and CVE-2026-82562 (GHSA-x5fp-wj9c-mxmx ): arrayLimit bypasses in comma parsing and a denial of service via an attacker-controlled isBuffer - by @davetashner in #7057 and #7478 , and @cyphercodes in #7305 Upgrade proxy-addr to ^2.0.8 , which fixes CVE-2026-90711 - by @lazerg in #7474 🚀 Improvements Allow conditional revalidation for QUERY requests. req.fresh previously only validated freshness for GET and HEAD requests, so QUERY responses never returned 304 despite a matching validator. Since QUERY is a safe, idempotent, and cacheable method that supports conditional requests, it is now included in the freshness check - by @Cherry in #7366 // QUERY /reports with If-None-Match: \"12345\" app . query ( '/reports' , ( req , res ) => { res . set ( 'ETag' , '\"12345\"' ) ; res . send ( results ) ; // now responds 304 Not Modified } ) ; Improve HTML structure in res.redirect() responses when HTML format is accepted by adding <!DOCTYPE html> , <title> , and <body> tags for better browser compatibility - by @Bernice55231 in #5167 When calling app.render with options set to null, the locals object is handled correctly, preventing unexpected errors and making the method behave the same as when options is omitted or an empty object is passed - by AkaHarshit in #6903 app . render ( 'index' , null , callback ) ; // now works as expected Upgrade content-type to ^2.0.0 , bringing a faster parser (~1.5x quicker Content-Type parsing/formatting in res.send() ) along with a behavior change: res.send() now keeps any existing parameters when adding the charset and no longer throws on a Content-Type that fails to parse. type-is is upgraded to ^2.1.0 as part of the same change - by @blakeembrey in #7234 res . set ( 'Content-Type' , 'text/plain; foo=bar' ) . send ( 'hey' ) ; // -> Content-Type: text/plain; foo=bar; charset=utf-8 The default error handler now logs the full error object instead of only its stack trace, so nested details such as Error.cause and library-specific properties (e.g. Sequelize's parent /original ) are no longer swallowed - by @Nitin-Mohapatra in #6464 Upgrade content-disposition to ^2.0.1 , which changes the Content-Disposition header emitted by res.download() , res.attachment() , and res.sendFile() : file names that are valid HTTP tokens are no longer wrapped in quotes. This is equivalent per RFC 6266, but applications asserting on the exact header bytes should update their expectations - by @blakeembrey in #7233 res . attachment ( 'user.html' ) ; // before -> Content-Disposition: attachment; filename=\"user.html\" // after -> Content-Disposition: attachment; filename=user.html Upgrade body-parser to ^2.3.0 , which fixes CVE-2026-12590 (GHSA-v422-hmwv-36x6 ): an invalid limit option value caused request body size enforcement to be silently disabled (fail-open), allowing a denial of service via arbitrarily large payloads. Invalid limit values now throw at parser initialization instead of being ignored - by @Mayvis in #7390 ⚡ Performance Avoid duplicate Content-Type header processing in res.send() when sending string responses without an explicit Content-Type header - by @bjohansebas in #6991 What's Changed 📝 add note to history by @ctcpip in #6946 docs: add @rxmarbles to triagers by @rxmarbles in #6953 docs: use global Security policy by @UlisesGascon in #6570 doc: fix security.md link to point to security tab by @jonchurch in #6976 build(deps): bump actions/download-artifact from 6.0.0 to 7.0.0 by @dependabot [bot] in #6961 fix: enhance req.acceptsCharsets method by @Abdel-Monaam-Aouini in #6088 build(deps): bump actions/upload-artifact from 5.0.0 to 6.0.0 by @dependabot [bot] in #6965 build(deps): bump github/codeql-action from 4.31.6 to 4.31.9 by @dependabot [bot] in #6964 fix(deps): update version lib qs by @gabrieel1007 in #6969 build(deps): bump actions/checkout from 6.0.0 to 6.0.1 by @dependabot [bot] in #6963 build(deps): bump actions/setup-node from 6.0.0 to 6.1.0 by @dependabot [bot] in #6962 nominate @krzysdz to triage team by @bjohansebas in #6482 Polish HTML structure of the response in the res.redirect() function by @Bernice55231 in #5167 docs: fix JSDoc for req.accepts() return value and parameter format by @marcosmol204 in #6936 test: added unit tests for utils.compileETag to cover valid and invalid inputs by @sukdev24 in #6534 chore: remove benchmarks directory by @bjohansebas in #6992 feat: do not modify the Content-Type twice when sending strings by @bjohansebas in #6991 feat: Allow passing null or undefined as the value for options in app.render by @AkaHarshit in #6903 test: add test for normalizeType fallback when mime lookup fails by @Ayoub-Mabrouk in #6894 fix: search example to support Redis v4+ and Express 4/5 by @vinybrun in #6274 docs: Add @GroophyLifefor to the triage team by @bjohansebas in #6995 build(deps): bump actions/checkout from 6.0.1 to 6.0.2 by @dependabot [bot] in #7011 build(deps): bump actions/setup-node from 6.1.0 to 6.2.0 by @dependabot [bot] in #7012 build(deps): bump github/codeql-action from 4.31.9 to 4.32.0 by @dependabot [bot] in #7013 Remove duplicate tests in res.location and res.jsonp by @GroophyLifefor in #6996 fix: bump qs minimum to ^6.14.2 for CVE-2026-2391 by @davetashner in #7057 docs: fix README security policy by @pavan-sh in #7029 include edge case tests for res.type() by @IshitaSingh0822 in #7037 build(deps): bump github/codeql-action from 4.32.0 to 4.32.4 by @dependabot [bot] in #7072 build(deps): bump actions/download-artifact from 7.0.0 to 8.0.0 by @dependabot [bot] in #7073 build(deps): bump actions/upload-artifact from 6.0.0 to 7.0.0 by @dependabot [bot] in #7074 docs: replace dummy with placeholder in example comments by @samtuckerdavis in #7064 docs: remove dead link from Readme by @ayushshukla1807 in #7136 fix: update deprecated npm install docs URL in Readme.md by @Va"
+    },
+    "https://github.com/geoserver/geoserver": {
+      "url": "https://github.com/geoserver/geoserver/releases",
+      "fetched": "2026-12-13",
+      "text": "Releases · geoserver/geoserver · GitHub Skip to content You signed in with another tab or window. Reload to refresh your session. You signed out in another tab or window. Reload to refresh your session. You switched accounts on another tab or window. Reload to refresh your session. Dismiss alert Collapse sidebar Releases · geoserver/geoserver GeoServer 2.27.7 GeoServer 2.27.7 Compare Choose a tag to compare Sorry, something went wrong. Filter Loading Sorry, something went wrong. Uh oh! There was an error while loading. Please reload this page . No results found View all tags petersmythe released this 18 Oct 09:28 2.27.7 5e31e44 Release notes Bug GEOS-12100 Use SyncTaskExecutor to prevent deadlock in backup/restore tasklets Improvement GEOS-12099 GWC backup deadlock caused by DefaultTileLayerCatalog FileSystem GEOS-12127 Fix flaky tests causing non-deterministic CI failures GEOS-12154 Improve URL validation in SLD processing GEOS-12195 Refactoring of service resolution in Dispatcher GEOS-12199 Apply the catalog's entity resolver consistently to stored query parsing GEOS-12211 WPS: clean up GDAL configuration parsing GEOS-12219 Remove the gwc-sqlite community module GEOS-12222 JWT-Header: Improvements and documentation clarifications GEOS-12234 Report invalid connection settings when saving JDBC user/group, role and authentication services GEOS-12235 Centralize remote IP resolution into a servlet filter GEOS-12237 The style editor layer preview breaks with invalid chars in style names GEOS-12238 CSW: Clearer exception in DirectDownload invalid requests GEOS-12239 Read JDBC user and role property values as text. GEOS-12240 Clearer stored query error messages when query id is too long Task GEOS-12136 IOTestUtils.createRandomDirectory() replacing mkdir call to more recent java.nio.files API GEOS-12160 Add URL checks to wps-download-plugin GEOS-12259 [CVE-2026-120702] CSW DirectDownload served for layers where it is disabled GEOS-12264 [CVE-2026-120708] ACL Source IP rules bypass via X-Forwarded-For GEOS-12268 [CVE-2026-129294] Unauthenticated style management in OGC API Styles GEOS-12269 [CVE-2026-120707] GeoFence source IP rules bypass via X-Forwarded-For GEOS-12270 [CVE-2026-120703] JWT Headers community module roles header trusted without validation GEOS-12271 [CVE-2026-120710] Arbitrary file write via GeoWebCache FileRasterFilter ZIP update GEOS-12272 [CVE-2026-120706] Unauthenticated SSRF and file read via WPS inline VRT to native GDAL GEOS-12274 [CVE-2026-120709] Unauthenticated SSRF and file read via printing legend icon URL GEOS-12281 [CVE-2026-129293] Stored XSS via style name in style editor Layer Preview GEOS-12282 [CVE-2026-129244] WFS stored query exception discloses data directory path GEOS-12283 [CVE-2026-129242] Deserialization in JDBC user and role services allows administrator code execution GEOS-12284 [CVE-2026-129243] Service security rules bypassed with a prefixed service name such as x/WFS GEOS-12291 [CVE-2026-120701] Unauthenticated SSRF via WPS gs:DownloadMap GEOS-12292 [CVE-2026-120704] Remote code execution via SQLite JDBC extension loading in JDBC security services GEOS-12293 [CVE-2026-120705] Unauthenticated WFS GetFeatureById XML injection GEOS-12297 [CVE-2026-129240] Local file probing via file:// schemaLocation during strict schema validation Assets 2 Loading Uh oh! There was an error while loading. Please reload this page . GeoServer 3.0.2 GeoServer 3.0.2 Latest Latest Compare Choose a tag to compare Sorry, something went wrong. Filter Loading Sorry, something went wrong. Uh oh! There was an error while loading. Please reload this page . No results found View all tags jodygarnett released this 17 Oct 01:50 3.0.2 fe9d9b8 Release notes Bug GEOS-12053 OGCAPI Features unable to disable core or enable draft / community standards GEOS-12056 OGC API CQL conformance URIs are wrong GEOS-12123 Login failure in FIPS mode for GeoServerDigestPasswordEncoder GEOS-12143 Cannot create a tiled layer from the \"tile caching\" layer tab any longer GEOS-12159 ReprojectingFeatureCollection throws ClassCastException reprojecting per-feature geometry between two Geographic 3D CRSs GEOS-12172 Some testcases have overly verbose logging GEOS-12174 Blob store creation fails under containerd — missing depends-on on gwcBlobStoreAggregator GEOS-12191 GS3: TilesServiceInfoImpl and ImagesServiceInfoImpl both configure tiles.xml GEOS-12193 \"Encode coordinates measures\" gives different geometries per GML version GEOS-12200 GS3: Style Editor Color Helper layout broken GEOS-12206 WMTS Multidim operations (DescribeDomains/GetHistogram/...) do not honor datasecurity GEOS-12213 Changing the workspace of a WMS/WMTS cascaded store does not update its layers GEOS-12216 Datadir loader fails on cross-workspace resource references GEOS-12221 WPS Longitudinal Profile: compute distances on the ground GEOS-12225 Session ID rotates on every request when the admin password is still the default GEOS-12229 Backup and restore: after a job has been stopped, later backups and restores end STOPPED GEOS-12230 Backup and restore: a full restore loses cascaded WMS/WMTS layers and workspace layer groups, and can empty its own archive Improvement GEOS-10029 Use XML schema in applicationContext files GEOS-12154 Improve URL validation in SLD processing GEOS-12161 Align OGC API Maps to v1.0.0 GEOS-12163 Expose filtering in OGC API Maps GEOS-12170 Centralize CRS list management in across OGC APIs GEOS-12176 Encrypt URL parameters with AES instead of DES GEOS-12177 Do not hardcode algorithms in the security tests GEOS-12178 FIPS community module GEOS-12179 Name the keystore file after its format, and refuse a mismatched one GEOS-12182 Support Azure SAS token authentication for COG stores GEOS-12183 CSS can trigger a bean loading circularity during startup GEOS-12184 WCS Img coverage encoders subtly depend on gt-image GEOS-12187 GeoJSON vector tiles are empty when the layer is meta-tiled GEOS-12195 Refactoring of service resolution in Dispatcher GEOS-12198 Support single-tenant Microsoft Entra ID authentication GEOS-12199 Apply the catalog's entity resolver consistently to stored query parsing GEOS-12203 OIDC: let the identity provider assert the built-in \"admin\" account GEOS-12205 Support GDAL 3.12+ new Raster Attribute Table data types GEOS-12207 Layer preview feature info works poorly with long attribute names/values GEOS-12208 RAT table view does not scroll any longer GEOS-12209 Allow admins to request all layers from CSW endpoints GEOS-12211 WPS: clean up GDAL configuration parsing GEOS-12218 The print extension ships with a snapshot jar GEOS-12219 Remove the gwc-sqlite community module GEOS-12222 JWT-Header: Improvements and documentation clarifications GEOS-12231 Extension lookups take a global fair lock to read the JSONP setting GEOS-12234 Report invalid connection settings when saving JDBC user/group, role and authentication services GEOS-12235 Centralize remote IP resolution into a servlet filter GEOS-12236 Support conformance classes in OGC API Styles GEOS-12237 The style editor layer preview breaks with invalid chars in style names GEOS-12238 CSW: Clearer exception in DirectDownload invalid requests GEOS-12239 Read JDBC user and role property values as text. GEOS-12240 Clearer stored query e"
+    },
+    "https://github.com/grafana/grafana": {
+      "url": "https://github.com/grafana/grafana/releases",
+      "fetched": "2026-12-13",
+      "text": "Releases · grafana/grafana · GitHub Skip to content You signed in with another tab or window. Reload to refresh your session. You signed out in another tab or window. Reload to refresh your session. You switched accounts on another tab or window. Reload to refresh your session. Dismiss alert Collapse sidebar Releases · grafana/grafana 13.4.0 13.4.0 Latest Latest Compare Choose a tag to compare Sorry, something went wrong. Filter Loading Sorry, something went wrong. Uh oh! There was an error while loading. Please reload this page . No results found View all tags github-actions released this 08 Dec 15:30 v13.4.0 4382f47 This commit was created on GitHub.com and signed with GitHub’s verified signature . GPG key ID: B5690EEEBB952194 Verified Learn about vigilant mode . Download page What's new highlights Security Security: Fix CVE-2026-88965 Features and enhancements Alerting: Ignore Threshold expression evaluators in rule fingerprint #136385 , @yuri-tceretian AuthN: Fetch tenant quota settings (Enterprise) BrowseDashboards: Stop the request per selected search result #139695 , @Clarity-89 Combobox: Truncate clipped values with an ellipsis #135856 , @Clarity-89 Command palette: Ignore Shift+Enter for result activation #137579 , @Clarity-89 Dashboards: Keep ad hoc multi-value operators after a version restore, JSON save or discard #137380 , @nicwestvold Dashboards: Restore deleted dashboards when their legacy ID was taken #138152 , @Clarity-89 Data Source: Add series_limit option to fail Prometheus queries with too many series #137921 , @adamyeats Folders: Enable starred folders for all users #136846 , @Clarity-89 Folders: Remove the foldersAppPlatformAPI feature toggle #136936 , @Clarity-89 Git Sync: Track queue entries separately and exclude retry backoff #134741 , @ferruvich Home: Show your next on-call shift up to six months ahead #139206 , @Clarity-89 Homepage: Show the redesigned homepage to all users #136272 , @Clarity-89 Log Details Stack Trace: Add support to display full screen #137088 , @matyax Log Details: Fully deprecate displayed fields controls - #136291 #136332 , @matyax Log Line: Show in the list when a log line containts log-related fields or a stack trace #136039 , @matyax Logs Panel: Extract infinite scroll log line renderer for better performance #136345 , @matyax Logs Table: Show in the list when a log line containts log-related fields or a stack trace #136161 , @matyax Logs: Add support for infinite scrolling in the top direction #138121 , @matyax Middleware: Stop logging gzip warnings for 304 and 204 responses #136097 , @lazerg Notebooks: Open a new notebook from the kind registry in edit mode #139573 , @Clarity-89 Playlists: Add per-dashboard interval support #137146 , @evictorero Plugins: Preinstall Grafana Assistant Onboarding app #139549 , @svennergr Plugins: add callAppPluginProxy #137300 , @hugohaggmark Plugins: add getAppPluginHealth #136816 , @hugohaggmark Provisioning: Always create and maintain folder metadata #134727 , @ferruvich Provisioning: Don't prompt about unsaved changes when deleting a repository #139311 , @Clarity-89 Provisioning: Filter repository resources by type #137985 , @amalavet Provisioning: Preserve existing folder identities when creating children #137429 , @ferruvich Provisioning: Remove obsolete folder metadata flag plumbing #134728 , @ferruvich Provisioning: Retire provisioningFolderMetadata feature flag #134729 , @ferruvich Provisioning: Show live resource summary during initial sync #137553 , @ferruvich Provisioning: Stop the unsaved changes prompt after saving a new dashboard #139378 , @amalavet Provisioning: allow same-host URL change on connection-backed repositories #137070 , @MissingRoberto Query Editor: Promote queryEditorNext to GA #137627 , @Develer Server: Prefer the system time zone database over a bundled copy #139395 , @hairyhenderson Stars: Expose the stars service and star button to plugins #138612 , @Clarity-89 Stars: Show starred objects of other app platform kinds #136105 , @Clarity-89 Trace view: Show a collapsible summary for the erroring span #135276 , @joey-grafana Tracing: Deprecate Jaeger text-map propagation #139747 , @AshrithaSB Tracing: Deprecate the Jaeger exporter #139739 , @hairyhenderson Bug fixes (fix) Provisioning: Original dashboard should not be overriden after save as copy #139556 , @floriecai API server: Fix frontend crash when a discovery version has no resources #138984 , @Clarity-89 Dashboard Import: Fix importing v2 dashboards by Grafana.com ID #137389 , @nicwestvold Dashboards: Fix panic in v2 conversion for group by variables without a data source type #137555 , @leventebalogh Expressions: Set X-Grafana-From-Expr on data source requests #136342 , @nicwestvold Expressions: Skip empty data source queries that no expression uses #136665 , @nicwestvold Graphite: Resolve #A references in interpolateVariablesInQueries #136024 , @nicwestvold Homepage: Fix firing alerts failing to load for users in many teams #138866 , @Clarity-89 Provisioning: Fix bulk delete and move of provisioned search results #139712 , @Clarity-89 SQL Expressions: Interpolate each data source's queries together #134874 , @nicwestvold SQL Expressions: Keep every row from queries that return more than one frame type #136380 , @nicwestvold SQL Expressions: Return NULL from JSON functions, and isolate node panics #136341 , @nicwestvold Scopes: Fix removed scopes coming back on dashboards with scope-dependent variables #135784 , @ericrshields Unified search: Fix empty results when all query words are under 3 chars #137304 , @RafaelPaulovic Breaking changes Annotations: Drop deprecated alertId annotations query parameter and add support for alertUID #135813 , @khalilhaji Plugin development fixes & changes Collapse: Forward dat... Read more Assets 15 grafana-enterprise-rpi_13.4.0_47910217634_linux_arm-6.deb sha256:0706078b5294fad98fa94dee3151826338ba3ee3e53f4b63b5cb2d2ba6ea3b53 374 MB 2026-12-08T15:34:34Z grafana-enterprise_13.4.0_47910217634_linux_amd64.deb sha256:57b5a04a9108893f1fbf5cf0908930d74b93bdd94dd10056c789087d51259ece 415 MB 2026-12-08T15:34:25Z grafana-enterprise_13.4.0_47910217634_linux_amd64.rpm sha256:f22afbf95a4999960e6147a65ff1ee79ad7e27e16065bc12d0dfcddb67a19bf9 314 MB 2026-12-08T15:34:27Z grafana-enterprise_13.4.0_47910217634_linux_arm-7.deb sha256:93071054b314621cb9471320f4605b8b403dabf77c2db33a0a08c1f6dc6ebb38 374 MB 2026-12-08T15:34:44Z grafana-enterprise_13.4.0_47910217634_linux_arm64.deb sha256:a2c29dacf7441ed98d6348c0afdcadd083e397bcdd13b5d4aca3621c364448bf 377 MB 2026-12-08T15:34:28Z grafana-enterprise_13.4.0_47910217634_linux_arm64.rpm sha256:73b9b5e99a117cea466a1f4a45938ce8128efe27f25e5c09c7bcb8643e747285 291 MB 2026-12-08T15:34:31Z grafana-rpi_13.4.0_47910217634_linux_arm-6.deb sha256:44a34d1121dd48e90a6bf4826514b9d9d34484ca0be3a5e6dcc6401922b23439 353 MB 2026-12-08T15:34:10Z grafana-v13.4.0.spdx.json sha256:f850bdc2810cabf3811639a46a9760cd23d5b200df5642b322b8a9c260a127bc 3.56 MB 2026-12-08T20:05:16Z grafana_13.4.0_47910217634_linux_amd64.deb sha256:9166bed5a2579e2f03d21b346b39aca4a5ea9ff622427f47f2442b6d751d887d 392 MB 2026-12-08T15:34:10Z grafana_13.4.0_47910217634_linux_amd64.rpm sha256:2bf7008c1750ea9a1879e0214b73f107b0a0c1b21389b9640230eac84a6aba50 297 MB 2026-12-08T15:34:10Z"
+    },
+    "https://github.com/hashicorp/vault": {
+      "url": "https://github.com/hashicorp/vault/releases",
+      "fetched": "2026-12-13",
+      "text": "Releases · hashicorp/vault · GitHub Skip to content You signed in with another tab or window. Reload to refresh your session. You signed out in another tab or window. Reload to refresh your session. You switched accounts on another tab or window. Reload to refresh your session. Dismiss alert Collapse sidebar Releases · hashicorp/vault v2.2.2 v2.2.2 Latest Latest Compare Choose a tag to compare Sorry, something went wrong. Filter Loading Sorry, something went wrong. Uh oh! There was an error while loading. Please reload this page . No results found View all tags hc-github-team-es-release-engineering released this 12 Nov 00:08 v2.2.2 c56e7e6 This commit was created on GitHub.com and signed with GitHub’s verified signature . GPG key ID: B5690EEEBB952194 Verified Learn about vigilant mode . November 12, 2026 SECURITY: core/acl: Harden explicit deny rule evaluation by matching requested paths case-insensitively. CHANGES: auth/alicloud: Update plugin to v0.24.1 auth/cf: Update plugin to v0.24.1 auth/jwt: Update plugin to v0.27.2 auth/kerberos: Update plugin to v0.18.1 auth/oci: Update plugin to v0.22.1 core: Bump Go version to 1.27.4 core/acl: Fix an issue where explicit deny policy rules were not enforced against case variants of the denied path. Explicit deny rules now also match the requested path case-insensitively, subject to the usual rule specificity. For example, a deny on secret/data/example now also denies requests to secret/data/EXAMPLE . database/couchbase: Update plugin to v0.17.1 database/elasticsearch: Update plugin to v0.21.1 database/mongodbatlas: Update plugin to v0.18.1 database/redis: Update plugin to v0.9.1 database/snowflake: Update plugin to v0.17.1 proxy/agent: Custom plugins or integrations that return interactive HTML through Agent or Proxy will no longer render interactively in a browser. secrets/alicloud: Update plugin to v0.23.1 secrets/azure: Update plugin to v0.28.5+ent secrets/keymgmt: Update plugin to v0.20.2+ent secrets/mongodbatlas: Update plugin to v0.18.1 secrets/terraform: Update plugin to v0.15.1 IMPROVEMENTS: core: Include the namespace ID in mount setup failure logs core: Update github.com/go-jose/go-jose/v4 to v4.1.6 and golang.org/x/net to v0.62.0 ui: Show \"Never\" as the last Vault rotation on the LDAP role credentials page when a static role has not been rotated, instead of a date in year 0001. BUG FIXES: Transit (enterprise): Fix cache bug that led to non-zero auto_rotate_period values being written to the cache with managed keys agent/pki-external-ca (enterprise): Fix premature certificate reissuance on auto-auth re-authentication so certificate renewal respects percent_renew_before_expiry instead of being triggered by token updates. audit: Fixed a bug where Vault returned HTTP 500 when a large response (e.g. a PKI ?help=1 request) could not be written to a syslog audit device due to the OS Unix datagram socket size limit (EMSGSIZE / ENOBUFS). The syslog sink now splits oversized audit payloads into safe-sized chunks and retries transiently full socket buffers. audit: Fixes a panic that can occur when audit broker not initialized during teardown. auth/approle: Reject expired SecretIDs during login instead of relying on periodic tidy cleanup. auth/spiffe (enterprise): Fix an issue where renewable tokens were not being renewed core (enterprise): Fix a panic and partial namespace creation when the root agent-registry mount is unavailable core/census (enterprise): Fix the previous_month_complete census gauge reporting 0 in the first month after the billing start date auto-rolls, so the previous billing cycle's final client count is reported. core/plugin: Fix an issue where external secrets engine and auth plugins remained read-only after failing to load during startup or unseal. Operators can now restore the missing binary or registration and reload the plugin to resume writes without restarting Vault. core: Fix an issue where policy path matching could be inconsistent for requests that differ only by a trailing slash. identity: Use the reporting conflict resolver only while reloading in case-sensitive mode, to avoid collecting duplicates after unseal. pki-external-ca: Fix premature deletion of revoked certificate records during tidy; revoked orders are now retained until the certificate's NotAfter date rather than the ACME order expiry secrets/azure: Continue permanent application cleanup when the active application is already absent, allowing later cleanup attempts to retry the purge. secrets/azure: Retry transient Microsoft Graph 403/404 errors when adding newly created service principals to Azure groups. secrets/kv: Fixed an issue in KV v1 where writing a secret path containing consecutive slashes caused list operations to return \"/\" as a directory entry, producing an infinite loop in the Vault UI breadcrumb. tpm: tpm auth now respects the InsecureSkipVerify option ui: Fix the database overview page to list both dynamic and static roles and allow credential generation, and restore the Roles tab for users with only static-role permissions ui: fixes pagination on entities list table vault proxy: Support tpm method in the auto_auth block to match parity with agent. Assets 2 Loading Uh oh! There was an error while loading. Please reload this page . 4 people reacted v2.2.1 v2.2.1 Compare Choose a tag to compare Sorry, something went wrong. Filter Loading Sorry, something went wrong. Uh oh! There was an error while loading. Please reload this page . No results found View all tags hc-github-team-es-release-engineering released this 22 Oct 21:59 v2.2.1 0e7c41b This commit was created on GitHub.com and signed with GitHub’s verified signature . GPG key ID: B5690EEEBB952194 Verified Learn about vigilant mode . October 22, 2026 SECURITY: containers/alpine: Upgrade ca-certificates-bundle to 20261020-r0 to distrust eMudhra intermediate chains. containers/UBI: explicitly disallow emSign Root CA and Comodo AAA Services in the CA trust store to distrust eMudhra intermediate chains. core/policy: Fixed a cache-key collision vulnerability that could cause policy-name aliases to resolve to the immutable root policy. Root-policy aliases are now explicitly rejected at entity, group, token, authentication-response, and agent-registry policy assignment boundaries. Previously accepted root-equivalent policy aliases (e.g., \"./root\", \"a/../root\") are now rejected. CHANGES: core: Bump Go version to 1.27.3 to resolve CVE-2026-111943 . IMPROVEMENTS: agent: Add auto auth SPIFFE method. BUG FIXES: core/quotas (enterprise): Fixed a bug where role-based quotas would fail to determine roles where the role is stored as form-data . identity (enterprise): Fix updates to tpmgroup membership not taking effect on active node when the tpmgroup by-name endpoint is used for the update. Reads showed the change applied to storage, but the inmem index wasn't updated. identity/scim (enterprise): Fix POST /Users returning 409 instead of adopting an unmanaged entity whose name matches the userName , such as after unlink-entity . Adoption now depends only on the matching alias, and the name conflict check applies only when a new entity is created. managed-keys (enterprise): Fix wrapper error in using managed keys for MACs secrets/database/mssql: Safely quote database and us"
+    },
+    "https://github.com/keycloak/keycloak": {
+      "url": "https://github.com/keycloak/keycloak/releases",
+      "fetched": "2026-12-13",
+      "text": "Releases · keycloak/keycloak · GitHub Skip to content You signed in with another tab or window. Reload to refresh your session. You signed out in another tab or window. Reload to refresh your session. You switched accounts on another tab or window. Reload to refresh your session. Dismiss alert Collapse sidebar Releases · keycloak/keycloak nightly nightly Pre-release Pre-release Compare Choose a tag to compare Sorry, something went wrong. Filter Loading Sorry, something went wrong. Uh oh! There was an error while loading. Please reload this page . No results found View all tags keycloak-bot released this 27 Sep 02:22 nightly 94ec569 Validate authorization resource URI templates on every import path Every path that creates or imports resources now rejects a URI template the resource endpoints already reject, instead of only the resource endpoints enforcing it. Closes #55592 Signed-off-by: Stefan Guilhen <sguilhen@redhat.com> Assets 22 Loading Uh oh! There was an error while loading. Please reload this page . 49 people reacted 26.8.2 26.8.2 Latest Latest Compare Choose a tag to compare Sorry, something went wrong. Filter Loading Sorry, something went wrong. Uh oh! There was an error while loading. Please reload this page . No results found View all tags keycloak-bot released this 05 Nov 16:00 26.8.2 e514445 Upgrading Before upgrading refer to the migration guide for a complete list of changes. All resolved issues Security fixes #53061 [CVE-2026-92358 ] Cross-browser fallback proof survives successful account linking and self-service unlink organizations #53618 [CVE-2026-105305 ] Device Authorization Grant bypasses per-client minimum.acr.value enforcement authentication #53749 CVE-2026-107623 : OIDC DCR read-modify-write silently disables offline token revocation on backchannel logout oidc #53813 [CVE-2026-107889 ] Stored XSS on the login page via kcSanitize bypass authentication #54333 [CVE-2026-111497 ] Out-of-bounds write in bundled Brotli decoder dist/quarkus #54687 [CVE-2026-112201 ] Login-failure upsert trusts MySQL/MariaDB affected-row count #54688 [CVE-2026-112208 ] Account takeover via stale SSO_AUTH note in Organization identity-first login (reproduced on 26.8.1) #54689 [CVE-2026-110932 ] Keycloak <= 26.8.0 : Unauthenticated persistent disk exhaustion (theme gzip cache) #54690 [CVE-2026-107123 ] Unauthenticated DoS in Keycloak SAML endpoint #54691 [CVE-2026-107124 ] Session takeover by victim logout with injected id_token_hint #54692 [CVE-2026-107602 ] Unauthenticated CPU and worker-pool exhaustion (restart required) via SAML 1.1 KeyInfo parser loop on a legal ds:KeyName #54693 [CVE-2026-110931 ] Unauthenticated single-request JVM termination (OutOfMemoryError) via SAML 1.1 AuthorityBinding parser loop, incomplete fix of CVE-2026-7307 #54694 [CVE-2026-97367 ] DCR azp+sid claim substitution via User Property mappers allows Account REST victim session takeover — #YWH-PGM40475-313 #54695 [CVE-2026-97174 ] CIBA sub parameter injection causes attacker authentication to issue victim tokens — #YWH-PGM40475-289 #54696 [CVE-2026-114232 ] UMA user-managed permission resourceType field not validated — cross-owner resource access — #YWH-PGM40475-306 #54697 [CVE-2026-97847 ] Client manager can replace a sessionless token principal and take over the realm — #YWH-PGM40475-292 #54698 [CVE-2026-96547 ] DCR registration-time claim-path gap: attribute mappers forge realm_access.roles from user-editable fields #54699 [CVE-2026-96457 ] Group-admin DENY bypass via top-level move (GroupsResource, CVE-2026-9099 regression) #54700 [CVE-2026-96460 ] Token from token exchange can have unlimited expiration #54701 [CVE-2026-97848 ] [SECURITY] Protocol mapper with jsonType=JSON bypasses CVE-2026-16102 fix — duplicate resource_access claim in access token; forged resource_access in ID token, userinfo and introspection response #54702 [CVE-2026-109081 ] Principal with only create-client can inject a role into the realm default-roles — #YWH-PGM40475-290 #54703 [CVE-2026-93998 ] SAML adapter accepts assertions from the wrong configured issuer #54704 [CVE-2026-96453 ] kcadm custom truststores trust arbitrary self-signed certificates #54705 [CVE-2026-92857 ] Identity spoofing: a default-allowed DCR protocol mapper writes the reserved sub and aud claims #54706 [CVE-2026-103112 ] Account Takeover via Authentication Race #54707 [CVE-2026-97175 ] Unverified IdP email auto-linking enables account takeover #54708 [CVE-2026-96447 ] Stateless token preferred_username fallback enables identity rebinding after client recreation #54709 [CVE-2026-82965 ] SAML SOAP endpoint DoS via unbounded XML parsing on /realms/{realm}/protocol/saml/resolve #54710 [CVE-2026-96448 ] FGAP v2 composite-blind role mapping lets manage-users assign a wrapper containing realm-admin — #YWH-PGM40475-256 #54711 [CVE-2026-92855 ] Keycloak SAML Broker Accepts Holder-of-Key Assertions Without Proof of Key Possession #54712 [CVE-2026-92856 ] Keycloak SAML Identity Broker Ignores `ProxyRestriction`, Allowing Forbidden Downstream Assertion Issuance #54713 [CVE-2026-19688 ] Admin API missing audience check #54714 [CVE-2026-117691 ] SAML redirect binding signature bypass via percent-encoded parameter name (%53AMLResponse) — broker login as any user Weaknesses #50917 Realm client-session stats disclose hidden clients under FGAP v2 admin/fine-grained-permissions #52104 JWE key-management algorithm not validated against provisioned key algorithm on request object decryption oidc #53210 Harden PathMatcher URI normalization for leading dot segments and authority-less schemes authorization-services #53535 SAML SLO: unsigned client can impersonate victim SP via spoofed Issuer on back-channel SessionIndex logout saml #53815 Unverified broker email can satisfy an organization domain gate identity-brokering Enhancements #54184 Upgrade to Quarkus 3.40.1.1 dist/quarkus Bugs #44474 Keycloak Maximum Concurrent Session Limit is incorrectly registered as a login failure, triggering Keycloak's Brute Force protection authentication #51630 FGAP V2: isInternal denylist missing admin-permissions client allows delegated admin to update it admin/fine-grained-permissions #52870 Realm import: JSON representation migration fails with LazyInitializationException when a users file is present (regression in 26.3) import-export #52968 Much open UDP Sockets after some Time core #53238 Theme resources intermittently 404 on a cold gzip cache: `GzipResourceEncodingProvider` replaces the cached file non-atomically core #53507 Enhancement request suggestion in downstream documentation docs #53510 Github discussion reference should only be upstream docs #53612 BCFIPS imports only the first certificate from a multi-certificate PEM trust bundle core #53634 IdentityBrokerService fires duplicate error events and reflects user input in responses identity-brokering #53760 Concurreny issue in JAXPValidationUtil saml #53804 Operator Helm chart renders null version labels because Chart.yaml lacks appVersioN operator #53809 ISPN000427 timeout on distributed caches when entry lock is contended during topolog... Read more Assets 23 keycloak-26.8.2.tar.gz sha256:dd124787283918bc597628887168333465ee2a811a389e0003569e52be7e487f 166 MB 2026-11-05T15:59:56Z keycloak-26.8.2.tar.gz.asc sha2"
+    },
+    "https://github.com/libexpat/libexpat": {
+      "url": "https://github.com/libexpat/libexpat/releases",
+      "fetched": "2026-12-13",
+      "text": "Releases · libexpat/libexpat · GitHub Skip to content You signed in with another tab or window. Reload to refresh your session. You signed out in another tab or window. Reload to refresh your session. You switched accounts on another tab or window. Reload to refresh your session. Dismiss alert Collapse sidebar Releases · libexpat/libexpat 2.11.0 2.11.0 Latest Latest Compare Choose a tag to compare Sorry, something went wrong. Filter Loading Sorry, something went wrong. Uh oh! There was an error while loading. Please reload this page . No results found View all tags hartwork released this 23 Nov 18:07 R_2_11_0 This tag was signed with the committer’s verified signature . hartwork Sebastian Pipping GPG key ID: 96262ACFFBD3AEC6 Verified Learn about vigilant mode . bbdb35e This commit was created on GitHub.com and signed with GitHub’s verified signature . GPG key ID: B5690EEEBB952194 Verified Learn about vigilant mode . Blog post \"Expat 2.11.0 released, fixes three vulnerabilities and adds support for XML 1.0r5\" Original change log Assets 16 expat-2.11.0.tar.bz2 sha256:e4fad0deffe151dbb4ba23226211a4c607765bebfbe02772db3644a928482777 699 KB 2026-11-23T18:04:04Z expat-2.11.0.tar.bz2.asc sha256:f1ccf5eccb783face52df377c4b16257a05f13b849cb78795cf433d568a9aa53 870 Bytes 2026-11-23T18:04:06Z expat-2.11.0.tar.bz3 sha256:b680aae64c17c2848996d456137c0972e5b8284521549d6d9e00c825ad86fd8d 529 KB 2026-11-23T18:04:06Z expat-2.11.0.tar.bz3.asc sha256:085c343e45e3e5559f4b5cfcff3c37f8dc44822b193c2a505e80251a1e638490 870 Bytes 2026-11-23T18:04:07Z expat-2.11.0.tar.gz sha256:b3e3fcbb629e4d357a9cc0af5b146b85959bcf1cefe87e529d2c0a9234be737f 872 KB 2026-11-23T18:04:07Z expat-2.11.0.tar.gz.asc sha256:4af5fc1c08e7603b51d9d4a076f0dbfc53c13fdfc68eb9f000564ec09ebd4d0e 870 Bytes 2026-11-23T18:04:08Z expat-2.11.0.tar.lz sha256:27bb2c9d1d9d0e66b62a02d3df4397628dd209e089e09cab62c935c29370c2c9 545 KB 2026-11-23T18:04:09Z expat-2.11.0.tar.lz.asc sha256:b43cdf51395e871105f61abc1f9f9efb89c8cac5b1cacdddb5760aad84fbfc47 870 Bytes 2026-11-23T18:04:10Z expat-2.11.0.tar.xz sha256:61e7614b602201c28a189dafee78f5bceaee192bbde46a930752ff09cf5542fa 547 KB 2026-11-23T18:04:10Z expat-2.11.0.tar.xz.asc sha256:544259c7f1d6772f61c9b56eac0e5935e9f86b4cfbb53e2690ab9988cce781f1 870 Bytes 2026-11-23T18:04:11Z Source code (zip) 2026-11-23T14:41:22Z Source code (tar.gz) 2026-11-23T14:41:22Z Show all 16 assets Loading Uh oh! There was an error while loading. Please reload this page . 15 people reacted 2.10.0 2.10.0 Compare Choose a tag to compare Sorry, something went wrong. Filter Loading Sorry, something went wrong. Uh oh! There was an error while loading. Please reload this page . No results found View all tags hartwork released this 02 Nov 09:18 R_2_10_0 This tag was signed with the committer’s verified signature . hartwork Sebastian Pipping GPG key ID: 96262ACFFBD3AEC6 Verified Learn about vigilant mode . a70841d This commit was created on GitHub.com and signed with GitHub’s verified signature . GPG key ID: B5690EEEBB952194 Verified Learn about vigilant mode . Blog post \"Expat 2.10.0 released, fixes four vulnerabilities\" Original change log Assets 16 Loading Uh oh! There was an error while loading. Please reload this page . 6 people reacted 2.9.0 2.9.0 Compare Choose a tag to compare Sorry, something went wrong. Filter Loading Sorry, something went wrong. Uh oh! There was an error while loading. Please reload this page . No results found View all tags hartwork released this 05 Oct 16:39 R_2_9_0 This tag was signed with the committer’s verified signature . hartwork Sebastian Pipping GPG key ID: 96262ACFFBD3AEC6 Verified Learn about vigilant mode . a76b117 This commit was created on GitHub.com and signed with GitHub’s verified signature . GPG key ID: B5690EEEBB952194 Verified Learn about vigilant mode . Blog post \"Expat 2.9.0 released, fixes two vulnerabilities\" Original change log Assets 16 Loading Uh oh! There was an error while loading. Please reload this page . 2.8.5 2.8.5 Compare Choose a tag to compare Sorry, something went wrong. Filter Loading Sorry, something went wrong. Uh oh! There was an error while loading. Please reload this page . No results found View all tags hartwork released this 22 Sep 11:29 R_2_8_5 This tag was signed with the committer’s verified signature . hartwork Sebastian Pipping GPG key ID: 96262ACFFBD3AEC6 Verified Learn about vigilant mode . 4b3f0b0 This commit was created on GitHub.com and signed with GitHub’s verified signature . GPG key ID: B5690EEEBB952194 Verified Learn about vigilant mode . Blog post \"Expat 2.8.5 released, fixes vulnerability CVE-2026-93990\" Original change log Assets 16 Loading Uh oh! There was an error while loading. Please reload this page . 2.8.4 2.8.4 Compare Choose a tag to compare Sorry, something went wrong. Filter Loading Sorry, something went wrong. Uh oh! There was an error while loading. Please reload this page . No results found View all tags hartwork released this 31 Aug 13:40 R_2_8_4 This tag was signed with the committer’s verified signature . hartwork Sebastian Pipping GPG key ID: 96262ACFFBD3AEC6 Verified Learn about vigilant mode . 12cf0b1 This commit was created on GitHub.com and signed with GitHub’s verified signature . GPG key ID: B5690EEEBB952194 Verified Learn about vigilant mode . Blog post \"Expat 2.8.4 released, fixes 4 vulnerabilities\" Original change log Assets 14 Loading Uh oh! There was an error while loading. Please reload this page . 2.8.3 2.8.3 Compare Choose a tag to compare Sorry, something went wrong. Filter Loading Sorry, something went wrong. Uh oh! There was an error while loading. Please reload this page . No results found View all tags hartwork released this 10 Aug 22:08 R_2_8_3 This tag was signed with the committer’s verified signature . hartwork Sebastian Pipping GPG key ID: 96262ACFFBD3AEC6 Verified Learn about vigilant mode . 9281046 This commit was created on GitHub.com and signed with GitHub’s verified signature . GPG key ID: B5690EEEBB952194 Verified Learn about vigilant mode . Blog post \"Expat 2.8.3 released, fixes vulnerability CVE-2026-72522\" Original change log Assets 14 Loading Uh oh! There was an error while loading. Please reload this page . 2.8.2 2.8.2 Compare Choose a tag to compare Sorry, something went wrong. Filter Loading Sorry, something went wrong. Uh oh! There was an error while loading. Please reload this page . No results found View all tags hartwork released this 25 Jun 14:18 R_2_8_2 This tag was signed with the committer’s verified signature . hartwork Sebastian Pipping GPG key ID: 96262ACFFBD3AEC6 Verified Learn about vigilant mode . c61098d This commit was created on GitHub.com and signed with GitHub’s verified signature . GPG key ID: B5690EEEBB952194 Verified Learn about vigilant mode . Blog post \"Expat 2.8.2 released, fixes 13 vulnerabilities\" Original change log Assets 14 Loading Uh oh! There was an error while loading. Please reload this page . 2.8.1 2.8.1 Compare Choose a tag to compare Sorry, something went wrong. Filter Loading Sorry, something went wrong. Uh oh! There was an error while loading. Please reload this page . No results found View all tags hartwork released this 10 May 22:25 R_2_8_1 This tag was signed with the committer’s verified signature . hartwork Sebastian Pipping GPG key"
+    },
+    "https://github.com/moby/moby": {
+      "url": "https://github.com/moby/moby/releases",
+      "fetched": "2026-12-13",
+      "text": "Releases · moby/moby · GitHub Skip to content You signed in with another tab or window. Reload to refresh your session. You signed out in another tab or window. Reload to refresh your session. You switched accounts on another tab or window. Reload to refresh your session. Dismiss alert Collapse sidebar Releases · moby/moby v29.10.2 v29.10.2 Latest Latest Compare Choose a tag to compare Sorry, something went wrong. Filter Loading Sorry, something went wrong. Uh oh! There was an error while loading. Please reload this page . No results found View all tags thaJeztah released this 10 Dec 21:46 docker-v29.10.2 This tag was signed with the committer’s verified signature . thaJeztah Sebastiaan van Stijn GPG key ID: 76698F39D527CE8C Verified Learn about vigilant mode . d47b472 This commit was created on GitHub.com and signed with GitHub’s verified signature . GPG key ID: B5690EEEBB952194 Verified Learn about vigilant mode . 29.10.2 For a full list of pull requests and changes in this release, refer to the relevant GitHub milestones: docker/cli, 29.10.2 milestone moby/moby, 29.10.2 milestone Security CVE-2026-115540 Fix Windows junction handling in scoped path resolution by updating moby/sys/symlink to v0.3.1. GHSA-336h-j2jj-g2qg . moby/moby#54427 , docker/cli#7602 Enable hybrid post-quantum TLS key exchange by default for connections made by the Docker CLI. docker/cli#7581 Update Go runtime to 1.27.5 . moby/moby#54394 , docker/cli#7583 Update golang.org/x/crypto to v0.60.0, which includes security fixes for SSH certificate validation and sanitization of peer-controlled strings. moby/moby#54401 Update golang.org/x/net to v0.64.0. moby/moby#54401 , docker/cli#7589 CVE-2026-97044 Fix excessive CPU usage when converting Unicode hostnames to ASCII. GHSA-h87h-c7mg-j78c CVE-2026-97047 Fix excessive CPU usage when processing HTTP/2 trailers. GHSA-2r57-3jv8-m8j5 Update gRPC to v1.85.1, which includes a security fix for a resource leak when rejecting RPCs through a server-side tap handler. moby/moby#54415 Update BuildKit to v0.35.2 , which includes fixes for the following vulnerabilities. moby/moby#54425 CVE-2026-147367 Prevent temporary file writes outside the BuildKit state directory during local source transfers. GHSA-43mw-2ggh-m759 CVE-2026-147368 Prevent writes outside the BuildKit state directory through invalid local source entries. GHSA-vwjg-v86h-w7hx CVE-2026-147362 Prevent daemon crashes caused by invalid frontend source policies. GHSA-5xgc-gv33-27m7 CVE-2026-147363 Prevent daemon crashes when decoding malformed protobuf map entries. GHSA-jhrp-65gh-wmqg CVE-2026-147364 Prevent daemon crashes when processing invalid OpenTelemetry trace data. GHSA-8xhm-pfx2-vgm2 CVE-2026-147365 Prevent build cache poisoning caused by ambiguous Git references. GHSA-2mhm-hpgm-wp93 CVE-2026-147366 Prevent build cache poisoning and incorrect signature verification caused by inconsistent Git tag metadata. GHSA-9524-c648-7r6j CVE-2026-147369 Prevent daemon crashes caused by invalid LLB mount operations. GHSA-629v-58qm-3gw6 CVE-2026-148832 Reject unsigned content appended to signed Git tag messages. GHSA-q3w6-f9jc-6rqw Bug fixes and enhancements Fix error reporting for failed HTTP connection upgrades, preserving the daemon's error message and error classification. docker/cli#7600 Fix spurious connection errors when canceling streaming API requests with Go 1.27.2 and later. docker/cli#7600 Update containerd (static binaries) to v2.4.3 . moby/moby#54423 Restore Windows junction handling. docker/cli#7599 Rootless Update RootlessKit to v3.4.0 . moby/moby#54409 Assets 2 Loading Uh oh! There was an error while loading. Please reload this page . 4 people reacted 0 Join discussion client/v0.6.4 client/v0.6.4 Compare Choose a tag to compare Sorry, something went wrong. Filter Loading Sorry, something went wrong. Uh oh! There was an error while loading. Please reload this page . No results found View all tags thaJeztah released this 10 Dec 10:59 client/v0.6.4 This tag was signed with the committer’s verified signature . thaJeztah Sebastiaan van Stijn GPG key ID: 76698F39D527CE8C Verified Learn about vigilant mode . 79882c4 This commit was created on GitHub.com and signed with GitHub’s verified signature . GPG key ID: B5690EEEBB952194 Verified Learn about vigilant mode . 0.6.4 Changelog Fix error reporting for failed HTTP connection upgrades, preserving the daemon's error message and error classification. #54325 Fix spurious connection errors when canceling streaming API requests with Go 1.27.2 and later. #54320 Deprecate unused utility functions in the pkg/progress package. #54199 Update the minimum Go version to Go 1.25. #54198 Update the API module dependency to v1.57.1 . Various test improvements and internal cleanups. #54198 Assets 2 Loading Uh oh! There was an error while loading. Please reload this page . 1 person reacted api/v1.57.1 api/v1.57.1 Compare Choose a tag to compare Sorry, something went wrong. Filter Loading Sorry, something went wrong. Uh oh! There was an error while loading. Please reload this page . No results found View all tags thaJeztah released this 10 Dec 10:36 api/v1.57.1 This tag was signed with the committer’s verified signature . thaJeztah Sebastiaan van Stijn GPG key ID: 76698F39D527CE8C Verified Learn about vigilant mode . 715acec This commit was created on GitHub.com and signed with GitHub’s verified signature . GPG key ID: B5690EEEBB952194 Verified Learn about vigilant mode . 1.57.1 Changelog Document that available logging drivers may differ between daemons. #54285 , #54397 Add missing rollback states to Service.UpdateStatus and update the documentation for historical API versions. #54380 , #54381 Document the PreviousSpec field of Service . #54324 Fix ContainerTopResponse examples in the API documentation. #54340 Assets 2 Loading Uh oh! There was an error while loading. Please reload this page . 1 person reacted v29.10.1 v29.10.1 Compare Choose a tag to compare Sorry, something went wrong. Filter Loading Sorry, something went wrong. Uh oh! There was an error while loading. Please reload this page . No results found View all tags thaJeztah released this 24 Nov 21:49 docker-v29.10.1 This tag was signed with the committer’s verified signature . thaJeztah Sebastiaan van Stijn GPG key ID: 76698F39D527CE8C Verified Learn about vigilant mode . 54cd494 This commit was created on GitHub.com and signed with GitHub’s verified signature . GPG key ID: B5690EEEBB952194 Verified Learn about vigilant mode . 29.10.1 For a full list of pull requests and changes in this release, refer to the relevant GitHub milestones: docker/cli, 29.10.1 milestone moby/moby, 29.10.1 milestone Security This release includes fixes for multiple security vulnerabilities affecting Docker Engine and related components. CVE-2026-135844 Fix unbounded reads when parsing user, group, and ID mapping files GHSA-ffh6-8jcg-cjmw CVE-2026-135124 A process in a running container could make a read-only bind mount writable while docker cp copied files into the container, letting the copied files modify the host directory behind that mount GHSA-vfmq-r373-x89f Bug fixes and enhancements Fix image builds failing with \"http: invalid Read on closed Body\" when uploading a buid context with Expect: 100-continue header. moby/moby#"
+    },
+    "https://github.com/mongodb/node-mongodb-native": {
+      "url": "https://github.com/mongodb/node-mongodb-native/releases",
+      "fetched": "2026-12-13",
+      "text": "Releases · mongodb/node-mongodb-native · GitHub Skip to content You signed in with another tab or window. Reload to refresh your session. You signed out in another tab or window. Reload to refresh your session. You switched accounts on another tab or window. Reload to refresh your session. Dismiss alert Collapse sidebar Releases · mongodb/node-mongodb-native v7.10.0 v7.10.0 Latest Latest Compare Choose a tag to compare Sorry, something went wrong. Filter Loading Sorry, something went wrong. Uh oh! There was an error while loading. Please reload this page . No results found View all tags github-actions released this 03 Dec 22:35 v7.10.0 e2e8944 This commit was created on GitHub.com and signed with GitHub’s verified signature . GPG key ID: B5690EEEBB952194 Verified Learn about vigilant mode . 7.10.0 (2026-12-03) The MongoDB Node.js team is pleased to announce version 7.10.0 of the mongodb package! Release Notes AI agent identifier now in client handshake metadata The Node.js driver now includes additional runtime environment details, including AI agent information, when connecting to MongoDB. This provides better visibility into the applications and environments using the driver. Metadata truncation order fixed We have updated the preference for what data is included, and the order in which it is inserted in handshake metadata between the driver and the server, when there is not enough room to fit everything. Features NODE-7875 : environment variables in the handshake metadata (#5052 ) (1721c9a ) Documentation Reference API Changelog We invite you to try the mongodb library immediately, and report any issues to the NODE project . Assets 4 Loading Uh oh! There was an error while loading. Please reload this page . v7.9.1 v7.9.1 Compare Choose a tag to compare Sorry, something went wrong. Filter Loading Sorry, something went wrong. Uh oh! There was an error while loading. Please reload this page . No results found View all tags github-actions released this 19 Nov 16:38 v7.9.1 7a75a3c This commit was created on GitHub.com and signed with GitHub’s verified signature . GPG key ID: B5690EEEBB952194 Verified Learn about vigilant mode . 7.9.1 (2026-11-19) The MongoDB Node.js team is pleased to announce version 7.9.1 of the mongodb package! Release Notes Warning Node Driver versions before 7.9.1 are affected by a security issue related to NUL characters in PLAIN authentication credentials changing the identity that the server authenticates (CVE-2026-129929 ). Users are encouraged to upgrade to the fixed version or mitigate as soon as possible. Applications that use PLAIN authentication in affected versions can avoid this issue by rejecting any credentials that contains a NUL character (\\0 , or %00 in a connection string) before passing it to MongoClient . Warning Node Driver versions from 4.0.0 before 7.9.1 are affected by a security issue where credentials and other values from the connection string can appear in cleartext in error messages and in logged representations of the client (CVE-2026-129930 ). Users are encouraged to upgrade to the fixed version or mitigate as soon as possible. Applications on affected versions can reduce their exposure by passing the username and password through the auth option instead of the connection string, and by not writing errors thrown by MongoClient , or the client and its options , to logs. MongoClient now throws when the credentials for PLAIN authentication contains a NUL character A NUL character separates the fields of the PLAIN message (RFC 4616 ), so it cannot be part of a username or password. Now, credentials that contains a NUL character, whether they come from the connection string or from the options object, make the MongoClient constructor throw before any authentication command is sent to the server. Other authentication mechanisms are not affected. // Now fails: // throws! const client = new MongoClient ( 'mongodb://ldap.example.com' , { authMechanism : 'PLAIN' , auth : { username : 'user\\0name' , password : process . env . PASSWORD } } ) ; // also throws: // 'mongodb://user%00name:[password@ldap.example.com](mailto:password@ldap.example.com)/?authMechanism=PLAIN' Errors and logged representations no longer include values from the connection string A note on previous behavior Connection string components that the driver rejected from bad connection strings are often written to an application log along with the error. Example #1: A connection string which is malformed, but has a host which is indistinguishable from credentials (e.g: mongodb://user1:12345 ). In this case, connection string parsing would pass, but the connection would fail. Example #2: A credential may be malformed, but fail parsing entirely (e.g: mongodb://user:MyS3cr3t ). This would fail parsing, and would throw an error with the user input. New behavior A specification change for preventing credential disclosure (which the driver now enforces) has been added to define rules which governs logging and displaying in errors, connection string related values. This change applies a limited-trust policy for how the driver treats logging connection string components and user input. This enforces logging redactions, omissions of values from errors and favours internally-known option keys when logging. Now, errors raised while parsing the connection string do not contain text taken from it: An invalid value for an option is no longer included in the error. The option is still named, using the driver's own internal spelling. // Before: MongoInvalidArgumentError: URI opton \"MAXPOOLSIZE\" cannot appear more than once in the connection string // After: MongoInvalidArgumentError: URI option \"maxPoolSize\" cannot appear more than once in the connection string new MongoClient ( 'mongodb://localhost/?MAXPOOLSIZE=1&MAXPOOLSIZE=2' ) // Before: MongoParseError: Expected maxPoolSize to be stringified int value, got: hello // After: MongoParseError: Expected maxPoolSize to be stringified int value new MongoClient ( 'mongodb://localhost/?MAXPOOLSIZE=hello' ) An unsupported option in the connection string is reported by its position among the options instead of by name. // Before: MongoParseError: option notanoption is not supported // Now: MongoParseError: connection string contains unsupported options, at position: 2 new MongoClient ( 'mongodb://localhost/?tls=true&notAnOption=1' ) ; A host that cannot be parsed is no longer included in the error or in its cause . // Before: MongoRuntimeError: Unable to parse user:pa55word with URL // Now: MongoRuntimeError: Unable to parse host with URL new MongoClient ( 'mongodb://user:pa55word' ) ; Note Applications that match on the text of these errors need to be updated. The following are also replaced with <redacted> when the client, its options, or its credentials are passed to console.log , util.inspect or JSON.stringify . The values themselves are unchanged and can still be read from client.options . username password proxyUsername proxyPassword authMechanismProperties.AWS_SESSION_TOKEN tlsCertificateKeyFilePassword Bug Fixes NODE-7799 : keep credential values out of errors and option output (74ac2bb ) NODE-7828 : reject NUL characters in PLAIN credentials (9796332 ) Documentation Reference API Changelog We invite you to try the mongodb"
+    },
+    "https://github.com/nginx/nginx": {
+      "url": "https://github.com/nginx/nginx/releases",
+      "fetched": "2026-12-13",
+      "text": "Releases · nginx/nginx · GitHub Skip to content You signed in with another tab or window. Reload to refresh your session. You signed out in another tab or window. Reload to refresh your session. You switched accounts on another tab or window. Reload to refresh your session. Dismiss alert Collapse sidebar Releases · nginx/nginx release-1.31.11 release-1.31.11 Latest Latest Compare Choose a tag to compare Sorry, something went wrong. Filter Loading Sorry, something went wrong. Uh oh! There was an error while loading. Please reload this page . No results found View all tags arut released this 09 Dec 15:55 release-1.31.11 e9b917e nginx-1.31.11 mainline version has been released, with vulnerability fixes for use-after-free when discarding request body (CVE-2026-137663 ), segmentation fault in TLS 1.3 keepalive connections (CVE-2026-141128 ), buffer overflow when using underscores_in_headers (CVE-2026-141132 ), memory disclosure via $document_root (CVE-2026-141133 ), use-after-free in HTTP/3 with OCSP (CVE-2026-141135 ), and buffer overflow in the ngx_http_mp4_module (CVE-2026-141138 ). See official CHANGES on nginx.org. What's Changed Version bump by @pluknet in #2027 resolver: limits for name length in DNS queries and responses by @pluknet in #1858 Validated buffer sizes in send chain callbacks by @arut in #2032 Core: fixed reading past an empty string in ngx_test_full_name() by @bompus in #1837 Resolver: avoid signed overflow assembling values from DNS responses by @mreiden in #1680 HTTP/2: fixed handling of INITIAL_WINDOW_SIZE with exceeding delta by @pluknet in #2033 QUIC: fixed truncation of unknown transport parameter IDs by @nitin9977 in #1958 SSL: workaround for SSL_get_negotiated_group() with no session by @anuj1520 in #2047 Mail: fixed worker_shutdown_timeout during Auth-Wait by @VadimZhestikov in #1883 QUIC: shared a zero-length client connection id between paths by @VadimZhestikov in #1950 QUIC: avoided using a path retired during packet handling. by @VadimZhestikov in #1634 QUIC: avoid updating connection address for a backup path by @VadimZhestikov in #1882 Avoid discarding body in subrequests by @arut 0cc54fb SSL: fixed handling of event handlers overwritten by the application by @arut 3a78ba9 Variables: avoid relinking when looking up unknown headers by @pluknet f6f56c2 Fixed copying names with null characters by @arut 6e3fa7d QUIC: disabled connection reuse while in SSL handshake by @arut c8cc6db Mp4: fixed heap buffer overflow on truncated atom headers by @dhivadhiva in #2020 2ca0dc1 New Contributors @bompus made their first contribution in #1837 @mreiden made their first contribution in #1680 @anuj1520 made their first contribution in #2047 Full Changelog : release-1.31.10...release-1.31.11 Contributors bompus, arut, and 6 other contributors Assets 6 Loading Uh oh! There was an error while loading. Please reload this page . 3 people reacted release-1.30.9 release-1.30.9 Compare Choose a tag to compare Sorry, something went wrong. Filter Loading Sorry, something went wrong. Uh oh! There was an error while loading. Please reload this page . No results found View all tags arut released this 09 Dec 16:05 release-1.30.9 21dca23 nginx-1.30.9 stable version has been released, with vulnerability fixes for use-after-free when discarding request body (CVE-2026-137663 ), segmentation fault in TLS 1.3 keepalive connections (CVE-2026-141128 ), buffer overflow when using underscores_in_headers (CVE-2026-141132 ), memory disclosure via $document_root (CVE-2026-141133 ), use-after-free in HTTP/3 with OCSP (CVE-2026-141135 ), and buffer overflow in the ngx_http_mp4_module (CVE-2026-141138 ). See official CHANGES on nginx.org. What's Changed Avoid discarding body in subrequests by @arut 0cc54fb SSL: fixed handling of event handlers overwritten by the application by @arut 3a78ba9 Variables: avoid relinking when looking up unknown headers by @pluknet f6f56c2 Fixed copying names with null characters by @arut 6e3fa7d QUIC: disabled connection reuse while in SSL handshake by @arut c8cc6db Mp4: fixed heap buffer overflow on truncated atom headers by @dhivadhiva in #2020 2ca0dc1 Full Changelog : release-1.30.8...release-1.30.9 Contributors arut, dhivadhiva, and pluknet Assets 6 Loading Uh oh! There was an error while loading. Please reload this page . 21 people reacted release-1.31.10 release-1.31.10 Compare Choose a tag to compare Sorry, something went wrong. Filter Loading Sorry, something went wrong. Uh oh! There was an error while loading. Please reload this page . No results found View all tags pluknet released this 23 Nov 15:39 release-1.31.10 6c42fae nginx-1.31.10 mainline version has been released, with a fix for excessive CPU usage vulnerability when using ssl_early_data (CVE-2026-132779 ). What's Changed Version bump by @pluknet in #2003 Full Changelog : release-1.31.9...release-1.31.10 Contributors pluknet Assets 6 Loading Uh oh! There was an error while loading. Please reload this page . 23 people reacted release-1.30.8 release-1.30.8 Compare Choose a tag to compare Sorry, something went wrong. Filter Loading Sorry, something went wrong. Uh oh! There was an error while loading. Please reload this page . No results found View all tags pluknet released this 23 Nov 15:37 release-1.30.8 07c14df nginx-1.30.8 stable version has been released, with a fix for excessive CPU usage vulnerability when using ssl_early_data (CVE-2026-132779 ). Full Changelog : release-1.30.7...release-1.30.8 Assets 6 Loading Uh oh! There was an error while loading. Please reload this page . 5 people reacted release-1.31.9 release-1.31.9 Compare Choose a tag to compare Sorry, something went wrong. Filter Loading Sorry, something went wrong. Uh oh! There was an error while loading. Please reload this page . No results found View all tags pluknet released this 18 Nov 15:54 release-1.31.9 c2c4470 nginx-1.31.9 mainline version has been released, with vulnerability fixes for use-after-free in resolver (CVE-2026-123634 ), memory corruption in HTTP/2 flow control (CVE-2026-123007 ), use-after-free in HTTP/3 (CVE-2026-121810 ), use-after-free in HTTP/2 (CVE-2026-123633 ), infinite loop while reading client request body over TLS 1.3 (CVE-2026-118899 ), use-after-free in mail proxy module (CVE-2026-113425 ), NULL pointer dereference when using PROXY protocol version 2 (CVE-2026-120993 ), buffer overflow when using alias with try_files (CVE-2026-125283 ), SNI bypass in client certificate validation in stream module (CVE-2026-120967 ), and insufficient validation in stream ssl_preread module (CVE-2026-123640 ). See official CHANGES on nginx.org. Below is a release summary generated by GitHub. What's Changed Version bump by @arut in #1891 Limit conn: fixed counter leak on memory allocation errors by @dekobon in #1869 Proxy: use zero Content-Length while discarding request body by @dekobon in #1862 Core: made initgroups() failures fatal by @VadimZhestikov in #1833 SSL: explicitly clear the session staging buffer by @ac000 in #1812 HTTP/3: fix QPACK static table values to match RFC 9204 by @Nexory in #1895 Disabled handling of headers without a colon by @VadimZhestikov in #1904 Fixed $cookie_ after a cookie without a name by @VadimZhestikov in #1910 Control API: fixed handling of oversized requests by @daew"
+    },
+    "https://github.com/nodejs/node": {
+      "url": "https://github.com/nodejs/node/releases",
+      "fetched": "2026-12-13",
+      "text": "Releases · nodejs/node · GitHub Skip to content You signed in with another tab or window. Reload to refresh your session. You signed out in another tab or window. Reload to refresh your session. You switched accounts on another tab or window. Reload to refresh your session. Dismiss alert Collapse sidebar Releases · nodejs/node 2026-12-09, Version 27.0.0-alpha.0.3.0 (Alpha), @aduh95 2026-12-09, Version 27.0.0-alpha.0.3.0 (Alpha), @aduh95 Latest Latest Compare Choose a tag to compare Sorry, something went wrong. Filter Loading Sorry, something went wrong. Uh oh! There was an error while loading. Please reload this page . No results found View all tags aduh95 released this 09 Dec 23:40 v27.0.0-alpha.0.3.0 This tag was signed with the committer’s verified signature . aduh95 Antoine du Hamel GPG key ID: 20B1A390B168D356 Verified Learn about vigilant mode . d2d58e4 This commit was created on GitHub.com and signed with GitHub’s verified signature . GPG key ID: B5690EEEBB952194 Verified Learn about vigilant mode . Notable Changes [59423cb957 ] - (SEMVER-MINOR) crypto : add diagnostics channel for asymmetric operations (James M Snell) #68038 [a72683bbee ] - (SEMVER-MINOR) doc : describe auditing traditional and post-quantum crypto use (James M Snell) #68038 [b0f09ee36f ] - (SEMVER-MINOR) esm : unflag --experimental-import-text (Chengzhong Wu) #67778 [a31358b942 ] - (SEMVER-MINOR) fs : add static Stats.isStats() method (Livia Medeiros) #67716 [26af94eabb ] - (SEMVER-MINOR) http : add timeout option to server.close() (Guilherme Araújo) #67851 [43105fb1f2 ] - (SEMVER-MINOR) http : add 'sendingHeaders' event for response header manipulation (Sebastian Beltran) #63996 [756a08c801 ] - (SEMVER-MINOR) http2 : add signal to compat request (Yuya Inoue) #67774 [16e0bfb47e ] - (SEMVER-MINOR) net : include 0.0.0.0/8 and ::/128 in BlockList.PRIVATE_RANGES (Sash) #65204 [816ee3047c ] - (SEMVER-MINOR) net : expose peer name of pipe connections (Guy Bedford) #67402 [1fc5cc846d ] - (SEMVER-MINOR) src : forward signals to node --run scripts (Guilherme Araújo) #67736 [3c51ba4cd6 ] - (SEMVER-MINOR) src : fix node_report stacks to include last frame (James M Snell) #67715 [b64a2d3f08 ] - (SEMVER-MINOR) src : add option to hide internal stack frames (James M Snell) #67715 [2b7f408829 ] - (SEMVER-MINOR) src : add MakeCallback() taking an Environment (Nigro Simone) #66510 [47e972a589 ] - (SEMVER-MINOR) tls : add tlsSocket.getNegotiatedGroup() (James M Snell) #67994 [b3fbab126b ] - (SEMVER-MINOR) tls : add diagnostics channels for handshakes and contexts (James M Snell) #68038 [2cd67e0f35 ] - (SEMVER-MINOR) tls : add tls.getGroups() (James M Snell) #67992 [ff4055bf48 ] - (SEMVER-MINOR) tls : add --tls-groups command-line option (James M Snell) #67993 [ee246e2016 ] - (SEMVER-MINOR) url : add experimental URLPatternList (Yagiz Nizipli) #67807 [897e6eb39e ] - (SEMVER-MINOR) v8 : add heap profiling setSampleInterval (Ilyas Shabi) #67626 Commits [b8d4407409 ] - async_hooks : avoid extra frame copies in AsyncLocalStorage.run() (Gürgün Dayıoğlu) #67396 [8593b2ab67 ] - benchmark : prefer tmpdir.resolve() over path.join(tmpdir.path, ...) (Livia Medeiros) #67787 [a6b681a9a5 ] - build : add --shared-v8-zlib to share the zlib copy in V8 (Joyee Cheung) #67828 [d0f599a984 ] - build : delay-load rarely used system DLLs on Windows (Alexandre Zollinger Chohfi) #67098 [62bd6a53d3 ] - build : add synchronization.lib to crates build on Windows (René) #67590 [6eaa06d1b4 ] - build, doc : move to redesign (Aviv Keller) #66713 [041c965433 ] - build,deps : fix OpenSSL CLI header copy (Filip Skokan) #67941 [7ba1318644 ] - crypto : avoid prompts when parsing public PEM (Filip Skokan) nodejs-private/node-private#1075 [59423cb957 ] - (SEMVER-MINOR) crypto : add diagnostics channel for asymmetric operations (James M Snell) #68038 [7263f9eb42 ] - crypto : accept DTLS 1.3 PSK in verifyPeerCertificate (James M Snell) #67837 [ecdc4dbff5 ] - crypto : make X509 AKI & SKI generation consistently reject empty input (Tim Perry) #67781 [45cfd50bf9 ] - crypto : don't allow null in generated cert subjects, matching SANs (Tim Perry) #67781 [94185ee1e6 ] - deps : update googletest to d8a8cd5ba501883131dfe41e39ee33759371b6e0 (Node.js GitHub Bot) #68031 [339ce93611 ] - deps : update zlib to 1.4-6c58acf (Node.js GitHub Bot) #68032 [2850c9e20b ] - deps : update simdjson to 5.4.1 (Node.js GitHub Bot) #68034 [9fe35d1e71 ] - deps : update libffi to 3.8.3 (Node.js GitHub Bot) #68033 [87e3d76372 ] - deps : update undici to 8.14.1 (Node.js GitHub Bot) #68014 [85bda192ff ] - deps : update llhttp to 9.5.0 (Node.js GitHub Bot) #68035 [4a2fd6959c ] - deps : update corepack to 0.37.0 (Node.js GitHub Bot) #68030 [ebb924482e ] - deps : update archs files for openssl-4.1.1 (Node.js GitHub Bot) #67949 [4ee70cd1ad ] - deps : upgrade openssl sources to openssl-4.1.1 (Node.js GitHub Bot) #67949 [d6fb922e73 ] - deps : update libffi to 3.8.2 (Node.js GitHub Bot) #67859 [b7242e7bcd ] - deps : update zlib to 1.4-02826db (Node.js GitHub Bot) #67858 [070d092766 ] - deps : update simdjson to 5.3.0 (Node.js GitHub Bot) #67860 [41bce79cc5 ] - deps : update undici to 8.14.0 (Node.js GitHub Bot) #67862 [682277fe89 ] - diagnostics_channel : skip empty DisposableStack (Ilyas Shabi) #67836 [a793284ec7 ] - dns : do not deny queries in permission audit mode (Rafael Gonzaga) #67905 [bbe1213b45 ] - dns : propagate ares_dns_write() failure status (Lazizbek Ergashev) #67044 [a72683bbee ] - (SEMVER-MINOR) doc : describe auditing traditional and post-quantum crypto use (James M Snell) #68038 [c79c2c04d8 ] - doc : fix stripTypeScriptTypes sourceUrl example output (vansharora21) #68025 [7bb3f0a10c ] -... Read more Assets 2 Loading Uh oh! There was an error while loading. Please reload this page . 10 people reacted 2026-12-09, Version 26.15.0 'Lithium' (LTS), @aduh95 2026-12-09, Version 26.15.0 'Lithium' (LTS), @aduh95 Compare Choose a tag to compare Sorry, something went wrong. Filter Loading Sorry, something went wrong. Uh oh! There was an error while loading. Please reload this page . No results found View all tags aduh95 released this 09 Dec 08:56 v26.15.0 This tag was signed with the committer’s verified signature . aduh95 Antoine du Hamel GPG key ID: 20B1A390B168D356 Verified Learn about vigilant mode . d818f1a This commit was signed with the committer’s verified signature . aduh95 Antoine du Hamel GPG key ID: 20B1A390B168D356 Verified Learn about vigilant mode . This is a security release. Notable Changes (CVE-2026-143941 ) http2: keep FileHandle alive during in-flight reads (Paolo Insogna) – High (CVE-2026-143942 ) tls: reset authorized when renegotiating (Tim Perry) – High (CVE-2026-143943 ) tls: handle bracketed IPv6 server identities (Paolo Insogna) – High (CVE-2026-143948 ) crypto: avoid prompts when parsing public PEM (Filip Skokan) – High (CVE-2026-143884 ) http2: detect termination after GOAWAY is sent (Antoine du Hamel) – Medium (CVE-2026-143936 ) http2: retain inbound DATA memory until consumed (Paolo Insogna) – Medium (CVE-2026-143937 ) tls: disable resumption for PSK servers with no session id context (Paolo Insogna) – Medium (CVE-2026-143938 ) tls: treat an explicit empty ca list as own trust store (Paolo Insogna) – Medium (CVE-2026-143940 ) tls: apply crl of a cert"
+    },
+    "https://github.com/opencontainers/runc": {
+      "url": "https://github.com/opencontainers/runc/releases",
+      "fetched": "2026-12-13",
+      "text": "Releases · opencontainers/runc · GitHub Skip to content You signed in with another tab or window. Reload to refresh your session. You signed out in another tab or window. Reload to refresh your session. You switched accounts on another tab or window. Reload to refresh your session. Dismiss alert Collapse sidebar Releases · opencontainers/runc runc v1.6.0 -- \"All's well that ends well.\" runc v1.6.0 -- \"All's well that ends well.\" Latest Latest Compare Choose a tag to compare Sorry, something went wrong. Filter Loading Sorry, something went wrong. Uh oh! There was an error while loading. Please reload this page . No results found View all tags kolyshkin released this 27 Nov 21:17 Immutable release. Only release title and notes can be modified. v1.6.0 This tag was signed with the committer’s verified signature . kolyshkin Kir Kolyshkin GPG key ID: 17DE5ECB75A1100E Verified Learn about vigilant mode . 8445dfb This is the first stable release of the 1.6.z release branch of runc. It contains a handful of fixes and a few dependency bumps, including one fixing a medium security issue. This release follows our release and support policy (see RELEASES.md for more details). This means that, as of this release: The runc 1.3.z (and earlier) release branches are now unsupported. The runc 1.4.z release branch will now only receive high severity CVE fixes, and will no longer be supported in less than 6 months (end of April 2027). The runc 1.5.z release branch will now only receive security and \"significant\" bugfixes. Users are encouraged to plan migrating to runc 1.6.0 as soon as possible. Despite this release being delayed by almost a month, users should still expect a runc 1.7.0 release in late April 2027. Security This release includes github.com/moby/sys/user v0.5.1, which fixes the following medium-severity security issue: CVE-2026-135844 allowed unbounded reads when parsing user and group files. In runc, a malicious image with a huge /etc/passwd could make runc init consume excessive memory and CPU while looking up the user's home directory (which is done when HOME is not set in the process environment). (#5631 ) Added THREAT_MODEL.md describes what runc does and does not consider a security vulnerability, to help security researchers and automated scanners. It is linked from SECURITY.md . (#5361 , #5566 ) Fixed When the container does not have its own cgroup namespace, runc no longer mounts a new cgroup v2 filesystem instance for /sys/fs/cgroup , as doing so could change host cgroupfs mount options such as nsdelegate . Instead, the existing cgroup v2 hierarchy is bind mounted. (#5258 , #5267 ) Fixed a buffer overflow in runc init when more than 5 user namespace ID mappings are set using newuidmap /newgidmap (as it happens with rootless runc), which resulted in a failed to execv: Bad address error. Up to 340 mappings (the kernel limit) are now supported. (#5507 ) The bash completion is now in sync with runc commands and options, and a CI test ensures it stays that way. (#5299 , #5568 ) The --pidfd-socket option is now documented in runc-create(8) , runc-exec(8) and runc-run(8) man pages. (#5568 ) Changed Switched to opencontainers/cgroups v0.1.2, which no longer depends on cilium/ebpf and, indirectly, crypto packages. The new version also fixes CPU quota overflow and cpu.max rounding in the systemd driver, and adds support for zswap unified resources. (#5612 , #5623 ) Updated dependencies: golang.org/x/sys to v0.50.0, golang.org/x/net to v0.63.0. (#5618 , #5632 ) Static Linking Notices The runc binaries distributed with this release are statically linked with the following GNU LGPL-2.1 licensed libraries, with runc acting as a \"work that uses the Library\": libseccomp Similarly, the runc binaries distributed with this release are also statically linked with the following MPLv2 licensed libraries, with runc acting as a \"Larger Work\": libpathrs The versions of these libraries were not modified from their upstream versions, but in order to comply with their corresponding licenses, we have attached the complete source code for those libraries which (when combined with the attached runc source code) may be used to exercise your rights under their respective licenses. However, we strongly suggest that you make use of your distribution's packages or download them from the authoritative upstream sources, especially since these libraries are related to the security of your containers. Thanks to the following contributors who made this release possible: Akihiro Suda akihiro.suda.cz@hco.ntt.co.jp Alhuda Khan al.hudz.k@gmail.com Giuseppe Scrivano giuseppe@scrivano.org immanuwell pchpr.00@list.ru Kir Kolyshkin kolyshkin@gmail.com Li Fu Bang lifubang@acmcoder.com Rodrigo Campos rodrigo@sdfg.com.ar sean xujihui1985@gmail.com Sebastiaan van Stijn github@gone.nl Signed-off-by: Kir Kolyshkin kolyshkin@gmail.com Assets 26 libpathrs-0.2.6.tar.xz sha256:7b1e3a2c3cc0bd9f94187edbb6d1ba9737deb2bf7f724df1ee37653ea405b2b0 230 KB 2026-11-27T21:15:11Z libpathrs-0.2.6.tar.xz.asc sha256:3ada88c321a005ba8bff93fe24f4ff4f212e078f2ee197a13ae4930b2690ca40 293 Bytes 2026-11-27T21:15:11Z libseccomp-2.6.1.tar.gz sha256:501f66c667225d53791b97e1d7cf85ab764c297d04881f60f38f451c4b0ee1be 641 KB 2026-11-27T21:15:11Z libseccomp-2.6.1.tar.gz.asc sha256:796d99f6031c09d8fec40e73209016d96366d03bbc2f917e6e05776c2257af5c 833 Bytes 2026-11-27T21:15:11Z runc-1.6.0.tar.xz sha256:c83a737790643178e9c758df18fa5f92aa5678b210bbc148f3ebd32fbacf8e48 1.45 MB 2026-11-27T21:15:11Z runc-1.6.0.tar.xz.asc sha256:8fab0306515148d4f9fa16c246b2e01bd864c826bd8b20af01a9f089b9480d5f 488 Bytes 2026-11-27T21:15:12Z runc.386 sha256:fc5c34d45cfd2a4c99a32df97fa92372daa8e1f27d92b00f8d701f782fe1ed08 7.27 MB 2026-11-27T21:15:12Z runc.386.asc sha256:751978c79ca9f3936ce5ce88411e7a172f7662268a139197016137c78a720cab 488 Bytes 2026-11-27T21:15:13Z runc.amd64 sha256:84da88622bbfa6dcccf52262ef52e81847ff5831190be71fdc7db1358bd199a4 8.28 MB 2026-11-27T21:15:13Z runc.amd64.asc sha256:a4ee904f26402b970bbb31eec3774137aa62ef4cf136044ae845a2cbeeb334ad 488 Bytes 2026-11-27T21:15:13Z Source code (zip) 2026-11-27T20:41:55Z Source code (tar.gz) 2026-11-27T20:41:55Z Release attestation (json) 2026-11-27T20:41:55Z Show all 26 assets Loading Uh oh! There was an error while loading. Please reload this page . runc v1.6.0-rc.2 -- \"To celebrate the fact that we've seen the back of another black day.\" runc v1.6.0-rc.2 -- \"To celebrate the fact that we've seen the back of another black day.\" Pre-release Pre-release Compare Choose a tag to compare Sorry, something went wrong. Filter Loading Sorry, something went wrong. Uh oh! There was an error while loading. Please reload this page . No results found View all tags kolyshkin released this 12 Nov 09:30 Immutable release. Only release title and notes can be modified. v1.6.0-rc.2 This tag was signed with the committer’s verified signature . kolyshkin Kir Kolyshkin GPG key ID: 17DE5ECB75A1100E Verified Learn about vigilant mode . dacf35f This is the second release candidate of the upcoming runc 1.6.0 release. It includes a fix for a high-severity vulnerability (CVE-2026-119101) affecting users who checkpoint and restore containers, a couple of new features, and various fixes and improvements. This version includes all of the patches b"
+    },
+    "https://github.com/openssl/openssl": {
+      "url": "https://github.com/openssl/openssl/releases",
+      "fetched": "2026-12-13",
+      "text": "Releases · openssl/openssl · GitHub Skip to content You signed in with another tab or window. Reload to refresh your session. You signed out in another tab or window. Reload to refresh your session. You switched accounts on another tab or window. Reload to refresh your session. Dismiss alert Collapse sidebar Releases · openssl/openssl OpenSSL 4.1.1 OpenSSL 4.1.1 Latest Latest Compare Choose a tag to compare Sorry, something went wrong. Filter Loading Sorry, something went wrong. Uh oh! There was an error while loading. Please reload this page . No results found View all tags openssl-machine released this 01 Dec 14:14 Immutable release. Only release title and notes can be modified. openssl-4.1.1 e6d19b7 OpenSSL 4.1.1 is a security patch release. The most severe CVE fixed in this release is Moderate. This release incorporates the following bug fixes and mitigations: Fixed ECH server name verification bypass after HelloRetryRequest . (CVE-2026-120665 ) Fixed heap buffer overflow when re-encoding cached ASN.1 items above INT_MAX . (CVE-2026-120667 ) Fixed unbounded memory growth in ECH transcript buffer from repeated ClientHello s. (CVE-2026-123780 ) Fixed out-of-bounds read in TLS 1.3 key-share processing with Suite B flag. (CVE-2026-35190 ) Fixed unbounded out-of-order fragment reassembly in QUIC streams. (CVE-2026-84785 ) Fixed possible NULL dereference in non-SMTP DANE clients. (CVE-2026-84786 ) Fixed use of uninitialized stack data in QUIC automated peer detection. (CVE-2026-88822 ) Fixed AES-GCM-SIV AAD forgery after a zero-length incremental AAD update. (CVE-2026-88823 ) Fixed use-after-free on retransmitted QUIC CRYPTO frames. (CVE-2026-95691 ) Fixed out-of-bounds read and incorrect IV length handling in AES-GCM-SIV. (CVE-2026-95692 ) Fixed use-after-free in PEM_X509_INFO_read_bio_ex() on stack append failure. (CVE-2026-107493 ) Fixed unbounded QUIC RETIRE_CONNECTION_ID frame sending queue. (CVE-2026-107494 ) Fixed infinite loop in CMS_encrypt() with an EC group order of 1. (CVE-2026-107496 ) Fixed AES-SIV silently ignoring Additional Authenticated Data supplied after plaintext. (CVE-2026-120666 ) Fixed relative CRL distribution point names rebuilt per CRL in X.509 verification. (CVE-2026-121482 ) Fixed unbounded memory retention in QUIC server for rejected streams. (CVE-2026-124709 ) Fixed handling of incoming DTLS 1.3 KeyUpdate messages with respect to outstanding messages (such as KeyUpdate , NewSessionTicket , or CertificateRequest ), resolves #32878, a 4.1.0 known issue . Fixed handling of a receiving an ACK of the first sent flight before receiving the first flight in DTLS 1.3, resolves #33242, a 4.1.0 known issue . Assets 7 Loading Uh oh! There was an error while loading. Please reload this page . 8 people reacted 0 Join discussion OpenSSL 4.0.4 OpenSSL 4.0.4 Compare Choose a tag to compare Sorry, something went wrong. Filter Loading Sorry, something went wrong. Uh oh! There was an error while loading. Please reload this page . No results found View all tags openssl-machine released this 01 Dec 14:22 Immutable release. Only release title and notes can be modified. openssl-4.0.4 17b1bb3 OpenSSL 4.0.4 is a security patch release. The most severe CVE fixed in this release is Moderate. This release incorporates the following bug fixes and mitigations: Fixed ECH server name verification bypass after HelloRetryRequest . (CVE-2026-120665 ) Fixed heap buffer overflow when re-encoding cached ASN.1 items above INT_MAX . (CVE-2026-120667 ) Fixed unbounded memory growth in ECH transcript buffer from repeated ClientHello s. (CVE-2026-123780 ) Fixed out-of-bounds read in TLS 1.3 key-share processing with Suite B flag. (CVE-2026-35190 ) Fixed unbounded out-of-order fragment reassembly in QUIC streams. (CVE-2026-84785 ) Fixed possible NULL dereference in non-SMTP DANE clients. (CVE-2026-84786 ) Fixed use of uninitialized stack data in QUIC automated peer detection. (CVE-2026-88822 ) Fixed AES-GCM-SIV AAD forgery after a zero-length incremental AAD update. (CVE-2026-88823 ) Fixed use-after-free on retransmitted QUIC CRYPTO frames. (CVE-2026-95691 ) Fixed out-of-bounds read and incorrect IV length handling in AES-GCM-SIV. (CVE-2026-95692 ) Fixed use-after-free in PEM_X509_INFO_read_bio_ex() on stack append failure. (CVE-2026-107493 ) Fixed unbounded QUIC RETIRE_CONNECTION_ID frame sending queue. (CVE-2026-107494 ) Fixed infinite loop in CMS_encrypt() with an EC group order of 1. (CVE-2026-107496 ) Fixed AES-SIV silently ignoring Additional Authenticated Data supplied after plaintext. (CVE-2026-120666 ) Fixed relative CRL distribution point names rebuilt per CRL in X.509 verification. (CVE-2026-121482 ) Fixed unbounded memory retention in QUIC server for rejected streams. (CVE-2026-124709 ) Assets 7 Loading Uh oh! There was an error while loading. Please reload this page . 5 people reacted 0 Join discussion OpenSSL 3.5.10 OpenSSL 3.5.10 Compare Choose a tag to compare Sorry, something went wrong. Filter Loading Sorry, something went wrong. Uh oh! There was an error while loading. Please reload this page . No results found View all tags openssl-machine released this 01 Dec 14:29 Immutable release. Only release title and notes can be modified. openssl-3.5.10 938b2b4 OpenSSL 3.5.10 is a security patch release. The most severe CVE fixed in this release is Low. This release incorporates the following bug fixes and mitigations: Fixed out-of-bounds read in TLS 1.3 key-share processing with Suite B flag. (CVE-2026-35190 ) Fixed unbounded out-of-order fragment reassembly in QUIC streams. (CVE-2026-84785 ) Fixed possible NULL dereference in non-SMTP DANE clients. (CVE-2026-84786 ) Fixed use of uninitialized stack data in QUIC automated peer detection. (CVE-2026-88822 ) Fixed AES-GCM-SIV AAD forgery after a zero-length incremental AAD update. (CVE-2026-88823 ) Fixed use-after-free on retransmitted QUIC CRYPTO frames. (CVE-2026-95691 ) Fixed out-of-bounds read and incorrect IV length handling in AES-GCM-SIV. (CVE-2026-95692 ) Fixed use-after-free in PEM_X509_INFO_read_bio_ex() on stack append failure. (CVE-2026-107493 ) Fixed unbounded QUIC RETIRE_CONNECTION_ID frame sending queue. (CVE-2026-107494 ) Fixed infinite loop in CMS_encrypt() with an EC group order of 1. (CVE-2026-107496 ) Fixed AES-SIV silently ignoring Additional Authenticated Data supplied after plaintext. (CVE-2026-120666 ) Fixed relative CRL distribution point names rebuilt per CRL in X.509 verification. (CVE-2026-121482 ) Fixed unbounded memory retention in QUIC server for rejected streams. (CVE-2026-124709 ) Assets 7 Loading Uh oh! There was an error while loading. Please reload this page . 11 people reacted 0 Join discussion OpenSSL 4.1.0 OpenSSL 4.1.0 Compare Choose a tag to compare Sorry, something went wrong. Filter Loading Sorry, something went wrong. Uh oh! There was an error while loading. Please reload this page . No results found View all tags openssl-machine released this 23 Oct 12:23 openssl-4.1.0 2f4e3a5 OpenSSL 4.1.0 is a feature release adding significant new functionality to OpenSSL. This release incorporates the following potentially significant or incompatible changes: Added VC-WIN32-MSVC2013 and VC-WIN64A-MSVC2013 build targets to provide internal functions for bridging the gaps in C99 standard s"
+    },
+    "https://github.com/pgbouncer/pgbouncer": {
+      "url": "https://github.com/pgbouncer/pgbouncer/releases",
+      "fetched": "2026-12-13",
+      "text": "Releases · pgbouncer/pgbouncer · GitHub Skip to content You signed in with another tab or window. Reload to refresh your session. You signed out in another tab or window. Reload to refresh your session. You switched accounts on another tab or window. Reload to refresh your session. Dismiss alert Collapse sidebar Releases · pgbouncer/pgbouncer PgBouncer 1.26.1 - Only startup once PgBouncer 1.26.1 - Only startup once Latest Latest Compare Choose a tag to compare Sorry, something went wrong. Filter Loading Sorry, something went wrong. Uh oh! There was an error while loading. Please reload this page . No results found View all tags JelteF released this 14 Oct 08:28 pgbouncer_1_26_1 f03e9bf 2026-10-14 - PgBouncer 1.26.1 - \"Only startup once\" Security Fix CVE-2026-107350 : PgBouncer 1.17.0 through 1.26.0 processed a second StartupMessage sent during SCRAM authentication when the client connected to a non-existent database. An attacker knowing the password of a user listed in auth_file could use this to log in as any other user that authenticates using SCRAM, including admins and backend superusers. This requires SCRAM authentication to be used for both users. The impersonated user can come from either auth_file or auth_query . Fix CVE-2026-107349 : An unauthenticated client could make PgBouncer 1.20.0 through 1.26.0 spin forever on a CPU core, and thus stop serving all clients, by sending a startup options parameter containing an empty option name such as -c= . This is only exploitable when ignore_startup_parameters is non-empty but does not contain options . Fix CVE-2026-107348 : An integer overflow in the packet buffer growth logic of PgBouncer 1.21.0 through 1.26.0 could cause PgBouncer to hang in an infinite loop when a client sent a packet header declaring a length above 2^31. This is only exploitable when max_packet_size is set to 2147483649 or higher, the default of 2147483647 is not affected. Since 1.23.0 this is reachable before authentication. This is the same class of bug as CVE-2026-6668 , but in a different buffer implementation. Fixes Make ignore_startup_parameters take precedence over tracked parameters. Since 1.26.0 search_path is tracked by default, which caused ignore_startup_parameters = search_path to silently have no effect anymore. Since the release various bugs were reported around tracking of search_path parameter. These bugs will be addressed in a later release. Adding search_path to ignore_startup_parameters now restores the 1.25 behaviour of ignoring it. (bug introduced in 1.26.0) Full Changelog : pgbouncer_1_26_0...pgbouncer_1_26_1 Assets 4 Loading Uh oh! There was an error while loading. Please reload this page . 4 people reacted PgBouncer 1.26.0 - Ignore all previous search_path PgBouncer 1.26.0 - Ignore all previous search_path Compare Choose a tag to compare Sorry, something went wrong. Filter Loading Sorry, something went wrong. Uh oh! There was an error while loading. Please reload this page . No results found View all tags JelteF released this 23 Sep 07:43 pgbouncer_1_26_0 7d38761 2026-09-23 - PgBouncer 1.26.0 - \"Ignore all previous search_path\" Security Fix CVE-2026-19888 : PgBouncer before 1.26.0 did not check that the SCRAM client-final-message contained a nonce. An unauthenticated remote attacker could crash PgBouncer by sending a client-final-message without one. This also applies to users that do not exist, because PgBouncer runs a mock SCRAM exchange for those. This bug has existed since SCRAM support was added in PgBouncer 1.11.0. Fix CVE-2026-6668 : An integer overflow in the packet buffer growth logic of PgBouncer before 1.26.0 could cause PgBouncer to hang in an infinite loop. This required sending a large amount of data into a single packet buffer, which is possible without authenticating first when max_packet_size is left at its default value. Because PgBouncer is single-threaded, this hang stopped it from serving any clients until the process was killed. Fix CVE-2026-6669 : PgBouncer before 1.26.0 did not bound the SCRAM iteration count that it accepted from a server. A malicious or compromised PostgreSQL server could make PgBouncer perform an unbounded amount of work during a single login, stopping it from serving all other clients and databases in the meantime. The iteration count now has to be at most 1000000. Features Track all parameters that PostgreSQL reports by default. Most notably this means that search_path (on PostgreSQL 18 and above) and default_transaction_read_only (on PostgreSQL 14 and above) are now tracked by default. Previously a client running SET search_path or SET default_transaction_read_only = true in transaction pooling mode would affect other clients that later used the same server connection. (#1580 , #1573 ) Add pool_idle_timeout setting to clean up pools that have not been used for a while. This is useful in setups with many different users that connect infrequently. Without this setting enabled the number of pools grows without bound in such setups. The setting is disabled by default, because removing a pool also loses its statistics. (#1491 ) Allow query_wait_timeout to be configured per user and per database. (#1449 ) Add client_login_count stat to SHOW STATS , which counts successful client logins. This makes it possible to detect clients that churn connections. (#1457 ) Send PgBouncer specific ParameterStatus messages to clients on login: pgbouncer.version , pgbouncer.pool_mode and pgbouncer.max_prepared_statements . This allows clients and drivers to detect that they are connected through PgBouncer and adapt their behaviour accordingly. (#1490 ) Add login_notify_message setting. When set, its value is sent to clients as a NOTICE message after they log in. This can be used to make it clear to clients that they are connected through PgBouncer instead of directly to PostgreSQL. (#1488 ) Add support for building PgBouncer with meson, including a Windows build using the UCRT64 environment. Autoconf builds continue to be supported. (#1524 , #1426 , #1568 , #1585 , #1602 , #1607 ) Add a logo. (#1609 ) Changes Remove the deprecated online restart (-R , aka takeover) functionality, together with the SHOW FDS and SUSPEND admin commands that only existed to support it. Use rolling restarts with so_reuseport instead. (#1581 ) Increase the maximum length of passwords to 65535 bytes, matching libpq. (#1310 , #1520 ) Treat a NULL user name returned by auth_query the same as no rows being returned, instead of treating it as an error. (#1569 ) Accept SET extra_float_digits on the admin database, which newer PostgreSQL JDBC drivers send during connection setup. (#1550 ) Allow mkauth.py to write to stdout by passing - as the output file. (#1514 ) Stop logging noisy errors on unexpected EOF from clients when built against OpenSSL 3. (#1507 ) Include the underlying system error in TLS error messages when built against OpenSSL 3. (#1492 ) Require a C11 compiler. (#1417 ) Log which limit caused a server connection to be evicted. The disconnect reason is now evicted for max_db_connections , evicted for pool_size or evicted for max_user_connections instead of the bare evicted . (#1597 ) Fixes Fix late COPY messages causing pool exhaustion in transaction pooling mode. This also makes COPY work outside of an exp"
+    },
+    "https://github.com/php/php-src": {
+      "url": "https://github.com/php/php-src/releases",
+      "fetched": "2026-12-13",
+      "text": "Releases · php/php-src · GitHub Skip to content You signed in with another tab or window. Reload to refresh your session. You signed out in another tab or window. Reload to refresh your session. You switched accounts on another tab or window. Reload to refresh your session. Dismiss alert Collapse sidebar Releases · php/php-src PHP 8.6.0 PHP 8.6.0 Latest Latest Compare Choose a tag to compare Sorry, something went wrong. Filter Loading Sorry, something went wrong. Uh oh! There was an error while loading. Please reload this page . No results found View all tags adoy released this 21 Nov 02:01 php-8.6.0 This tag was signed with the committer’s verified signature . mbeccati Matteo Beccati GPG key ID: 9134FF30BC5A99B5 Verified Learn about vigilant mode . 8aaada3 This commit was signed with the committer’s verified signature . mbeccati Matteo Beccati GPG key ID: 9134FF30BC5A99B5 Verified Learn about vigilant mode . The PHP development team announces the immediate availability of PHP 8.6.0. This release marks a major update to the PHP language. PHP 8.6 comes with numerous improvements and new features such as: Partial Function Application Default values for readonly properties New Io\\Poll API for monitoring streams New clamp() function New \\Time\\Duration class New SortDirection enum See what’s new in PHP 8.6 for more highlights and examples. Source downloads for PHP 8.6.0 are available on our downloads page . Windows source and binaries are available on the Windows downloads page . The list of changes is recorded in the ChangeLog . The migration guide in the PHP Manual lists new features and backward-incompatible changes in detail. Kudos to all the contributors and supporters! Assets 2 Loading Uh oh! There was an error while loading. Please reload this page . 41 people reacted PHP 8.5.13 PHP 8.5.13 Compare Choose a tag to compare Sorry, something went wrong. Filter Loading Sorry, something went wrong. Uh oh! There was an error while loading. Please reload this page . No results found View all tags adoy released this 21 Nov 02:00 php-8.5.13 This tag was signed with the committer’s verified signature . edorian Volker Dusch GPG key ID: AA23F5BE9C7097D4 Verified Learn about vigilant mode . 46bcb66 This commit was signed with the committer’s verified signature . edorian Volker Dusch GPG key ID: AA23F5BE9C7097D4 Verified Learn about vigilant mode . The PHP development team announces the immediate availability of PHP 8.5.13. This is a security release. All PHP 8.5 users are encouraged to upgrade to this version. For source downloads of PHP 8.5.13 please visit our downloads page , Windows source and binaries can also be found there . The list of changes is recorded in the ChangeLog . Assets 2 Loading Uh oh! There was an error while loading. Please reload this page . 1 person reacted PHP 8.4.28 PHP 8.4.28 Compare Choose a tag to compare Sorry, something went wrong. Filter Loading Sorry, something went wrong. Uh oh! There was an error while loading. Please reload this page . No results found View all tags adoy released this 21 Nov 02:00 php-8.4.28 This tag was signed with the committer’s verified signature . SakiTakamachi Saki Takamachi GPG key ID: 770426E17EBBB3DD Verified Learn about vigilant mode . 6c4c8ec This commit was signed with the committer’s verified signature . SakiTakamachi Saki Takamachi GPG key ID: 770426E17EBBB3DD Verified Learn about vigilant mode . The PHP development team announces the immediate availability of PHP 8.4.28. This is a security release. All PHP 8.4 users are encouraged to upgrade to this version. For source downloads of PHP 8.4.28 please visit our downloads page , Windows source and binaries can also be found there . The list of changes is recorded in the ChangeLog . Assets 2 Loading Uh oh! There was an error while loading. Please reload this page . 1 person reacted PHP 8.3.37 PHP 8.3.37 Compare Choose a tag to compare Sorry, something went wrong. Filter Loading Sorry, something went wrong. Uh oh! There was an error while loading. Please reload this page . No results found View all tags adoy released this 21 Nov 02:00 php-8.3.37 This tag was signed with the committer’s verified signature . bukka Jakub Zelenka GPG key ID: 1C0779DC5C0A9DE4 Verified Learn about vigilant mode . ab4b188 This commit was signed with the committer’s verified signature . bukka Jakub Zelenka GPG key ID: 1C0779DC5C0A9DE4 Verified Learn about vigilant mode . The PHP development team announces the immediate availability of PHP 8.3.37. This is a security release. All PHP 8.3 users are encouraged to upgrade to this version. For source downloads of PHP 8.3.37 please visit our downloads page , Windows source and binaries can also be found there . The list of changes is recorded in the ChangeLog . Assets 2 Loading Uh oh! There was an error while loading. Please reload this page . PHP 8.2.36 PHP 8.2.36 Compare Choose a tag to compare Sorry, something went wrong. Filter Loading Sorry, something went wrong. Uh oh! There was an error while loading. Please reload this page . No results found View all tags adoy released this 21 Nov 01:59 php-8.2.36 This tag was signed with the committer’s verified signature . adoy Pierrick Charron GPG key ID: 286AF1F9897469DC Verified Learn about vigilant mode . bbc92cf This commit was signed with the committer’s verified signature . adoy Pierrick Charron GPG key ID: 286AF1F9897469DC Verified Learn about vigilant mode . The PHP development team announces the immediate availability of PHP 8.2.36. This is a security release. All PHP 8.2 users are encouraged to upgrade to this version. For source downloads of PHP 8.2.36 please visit our downloads page , Windows source and binaries can also be found there . The list of changes is recorded in the ChangeLog . Assets 2 Loading Uh oh! There was an error while loading. Please reload this page . PHP 8.5.12 PHP 8.5.12 Compare Choose a tag to compare Sorry, something went wrong. Filter Loading Sorry, something went wrong. Uh oh! There was an error while loading. Please reload this page . No results found View all tags adoy released this 21 Oct 14:06 php-8.5.12 This tag was signed with the committer’s verified signature . DanielEScherzer Daniel Scherzer GPG key ID: 74E44BC9067701A5 Verified Learn about vigilant mode . 136e049 This commit was signed with the committer’s verified signature . DanielEScherzer Daniel Scherzer GPG key ID: 74E44BC9067701A5 Verified Learn about vigilant mode . The PHP development team announces the immediate availability of PHP 8.5.12. This is a security release fixing two critical vulnerabilities (CVE-2026-109618, CVE-2026-109619) that can allow unauthenticated remote code execution. All PHP 8.5 users are strongly encouraged to update immediately. There are no complete mitigations, updating is the only safe choice. See the security advisory for details. For source downloads of PHP 8.5.12 please visit our downloads page , Windows source and binaries can also be found there . The list of changes is recorded in the ChangeLog . Assets 2 Loading Uh oh! There was an error while loading. Please reload this page . 151 people reacted PHP 8.4.27 PHP 8.4.27 Compare Choose a tag to compare Sorry, something went wrong. Filter Loading Sorry, something went wrong. Uh oh! There was an error while loading."
+    },
+    "https://github.com/spring-projects/spring-framework": {
+      "url": "https://github.com/spring-projects/spring-framework/releases",
+      "fetched": "2026-12-13",
+      "text": "Releases · spring-projects/spring-framework · GitHub Skip to content You signed in with another tab or window. Reload to refresh your session. You signed out in another tab or window. Reload to refresh your session. You switched accounts on another tab or window. Reload to refresh your session. Dismiss alert Collapse sidebar Releases · spring-projects/spring-framework v7.1.0 v7.1.0 Compare Choose a tag to compare Sorry, something went wrong. Filter Loading Sorry, something went wrong. Uh oh! There was an error while loading. Please reload this page . No results found View all tags spring-builds released this 19 Nov 22:03 v7.1.0 f2e4863 ⭐ New Features Consistently report invalid list and array indexes in property paths #37655 Consistently throw BeanInstantiationException during constructor binding #37654 Lower default maximum nesting depth for SpEL expressions to 200 #37651 🐞 Bug Fixes A handled exception set on ServerRequestObservationContext does not mark the server span as failed #37658 🔨 Dependency Upgrades Upgrade to Micrometer 1.18.0 #37671 Upgrade to Reactor 2026.0.0 #37672 Assets 2 Loading Uh oh! There was an error while loading. Please reload this page . 6 people reacted v7.0.11 v7.0.11 Latest Latest Compare Choose a tag to compare Sorry, something went wrong. Filter Loading Sorry, something went wrong. Uh oh! There was an error while loading. Please reload this page . No results found View all tags spring-builds released this 19 Nov 22:03 v7.0.11 2670e42 ⚠️ Security Fixes This maintenance release fixes the following 13 CVEs: CVE-2026-59374 \"Spring Framework Data Binding vulnerability on indexed data types\" CVE-2026-59389 \"Spring Framework multipart part smuggling vulnerability\" CVE-2026-59390 \"Spring Framework No Origin Validation If WebSocket Handling Configured Directly\" CVE-2026-59391 \"Spring Framework Message Smuggling with External STOMP Broker\" CVE-2026-59392 \"Spring Framework STOMP Message Disclosure with SockJS Transport\" CVE-2026-59393 \"Spring Framework maxInMemorySize Bypassed in Jaxb2Decoder\" CVE-2026-59394 \"Spring Framework Open Redirect in UrlHandlerFilter\" CVE-2026-59398 \"Spring Framework Denial of Service with Parameter-based Content Negotiation\" CVE-2026-59418 \"Spring Framework Denial of Service with streaming text decoding in WebFlux\" CVE-2026-59419 \"Spring Framework Denial of Service with HTTP client observations\" CVE-2026-59429 \"Spring Framework Denial of Service via PathPattern\" CVE-2026-59430 \"Spring Framework Unintended Constructor and Method Invocation via Type Conversion in SpEL\" CVE-2026-59431 \"Spring Framework Denial of Service via SpEL Collection Selection\" ⭐ New Features Ignore empty buffers in StompDecoder #37660 Improve valid URL checks in ResourceHandlerUtils #37650 Add dedicated pause and restart callbacks to SmartLifecycle #37630 Fix media type API version fallback to Content-Type #37620 Close deferred query sessions after JPA 4.0 getResultCount #37587 Apply auto-grow collection limit to direct field binding #36862 🐞 Bug Fixes Incomplete RequestPart argument name resolution in HandlerMethodValidator #37653 Indexed binding fails for self-populating lists such as AutoPopulatingList #37634 ServerHttpObservationFilter records http.server.requests twice when an async request times out #37627 Handler methods rediscover parameter names on every invocation, which is costly for Kotlin #37625 SimpleAsyncTaskScheduler does not apply its TaskDecorator to fixed-delay tasks #37612 @Retryable and @ConcurrencyLimit on an implementation method are not applied with a JDK dynamic proxy #37611 SimplePropertyRowMapper fails for case-insensitive match against read-only property #37609 Do not remap constructor properties in SimplePropertyRowMapper #37602 Propagate Reactor Context for Flux in reactive caching #37600 ConcurrentLruCache can exceed its capacity when write operations pile up #37589 Fix stale ConcurrentReferenceHashMap size after compute #37577 Fix SUN-SUN day-of-week range in CronExpression #37576 Fix buffer leak in ProtobufDecoder on cancel #37543 Fix fully populated check in DataClassRowMapper for classes with setters #37532 ChannelSendOperator never cancels source subscription when write result errors before READY_TO_WRITE , leaking infinite streams on client disconnect #37527 Avoid overflow for default maxDelay with timeUnit in @Retryable #37525 YamlProcessor.getFlattenedMap with includeEmpty returns a null key for an empty root mapping #37522 StandardApiVersionDeprecationHandler generates nonconforming Sunset HTTP dates #37486 Normalize JDK client decompression header checks #37386 DataBufferUtils.readAsynchronousFileChannel() may release DataBuffer more than once on Windows #37377 Fix busy-spin in SubscriberInputStream await() #37159 Avoid invoking writeFunction under lock in ChannelSendOperator #36361 📔 Documentation Remove obsolete RAR deployment documentation #37667 Document auto-grow support for data binding #37640 🔨 Dependency Upgrades Upgrade to AspectJ 1.9.26 for Java 26 support #37571 Upgrade to Micrometer 1.16.9 #37668 Upgrade to Reactor 2025.0.9 #37669 ❤️ Contributors Thank you to all the contributors who worked on this release: @CCCLL , @apulbere , @flex-donggyu , @junhyeong9812 , @l2yujw , @mkurz , @namest504 , @noojung , @sharanggupta , @wn1331 , and @zemiles Contributors mkurz, apulbere, and 9 other contributors Assets 2 Loading Uh oh! There was an error while loading. Please reload this page . 1 person reacted v7.1.0-RC2 v7.1.0-RC2 Pre-release Pre-release Compare Choose a tag to compare Sorry, something went wrong. Filter Loading Sorry, something went wrong. Uh oh! There was an error while loading. Please reload this page . No results found View all tags spring-builds released this 05 Nov 13:22 v7.1.0-RC2 8a19763 ⭐ New Features Refine PropertyPath support #37642 Deprecate AutoPopulatingList for removal #37639 Copy builder lists in HttpServiceProxyFactory #37601 Align generics in ExceptionTypeFilter constructors #37598 Copy includes and excludes in RetryPolicy.Builder #37596 Reject space-separated profile names in expressions #37595 Reject profile expressions with missing operators or operands #37593 Detect alias circles when resolving alias targets #37585 Stop basing PropertySource.toString() output on the log level #37540 Make in-memory multipart Part content repeatable #37531 Use SqlParameterSource as-is in SqlParameterSourceUtils.createBatch() #37524 Use toSqlParameterSource in StatementSpec.paramSource(Object) #37501 Resolve DataClassRowMapper columns via ResultSetMetaData instead of findColumn exceptions #37329 Deep copy default headers, cookies in client builders #37325 Honor If-Range for resource range requests #37218 Validate namespace and local name in require #36915 🐞 Bug Fixes Honor ignoreUnknownFields for invalid property paths in DataBinder #37641 Double negation in profile expressions is parsed incorrectly #37594 Detect overflow for floating-point numbers in NumberUtils #37586 Add JSON Lines to ProtobufJsonEncoder media types #37559 Require semicolon before MIME type parameters #37545 Avoid leaking temp file when disk limit is exceeded in PartGenerator #37534 📔 Documentation Improve FieldError constructor Javadoc #37533 Document LocaleContextHolder inheritable behavior #36853 🔨 Dependency Upgrades"
+    },
+    "https://github.com/valkey-io/valkey": {
+      "url": "https://github.com/valkey-io/valkey/releases",
+      "fetched": "2026-12-13",
+      "text": "Releases · valkey-io/valkey · GitHub Skip to content You signed in with another tab or window. Reload to refresh your session. You signed out in another tab or window. Reload to refresh your session. You switched accounts on another tab or window. Reload to refresh your session. Dismiss alert Collapse sidebar Releases · valkey-io/valkey 9.2.2 9.2.2 Latest Latest Compare Choose a tag to compare Sorry, something went wrong. Filter Loading Sorry, something went wrong. Uh oh! There was an error while loading. Please reload this page . No results found View all tags valkeyrie-ops released this 09 Dec 02:45 9.2.2 c949477 This commit was created on GitHub.com and signed with GitHub’s verified signature . GPG key ID: B5690EEEBB952194 Verified Learn about vigilant mode . Valkey 9.2.2 - Released Wed 09 December 2026 Upgrade urgency SECURITY: This release includes security fixes we recommend you apply as soon as possible. Security Fixes CVE-2026-125939: Add a test for the script debugger use-after-free when the enabling client disconnects by @roshkhatri , @madolson (#5828 ) CVE-2026-125940: Fix a use-after-free when RESTORE loads a hash with a duplicate expired field by @roshkhatri , @madolson (#5822 ) CVE-2026-125941: Fix a heap buffer overflow in the argument splitter on arguments over 4 GiB, reachable through FUNCTION RESTORE by @roshkhatri , @madolson (#5823 ) CVE-2026-125943: Fix a heap buffer overflow in the script debugger's print command after a failed eval by @roshkhatri , @madolson (#5825 ) CVE-2026-125944: Fix Sentinel hello messages disclosing the primary's password and redirecting monitoring to an attacker address by @roshkhatri , @madolson (#5826 ) CVE-2026-125945: Fix Sentinel configuration injection through a newline in a hello hostname by @roshkhatri , @madolson (#5827 ) CVE-2026-125946: Fix an integer overflow in the HSETEX field count that leaks memory and corrupts the propagation vector by @roshkhatri , @madolson (#5821 ) CVE-2026-125947: Fix a use-after-free of the running Lua state when a function calls CLUSTER REPLICATE NO ONE by @roshkhatri , @madolson (#5824 ) Bug Fixes Fix replicas and the AOF diverging from the primary when SET ... GET uses an IFEQ /IFNE comparison value spelled GET by @madolson (#5090 ) Fix a replica crash with repl-diskless-load swapdb when it full syncs while its primary is importing a slot via CLUSTER MIGRATESLOTS by @madolson (#5143 ) Fix ValkeyModule_GetClusterNodeInfo failing the lookup or reading out of bounds when the node ID is not null terminated by @deepakrn (#2933 ) Fix a server crash when a module blocks a client on keys outside the command's slot in cluster mode; the call is now rejected with an error by @enjoy-binbin (#4541 ) Fix HINCRBY on hashes with expiring fields propagating rounded large integers on platforms with 53-bit long double , such as Apple ARM64 by @imasahiro (#5511 ) Fix a server crash during a forkless save when a command inside EXEC writes a key EXEC could not predict, such as after a SWAPDB by @madolson (#5113 ) Fix a replica keeping the old primary's dataset without resyncing when its primary changes while it loads a disk-based full sync by @madolson (#5144 ) Fix EXEC without conditions failing with NOPERM when the connection's pre-transaction database is not permitted by the user's ACL by @madolson (#4889 ) Fix an active defrag crash when a pending SUBSCRIBE /UNSUBSCRIBE reply references a pubsub channel, and restore defrag of channel names by @yechielmer2 (#4971 ) Fix valkey-check-rdb and server startup hanging forever on an RDB file truncated inside a module value by @Baraa-Hasheesh (#5476 ) Fix hot-key tracking not counting DEL /UNLINK on missing or logically expired keys by @enjoy-binbin (#5079 ) Fix SCRIPT DEBUG putting every client's scripts under the Lua debugger, which let one client step through and run commands in another client's script by @yanamolo (#5596 ) Fix the script debugger reporting a wrong maxlen value on 32-bit builds by @yanamolo (#5684 ) Fix cluster failovers stalling every node and discarding hot-key data when hot-key detection is on, by purging only when a slot leaves the node's shard by @alon-arenberg (#5660 ) Refuse to start with a nodes.conf that contains a replicaof cycle, which could otherwise make the node loop forever by @Baraa-Hasheesh (#5556 ) Fix a double free in the AOF rewrite child on a write error when aof-use-rdb-preamble is no by @Baraa-Hasheesh (#5584 ) Reject oversized module cluster messages whose length could wrap around and under-allocate the send buffer by @shuvajyotikar13 (#5269 ) Fix used_memory_dataset in INFO memory and MEMORY STATS wrapping to a huge value when memory overhead exceeds used memory by @yxshee (#5644 ) Fix valkey-check-rdb --stats crashing on keys that precede any SELECTDB and on very large DB IDs by @Marti2203 (#5471 ) Fix lost replies and client writes stalling forever with I/O threads on weakly ordered CPUs such as aarch64 by @liorm11 (#5669 ) Fix a replica crash when a main link write fails after $ENDOFF during dual channel sync by @eliblight (#5682 ) Sanitize FUNCTION LIST unknown-argument errors so embedded CR/LF cannot inject an extra reply by @tatikoma (#5369 ) Send client tracking invalidations on SWAPDB so tracking clients do not keep stale cached values by @cueon (#5690 ) Propagate BITFIELD to replicas and the AOF when OVERFLOW FAIL rejects every write but the key is still created or grown by @xhon-pelushi (#5611 ) Fix forkless BGSAVE saving keys created or recreated after the save started when they are moved with MOVE or COPY , which could produce an RDB that does not load by @drakeo338 (#4941 ) Fix valkey-check-rdb rejecting RDB files written by a replica after a forkless sync with Invalid object type: 242 by @locker95 (#5617 ) Fix AOF rewrite and CLUSTER MIGRATESLOTS dropping consumer group pending entries whose stream entry was deleted or trimmed by @quanyeyang (#4973 ) Fix a replica's retried election demoting a primary that the other primaries can reach again after a partition heals, which lost writes by @1fanwang (#5446 ) Fix a data race reading a replica's compression buffer state with I/O threads on weakly ordered CPUs such as aarch64 by @liorm11 (#5689 ) Fix a crash in ValkeyModule_GetClientInfoById when a module command asks about its caller from a script, function, or ValkeyModule_Call by @eliblight (#5713 ) Fix stopping AOF during a rewrite reaping other exited children such as a forked SCRIPT DEBUG session, which caused repeated waitpid() errors and a stale pid being killed on shutdown by @sarthakaggarwal97 (#5529 ) Fix forkless BGSAVE failing and leaving a temp file behind when CONFIG SET dir runs during the save by @madolson (#5106 ) Avoid scanning finished atomic slot migration history on every write, and in eviction and INFO memory during active exports by @shanezx-sc (#5190 ) Fix a crash when setting prefetch-batch-max-size to 0 with I/O threads enabled while a long-running script, DEBUG LOADAOF , or DEBUG RELOAD processes events by @chzhoo (#4803 ) Fix a module user losing access to all databases when ValkeyModule_SetModuleUserACL rejects an invalid db= list by @Marti2203 (#5649 ) Fix an atomic slot migration source in the failover-granted state accepting a lower-epoch slot claim from a node other"
+    }
+  },
+  "rows": [
+    {
+      "cve": "CVE-2026-129929",
+      "repository": "https://github.com/mongodb/node-mongodb-native",
+      "expect": ["7.9.1"],
+      "why": "the 7.9.1 notes: versions before 7.9.1 are affected"
+    },
+    {
+      "cve": "CVE-2026-129930",
+      "repository": "https://github.com/mongodb/node-mongodb-native",
+      "expect": ["7.9.1"],
+      "why": "the 7.9.1 notes: versions before 7.9.1 are affected"
+    },
+    {
+      "cve": "CVE-2026-120701",
+      "repository": "https://github.com/geoserver/geoserver",
+      "expect": ["2.27.7"],
+      "why": "the 2.27.7 release notes list its GEOS issue tagged with the CVE; the 3.0.2 notes on the page are cut before any CVE"
+    },
+    {
+      "cve": "CVE-2026-120702",
+      "repository": "https://github.com/geoserver/geoserver",
+      "expect": ["2.27.7"],
+      "why": "the 2.27.7 release notes list its GEOS issue tagged with the CVE; the 3.0.2 notes on the page are cut before any CVE"
+    },
+    {
+      "cve": "CVE-2026-120703",
+      "repository": "https://github.com/geoserver/geoserver",
+      "expect": ["2.27.7"],
+      "why": "the 2.27.7 release notes list its GEOS issue tagged with the CVE; the 3.0.2 notes on the page are cut before any CVE"
+    },
+    {
+      "cve": "CVE-2026-120704",
+      "repository": "https://github.com/geoserver/geoserver",
+      "expect": ["2.27.7"],
+      "why": "the 2.27.7 release notes list its GEOS issue tagged with the CVE; the 3.0.2 notes on the page are cut before any CVE"
+    },
+    {
+      "cve": "CVE-2026-120705",
+      "repository": "https://github.com/geoserver/geoserver",
+      "expect": ["2.27.7"],
+      "why": "the 2.27.7 release notes list its GEOS issue tagged with the CVE; the 3.0.2 notes on the page are cut before any CVE"
+    },
+    {
+      "cve": "CVE-2026-120706",
+      "repository": "https://github.com/geoserver/geoserver",
+      "expect": ["2.27.7"],
+      "why": "the 2.27.7 release notes list its GEOS issue tagged with the CVE; the 3.0.2 notes on the page are cut before any CVE"
+    },
+    {
+      "cve": "CVE-2026-120707",
+      "repository": "https://github.com/geoserver/geoserver",
+      "expect": ["2.27.7"],
+      "why": "the 2.27.7 release notes list its GEOS issue tagged with the CVE; the 3.0.2 notes on the page are cut before any CVE"
+    },
+    {
+      "cve": "CVE-2026-120708",
+      "repository": "https://github.com/geoserver/geoserver",
+      "expect": ["2.27.7"],
+      "why": "the 2.27.7 release notes list its GEOS issue tagged with the CVE; the 3.0.2 notes on the page are cut before any CVE"
+    },
+    {
+      "cve": "CVE-2026-120709",
+      "repository": "https://github.com/geoserver/geoserver",
+      "expect": ["2.27.7"],
+      "why": "the 2.27.7 release notes list its GEOS issue tagged with the CVE; the 3.0.2 notes on the page are cut before any CVE"
+    },
+    {
+      "cve": "CVE-2026-120710",
+      "repository": "https://github.com/geoserver/geoserver",
+      "expect": ["2.27.7"],
+      "why": "the 2.27.7 release notes list its GEOS issue tagged with the CVE; the 3.0.2 notes on the page are cut before any CVE"
+    },
+    {
+      "cve": "CVE-2026-129240",
+      "repository": "https://github.com/geoserver/geoserver",
+      "expect": ["2.27.7"],
+      "why": "the 2.27.7 release notes list its GEOS issue tagged with the CVE; the 3.0.2 notes on the page are cut before any CVE"
+    },
+    {
+      "cve": "CVE-2026-129242",
+      "repository": "https://github.com/geoserver/geoserver",
+      "expect": ["2.27.7"],
+      "why": "the 2.27.7 release notes list its GEOS issue tagged with the CVE; the 3.0.2 notes on the page are cut before any CVE"
+    },
+    {
+      "cve": "CVE-2026-129243",
+      "repository": "https://github.com/geoserver/geoserver",
+      "expect": ["2.27.7"],
+      "why": "the 2.27.7 release notes list its GEOS issue tagged with the CVE; the 3.0.2 notes on the page are cut before any CVE"
+    },
+    {
+      "cve": "CVE-2026-129244",
+      "repository": "https://github.com/geoserver/geoserver",
+      "expect": ["2.27.7"],
+      "why": "the 2.27.7 release notes list its GEOS issue tagged with the CVE; the 3.0.2 notes on the page are cut before any CVE"
+    },
+    {
+      "cve": "CVE-2026-129293",
+      "repository": "https://github.com/geoserver/geoserver",
+      "expect": ["2.27.7"],
+      "why": "the 2.27.7 release notes list its GEOS issue tagged with the CVE; the 3.0.2 notes on the page are cut before any CVE"
+    },
+    {
+      "cve": "CVE-2026-129294",
+      "repository": "https://github.com/geoserver/geoserver",
+      "expect": ["2.27.7"],
+      "why": "the 2.27.7 release notes list its GEOS issue tagged with the CVE; the 3.0.2 notes on the page are cut before any CVE"
+    },
+    {
+      "cve": "CVE-2026-140253",
+      "repository": "https://github.com/CarbonPHP/carbon",
+      "expect": ["3.15.2"],
+      "why": "listed in the 3.15.2 What's Changed with its GHSA; the notes do not say fix (the GitHub advisory names 3.15.2 patched)"
+    },
+    {
+      "cve": "CVE-2026-141398",
+      "repository": "https://github.com/CarbonPHP/carbon",
+      "expect": ["3.15.2"],
+      "why": "listed in the 3.15.2 What's Changed with its GHSA; the notes do not say fix (the GitHub advisory names 3.15.2 patched)"
+    },
+    {
+      "cve": "CVE-2020-28052",
+      "repository": "https://github.com/DieTechniker/secon-tool",
+      "expect": ["1.1.1"],
+      "why": "1.1.1 updates Bouncycastle, which addresses it"
+    },
+    {
+      "cve": "CVE-2026-143884",
+      "repository": "https://github.com/nodejs/node",
+      "expect": ["26.15.0"],
+      "why": "26.15.0 is a security release that lists it"
+    },
+    {
+      "cve": "CVE-2026-143936",
+      "repository": "https://github.com/nodejs/node",
+      "expect": ["26.15.0"],
+      "why": "26.15.0 is a security release that lists it"
+    },
+    {
+      "cve": "CVE-2026-143937",
+      "repository": "https://github.com/nodejs/node",
+      "expect": ["26.15.0"],
+      "why": "26.15.0 is a security release that lists it"
+    },
+    {
+      "cve": "CVE-2026-143938",
+      "repository": "https://github.com/nodejs/node",
+      "expect": ["26.15.0"],
+      "why": "26.15.0 is a security release that lists it"
+    },
+    {
+      "cve": "CVE-2026-143940",
+      "repository": "https://github.com/nodejs/node",
+      "expect": ["26.15.0"],
+      "why": "26.15.0 is a security release that lists it"
+    },
+    {
+      "cve": "CVE-2026-143941",
+      "repository": "https://github.com/nodejs/node",
+      "expect": ["26.15.0"],
+      "why": "26.15.0 is a security release that lists it"
+    },
+    {
+      "cve": "CVE-2026-143942",
+      "repository": "https://github.com/nodejs/node",
+      "expect": ["26.15.0"],
+      "why": "26.15.0 is a security release that lists it"
+    },
+    {
+      "cve": "CVE-2026-143943",
+      "repository": "https://github.com/nodejs/node",
+      "expect": ["26.15.0"],
+      "why": "26.15.0 is a security release that lists it"
+    },
+    {
+      "cve": "CVE-2026-143948",
+      "repository": "https://github.com/nodejs/node",
+      "expect": ["26.15.0"],
+      "why": "26.15.0 is a security release that lists it"
+    },
+    {
+      "cve": "CVE-2026-107493",
+      "repository": "https://github.com/openssl/openssl",
+      "expect": ["4.1.1", "4.0.4", "3.5.10"],
+      "why": "listed under bug fixes and mitigations; each of the 3 releases, one per release line, says it fixes it"
+    },
+    {
+      "cve": "CVE-2026-107494",
+      "repository": "https://github.com/openssl/openssl",
+      "expect": ["4.1.1", "4.0.4", "3.5.10"],
+      "why": "listed under bug fixes and mitigations; each of the 3 releases, one per release line, says it fixes it"
+    },
+    {
+      "cve": "CVE-2026-107496",
+      "repository": "https://github.com/openssl/openssl",
+      "expect": ["4.1.1", "4.0.4", "3.5.10"],
+      "why": "listed under bug fixes and mitigations; each of the 3 releases, one per release line, says it fixes it"
+    },
+    {
+      "cve": "CVE-2026-120665",
+      "repository": "https://github.com/openssl/openssl",
+      "expect": ["4.1.1", "4.0.4"],
+      "why": "listed under bug fixes and mitigations; each of the 2 releases, one per release line, says it fixes it"
+    },
+    {
+      "cve": "CVE-2026-120666",
+      "repository": "https://github.com/openssl/openssl",
+      "expect": ["4.1.1", "4.0.4", "3.5.10"],
+      "why": "listed under bug fixes and mitigations; each of the 3 releases, one per release line, says it fixes it"
+    },
+    {
+      "cve": "CVE-2026-120667",
+      "repository": "https://github.com/openssl/openssl",
+      "expect": ["4.1.1", "4.0.4"],
+      "why": "listed under bug fixes and mitigations; each of the 2 releases, one per release line, says it fixes it"
+    },
+    {
+      "cve": "CVE-2026-121482",
+      "repository": "https://github.com/openssl/openssl",
+      "expect": ["4.1.1", "4.0.4", "3.5.10"],
+      "why": "listed under bug fixes and mitigations; each of the 3 releases, one per release line, says it fixes it"
+    },
+    {
+      "cve": "CVE-2026-123780",
+      "repository": "https://github.com/openssl/openssl",
+      "expect": ["4.1.1", "4.0.4"],
+      "why": "listed under bug fixes and mitigations; each of the 2 releases, one per release line, says it fixes it"
+    },
+    {
+      "cve": "CVE-2026-124709",
+      "repository": "https://github.com/openssl/openssl",
+      "expect": ["4.1.1", "4.0.4", "3.5.10"],
+      "why": "listed under bug fixes and mitigations; each of the 3 releases, one per release line, says it fixes it"
+    },
+    {
+      "cve": "CVE-2026-35190",
+      "repository": "https://github.com/openssl/openssl",
+      "expect": ["4.1.1", "4.0.4", "3.5.10"],
+      "why": "listed under bug fixes and mitigations; each of the 3 releases, one per release line, says it fixes it"
+    },
+    {
+      "cve": "CVE-2026-84785",
+      "repository": "https://github.com/openssl/openssl",
+      "expect": ["4.1.1", "4.0.4", "3.5.10"],
+      "why": "listed under bug fixes and mitigations; each of the 3 releases, one per release line, says it fixes it"
+    },
+    {
+      "cve": "CVE-2026-84786",
+      "repository": "https://github.com/openssl/openssl",
+      "expect": ["4.1.1", "4.0.4", "3.5.10"],
+      "why": "listed under bug fixes and mitigations; each of the 3 releases, one per release line, says it fixes it"
+    },
+    {
+      "cve": "CVE-2026-88822",
+      "repository": "https://github.com/openssl/openssl",
+      "expect": ["4.1.1", "4.0.4", "3.5.10"],
+      "why": "listed under bug fixes and mitigations; each of the 3 releases, one per release line, says it fixes it"
+    },
+    {
+      "cve": "CVE-2026-88823",
+      "repository": "https://github.com/openssl/openssl",
+      "expect": ["4.1.1", "4.0.4", "3.5.10"],
+      "why": "listed under bug fixes and mitigations; each of the 3 releases, one per release line, says it fixes it"
+    },
+    {
+      "cve": "CVE-2026-95691",
+      "repository": "https://github.com/openssl/openssl",
+      "expect": ["4.1.1", "4.0.4", "3.5.10"],
+      "why": "listed under bug fixes and mitigations; each of the 3 releases, one per release line, says it fixes it"
+    },
+    {
+      "cve": "CVE-2026-95692",
+      "repository": "https://github.com/openssl/openssl",
+      "expect": ["4.1.1", "4.0.4", "3.5.10"],
+      "why": "listed under bug fixes and mitigations; each of the 3 releases, one per release line, says it fixes it"
+    },
+    {
+      "cve": "CVE-2026-88965",
+      "repository": "https://github.com/grafana/grafana",
+      "expect": ["13.4.0"],
+      "why": "Security: Fix CVE in 13.4.0"
+    },
+    {
+      "cve": "CVE-2026-111943",
+      "repository": "https://github.com/hashicorp/vault",
+      "expect": ["2.2.1"],
+      "why": "2.2.1 bumps Go to resolve it (a Go CVE, fixed for Vault by the rebuild)"
+    },
+    {
+      "cve": "CVE-2026-103112",
+      "repository": "https://github.com/keycloak/keycloak",
+      "expect": ["26.8.2"],
+      "why": "the 26.8.2 notes list it under Security fixes"
+    },
+    {
+      "cve": "CVE-2026-105305",
+      "repository": "https://github.com/keycloak/keycloak",
+      "expect": ["26.8.2"],
+      "why": "the 26.8.2 notes list it under Security fixes"
+    },
+    {
+      "cve": "CVE-2026-107123",
+      "repository": "https://github.com/keycloak/keycloak",
+      "expect": ["26.8.2"],
+      "why": "the 26.8.2 notes list it under Security fixes"
+    },
+    {
+      "cve": "CVE-2026-107124",
+      "repository": "https://github.com/keycloak/keycloak",
+      "expect": ["26.8.2"],
+      "why": "the 26.8.2 notes list it under Security fixes"
+    },
+    {
+      "cve": "CVE-2026-107602",
+      "repository": "https://github.com/keycloak/keycloak",
+      "expect": ["26.8.2"],
+      "why": "the 26.8.2 notes list it under Security fixes"
+    },
+    {
+      "cve": "CVE-2026-107623",
+      "repository": "https://github.com/keycloak/keycloak",
+      "expect": ["26.8.2"],
+      "why": "the 26.8.2 notes list it under Security fixes"
+    },
+    {
+      "cve": "CVE-2026-107889",
+      "repository": "https://github.com/keycloak/keycloak",
+      "expect": ["26.8.2"],
+      "why": "the 26.8.2 notes list it under Security fixes"
+    },
+    {
+      "cve": "CVE-2026-109081",
+      "repository": "https://github.com/keycloak/keycloak",
+      "expect": ["26.8.2"],
+      "why": "the 26.8.2 notes list it under Security fixes"
+    },
+    {
+      "cve": "CVE-2026-110931",
+      "repository": "https://github.com/keycloak/keycloak",
+      "expect": ["26.8.2"],
+      "why": "the 26.8.2 notes list it under Security fixes"
+    },
+    {
+      "cve": "CVE-2026-110932",
+      "repository": "https://github.com/keycloak/keycloak",
+      "expect": ["26.8.2"],
+      "why": "the 26.8.2 notes list it under Security fixes"
+    },
+    {
+      "cve": "CVE-2026-111497",
+      "repository": "https://github.com/keycloak/keycloak",
+      "expect": ["26.8.2"],
+      "why": "the 26.8.2 notes list it under Security fixes"
+    },
+    {
+      "cve": "CVE-2026-112201",
+      "repository": "https://github.com/keycloak/keycloak",
+      "expect": ["26.8.2"],
+      "why": "the 26.8.2 notes list it under Security fixes"
+    },
+    {
+      "cve": "CVE-2026-112208",
+      "repository": "https://github.com/keycloak/keycloak",
+      "expect": ["26.8.2"],
+      "why": "the 26.8.2 notes list it under Security fixes"
+    },
+    {
+      "cve": "CVE-2026-114232",
+      "repository": "https://github.com/keycloak/keycloak",
+      "expect": ["26.8.2"],
+      "why": "the 26.8.2 notes list it under Security fixes"
+    },
+    {
+      "cve": "CVE-2026-117691",
+      "repository": "https://github.com/keycloak/keycloak",
+      "expect": ["26.8.2"],
+      "why": "the 26.8.2 notes list it under Security fixes"
+    },
+    {
+      "cve": "CVE-2026-16102",
+      "repository": "https://github.com/keycloak/keycloak",
+      "expect": [],
+      "why": "named only as the fix CVE-2026-97848 bypasses; no release on the page fixes it"
+    },
+    {
+      "cve": "CVE-2026-19688",
+      "repository": "https://github.com/keycloak/keycloak",
+      "expect": ["26.8.2"],
+      "why": "the 26.8.2 notes list it under Security fixes"
+    },
+    {
+      "cve": "CVE-2026-7307",
+      "repository": "https://github.com/keycloak/keycloak",
+      "expect": [],
+      "why": "named only as the CVE whose earlier fix was incomplete; the 26.8.2 entry is CVE-2026-110931"
+    },
+    {
+      "cve": "CVE-2026-82965",
+      "repository": "https://github.com/keycloak/keycloak",
+      "expect": ["26.8.2"],
+      "why": "the 26.8.2 notes list it under Security fixes"
+    },
+    {
+      "cve": "CVE-2026-9099",
+      "repository": "https://github.com/keycloak/keycloak",
+      "expect": [],
+      "why": "named only as the CVE a 26.8.2 fix (CVE-2026-96457) regressed from; no release on the page fixes it"
+    },
+    {
+      "cve": "CVE-2026-92358",
+      "repository": "https://github.com/keycloak/keycloak",
+      "expect": ["26.8.2"],
+      "why": "the 26.8.2 notes list it under Security fixes"
+    },
+    {
+      "cve": "CVE-2026-92855",
+      "repository": "https://github.com/keycloak/keycloak",
+      "expect": ["26.8.2"],
+      "why": "the 26.8.2 notes list it under Security fixes"
+    },
+    {
+      "cve": "CVE-2026-92856",
+      "repository": "https://github.com/keycloak/keycloak",
+      "expect": ["26.8.2"],
+      "why": "the 26.8.2 notes list it under Security fixes"
+    },
+    {
+      "cve": "CVE-2026-92857",
+      "repository": "https://github.com/keycloak/keycloak",
+      "expect": ["26.8.2"],
+      "why": "the 26.8.2 notes list it under Security fixes"
+    },
+    {
+      "cve": "CVE-2026-93998",
+      "repository": "https://github.com/keycloak/keycloak",
+      "expect": ["26.8.2"],
+      "why": "the 26.8.2 notes list it under Security fixes"
+    },
+    {
+      "cve": "CVE-2026-96447",
+      "repository": "https://github.com/keycloak/keycloak",
+      "expect": ["26.8.2"],
+      "why": "the 26.8.2 notes list it under Security fixes"
+    },
+    {
+      "cve": "CVE-2026-96448",
+      "repository": "https://github.com/keycloak/keycloak",
+      "expect": ["26.8.2"],
+      "why": "the 26.8.2 notes list it under Security fixes"
+    },
+    {
+      "cve": "CVE-2026-96453",
+      "repository": "https://github.com/keycloak/keycloak",
+      "expect": ["26.8.2"],
+      "why": "the 26.8.2 notes list it under Security fixes"
+    },
+    {
+      "cve": "CVE-2026-96457",
+      "repository": "https://github.com/keycloak/keycloak",
+      "expect": ["26.8.2"],
+      "why": "the 26.8.2 notes list it under Security fixes"
+    },
+    {
+      "cve": "CVE-2026-96460",
+      "repository": "https://github.com/keycloak/keycloak",
+      "expect": ["26.8.2"],
+      "why": "the 26.8.2 notes list it under Security fixes"
+    },
+    {
+      "cve": "CVE-2026-96547",
+      "repository": "https://github.com/keycloak/keycloak",
+      "expect": ["26.8.2"],
+      "why": "the 26.8.2 notes list it under Security fixes"
+    },
+    {
+      "cve": "CVE-2026-97174",
+      "repository": "https://github.com/keycloak/keycloak",
+      "expect": ["26.8.2"],
+      "why": "the 26.8.2 notes list it under Security fixes"
+    },
+    {
+      "cve": "CVE-2026-97175",
+      "repository": "https://github.com/keycloak/keycloak",
+      "expect": ["26.8.2"],
+      "why": "the 26.8.2 notes list it under Security fixes"
+    },
+    {
+      "cve": "CVE-2026-97367",
+      "repository": "https://github.com/keycloak/keycloak",
+      "expect": ["26.8.2"],
+      "why": "the 26.8.2 notes list it under Security fixes"
+    },
+    {
+      "cve": "CVE-2026-97847",
+      "repository": "https://github.com/keycloak/keycloak",
+      "expect": ["26.8.2"],
+      "why": "the 26.8.2 notes list it under Security fixes"
+    },
+    {
+      "cve": "CVE-2026-97848",
+      "repository": "https://github.com/keycloak/keycloak",
+      "expect": ["26.8.2"],
+      "why": "the 26.8.2 notes list it under Security fixes"
+    },
+    {
+      "cve": "CVE-2026-115540",
+      "repository": "https://github.com/moby/moby",
+      "expect": ["29.10.2"],
+      "why": "listed under Security in the Docker Engine notes"
+    },
+    {
+      "cve": "CVE-2026-135124",
+      "repository": "https://github.com/moby/moby",
+      "expect": ["29.10.1"],
+      "why": "listed under Security in the Docker Engine notes"
+    },
+    {
+      "cve": "CVE-2026-135844",
+      "repository": "https://github.com/moby/moby",
+      "expect": ["29.10.1"],
+      "why": "listed under Security in the 29.10.1 notes"
+    },
+    {
+      "cve": "CVE-2026-147362",
+      "repository": "https://github.com/moby/moby",
+      "expect": ["29.10.2"],
+      "why": "listed under Security in the Docker Engine notes"
+    },
+    {
+      "cve": "CVE-2026-147363",
+      "repository": "https://github.com/moby/moby",
+      "expect": ["29.10.2"],
+      "why": "listed under Security in the Docker Engine notes"
+    },
+    {
+      "cve": "CVE-2026-147364",
+      "repository": "https://github.com/moby/moby",
+      "expect": ["29.10.2"],
+      "why": "listed under Security in the Docker Engine notes"
+    },
+    {
+      "cve": "CVE-2026-147365",
+      "repository": "https://github.com/moby/moby",
+      "expect": ["29.10.2"],
+      "why": "listed under Security in the Docker Engine notes"
+    },
+    {
+      "cve": "CVE-2026-147366",
+      "repository": "https://github.com/moby/moby",
+      "expect": ["29.10.2"],
+      "why": "listed under Security in the Docker Engine notes"
+    },
+    {
+      "cve": "CVE-2026-147367",
+      "repository": "https://github.com/moby/moby",
+      "expect": ["29.10.2"],
+      "why": "listed under Security in the Docker Engine notes"
+    },
+    {
+      "cve": "CVE-2026-147368",
+      "repository": "https://github.com/moby/moby",
+      "expect": ["29.10.2"],
+      "why": "listed under Security in the Docker Engine notes"
+    },
+    {
+      "cve": "CVE-2026-147369",
+      "repository": "https://github.com/moby/moby",
+      "expect": ["29.10.2"],
+      "why": "listed under Security in the Docker Engine notes"
+    },
+    {
+      "cve": "CVE-2026-148832",
+      "repository": "https://github.com/moby/moby",
+      "expect": ["29.10.2"],
+      "why": "listed under Security in the Docker Engine notes"
+    },
+    {
+      "cve": "CVE-2026-97044",
+      "repository": "https://github.com/moby/moby",
+      "expect": ["29.10.2"],
+      "why": "listed under Security in the Docker Engine notes"
+    },
+    {
+      "cve": "CVE-2026-97047",
+      "repository": "https://github.com/moby/moby",
+      "expect": ["29.10.2"],
+      "why": "listed under Security in the Docker Engine notes"
+    },
+    {
+      "cve": "CVE-2026-72522",
+      "repository": "https://github.com/libexpat/libexpat",
+      "expect": ["2.8.3"],
+      "why": "Expat 2.8.3 released, fixes vulnerability"
+    },
+    {
+      "cve": "CVE-2026-93990",
+      "repository": "https://github.com/libexpat/libexpat",
+      "expect": ["2.8.5"],
+      "why": "Expat 2.8.5 released, fixes vulnerability"
+    },
+    {
+      "cve": "CVE-2026-119101",
+      "repository": "https://github.com/opencontainers/runc",
+      "expect": ["1.6.0-rc.2"],
+      "why": "the 1.6.0-rc.2 notes: it includes a fix for it (a release candidate)"
+    },
+    {
+      "cve": "CVE-2026-135844",
+      "repository": "https://github.com/opencontainers/runc",
+      "expect": ["1.6.0"],
+      "why": "1.6.0 includes moby/sys/user v0.5.1, which fixes it"
+    },
+    {
+      "cve": "CVE-2026-12590",
+      "repository": "https://github.com/expressjs/express",
+      "expect": ["5.3.0"],
+      "why": "5.3.0 upgrades the dependency, which fixes it"
+    },
+    {
+      "cve": "CVE-2026-2391",
+      "repository": "https://github.com/expressjs/express",
+      "expect": ["5.3.0"],
+      "why": "5.3.0 upgrades the dependency, which fixes it"
+    },
+    {
+      "cve": "CVE-2026-82417",
+      "repository": "https://github.com/expressjs/express",
+      "expect": ["5.3.0"],
+      "why": "5.3.0 upgrades the dependency, which fixes it"
+    },
+    {
+      "cve": "CVE-2026-82562",
+      "repository": "https://github.com/expressjs/express",
+      "expect": ["5.3.0"],
+      "why": "5.3.0 upgrades the dependency, which fixes it"
+    },
+    {
+      "cve": "CVE-2026-90711",
+      "repository": "https://github.com/expressjs/express",
+      "expect": ["5.3.0"],
+      "why": "5.3.0 upgrades the dependency, which fixes it"
+    },
+    {
+      "cve": "CVE-2026-113425",
+      "repository": "https://github.com/nginx/nginx",
+      "expect": ["1.31.9"],
+      "why": "the release announcement says it has a vulnerability fix for it"
+    },
+    {
+      "cve": "CVE-2026-118899",
+      "repository": "https://github.com/nginx/nginx",
+      "expect": ["1.31.9"],
+      "why": "the release announcement says it has a vulnerability fix for it"
+    },
+    {
+      "cve": "CVE-2026-120967",
+      "repository": "https://github.com/nginx/nginx",
+      "expect": ["1.31.9"],
+      "why": "the release announcement says it has a vulnerability fix for it"
+    },
+    {
+      "cve": "CVE-2026-120993",
+      "repository": "https://github.com/nginx/nginx",
+      "expect": ["1.31.9"],
+      "why": "the release announcement says it has a vulnerability fix for it"
+    },
+    {
+      "cve": "CVE-2026-121810",
+      "repository": "https://github.com/nginx/nginx",
+      "expect": ["1.31.9"],
+      "why": "the release announcement says it has a vulnerability fix for it"
+    },
+    {
+      "cve": "CVE-2026-123007",
+      "repository": "https://github.com/nginx/nginx",
+      "expect": ["1.31.9"],
+      "why": "the release announcement says it has a vulnerability fix for it"
+    },
+    {
+      "cve": "CVE-2026-123633",
+      "repository": "https://github.com/nginx/nginx",
+      "expect": ["1.31.9"],
+      "why": "the release announcement says it has a vulnerability fix for it"
+    },
+    {
+      "cve": "CVE-2026-123634",
+      "repository": "https://github.com/nginx/nginx",
+      "expect": ["1.31.9"],
+      "why": "the release announcement says it has a vulnerability fix for it"
+    },
+    {
+      "cve": "CVE-2026-123640",
+      "repository": "https://github.com/nginx/nginx",
+      "expect": ["1.31.9"],
+      "why": "the release announcement says it has a vulnerability fix for it"
+    },
+    {
+      "cve": "CVE-2026-125283",
+      "repository": "https://github.com/nginx/nginx",
+      "expect": ["1.31.9"],
+      "why": "the release announcement says it has a vulnerability fix for it"
+    },
+    {
+      "cve": "CVE-2026-132779",
+      "repository": "https://github.com/nginx/nginx",
+      "expect": ["1.31.10", "1.30.8"],
+      "why": "the release announcement says it has a vulnerability fix for it; each of the 2 releases, one per release line, says it fixes it"
+    },
+    {
+      "cve": "CVE-2026-137663",
+      "repository": "https://github.com/nginx/nginx",
+      "expect": ["1.31.11", "1.30.9"],
+      "why": "the release announcement says it has a vulnerability fix for it; each of the 2 releases, one per release line, says it fixes it"
+    },
+    {
+      "cve": "CVE-2026-141128",
+      "repository": "https://github.com/nginx/nginx",
+      "expect": ["1.31.11", "1.30.9"],
+      "why": "the release announcement says it has a vulnerability fix for it; each of the 2 releases, one per release line, says it fixes it"
+    },
+    {
+      "cve": "CVE-2026-141132",
+      "repository": "https://github.com/nginx/nginx",
+      "expect": ["1.31.11", "1.30.9"],
+      "why": "the release announcement says it has a vulnerability fix for it; each of the 2 releases, one per release line, says it fixes it"
+    },
+    {
+      "cve": "CVE-2026-141133",
+      "repository": "https://github.com/nginx/nginx",
+      "expect": ["1.31.11", "1.30.9"],
+      "why": "the release announcement says it has a vulnerability fix for it; each of the 2 releases, one per release line, says it fixes it"
+    },
+    {
+      "cve": "CVE-2026-141135",
+      "repository": "https://github.com/nginx/nginx",
+      "expect": ["1.31.11", "1.30.9"],
+      "why": "the release announcement says it has a vulnerability fix for it; each of the 2 releases, one per release line, says it fixes it"
+    },
+    {
+      "cve": "CVE-2026-141138",
+      "repository": "https://github.com/nginx/nginx",
+      "expect": ["1.31.11", "1.30.9"],
+      "why": "the release announcement says it has a vulnerability fix for it; each of the 2 releases, one per release line, says it fixes it"
+    },
+    {
+      "cve": "CVE-2026-109618",
+      "repository": "https://github.com/php/php-src",
+      "expect": ["8.5.12"],
+      "why": "8.5.12 is a security release fixing it"
+    },
+    {
+      "cve": "CVE-2026-109619",
+      "repository": "https://github.com/php/php-src",
+      "expect": ["8.5.12"],
+      "why": "8.5.12 is a security release fixing it"
+    },
+    {
+      "cve": "CVE-2026-125939",
+      "repository": "https://github.com/valkey-io/valkey",
+      "expect": ["9.2.2"],
+      "why": "listed under Security Fixes in 9.2.2"
+    },
+    {
+      "cve": "CVE-2026-125940",
+      "repository": "https://github.com/valkey-io/valkey",
+      "expect": ["9.2.2"],
+      "why": "listed under Security Fixes in 9.2.2"
+    },
+    {
+      "cve": "CVE-2026-125941",
+      "repository": "https://github.com/valkey-io/valkey",
+      "expect": ["9.2.2"],
+      "why": "listed under Security Fixes in 9.2.2"
+    },
+    {
+      "cve": "CVE-2026-125943",
+      "repository": "https://github.com/valkey-io/valkey",
+      "expect": ["9.2.2"],
+      "why": "listed under Security Fixes in 9.2.2"
+    },
+    {
+      "cve": "CVE-2026-125944",
+      "repository": "https://github.com/valkey-io/valkey",
+      "expect": ["9.2.2"],
+      "why": "listed under Security Fixes in 9.2.2"
+    },
+    {
+      "cve": "CVE-2026-125945",
+      "repository": "https://github.com/valkey-io/valkey",
+      "expect": ["9.2.2"],
+      "why": "listed under Security Fixes in 9.2.2"
+    },
+    {
+      "cve": "CVE-2026-125946",
+      "repository": "https://github.com/valkey-io/valkey",
+      "expect": ["9.2.2"],
+      "why": "listed under Security Fixes in 9.2.2"
+    },
+    {
+      "cve": "CVE-2026-125947",
+      "repository": "https://github.com/valkey-io/valkey",
+      "expect": ["9.2.2"],
+      "why": "listed under Security Fixes in 9.2.2"
+    },
+    {
+      "cve": "CVE-2026-59374",
+      "repository": "https://github.com/spring-projects/spring-framework",
+      "expect": ["7.0.11"],
+      "why": "the 7.0.11 notes: this maintenance release fixes the following 13 CVEs"
+    },
+    {
+      "cve": "CVE-2026-59389",
+      "repository": "https://github.com/spring-projects/spring-framework",
+      "expect": ["7.0.11"],
+      "why": "the 7.0.11 notes: this maintenance release fixes the following 13 CVEs"
+    },
+    {
+      "cve": "CVE-2026-59390",
+      "repository": "https://github.com/spring-projects/spring-framework",
+      "expect": ["7.0.11"],
+      "why": "the 7.0.11 notes: this maintenance release fixes the following 13 CVEs"
+    },
+    {
+      "cve": "CVE-2026-59391",
+      "repository": "https://github.com/spring-projects/spring-framework",
+      "expect": ["7.0.11"],
+      "why": "the 7.0.11 notes: this maintenance release fixes the following 13 CVEs"
+    },
+    {
+      "cve": "CVE-2026-59392",
+      "repository": "https://github.com/spring-projects/spring-framework",
+      "expect": ["7.0.11"],
+      "why": "the 7.0.11 notes: this maintenance release fixes the following 13 CVEs"
+    },
+    {
+      "cve": "CVE-2026-59393",
+      "repository": "https://github.com/spring-projects/spring-framework",
+      "expect": ["7.0.11"],
+      "why": "the 7.0.11 notes: this maintenance release fixes the following 13 CVEs"
+    },
+    {
+      "cve": "CVE-2026-59394",
+      "repository": "https://github.com/spring-projects/spring-framework",
+      "expect": ["7.0.11"],
+      "why": "the 7.0.11 notes: this maintenance release fixes the following 13 CVEs"
+    },
+    {
+      "cve": "CVE-2026-59398",
+      "repository": "https://github.com/spring-projects/spring-framework",
+      "expect": ["7.0.11"],
+      "why": "the 7.0.11 notes: this maintenance release fixes the following 13 CVEs"
+    },
+    {
+      "cve": "CVE-2026-59418",
+      "repository": "https://github.com/spring-projects/spring-framework",
+      "expect": ["7.0.11"],
+      "why": "the 7.0.11 notes: this maintenance release fixes the following 13 CVEs"
+    },
+    {
+      "cve": "CVE-2026-59419",
+      "repository": "https://github.com/spring-projects/spring-framework",
+      "expect": ["7.0.11"],
+      "why": "the 7.0.11 notes: this maintenance release fixes the following 13 CVEs"
+    },
+    {
+      "cve": "CVE-2026-59429",
+      "repository": "https://github.com/spring-projects/spring-framework",
+      "expect": ["7.0.11"],
+      "why": "the 7.0.11 notes: this maintenance release fixes the following 13 CVEs"
+    },
+    {
+      "cve": "CVE-2026-59430",
+      "repository": "https://github.com/spring-projects/spring-framework",
+      "expect": ["7.0.11"],
+      "why": "the 7.0.11 notes: this maintenance release fixes the following 13 CVEs"
+    },
+    {
+      "cve": "CVE-2026-59431",
+      "repository": "https://github.com/spring-projects/spring-framework",
+      "expect": ["7.0.11"],
+      "why": "the 7.0.11 notes: this maintenance release fixes the following 13 CVEs"
+    },
+    {
+      "cve": "CVE-2026-107348",
+      "repository": "https://github.com/pgbouncer/pgbouncer",
+      "expect": ["1.26.1"],
+      "why": "Security Fix CVE in that release's notes"
+    },
+    {
+      "cve": "CVE-2026-107349",
+      "repository": "https://github.com/pgbouncer/pgbouncer",
+      "expect": ["1.26.1"],
+      "why": "Security Fix CVE in that release's notes"
+    },
+    {
+      "cve": "CVE-2026-107350",
+      "repository": "https://github.com/pgbouncer/pgbouncer",
+      "expect": ["1.26.1"],
+      "why": "Security Fix CVE in that release's notes"
+    },
+    {
+      "cve": "CVE-2026-19888",
+      "repository": "https://github.com/pgbouncer/pgbouncer",
+      "expect": ["1.26.0"],
+      "why": "Security Fix CVE in that release's notes"
+    },
+    {
+      "cve": "CVE-2026-6668",
+      "repository": "https://github.com/pgbouncer/pgbouncer",
+      "expect": ["1.26.0"],
+      "why": "Fix CVE-2026-6668 in 1.26.0; 1.26.1 only compares a new bug to it"
+    },
+    {
+      "cve": "CVE-2026-6669",
+      "repository": "https://github.com/pgbouncer/pgbouncer",
+      "expect": ["1.26.0"],
+      "why": "Security Fix CVE in that release's notes"
+    }
+  ],
+  "status": "153 (releases page, CVE) pairs: every CVE id named in a release on 18 GitHub releases pages, fetched 2026-12-13 through the worker fetcher (cut at FETCH_MAX_CHARS=7300). expect is every release whose notes say it fixes the CVE, labelled by reading each release section: 23 rows (openssl 16, nginx 7) name a fix on two or three release lines; [] when the page names the CVE but no release fixes it (3 rows). Uneven: keycloak 36, nginx 17, geoserver 16, openssl 16, moby 14 and spring-framework 13 rows give 112 of 153."
+}

@@ -83,7 +83,10 @@ func scoreNotes(ctx context.Context, model triage.LLM, pages map[string]notesPag
 		p := triage.New(triage.Deps{LLM: model, Fetcher: recordedNotes(pages[row.Repository].Text),
 			Vulns: osv.NewIndex([]osv.Vuln{{Repo: "eval", Source: "eval", Package: row.Repository, CVEs: []string{row.CVE}, Repository: row.Repository}}),
 		}, triage.Options{ReleaseNotes: true})
-		got, why := p.FixFromNotes(ctx, row.CVE, hit)
+		got, why, err := p.FixFromNotes(ctx, row.CVE, hit)
+		if err != nil {
+			why += ": " + err.Error()
+		}
 		unexpected := slices.ContainsFunc(got, func(r string) bool { return !slices.Contains(row.Expect, r) })
 		switch {
 		case unexpected:

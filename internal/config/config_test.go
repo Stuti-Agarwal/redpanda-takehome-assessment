@@ -30,6 +30,9 @@ func TestWorkerDefaults(t *testing.T) {
 	if w.Mode != "multi" || w.LLM.MaxTokensField != "max_tokens" || w.LLM.OmitTemperature {
 		t.Errorf("mode and request defaults: %q %+v", w.Mode, w.LLM)
 	}
+	if w.VerifyRetry != (Retry{Attempts: 3, Base: 15 * time.Second, Max: 30 * time.Second}) {
+		t.Errorf("verify retry defaults: %+v", w.VerifyRetry)
+	}
 	// The verifier is off unless a model is named.
 	if w.Verify.Model != "" {
 		t.Errorf("verify model default = %q, want empty", w.Verify.Model)
@@ -43,15 +46,50 @@ func TestWorkerReportsEveryError(t *testing.T) {
 		"KAFKA_BROKERS":    " , ",
 		"KAFKA_SASL_USER":  "svc",
 		"RETRY_ATTEMPTS":   "0",
+		"VERIFY_RETRY_MAX": "0",
 		"LLM_FALLBACK_URL": "http://ollama:11434/v1",
 	}))
 	if err == nil {
 		t.Fatal("no error")
 	}
-	for _, key := range []string{"DATABASE_URL", "LLM_TIMEOUT", "MAX_REPAIRS", "KAFKA_BROKERS", "KAFKA_SASL_USER", "RETRY_ATTEMPTS", "LLM_FALLBACK_URL"} {
+	for _, key := range []string{"DATABASE_URL", "LLM_TIMEOUT", "MAX_REPAIRS", "KAFKA_BROKERS", "KAFKA_SASL_USER", "RETRY_ATTEMPTS", "VERIFY_RETRY_MAX", "LLM_FALLBACK_URL"} {
 		if !strings.Contains(err.Error(), key) {
 			t.Errorf("error does not mention %s:\n%v", key, err)
 		}
+	}
+}
+
+// Values that parse but break the worker: a panic in the retry jitter, no
+// timeout, no page ever readable, a first wait above the cap, a mistyped level.
+func TestWorkerRejectsOutOfRange(t *testing.T) {
+	for _, row := range []struct{ key, val, want string }{
+		{"RETRY_BASE", "-1s", "RETRY_BASE"},
+		{"RETRY_BASE", "1m", "RETRY_MAX"},
+		{"RETRY_MAX", "0", "RETRY_MAX"},
+		{"LLM_TIMEOUT", "0", "LLM_TIMEOUT"},
+		{"FETCH_TIMEOUT", "0", "FETCH_TIMEOUT"},
+		{"FETCH_CACHE_TTL", "-1h", "FETCH_CACHE_TTL"},
+		{"FETCH_MAX_BYTES", "0", "FETCH_MAX_BYTES"},
+		{"BREAKER_COOLDOWN", "0", "BREAKER_COOLDOWN"},
+		{"VERIFY_RETRY_BACKOFF", "-1s", "VERIFY_RETRY_BACKOFF"},
+		{"VERIFY_RETRY_BACKOFF", "1m", "VERIFY_RETRY_BACKOFF"},
+		// VERIFY_RETRY_BACKOFF unset: the verify base is BREAKER_COOLDOWN.
+		{"BREAKER_COOLDOWN", "1m", "must not exceed RETRY_MAX"},
+		{"LOG_LEVEL", "warning", "LOG_LEVEL"},
+	} {
+		_, err := LoadWorker(fromMap(map[string]string{"DATABASE_URL": "postgres://u:p@db/x", row.key: row.val}))
+		if err == nil || !strings.Contains(err.Error(), row.want) {
+			t.Errorf("%s=%s: error %v does not name %s", row.key, row.val, err, row.want)
+		}
+	}
+	if _, err := LoadWorker(fromMap(map[string]string{"DATABASE_URL": "postgres://u:p@db/x", "LOG_LEVEL": "warn"})); err != nil {
+		t.Errorf("LOG_LEVEL=warn: %v", err)
+	}
+	if _, err := LoadWorker(fromMap(map[string]string{"DATABASE_URL": "postgres://u:p@db/x", "BREAKER_COOLDOWN": "30s", "RETRY_MAX": "30s"})); err != nil {
+		t.Errorf("BREAKER_COOLDOWN equal to RETRY_MAX: %v", err)
+	}
+	if _, err := LoadAPI(fromMap(map[string]string{"DATABASE_URL": "postgres://u:p@db/x", "LOG_LEVEL": "warning"})); err == nil || !strings.Contains(err.Error(), "LOG_LEVEL") {
+		t.Errorf("API LOG_LEVEL=warning: %v", err)
 	}
 }
 
@@ -123,5 +161,40 @@ func TestHostedModelSettings(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("error %v does not name %s", err, want)
 		}
+	}
+}
+
+// The verifier copies the LLM_* settings, so a bad one is reported once, and
+// VERIFY_* still sets its own endpoint, model and key.
+func TestVerifySharesLLMSettings(t *testing.T) {
+	_, err := LoadWorker(fromMap(map[string]string{"DATABASE_URL": "postgres://u:p@db/x", "LLM_TIMEOUT": "30"}))
+	if err == nil || strings.Count(err.Error(), "LLM_TIMEOUT") != 1 || !strings.Contains(err.Error(), "e.g. 30s") {
+		t.Errorf("want one LLM_TIMEOUT error with an example unit, got:\n%v", err)
+	}
+	w, err := LoadWorker(fromMap(map[string]string{"DATABASE_URL": "postgres://u:p@db/x", "LLM_TIMEOUT": "45s",
+		"LLM_API_KEY": "main", "VERIFY_BASE_URL": "http://verify/v1", "VERIFY_MODEL": "checker", "VERIFY_API_KEY": "second"}))
+	if err != nil || w.Verify.Timeout != 45*time.Second || w.Verify.MaxTokens != w.LLM.MaxTokens ||
+		w.Verify.BaseURL != "http://verify/v1" || w.Verify.Model != "checker" || w.Verify.APIKey != "second" {
+		t.Errorf("verify: %+v, %v", w.Verify, err)
+	}
+	// Unset VERIFY_* stays empty: the worker reads an empty model as "verify with the main model".
+	if w, _ = LoadWorker(fromMap(map[string]string{"DATABASE_URL": "postgres://u:p@db/x", "LLM_API_KEY": "main"})); w.Verify.Model != "" || w.Verify.BaseURL != "" || w.Verify.APIKey != "" {
+		t.Errorf("unset verify overrides: %+v", w.Verify)
+	}
+}
+
+// The verify retry follows RETRY_ATTEMPTS and BREAKER_COOLDOWN unless set.
+func TestVerifyRetryFollowsRetryAndBreaker(t *testing.T) {
+	w, err := LoadWorker(fromMap(map[string]string{"DATABASE_URL": "postgres://u:p@db/x",
+		"RETRY_ATTEMPTS": "5", "BREAKER_COOLDOWN": "40s", "RETRY_MAX": "1m"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if w.VerifyRetry != (Retry{Attempts: 5, Base: 40 * time.Second, Max: time.Minute}) {
+		t.Errorf("derived: %+v", w.VerifyRetry)
+	}
+	w, err = LoadWorker(fromMap(map[string]string{"DATABASE_URL": "postgres://u:p@db/x", "VERIFY_RETRY_MAX": "2", "VERIFY_RETRY_BACKOFF": "1s"}))
+	if err != nil || w.VerifyRetry.Attempts != 2 || w.VerifyRetry.Base != time.Second {
+		t.Errorf("set: %+v, %v", w.VerifyRetry, err)
 	}
 }

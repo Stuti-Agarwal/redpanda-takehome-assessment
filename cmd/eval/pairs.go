@@ -82,7 +82,7 @@ func scorePairs(ctx context.Context, p *triage.Pipeline, pairs []namePair, out i
 	_, _ = fmt.Fprintln(tw, "product\tpackage\texpected\tgot\tnote")
 	for _, row := range pairs {
 		c := []cve.NameCheck{{Product: row.Product, Ecosystem: row.Ecosystem, Package: row.Package, FirstWord: row.FirstWord}}
-		p.SamePackages(ctx, c, []triage.Source{{Name: "advisory", Text: row.Text}})
+		_ = p.SamePackages(ctx, c, []triage.Source{{Name: "advisory", Text: row.Text}}) // a failed call leaves the check unclear, with the call in its note
 		got, note := c[0].Verdict, c[0].Note
 		switch got {
 		case row.Expect:

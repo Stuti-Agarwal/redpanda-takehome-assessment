@@ -9,12 +9,7 @@ import (
 	"log/slog"
 )
 
-// NewLogger returns a JSON logger tagged with the service name. An unknown
-// level falls back to info rather than failing startup.
-func NewLogger(w io.Writer, level, service string) *slog.Logger {
-	var l slog.Level
-	if err := l.UnmarshalText([]byte(level)); err != nil {
-		l = slog.LevelInfo
-	}
-	return slog.New(slog.NewJSONHandler(w, &slog.HandlerOptions{Level: l})).With("service", service)
+// NewLogger returns a JSON logger tagged with the service name.
+func NewLogger(w io.Writer, level slog.Level, service string) *slog.Logger {
+	return slog.New(slog.NewJSONHandler(w, &slog.HandlerOptions{Level: level})).With("service", service)
 }

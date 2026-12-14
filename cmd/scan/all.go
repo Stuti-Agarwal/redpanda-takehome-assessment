@@ -218,9 +218,13 @@ type options struct {
 // environment; GOFLAGS=-mod=mod: an untidy go.mod is completed in the copy
 // instead of failing. The run's -timeout bounds it.
 var goModGraph = func(ctx context.Context, dir string) ([]byte, error) {
+	env, err := untrusted()
+	if err != nil {
+		return nil, err
+	}
 	cmd := exec.CommandContext(ctx, "go", "mod", "graph")
 	cmd.Dir = dir
-	cmd.Env = append(append(os.Environ(), untrusted...), "GOFLAGS=-mod=mod")
+	cmd.Env = append(append(os.Environ(), env...), "GOFLAGS=-mod=mod")
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
@@ -241,7 +245,9 @@ func scanSource(ctx context.Context, s Source, o options) (graph.Snapshot, error
 		if dir, snap.Commit, err = clone(ctx, o.cache, s); err != nil {
 			return snap, err
 		}
-		env = untrusted
+		if env, err = untrusted(); err != nil {
+			return snap, err
+		}
 	}
 	assets, deps, err := scan.ScanWithDeps(dir, s.Name)
 	if err != nil {

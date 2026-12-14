@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -180,12 +181,26 @@ func TestReachFollowsALinkedRoot(t *testing.T) {
 	}
 }
 
-// The real go command, run by goModGraph with the untrusted environment on a
-// go.mod nobody here wrote: a module the proxy does not serve starts no git,
-// and a newer go line fetches no toolchain. The proxy is a local server that
-// serves nothing and git is a stand-in that records being started, so no
-// network is needed. It checks what go does, not what the list holds.
+// The real go command with the untrusted environment, on a go.mod nobody here
+// wrote: a module the proxy does not serve starts no git, and a newer go line
+// fetches no toolchain. Both commands that get this environment are run:
+// goModGraph, and scanModule (govulncheck), which is skipped when the pinned
+// scanner is not in the local module cache. The proxy is a local server that
+// serves nothing and falls through to that cache, and git is a stand-in that
+// records being started. The govulncheck case also asks https://vuln.go.dev
+// for its database (scanModule passes no -db), so it needs the network.
+// It checks what go does, not what the list holds.
 func TestUntrustedGoStartsNoGitAndFetchesNoToolchain(t *testing.T) {
+	modcache, err := exec.Command("go", "env", "GOMODCACHE").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cached := "file://" + filepath.Join(strings.TrimSpace(string(modcache)), "cache", "download")
+	// Built only, never run, from the cache alone.
+	install := exec.Command("go", "install", govulncheck)
+	install.Env = append(os.Environ(), "GOPROXY="+cached, "GOSUMDB=off", "GOFLAGS=", "GOBIN="+t.TempDir())
+	haveScanner := install.Run() == nil
+
 	var mu sync.Mutex
 	var asked []string
 	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -200,30 +215,88 @@ func TestUntrustedGoStartsNoGitAndFetchesNoToolchain(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
-	t.Setenv("GOPROXY", proxy.URL+",direct") // a 404 sends go on to direct, as from proxy.golang.org
+	// Every ask is recorded first; a 404 falls through to the local cache
+	// (the scanner and its dependencies), then to direct, as from proxy.golang.org.
+	t.Setenv("GOPROXY", proxy.URL+","+cached+",direct")
 	t.Setenv("GOSUMDB", "off")
-	t.Setenv("GOMODCACHE", t.TempDir())
 	t.Setenv("GOTOOLCHAIN", "auto") // go's default: untrusted must override it
 	t.Setenv("GOVCS", "")           // go's default: git allowed for public modules
-	for name, gomod := range map[string]string{
+	// A module required, imported and in go.sum: govulncheck loads ./... under
+	// -mod=readonly, and without all three go fetches nothing. An h1 hash is a
+	// SHA-256 in base64 (43 characters and "="); never checked, as nothing is fetched.
+	requires := func(path string) map[string]string {
+		sum := path + " v1.0.0 h1:" + strings.Repeat("A", 43) + "=\n"
+		return map[string]string{
+			"go.mod": "module example.com/m\n\ngo 1.21\n\nrequire " + path + " v1.0.0\n",
+			"go.sum": sum + strings.Replace(sum, " h1:", "/go.mod h1:", 1),
+			"m.go":   "package m\n\nimport _ \"" + path + "\"\n",
+		}
+	}
+	fixtures := map[string]map[string]string{
 		// github.com paths map to git with no lookup, so no DNS is needed.
-		"missing module": "module example.com/m\n\ngo 1.21\n\nrequire github.com/nobody/absent v1.0.0\n",
-		"newer go line":  "module example.com/m\n\ngo 1.999\n",
+		"missing module": requires("github.com/nobody/absent"),
+		// A host go has no rule for: from "direct", go would ask it over HTTPS
+		// (?go-get=1). .invalid never resolves (RFC 6761).
+		"unknown host":  requires("example.invalid/absent"),
+		"newer go line": {"go.mod": "module example.com/m\n\ngo 1.999\n"},
+	}
+	env, err := untrusted()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for cmd, run := range map[string]func(dir string) error{
+		"go mod graph": func(dir string) error { _, err := goModGraph(t.Context(), dir); return err },
+		"govulncheck":  func(dir string) error { _, err := scanModule(t.Context(), dir, env); return err },
 	} {
-		dir := t.TempDir()
-		if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte(gomod), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := goModGraph(t.Context(), dir); err == nil {
-			t.Errorf("%s: go mod graph succeeded", name)
-		}
+		t.Run(cmd, func(t *testing.T) {
+			if cmd == "govulncheck" && !haveScanner {
+				t.Skip(govulncheck + " is not in the local module cache")
+			}
+			mu.Lock()
+			asked = nil
+			mu.Unlock()
+			os.Remove(started)
+			for name, files := range fixtures {
+				dir := t.TempDir()
+				for file, b := range files {
+					if err := os.WriteFile(filepath.Join(dir, file), []byte(b), 0o600); err != nil {
+						t.Fatal(err)
+					}
+				}
+				err := run(dir)
+				if err == nil {
+					t.Errorf("%s: succeeded", name)
+				} else if name == "newer go line" && !strings.Contains(err.Error(), "1.999") {
+					t.Errorf("%s: failed before go read the go line: %v", name, err) // the check would prove nothing
+				} else if strings.Contains(err.Error(), "go-get") {
+					t.Errorf("%s: go asked the host the module path names: %v", name, err)
+				}
+			}
+			if _, err := os.Stat(started); err == nil {
+				t.Error("go started git for a module the proxy does not serve")
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			for _, p := range asked {
+				if strings.Contains(p, "golang.org/toolchain") {
+					t.Errorf("go asked the proxy for a toolchain: %s", p)
+				}
+			}
+		})
 	}
-	if _, err := os.Stat(started); err == nil {
-		t.Error("go started git for a module the proxy does not serve")
-	}
-	for _, p := range asked {
-		if strings.Contains(p, "golang.org/toolchain") {
-			t.Errorf("go asked the proxy for a toolchain: %s", p)
+}
+
+func TestProxiesOnly(t *testing.T) {
+	for in, want := range map[string]string{
+		"https://proxy.golang.org,direct":               "https://proxy.golang.org", // go's default
+		"https://corp.example|direct,https://b.example": "https://corp.example|https://b.example",
+		"https://corp.example,off":                      "https://corp.example,off", // off fetches nothing
+		"direct":                                        "https://proxy.golang.org",
+		"off":                                           "off",
+		"":                                              "https://proxy.golang.org",
+	} {
+		if got := proxiesOnly(in); got != want {
+			t.Errorf("%q: %q, want %q", in, got, want)
 		}
 	}
 }

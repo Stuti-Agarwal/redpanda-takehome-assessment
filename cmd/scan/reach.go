@@ -60,25 +60,56 @@ func runReach(args []string) error {
 	return nil
 }
 
-// untrusted is the extra environment for every go command run on a
+// untrusted returns the extra environment for every go command run on a
 // repository nobody here has read: govulncheck on a clone, and go mod graph.
 // Neither runs the code, but the go command acts on what go.mod says.
 // GOTOOLCHAIN=local: a "toolchain" or newer "go" line fails instead of
 // downloading another Go and running it. GOWORK=off: no go.work is read.
-// GOVCS=*:off: no git or hg is started for a module the proxy does not serve;
-// that module then fails. GOAUTH=off, NETRC=/dev/null, GIT_TERMINAL_PROMPT=0:
-// no credential is sent or asked for. CGO_ENABLED=0: files that import "C" are
-// left out, so no C compiler is started (and calls made only from such files
-// are not seen). The module proxy and vuln.go.dev are still contacted: a first
-// scan cannot run with the network off, because the dependencies are not on
-// disk yet. TestUntrustedGoStartsNoGitAndFetchesNoToolchain runs go with this.
-// shortcut: for a module the proxy lacks whose path has no VCS suffix and no
-// known host (github.com and the like), go still asks the host the path names
-// over HTTPS (?go-get=1), with no credential, so a go.mod can make the scan
-// contact a host of its choosing; dropping "direct" from GOPROXY closes it,
-// upgrade when that trade is decided.
-var untrusted = []string{"GOTOOLCHAIN=local", "GOWORK=off", "GOVCS=*:off", "GOAUTH=off", "NETRC=/dev/null",
-	"GIT_TERMINAL_PROMPT=0", "CGO_ENABLED=0"}
+// GOPROXY: the user's list without "direct", so a module the proxies lack
+// fails instead of go asking the host its path names (an HTTPS ?go-get=1
+// request and a DNS lookup a go.mod could aim anywhere); with nothing left,
+// proxy.golang.org. "off" is kept: it fetches nothing. GOVCS=*:off: no git or
+// hg either way.
+// GOAUTH=off, NETRC=/dev/null, GIT_TERMINAL_PROMPT=0: no credential is sent
+// or asked for. CGO_ENABLED=0: files that import "C" are left out, so no C
+// compiler is started (and calls made only from such files are not seen). The
+// module proxy and vuln.go.dev are still contacted: a first scan cannot run
+// with the network off, because the dependencies are not on disk yet.
+// TestUntrustedGoStartsNoGitAndFetchesNoToolchain runs go with this.
+func untrusted() ([]string, error) {
+	// The list as go reads it (environment, then `go env -w`), in a directory
+	// with no go.mod whose go line could make go switch toolchains first.
+	cmd := exec.Command("go", "env", "GOPROXY")
+	cmd.Dir = os.TempDir()
+	out, err := cmd.Output()
+	if err != nil {
+		return nil, fmt.Errorf("go env GOPROXY: %w", err)
+	}
+	return []string{"GOPROXY=" + proxiesOnly(strings.TrimSpace(string(out))), "GOTOOLCHAIN=local", "GOWORK=off",
+		"GOVCS=*:off", "GOAUTH=off", "NETRC=/dev/null", "GIT_TERMINAL_PROMPT=0", "CGO_ENABLED=0"}, nil
+}
+
+// proxiesOnly drops "direct" from a GOPROXY list. Each entry kept keeps the
+// separator that followed it ("," falls back on a 404 or 410, "|" on any
+// error); proxy.golang.org, go's default, when none is left.
+func proxiesOnly(list string) string {
+	var out, sep string
+	for rest := list; rest != ""; {
+		entry, next := rest, ""
+		if i := strings.IndexAny(rest, ",|"); i >= 0 {
+			entry, next, rest = rest[:i], rest[i:i+1], rest[i+1:]
+		} else {
+			rest = ""
+		}
+		if entry = strings.TrimSpace(entry); entry != "" && entry != "direct" {
+			out, sep = out+sep+entry, next
+		}
+	}
+	if out == "" {
+		return "https://proxy.golang.org"
+	}
+	return out
+}
 
 // reachRepo scans every Go module under root and returns one report. An
 // empty name is the name of the directory the root resolves to.
@@ -145,8 +176,9 @@ var scanModule = func(ctx context.Context, dir string, env []string) ([]reach.Fi
 	// What this starts: the go command downloads the scanner and the
 	// module's missing dependencies (module proxy), loads and type-checks
 	// its packages (cgo packages invoke the C compiler), and the scanner
-	// asks vuln.go.dev which modules have known vulnerabilities (or
-	// GOVULNDB, if set). It does not run tests, binaries or go:generate.
+	// asks vuln.go.dev which modules have known vulnerabilities (v1.11.0
+	// reads no GOVULNDB; only -db, not passed). It does not run tests,
+	// binaries or go:generate.
 	cmd := exec.CommandContext(ctx, "go", "run", govulncheck, "-format", "json", "./...")
 	cmd.Dir = dir
 	// The scan must not rewrite the module's go.mod or go.sum.
@@ -157,11 +189,12 @@ var scanModule = func(ctx context.Context, dir string, env []string) ([]reach.Fi
 	// scanner it started to close the output pipe.
 	cmd.WaitDelay = 5 * time.Second
 	if err := cmd.Run(); err != nil {
-		last := strings.TrimSpace(stderr.String())
-		if i := strings.LastIndex(last, "\n"); i >= 0 {
-			last = last[i+1:]
+		// go run ends with its own "exit status N"; the reason is the line before.
+		msg := stderr.String()
+		if i := strings.LastIndex(msg, "\nexit status "); i >= 0 {
+			msg = msg[:i]
 		}
-		return nil, fmt.Errorf("govulncheck did not finish (%w): %s", err, last)
+		return nil, fmt.Errorf("govulncheck did not finish (%w): %s", err, lastLine(msg))
 	}
 	return reach.Parse(&stdout)
 }

@@ -39,7 +39,7 @@ Useful commands:
 | `curl -s http://127.0.0.1:8080/api/cves` | Results as JSON |
 | `make test` / `make lint` | Go and Connect unit tests; gofmt, vet and Connect lint. Need Go on the host: both build `seed/inventory.json` first, which Connect reads |
 | `make drill-status` | Record counts per topic, backlog per lane, rows by status, and any CVE a lane handed over that has no row |
-| `make replay-dlq` | Copy every record in `triage.dlq` back to the topic it came from, once the cause is fixed |
+| `make replay-dlq` | Once the cause is fixed, copy every record dead-lettered before the run started from `triage.dlq` back to the topic it came from. A record that fails again during the run stops it and is copied once more (with any fetched alongside it); fix that cause and run it again |
 | `make migrate` / `make migrate-status` | Apply pending schema migrations (every start already does); list each migration as applied or pending |
 | `make down` / `make clean` | Stop; stop and delete the data and the downloaded model |
 

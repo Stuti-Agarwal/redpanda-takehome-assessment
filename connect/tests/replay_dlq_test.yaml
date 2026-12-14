@@ -1,0 +1,23 @@
+# Connect unit tests for the start-time bound in replay_dlq: a record dead-lettered before the run started is marked
+# for replay; one stamped at or after the start is marked in-run, which stops the run (read_until's check), so a
+# record that fails again during the run is not read back by it. Run with `connect test` (see `make test-connect`).
+
+tests:
+  - name: a record dead-lettered at or after the start stops the run
+    target_processors: '../tools/replay_dlq.yaml#/input/read_until/input/processors'
+    environment:
+      REPLAY_START_MS: "1765600000000"
+    input_batch:
+      - content: before
+        metadata: {kafka_timestamp_ms: "1765599999999"}
+      - content: at
+        metadata: {kafka_timestamp_ms: "1765600000000"}
+      - content: after
+        metadata: {kafka_timestamp_ms: "1765600000001"}
+    output_batches:
+      - - content_equals: before
+          metadata_equals: {replay_in_run: false}
+        - content_equals: at
+          metadata_equals: {replay_in_run: true}
+        - content_equals: after
+          metadata_equals: {replay_in_run: true}

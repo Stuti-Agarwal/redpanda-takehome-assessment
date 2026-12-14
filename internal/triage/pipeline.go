@@ -170,7 +170,7 @@ func (p *Pipeline) Run(ctx context.Context, rec cve.Record) (res cve.Result, ski
 	}
 
 	// Enrich: the advisory text is what the feed does not include.
-	docs := p.d.Fetcher.Advisories(ctx, rec.References, firstVendor(rec))
+	docs := p.d.Fetcher.Advisories(ctx, rec.References, FirstVendor(rec))
 	sources := []Source{{Name: "nvd", Text: rec.Description}}
 	if listed := publisherProducts(rec); listed != "" {
 		sources = append(sources, Source{Name: "publisher product list", Text: listed})
@@ -579,9 +579,9 @@ func publisherProducts(rec cve.Record) string {
 	return strings.TrimSpace(b.String())
 }
 
-// firstVendor is the publisher-supplied vendor name, used to recognise the
+// FirstVendor is the publisher-supplied vendor name, used to recognise the
 // vendor's own advisory among the references.
-func firstVendor(rec cve.Record) string {
+func FirstVendor(rec cve.Record) string {
 	for _, a := range rec.Affected {
 		if a.Vendor != "" && a.Vendor != "n/a" {
 			return a.Vendor

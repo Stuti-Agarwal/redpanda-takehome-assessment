@@ -1,5 +1,5 @@
 // Labelled evaluation: `eval score` runs the real pipeline over the CVEs in eval/labels.json and compares each result with its label.
-// It prints accuracy per field, a priority confusion table and every mismatch. Advisory pages are not fetched, so a run is repeatable.
+// It prints accuracy per field, a priority confusion table and every mismatch. Advisory pages are read only with -pages, from the files `eval pages` recorded (pages.go), so a run is repeatable.
 // The lane label is not scored here: lanes are decided by the Connect mapping, which connect/tests/enrich_route_test.yaml covers.
 
 package main
@@ -332,6 +332,7 @@ func runScore(ctx context.Context, args []string, out io.Writer) error {
 	redecide := fs.Bool("redecide", false, "with -load: run only the decide step again on the loaded results, to compare deciders on one extraction")
 	decider := fs.String("decider", "model", "who picks the priority in multi mode: model, rules, systemone:<decision model> (choose a label) or systemone-score:<decision model> (place on the ordered scale)")
 	inventory := fs.String("inventory", "seed/inventory.json", "software inventory")
+	pagesDir := fs.String("pages", "", "read advisory pages from this directory, recorded by eval pages; empty reads none")
 	m := modelFlags(fs)
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -354,6 +355,16 @@ func runScore(ctx context.Context, args []string, out io.Writer) error {
 		keep := strings.Split(*only, ",")
 		rows = slices.DeleteFunc(rows, func(l label) bool { return !slices.Contains(keep, l.CVEID) })
 	}
+	var fetcher triage.Fetcher = noFetch{}
+	pages := &pageDir{dir: *pagesDir}
+	if *pagesDir != "" {
+		for _, l := range rows { // fail before any model call, not mid-run
+			if _, err := loadPages(*pagesDir, l.CVEID); err != nil {
+				return fmt.Errorf("%w (record the pages with: eval pages -dir %s)", err, *pagesDir)
+			}
+		}
+		fetcher = pages
+	}
 	inv, err := match.Load(*inventory)
 	if err != nil {
 		return err
@@ -369,7 +380,7 @@ func runScore(ctx context.Context, args []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	p := triage.New(triage.Deps{LLM: client, Fetcher: noFetch{}, KEV: never{}, Seen: never{}, Inventory: inv},
+	p := triage.New(triage.Deps{LLM: client, Fetcher: fetcher, KEV: never{}, Seen: never{}, Inventory: inv},
 		triage.Options{
 			MaxRepairs: 2,
 			Mode:       *m.mode,
@@ -409,6 +420,7 @@ func runScore(ctx context.Context, args []string, out io.Writer) error {
 		if !ok {
 			return fmt.Errorf("%s is labelled but not in %s", l.CVEID, *samples)
 		}
+		pages.id = l.CVEID
 		res, _, err := p.Run(ctx, rec)
 		got[l.CVEID] = outcome{res, err}
 		saved[l.CVEID] = res
@@ -422,7 +434,7 @@ func runScore(ctx context.Context, args []string, out io.Writer) error {
 		}
 	}
 	fmt.Fprintf(out, "rows: %d scored, %d lane-only, %d dev, %d test\n", scored, laneOnly, dev, test)
-	fmt.Fprintf(out, "model %s, mode %s, split %s, prompts %s, decider %s: %d CVEs run\n", client.Model(), *m.mode, *split, promptVersion(*m.mode), *decider, len(got))
+	fmt.Fprintf(out, "model %s, mode %s, split %s, prompts %s, decider %s, pages %q: %d CVEs run\n", client.Model(), *m.mode, *split, promptVersion(*m.mode), *decider, *pagesDir, len(got))
 	if n := len(got); n > 0 {
 		fmt.Fprintf(out, "per CVE: %.1f calls, %d tokens in, %d tokens out, %.1f s; estimated cost per 1,000 CVEs: %s\n",
 			float64(calls)/float64(n), used.in/n, used.out/n, seconds/float64(n), m.cost(*used, n))

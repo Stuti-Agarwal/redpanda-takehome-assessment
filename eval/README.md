@@ -25,3 +25,14 @@ Seventeen rows in `eval/labels.json` were checked against vendor sources on 12 D
 - **CVE-2026-119348: remediation upgrade_needs_code_changes** (was bump, checked 13 December 2026; `labels.fable.json` keeps bump as primary and accepts the new answer). Both fixes are past 14.1.0, and the Next.js 14-to-15 guide says "Previously synchronous Request-time APIs that rely on request information are now asynchronous"; the advisory is about App Router route handlers, whose params are among them. [Next.js](https://nextjs.org/docs/app/guides/upgrading/version-15)
 - **CVE-2026-141399: bump, upgrade_needs_code_changes accepted** (both files, checked 13 December 2026). The fix 8.1.0 is past 8.0.0, whose notes say "BREADKING: css-what is now ESM-only" (sic). That breaks CommonJS callers; the inventory does not show who loads css-what or how, so it stays a bump. [css-what](https://github.com/fb55/css-what/releases/tag/v8.0.0)
 
+
+# Advisory pages in the eval
+
+By default `eval score` reads no advisory page, so every row fails the "no advisory page was read" check. To measure the path the worker takes, record each scored row's pages once through the worker's own fetcher (`internal/fetch`: the same URL and address checks, size caps and text cleaning; `FETCH_*` variables apply), into a directory outside the repository, then replay them:
+
+```sh
+FETCH_MAX_REFS=1 go run ./cmd/eval pages -dir ../.eval-pages   # one request at a time; FETCH_MAX_REFS=1 records one page per row
+make inventory && go run ./cmd/eval score -split dev -mode multi -model <model> -pages ../.eval-pages
+```
+
+A replay makes no request. A row with no recorded file stops the run before any model call; a row whose fetch found nothing replays as no page. The pages are other people's text: keep them out of the repository and do not commit them. The page cap (`FETCH_MAX_CHARS`, 7,300) is derived for the 8k context in `docker-compose.yml`; on a smaller context some prompts are refused as too long (measured in `docs/tradeoffs.md`, "Known cost").

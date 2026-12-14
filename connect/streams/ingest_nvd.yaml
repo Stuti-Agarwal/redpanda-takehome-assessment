@@ -105,17 +105,20 @@ pipeline:
         #    skip the guard below and `catch` would drop page 0 alone, letting
         #    the other raw pages through to cve.raw. Here a failed page marks
         #    the one message errored, the loop stops and `catch` drops it all.
+        #    Every page after the first starts one record early, on the last
+        #    record of the page before, so step 6 can see the window shift
+        #    between pages: n pages cover 1 + n * (NVD_PAGE_SIZE - 1) records.
         #    The loop runs while fewer than `total` records are covered, so a
         #    final partial page is fetched too.
         - mapping: |
             meta end = this.end
-            root = this
+            root = if ${NVD_PAGE_SIZE:2000} < 2 { throw("NVD_PAGE_SIZE must be at least 2: each later page re-reads one record") } else { this }
             root.pages = []
         - while:
-            check: '!errored() && this.pages.length() * ${NVD_PAGE_SIZE:2000} < this.total'
+            check: '!errored() && (this.pages.length() == 0 || 1 + this.pages.length() * (${NVD_PAGE_SIZE:2000} - 1) < this.total)'
             processors:
               - branch:
-                  request_map: 'root = {"start": this.start, "end": this.end, "index": this.pages.length() * ${NVD_PAGE_SIZE:2000}, "size": ${NVD_PAGE_SIZE:2000}}'
+                  request_map: 'root = {"start": this.start, "end": this.end, "index": this.pages.length() * (${NVD_PAGE_SIZE:2000} - 1), "size": ${NVD_PAGE_SIZE:2000}}'
                   processors:
                     - http:
                         url: ${NVD_URL:https://services.nvd.nist.gov/rest/json/cves/2.0}?lastModStartDate=${! this.start }&lastModEndDate=${! this.end }&resultsPerPage=${! this.size }&startIndex=${! this.index }
@@ -135,19 +138,22 @@ pipeline:
         #    mid-poll leaves the window and shifts every later index down by
         #    one, so the first record of the next page was never fetched. NVD
         #    reports that as a different totalResults on a later page, or a
-        #    first page holding more records than the loop above read.
-        #    shortcut: one record leaving and one arriving between two pages
-        #    keeps the totals equal and still skips one; upgrade by fetching
-        #    each later page one record early and failing when its first CVE
-        #    is not the previous page's last.
+        #    first page holding more records than the loop above read. A
+        #    record leaving and another arriving keep the totals equal, so a
+        #    later page whose first CVE is not the last of the page before
+        #    fails the poll too. That overlap record is then dropped, so each
+        #    CVE is written once.
         - mapping: |
-            let first = this.pages.index(0).totalResults
-            root = if this.pages.any(page -> !page.exists("vulnerabilities")) {
+            let pages = this.pages
+            let first = $pages.index(0).totalResults
+            root = if $pages.any(page -> !page.exists("vulnerabilities")) {
               throw("a page of the NVD window failed; the window will be retried")
-            } else if this.pages.any(page -> page.totalResults != $first) || $first > this.pages.length() * ${NVD_PAGE_SIZE:2000} {
-              throw("NVD totalResults changed during the poll (first page %v, per page %v); the window will be retried".format($first, this.pages.map_each(p -> p.totalResults.string()).join(",")))
+            } else if $pages.any(page -> page.totalResults != $first) || $first > 1 + $pages.length() * (${NVD_PAGE_SIZE:2000} - 1) {
+              throw("NVD totalResults changed during the poll (first page %v, per page %v); the window will be retried".format($first, $pages.map_each(p -> p.totalResults.string()).join(",")))
+            } else if $pages.enumerated().any(e -> e.index > 0 && e.value.vulnerabilities.index(0).cve.id != $pages.index(e.index - 1).vulnerabilities.index(-1).cve.id) {
+              throw("the NVD window shifted between pages; the window will be retried")
             } else {
-              this.pages.map_each(page -> page.vulnerabilities).flatten().map_each(v -> v.cve)
+              $pages.enumerated().map_each(e -> if e.index == 0 { e.value.vulnerabilities } else { e.value.vulnerabilities.slice(1) }).flatten().map_each(v -> v.cve)
             }
         # Only the final CVE carries the cursor, so it is written once.
         - mapping: |

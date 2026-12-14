@@ -61,7 +61,7 @@ func TestCheckRequestShape(t *testing.T) {
 
 	rejects := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusBadRequest)
-		io.WriteString(w, `{"error":"Unsupported parameter: reasoning_effort"}`)
+		_, _ = io.WriteString(w, `{"error":"Unsupported parameter: reasoning_effort"}`)
 	}))
 	defer rejects.Close()
 	cfg.BaseURL = rejects.URL
@@ -91,7 +91,7 @@ func TestVerifierSharesEndpoint(t *testing.T) {
 		defer inFlight.Add(-1)
 		// Long enough that two calls sent together overlap unless one waits.
 		time.Sleep(100 * time.Millisecond)
-		io.WriteString(w, `{"choices":[{"message":{"content":"{}"}}],"usage":{"prompt_tokens":3,"completion_tokens":2}}`)
+		_, _ = io.WriteString(w, `{"choices":[{"message":{"content":"{}"}}],"usage":{"prompt_tokens":3,"completion_tokens":2}}`)
 	}))
 	defer srv.Close()
 	mainCfg := config.LLM{BaseURL: srv.URL, Model: "m", Timeout: 5 * time.Second, MaxConcurrency: 1}

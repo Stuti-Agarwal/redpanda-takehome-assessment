@@ -72,6 +72,8 @@ func TestWorkerRejectsOutOfRange(t *testing.T) {
 		{"BREAKER_COOLDOWN", "0", "BREAKER_COOLDOWN"},
 		{"VERIFY_RETRY_BACKOFF", "-1s", "VERIFY_RETRY_BACKOFF"},
 		{"VERIFY_RETRY_BACKOFF", "1m", "VERIFY_RETRY_BACKOFF"},
+		// VERIFY_RETRY_BACKOFF unset: the verify base is BREAKER_COOLDOWN.
+		{"BREAKER_COOLDOWN", "1m", "must not exceed RETRY_MAX"},
 		{"LOG_LEVEL", "warning", "LOG_LEVEL"},
 	} {
 		_, err := LoadWorker(fromMap(map[string]string{"DATABASE_URL": "postgres://u:p@db/x", row.key: row.val}))
@@ -81,6 +83,9 @@ func TestWorkerRejectsOutOfRange(t *testing.T) {
 	}
 	if _, err := LoadWorker(fromMap(map[string]string{"DATABASE_URL": "postgres://u:p@db/x", "LOG_LEVEL": "warn"})); err != nil {
 		t.Errorf("LOG_LEVEL=warn: %v", err)
+	}
+	if _, err := LoadWorker(fromMap(map[string]string{"DATABASE_URL": "postgres://u:p@db/x", "BREAKER_COOLDOWN": "30s", "RETRY_MAX": "30s"})); err != nil {
+		t.Errorf("BREAKER_COOLDOWN equal to RETRY_MAX: %v", err)
 	}
 	if _, err := LoadAPI(fromMap(map[string]string{"DATABASE_URL": "postgres://u:p@db/x", "LOG_LEVEL": "warning"})); err == nil || !strings.Contains(err.Error(), "LOG_LEVEL") {
 		t.Errorf("API LOG_LEVEL=warning: %v", err)

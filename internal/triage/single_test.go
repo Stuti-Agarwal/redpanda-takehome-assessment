@@ -227,7 +227,7 @@ func TestSingleOtherProductGoesToReview(t *testing.T) {
 }
 
 func TestModeSwitchDoesNotReuseTheOtherModesSkip(t *testing.T) {
-	hash := acme.InputHash(false)
+	hash := run(t, setup{llm: goodLLM(0.9, "P2")}, acme).InputHash
 	for name, c := range map[string]struct {
 		mode, stored string
 		skip         bool
@@ -341,5 +341,20 @@ func TestSinglePromptShowsTheCallPath(t *testing.T) {
 		if got := strings.Contains(llm.users[0], `"code_scan_found_a_call_path": true`); got != c.want {
 			t.Errorf("reachable finding %v: call path in prompt %v", c.want, got)
 		}
+	}
+}
+
+// A failed answer still labels the page of the scanned module's own GitHub
+// owner: the scan's match is all that path has.
+func TestExtractionFailedMarksRepoOrg(t *testing.T) {
+	gh := scanned
+	gh.Name, gh.Package = "billing/go.mod:github.com/acme/server@5.3.10", "github.com/acme/server"
+	_, s := single("not json", "still not json")
+	s.docs, s.assets = fakeFetcher{{URL: "https://github.com/acme/server/commit/abc"}}, []match.Asset{gh}
+	s.reach = reach.NewIndex([]reach.Finding{{CVE: acme.ID, Module: gh.Package, FoundVersion: "v5.3.10", FixedVersion: "v5.3.50",
+		Reachable: cve.Yes, Repo: "billing", Source: "go.mod"}})
+	res := run(t, s, acme)
+	if res.Status != cve.StatusExtractionFailed || len(res.Sources) != 1 || res.Sources[0].VendorEvidence != cve.EvidenceRepoOrg {
+		t.Errorf("status %s, sources %+v, match %+v", res.Status, res.Sources, res.Match.Assets)
 	}
 }

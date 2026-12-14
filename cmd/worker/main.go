@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"os"
 	"os/signal"
@@ -100,6 +101,10 @@ func run(ctx context.Context, getenv func(string) string) error {
 			}
 		},
 	}
+	cfg.LLM = pickEndpoint(ctx, cfg, log)
+	if err := checkContext(ctx, cfg.LLM, cfg.MinContext); err != nil {
+		return err
+	}
 	model := llm.New(cfg.LLM, breaker)
 	model.OnWait = func(d time.Duration) { metrics.LLMWait.Observe(d.Seconds()) }
 	model.OnUsage = func(prompt, completion int) {
@@ -113,7 +118,9 @@ func run(ctx context.Context, getenv func(string) string) error {
 			cfg.Verify.BaseURL = cfg.LLM.BaseURL
 		}
 		// A separate endpoint gets no breaker: its failures must not pause
-		// the main lane, and a failed verify sends the record to review.
+		// the main lane. A failed verify is tried again (VERIFY_RETRY_MAX),
+		// then sends the record to review; every other failed call holds it
+		// (Hold, up to maxOutageRounds).
 		verifier = llm.New(cfg.Verify, nil)
 	}
 
@@ -154,19 +161,8 @@ func run(ctx context.Context, getenv func(string) string) error {
 			Mode:         cfg.Mode,
 			Model:        cfg.LLM.Model,
 			ReleaseNotes: cfg.ReleaseNotesFetch,
-			Observe: func(c triage.Call) {
-				switch {
-				case c.Outcome != triage.OutcomeCalled:
-					log.Warn("model answer rejected", "step", c.Step, "outcome", c.Outcome)
-				case c.Err != nil:
-					metrics.LLMErrors.WithLabelValues(c.Step).Inc()
-				default:
-					metrics.LLMSeconds.WithLabelValues(c.Step).Observe(c.Duration.Seconds())
-					if c.Step == "repair" {
-						metrics.Repairs.Inc()
-					}
-				}
-			},
+			VerifyRetry:  retry.Policy{Attempts: cfg.VerifyRetry.Attempts, Base: cfg.VerifyRetry.Base, Max: cfg.VerifyRetry.Max},
+			Observe:      observeCall(metrics, log, cfg.VerifyRetry.Attempts),
 		}), nil
 	}
 	pipeline, err := worker.NewReloading(ctx, graphStore.Version, build, log)
@@ -227,6 +223,7 @@ func run(ctx context.Context, getenv func(string) string) error {
 			hold, err := model.Hold(ctx, err, attempts)
 			return hold || !dbUp(ctx), err
 		},
+		OnHold: metrics.Holds.Inc,
 		// A new graph load takes effect at the next poll batch.
 		BeforeBatch: pipeline.Reload,
 		Observe: func(outcome string, took time.Duration) {
@@ -245,4 +242,28 @@ func run(ctx context.Context, getenv func(string) string) error {
 		return ops.ListenAndServe(ctx, cfg.OpsAddr, ops.Handler(prometheus.DefaultGatherer, ready, cfg.Pprof))
 	})
 	return g.Wait()
+}
+
+// observeCall turns the pipeline's report of each model call into metrics,
+// and warns about rejected answers and failed second extractions.
+func observeCall(metrics *ops.Metrics, log *slog.Logger, verifyTries int) func(triage.Call) {
+	return func(c triage.Call) {
+		switch {
+		case c.Outcome == triage.OutcomeVerifyFailed:
+			metrics.VerifyFailures.WithLabelValues(llm.Reason(c.Err)).Inc()
+			log.Warn("second extraction failed", "cve", c.CVE, "attempt", c.Attempt, "of", verifyTries, "err", c.Err)
+		case c.Outcome == triage.OutcomeVerifyExhausted:
+			metrics.VerifyFailures.WithLabelValues("exhausted").Inc()
+			log.Warn("second extraction gave up, result sent to review", "cve", c.CVE, "attempts", c.Attempt, "reason", triage.VerifyError, "err", c.Err)
+		case c.Outcome != triage.OutcomeCalled:
+			log.Warn("model answer rejected", "step", c.Step, "outcome", c.Outcome)
+		case c.Err != nil:
+			metrics.LLMErrors.WithLabelValues(c.Step).Inc()
+		default:
+			metrics.LLMSeconds.WithLabelValues(c.Step).Observe(c.Duration.Seconds())
+			if c.Step == "repair" {
+				metrics.Repairs.Inc()
+			}
+		}
+	}
 }

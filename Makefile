@@ -72,8 +72,9 @@ test: test-go test-connect
 test-go:
 	go test -race -count=1 ./...
 
+# The directory form (as Redpanda's own taskfile uses) runs every YAML test under connect/tests, so a new one needs no entry here.
 test-connect: inventory
-	$(CONNECT) test /c/tests/enrich_route_test.yaml /c/tests/sink_results_test.yaml /c/tests/retriage_test.yaml
+	$(CONNECT) test /c/tests/...
 
 # .golangci.yml reports only findings new since the phase branch. The version matches the one ci.yml installs.
 GOLANGCI_LINT_VERSION = 2.16.0

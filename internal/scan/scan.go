@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"log/slog"
 	"os"
 	"path"
 	"path/filepath"
@@ -75,7 +76,7 @@ func Scan(root string) ([]Asset, error) {
 }
 
 // ScanWithDeps is Scan plus the "depends on" pairs the lockfiles record
-// (package-lock.json, poetry.lock, uv.lock), sorted. name is the
+// (package-lock.json, poetry.lock, uv.lock, bun.lock, yarn.lock), sorted. name is the
 // repository's name on every asset; empty means the directory's name.
 func ScanWithDeps(root, name string) ([]Asset, []Dep, error) {
 	// The root is the caller's choice, so a link there is followed; WalkDir
@@ -160,13 +161,20 @@ func ScanWithDeps(root, name string) ([]Asset, []Dep, error) {
 			}
 		}
 		if d.Name() == "yarn.lock" {
+			blocks, _ := readYarnLock(b) // parsed without error above
+			for _, k := range blocks {
+				if !k.registry {
+					slog.Warn("scan: yarn.lock package is not from a registry, so it is not listed or checked", "file", rel, "spec", k.specs[0])
+				}
+			}
 			// Without a package.json beside it the roots are unknown, so
-			// every package stays product.
+			// every package stays product and Direct is not set.
 			if manifests := yarnManifests(filepath.Dir(path)); manifests != nil {
-				blocks, _ := readYarnLock(b) // parsed without error above
-				dev := yarnDev(blocks, manifests)
+				dev, direct := yarnDev(blocks, manifests)
 				for i := range found {
-					found[i].Dev = dev[found[i].Package+"@"+found[i].Version]
+					v := found[i].Package + "@" + found[i].Version
+					is := direct[v]
+					found[i].Dev, found[i].Direct = dev[v], &is
 				}
 			}
 		}
@@ -236,14 +244,20 @@ func ScanWithDeps(root, name string) ([]Asset, []Dep, error) {
 }
 
 // installKey is what makes two scanned assets one install: same directory,
-// ecosystem, package and version.
+// ecosystem, package and version. A PyPI name is compared as PEP 503
+// normalises it: pip installs Flask and flask as one package.
 func installKey(a Asset) string {
-	return path.Dir(a.Source) + "\x00" + a.Ecosystem + "\x00" + a.Package + "\x00" + a.Version
+	pkg := a.Package
+	if a.Ecosystem == "pypi" {
+		pkg = pep503(pkg)
+	}
+	return path.Dir(a.Source) + "\x00" + a.Ecosystem + "\x00" + pkg + "\x00" + a.Version
 }
 
 // keepFirst says whether lockfile a, not b, keeps a package version both
 // list in one directory. A file whose "depends on" pairs are read wins,
-// since the graph ties those pairs to the asset by its file; otherwise the
+// since the graph ties those pairs to the asset by its file first (and by
+// the folder only for a name that file no longer holds); otherwise the
 // name sorting first. That puts bun.lock before yarn.lock, the right one:
 // bun can write a yarn.lock beside its own, yarn never writes a bun.lock.
 func keepFirst(a, b string) bool {

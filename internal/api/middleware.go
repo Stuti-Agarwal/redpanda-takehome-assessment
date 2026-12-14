@@ -1,5 +1,5 @@
 // securityHeaders: Content-Security-Policy, X-Content-Type-Options, Referrer-Policy, X-Frame-Options.
-// logRequests: one structured line per request.
+// logRequests: one structured line per request, at Debug (Warn for a 5xx).
 // recoverPanic: turns a panic into a 500 without leaking details.
 
 package api
@@ -35,14 +35,20 @@ func (w *statusWriter) WriteHeader(code int) {
 	w.ResponseWriter.WriteHeader(code)
 }
 
-// logRequests writes one line per request. The query string is left out
-// because it is user input and adds nothing the path and status do not.
+// logRequests writes one line per request, at Debug: the board refreshes
+// every 5 s, so at Info an open tab alone would log 17,280 lines a day. A
+// 5xx is logged at Warn. The query string is left out because it is user
+// input and adds nothing the path and status do not.
 func logRequests(log *slog.Logger, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		sw := &statusWriter{ResponseWriter: w, status: http.StatusOK}
 		start := time.Now()
 		next.ServeHTTP(sw, r)
-		log.Info("request", "method", r.Method, "path", r.URL.Path, "status", sw.status,
+		level := slog.LevelDebug
+		if sw.status >= http.StatusInternalServerError {
+			level = slog.LevelWarn
+		}
+		log.Log(r.Context(), level, "request", "method", r.Method, "path", r.URL.Path, "status", sw.status,
 			"duration_ms", time.Since(start).Milliseconds())
 	})
 }

@@ -1,6 +1,6 @@
 // Bad CVE ID gives 400; limit is capped at 200; unknown priority, status, since or limit rejected.
 // A script tag inside a rationale or a quote is rendered escaped; a link that is not https is not rendered as a link. The detail page lists asset reach, name-only matches and the answer checks.
-// Security headers are present on every response; every request reaches the store with a deadline; internal errors are not leaked.
+// Security headers are present on every response; every request reaches the store with a deadline; internal errors are not leaked; the request log line is Debug, Warn for a 5xx.
 // The board marks a full column with "+", tags each card with its priority and links what it leaves out; the detail page says yes, no or unknown and explains each fix action.
 
 package api
@@ -359,5 +359,22 @@ func TestDetailExplainsTheVerdict(t *testing.T) {
 		if !strings.Contains(body, "In inventory: no · affected: unknown · precondition met: unknown") {
 			t.Errorf("%s: an empty match is not shown as no and unknown", action)
 		}
+	}
+}
+
+// The board polls every 5 s, so a normal request must stay out of an Info
+// log; a 5xx must show at Warn.
+func TestRequestLogLevel(t *testing.T) {
+	var buf strings.Builder
+	h := logRequests(slog.New(slog.NewTextHandler(&buf, nil)), http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/fail" {
+			w.WriteHeader(http.StatusServiceUnavailable)
+		}
+	}))
+	for _, target := range []string{"/", "/fail"} {
+		h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, target, nil))
+	}
+	if out := buf.String(); strings.Count(out, "\n") != 1 || !strings.Contains(out, "level=WARN") || !strings.Contains(out, "path=/fail status=503") {
+		t.Errorf("want one Warn line for the 503 and none for the 200, got:\n%s", out)
 	}
 }

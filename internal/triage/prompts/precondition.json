@@ -1,0 +1,23 @@
+{
+  "type": "object",
+  "properties": {
+    "answers": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "integer" },
+          "stated": {
+            "type": "string",
+            "enum": ["yes", "no", "unclear"]
+          },
+          "words": { "type": "string" }
+        },
+        "required": ["id", "stated", "words"],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": ["answers"],
+  "additionalProperties": false
+}

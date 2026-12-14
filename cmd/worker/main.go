@@ -127,7 +127,7 @@ func run(ctx context.Context, getenv func(string) string) error {
 		// 1/40 of the fastest CPU call measured (40 s, README), and a held
 		// call costs the broker one lag lookup (four requests) per second.
 		const lagRecheck = time.Second
-		yield := kafka.Precedence{
+		model.Yield = kafka.Precedence{
 			Lag:   kafka.GroupLag(client, cfg.Kafka.YieldToGroup),
 			Every: lagRecheck,
 			OnError: func(err error) {
@@ -142,7 +142,8 @@ func run(ctx context.Context, getenv func(string) string) error {
 				}
 			},
 		}.Wait
-		model.Yield = yield
+		// A verifier on the same server shares model's hooks (Client.For), so it
+		// yields too; one on another server does not compete for this call.
 	}
 
 	fetcher := fetch.New(cfg.Fetch, log)

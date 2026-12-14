@@ -422,14 +422,22 @@ func (p *Pipeline) extractionFailed(ctx context.Context, res *cve.Result, sc sca
 // matchInventory fills in res.Match and res.Remediation from a validated
 // extraction, the publisher's product data and the scans, and returns the
 // facts with what the match established. Both modes use it. The only model
-// calls are the narrow same-package and breaking-change questions.
-// The error is a failed model call or the context's.
+// calls are the narrow questions: which bound a range states and whether
+// a precondition is the advisory's (confirm.go), same-package and
+// breaking-change. The error is a failed model call or the context's.
 func (p *Pipeline) matchInventory(ctx context.Context, rec cve.Record, ext cve.Extraction, class cve.AssetClass, sources []Source, sc scanResult, res *cve.Result, facts Facts) (Facts, error) {
+	var err error
+	if ext, facts.Unsettled, err = p.settleBounds(ctx, ext); err != nil {
+		return facts, err
+	}
+	res.Extraction.AffectedRanges = ext.AffectedRanges
+	if ext, err = p.settlePreconditions(ctx, ext); err != nil {
+		return facts, err
+	}
 	// Each asset is judged on the text's ranges and the publisher's for its
 	// product together (match.Affected): either may say yes or no, a range
 	// bounded at both ends outweighs one that is not, and a range with no
 	// upper bound counts only when nothing says where the flaw ends.
-	var err error
 	if res.Match, err = p.judge(ctx, rec, ext.AffectedRanges, match.Match(p.d.Inventory, ext)); err != nil {
 		return facts, err
 	}

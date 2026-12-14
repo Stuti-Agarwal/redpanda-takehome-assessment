@@ -208,7 +208,7 @@ func FixFor(v string, fixes []string) string {
 				own = f
 			}
 		case ok && c > 0:
-			if d, ok := Compare(f, above); above == "" || ok && d < 0 {
+			if above == "" || FixBefore(f, above) {
 				above = f
 			}
 		}

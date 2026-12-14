@@ -64,7 +64,7 @@ func TestRepairRecovers(t *testing.T) {
 		t.Errorf("extract calls %d, status %s, product %q", llm.calls["extract"], res.Status, res.Extraction.Product)
 	}
 	// The repair prompt carries the previous answer and what was wrong with it.
-	repair := llm.users[2]
+	repair := llm.prompts["extract"][1]
 	if !strings.Contains(repair, "product is required") || !strings.Contains(repair, `"attack_vector":"Network"`) {
 		t.Errorf("repair prompt lacks the problem or the previous answer:\n%s", repair)
 	}
@@ -97,7 +97,7 @@ func TestRepairCannotBeClosedByThePreviousAnswer(t *testing.T) {
 	if llm.calls["extract"] != 2 {
 		t.Fatalf("extract calls = %d, want 2", llm.calls["extract"])
 	}
-	fencedRepair(t, llm.users[2])
+	fencedRepair(t, llm.prompts["extract"][1])
 }
 
 // A later attempt can be worse than an earlier one; the best validated

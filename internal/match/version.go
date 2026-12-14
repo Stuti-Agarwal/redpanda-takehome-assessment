@@ -42,6 +42,20 @@ func Compare(a, b string) (result int, ok bool) {
 	return 0, sufA == sufB
 }
 
+// FixBefore reports whether fixed version a is the better pick than b: it is
+// lower, or the two are the same release and only b carries a "-suffix".
+// Compare cannot order 1.2.4 against 1.2.4-rc1, and a pull request should pin
+// the release, not its candidate.
+func FixBefore(a, b string) bool {
+	if c, ok := Compare(a, b); ok {
+		return c < 0
+	}
+	na, sa, _ := strings.Cut(strings.TrimSpace(a), "-")
+	nb, sb, _ := strings.Cut(strings.TrimSpace(b), "-")
+	c, ok := Compare(na, nb)
+	return ok && c == 0 && sa == "" && sb != ""
+}
+
 // InRange reports whether v falls inside r. Empty bounds are open. known is
 // false when a needed comparison could not be made.
 func InRange(v string, r cve.Range) (in, known bool) {
@@ -123,10 +137,12 @@ func major(v string) (int, bool) {
 	return p[0], true
 }
 
-// parse splits "v1.2.3" into [1 2 3]. Anything that is not digits and dots
-// (qualifiers, pre-release tags, git hashes) is reported as not parseable.
+// parse splits "v1.2.3" into [1 2 3]. Build metadata after "+" (Go's
+// "+incompatible") is dropped: semver §10 says it never affects order. Anything
+// else that is not digits and dots (qualifiers, pre-release tags, git hashes)
+// is reported as not parseable.
 func parse(v string) ([]int, bool) {
-	v = strings.TrimPrefix(strings.TrimSpace(v), "v")
+	v, _, _ = strings.Cut(strings.TrimPrefix(strings.TrimSpace(v), "v"), "+")
 	if v == "" {
 		return nil, false
 	}

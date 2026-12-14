@@ -201,8 +201,8 @@ func judgeNotes(ans notesAnswer, cveID string, named []release) notesResult {
 			return notesResult{why: "the model named " + truncate(f.Release, 40) + ", not a release on the page that names " + cveID}
 		}
 		q := normalizeText(f.Quote)
-		if len(q) < minQuoteLen || !strings.Contains(q, normalizeText(cveID)) || !strings.Contains(normalizeText(named[i].text()), q) {
-			return notesResult{why: "the model said " + version + " fixes it, but its quote is not in that release's notes or does not name " + cveID}
+		if !quoteSaysMore(f.Quote, cveID) || !strings.Contains(q, normalizeText(cveID)) || !strings.Contains(normalizeText(named[i].text()), q) {
+			return notesResult{why: "the model said " + version + " fixes it, but its quote is not in that release's notes, does not name " + cveID + ", or is only the id"}
 		}
 		if !slices.Contains(r.fixes, version) {
 			r.fixes = append(r.fixes, version)

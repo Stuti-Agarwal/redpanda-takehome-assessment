@@ -203,9 +203,9 @@ func TestValidateExtractionFields(t *testing.T) {
 			e.Mitigation = "Disable LDAP login"
 			e.Evidence = []cve.Evidence{{Field: "mitigation", Quote: "Disable LDAP login as a workaround", Source: "nvd"}}
 		}, func(e cve.Extraction) bool { return e.Mitigation != "" }, [2]int{1, 1}, true},
-		"a one-word quote is not evidence": {func(e *cve.Extraction) {
+		"the product name alone is not evidence": {func(e *cve.Extraction) {
 			e.Preconditions = []string{"ldap_enabled"}
-			e.Evidence = []cve.Evidence{{Field: "preconditions", Quote: "LDAP is on", Source: "nvd"}}
+			e.Evidence = []cve.Evidence{{Field: "preconditions", Quote: "Acme Server", Source: "nvd"}}
 		}, func(e cve.Extraction) bool { return len(e.Preconditions) == 0 }, [2]int{1, 0}, false},
 		"invented version beside a real one is dropped": {func(e *cve.Extraction) {
 			e.FixedVersions = []string{"5.3.50", "9.9.9"}
@@ -403,6 +403,26 @@ func TestFixedVersionAsLowerBoundIsMoved(t *testing.T) {
 		clean, _, _, errs := ValidateExtraction(e, sources)
 		if len(errs) != 0 || len(clean.AffectedRanges) != 1 || clean.AffectedRanges[0] != c.want {
 			t.Errorf("%+v: ranges %+v, errs %v; want %+v", c.in, clean.AffectedRanges, errs, c.want)
+		}
+	}
+}
+
+// A quote that is only the product name says nothing about the field it
+// backs, however long the name; a quote that holds more than the name, however
+// short, is judged by the other checks. Case, spaces and punctuation are ignored.
+func TestQuoteHoldingOnlyTheProductNameIsNotEvidence(t *testing.T) {
+	sources := []Source{{Name: "nvd", Text: "Spring Framework: an attacker can read files when the static resource handler is on. Acme Server 2.1 fixes it."}}
+	for quote, backed := range map[string]bool{
+		"Spring Framework":      false,
+		"SPRING FRAMEWORK:":     false,
+		"Acme Server 2.1 fixes": true,
+	} {
+		ext := cve.Extraction{Vendor: "VMware", Product: "Spring Framework", AttackVector: "network",
+			Preconditions: []string{"static_resources"},
+			Evidence:      []cve.Evidence{{Field: "preconditions", Quote: quote, Source: "nvd"}}}
+		clean, _, n, errs := ValidateExtraction(ext, sources)
+		if (n == 1) != backed || (len(clean.Preconditions) == 1) != backed {
+			t.Errorf("%q: %d backed, kept %v, errors %v; want backed %v", quote, n, clean.Preconditions, errs, backed)
 		}
 	}
 }

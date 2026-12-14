@@ -276,7 +276,7 @@ func RejectedFirstYes(c cve.NameCheck) bool {
 // judgeLink applies the quote guards to one answer.
 func judgeLink(ans linkAnswer, eco, pkg string, sources []Source) (verdict, quote, note string) {
 	n := normalizeText(ans.Quote)
-	found := len(n) >= minQuoteLen && slices.ContainsFunc(sources, func(s Source) bool { return strings.Contains(normalizeText(s.Text), n) })
+	found := quoteSaysMore(ans.Quote, pkg) && slices.ContainsFunc(sources, func(s Source) bool { return strings.Contains(normalizeText(s.Text), n) })
 	switch ans.SamePackage {
 	case "yes":
 		// A wrong yes can raise a priority, so it must point at the text.

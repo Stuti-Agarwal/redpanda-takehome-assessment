@@ -39,9 +39,26 @@ func dropped(errs []FieldError) []string {
 
 func (e FieldError) Error() string { return e.Field + ": " + e.Reason }
 
-// minQuoteLen stops a one-word "quote" such as the product name from
-// counting as evidence.
-const minQuoteLen = 12
+// quoteSaysMore reports whether quote still holds text once each name is
+// removed, comparing words case-insensitively and ignoring spaces and
+// punctuation. A "quote" that is only the product name ("Spring Framework")
+// shows the model found the name, not the fact, so it backs nothing.
+func quoteSaysMore(quote string, names ...string) bool {
+	q := " " + words(quote) + " "
+	for _, n := range names {
+		if w := " " + words(n) + " "; w != "  " {
+			for strings.Contains(q, w) {
+				q = strings.ReplaceAll(q, w, " ")
+			}
+		}
+	}
+	return strings.TrimSpace(q) != ""
+}
+
+// words lower-cases s and keeps its runs of letters and digits, one space apart.
+func words(s string) string {
+	return strings.Join(strings.FieldsFunc(strings.ToLower(s), func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) }), " ")
+}
 
 // Package-level tables here are read-only after start-up, so they are safe to
 // share between goroutines.
@@ -239,8 +256,8 @@ func ValidateExtraction(e cve.Extraction, sources []Source) (clean cve.Extractio
 			// The field name is the model's text too, so the problem is filed
 			// under "evidence" rather than under it.
 			reject("evidence", "evidence[%d] names a field that is not one of %s", i, strings.Join(evidenced, ", "))
-		case len(normalizeText(ev.Quote)) < minQuoteLen:
-			reject(ev.Field, "the quote in evidence[%d] is too short to be evidence", i)
+		case !quoteSaysMore(ev.Quote, append(productList.Split(e.Product, -1), e.Vendor)...):
+			reject(ev.Field, "the quote in evidence[%d] holds only the product or vendor name", i)
 		case !known:
 			reject(ev.Field, "evidence[%d] names a source that is not one of those given", i)
 		case !found:

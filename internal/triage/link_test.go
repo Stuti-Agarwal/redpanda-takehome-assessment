@@ -185,7 +185,7 @@ func TestUnsettledNameGoesToReview(t *testing.T) {
 		"unclear":                   linkLLM("Next.js", unclear),
 		"quote not in the sources":  linkLLM("Next.js", yes("the next package on npm is the affected one")),
 		"quote without our package": linkLLM("Next.js", yes("Versions before 5.3.50 are affected")),
-		"quote too short":           linkLLM("Next.js", yes("next")),
+		"quote is only the name":    linkLLM("Next.js", yes("next")),
 		"not JSON":                  linkLLM("Next.js", "yes, same thing"),
 		"a value outside the list":  linkLLM("Next.js", answers(answer(1, "probably", quoteNext))),
 		"no answer for the name":    linkLLM("Next.js", answers(answer(2, "yes", quoteNext))),

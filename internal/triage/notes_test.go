@@ -49,6 +49,7 @@ func TestJudgeNotes(t *testing.T) {
 		"not a release on the page":           {fixed(notesFix{"3.13.4", main, ""}), "", "not a release on the page"},
 		"quote from another release":          {fixed(notesFix{"3.12.16", main, ""}), "", "quote is not in that release"},
 		"quote without the CVE":               {fixed(notesFix{"3.13.3", "Security fixes Fixed", ""}), "", "does not name"},
+		"quote that is only the CVE":          {fixed(notesFix{"3.13.3", "CVE-2025-69223", ""}), "", "does not name"},
 		"one bad entry sends all to review":   {fixed(notesFix{"3.13.3", main, ""}, notesFix{"3.12.16", main, ""}), "", "quote is not in that release"},
 		"fixed but no release listed":         {fixed(), "", "could not tell"},
 		"not fixed":                           {notesAnswer{Verdict: "not_fixed"}, "", "no release fixes it"},

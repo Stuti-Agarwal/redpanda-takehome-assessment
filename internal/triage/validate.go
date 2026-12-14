@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"cvetriage/internal/cve"
 )
@@ -53,6 +54,41 @@ func quoteSaysMore(quote string, names ...string) bool {
 		}
 	}
 	return strings.TrimSpace(q) != ""
+}
+
+// quoteIn is the one check every model quote passes: it is minQuoteWords
+// words or more, holds more than names, and is in one of the sources with a
+// word boundary at each end, so "e" or "allows" found inside a page is not a
+// quote of it.
+func quoteIn(quote string, sources []Source, names ...string) bool {
+	n := normalizeText(quote)
+	if len(strings.Fields(n)) < minQuoteWords || !quoteSaysMore(quote, names...) {
+		return false
+	}
+	return slices.ContainsFunc(sources, func(s Source) bool { return atWordBounds(normalizeText(s.Text), n) })
+}
+
+// atWordBounds reports whether sub occurs in text with no letter or digit
+// joined to either end.
+func atWordBounds(text, sub string) bool {
+	word := func(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) }
+	first, _ := utf8.DecodeRuneInString(sub)
+	last, _ := utf8.DecodeLastRuneInString(sub)
+	for from := 0; ; {
+		i := strings.Index(text[from:], sub)
+		if i < 0 {
+			return false
+		}
+		start, end := from+i, from+i+len(sub)
+		before, _ := utf8.DecodeLastRuneInString(text[:start])
+		after, _ := utf8.DecodeRuneInString(text[end:])
+		joinedBefore := start > 0 && word(before) && word(first)
+		joinedAfter := end < len(text) && word(after) && word(last)
+		if !joinedBefore && !joinedAfter {
+			return true
+		}
+		from = start + 1
+	}
 }
 
 // words lower-cases s and keeps its runs of letters and digits, one space apart.
@@ -141,25 +177,12 @@ func ValidateExtraction(e cve.Extraction, sources []Source) (clean cve.Extractio
 	ranges := make([]cve.Range, 0, len(e.AffectedRanges))
 	for i, r := range e.AffectedRanges {
 		if r = (cve.Range{From: blank(r.From), ToExcl: blank(r.ToExcl), ToIncl: blank(r.ToIncl)}); r != (cve.Range{}) {
-			stated := func(v string) bool {
-				return slices.ContainsFunc(texts, func(t string) bool { return upperBoundAsLower(t, v) })
-			}
-			exclusive := func(v string) bool {
-				return slices.ContainsFunc(texts, upToExclusive(regexp.QuoteMeta(normalizeText(v))).MatchString)
-			}
-			switch {
-			case r.ToExcl == "" && r.ToIncl == "" && stated(r.From):
-				r = cve.Range{ToIncl: r.From}
-			case r.ToExcl == "" && r.ToIncl == "" && exclusive(r.From):
+			// A version the answer calls fixed cannot open an affected range:
+			// "fixed in X" read as "from X" marks X and every later version
+			// affected. Wording such as "X and below" is a question of
+			// meaning, put to the model after validation (settleBounds).
+			if r.ToExcl == "" && r.ToIncl == "" && slices.ContainsFunc(e.FixedVersions, func(v string) bool { return blank(v) == r.From }) {
 				r = cve.Range{ToExcl: r.From}
-			case r.ToExcl == "" && r.ToIncl == "" && slices.ContainsFunc(e.FixedVersions, func(v string) bool { return blank(v) == r.From }):
-				// A version the answer calls fixed cannot open an affected
-				// range: "fixed in X" read as "from X" marks X and every
-				// later version affected.
-				r = cve.Range{ToExcl: r.From}
-			case r.ToExcl != "" && r.ToIncl == "" && stated(r.ToExcl):
-				// "X and below" written as "before X" leaves X itself out.
-				r.ToExcl, r.ToIncl = "", r.ToExcl
 			}
 			ranges, rangeAt = append(ranges, r), append(rangeAt, i)
 		}

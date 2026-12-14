@@ -1,5 +1,5 @@
 // Metrics struct and NewMetrics: Prometheus counters and histograms on an injected registry.
-// Covers records by outcome, LLM latency and errors, repair attempts, results by status, pages by vendor evidence, fetch failures, breaker state, canaries after a model 5xx, verify failures by reason, hold rounds, inventory reload failures, the time the served inventory was built and the timestamp of the oldest unfinished lane record.
+// Covers records by outcome, LLM latency and errors, repair attempts, results by status, pages by vendor evidence, fetch failures, breaker state, canaries after a model 5xx, verify failures by reason, hold rounds, calls held for the priority lane, failed lag checks, inventory reload failures, the time the served inventory was built and the timestamp of the oldest unfinished lane record.
 // Passed into adapters and glue; pure logic packages take none.
 
 package ops
@@ -12,7 +12,7 @@ type Metrics struct {
 	Records        *prometheus.CounterVec   // by outcome: ok, skipped, dlq
 	HandlerSeconds prometheus.Histogram     // whole-record processing time
 	LLMSeconds     *prometheus.HistogramVec // by step: route, extract, decide, verify; includes LLMWait
-	LLMWait        prometheus.Histogram     // time a call waited for a free slot (LLM_MAX_CONCURRENCY)
+	LLMWait        prometheus.Histogram     // time a call waited for a free slot (LLM_MAX_CONCURRENCY) and, in the standard lane, for the priority lane
 	LLMErrors      *prometheus.CounterVec   // by step
 	LLMTokens      *prometheus.CounterVec   // by direction: prompt, completion; what a hosted model bills
 	Repairs        prometheus.Counter       // extraction repair attempts
@@ -23,6 +23,8 @@ type Metrics struct {
 	Canaries       *prometheus.CounterVec   // canaries sent after a model 5xx, by answered: true (the record is suspect), false (held)
 	VerifyFailures *prometheus.CounterVec   // by reason: timeout, rate_limit, 5xx, other (each failed try), exhausted (verify gave up, result sent to review)
 	Holds          prometheus.Counter       // hold rounds: a record waiting for a dependency to come back
+	Yielding       prometheus.Gauge         // model calls held while the priority lane has lag (YIELD_TO_GROUP_ID)
+	LagCheckErrors prometheus.Counter       // failed lag checks; each let its call through
 	ReloadFailures *prometheus.CounterVec   // by step: check (load count unreadable), build (rebuild after a load failed); the worker kept the inventory it had
 	InventoryAt    prometheus.Gauge         // unix time the inventory the worker serves was built
 	// A dead worker exports nothing, so the lane-age alert goes silent with
@@ -38,7 +40,9 @@ type Metrics struct {
 // NewMetrics creates the metrics and registers them on reg.
 func NewMetrics(reg prometheus.Registerer) *Metrics {
 	// Model calls on CPU take seconds to minutes, so the default
-	// sub-second buckets would put everything in the last one.
+	// sub-second buckets would put everything in the last one. shortcut:
+	// roughly doubling, not measured; anything over 160 s, including model
+	// calls near LLM_TIMEOUT's 330 s, lands in +Inf.
 	slow := []float64{0.5, 1, 2, 5, 10, 20, 40, 80, 160}
 	m := &Metrics{
 		Records: prometheus.NewCounterVec(prometheus.CounterOpts{
@@ -48,7 +52,7 @@ func NewMetrics(reg prometheus.Registerer) *Metrics {
 		LLMSeconds: prometheus.NewHistogramVec(prometheus.HistogramOpts{
 			Name: "triage_llm_seconds", Help: "Model call latency by step, including the wait for a free slot.", Buckets: slow}, []string{"step"}),
 		LLMWait: prometheus.NewHistogram(prometheus.HistogramOpts{
-			Name: "triage_llm_wait_seconds", Help: "Time a model call waited for a free slot before it was sent.", Buckets: slow}),
+			Name: "triage_llm_wait_seconds", Help: "Time a model call waited before it was sent: for a free slot, and in a yielding lane for the priority lane (see triage_llm_yielding).", Buckets: slow}),
 		LLMErrors: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "triage_llm_errors_total", Help: "Failed model calls by step."}, []string{"step"}),
 		LLMTokens: prometheus.NewCounterVec(prometheus.CounterOpts{
@@ -69,6 +73,10 @@ func NewMetrics(reg prometheus.Registerer) *Metrics {
 			Name: "triage_verify_failures_total", Help: "Failed tries of the second extraction by reason, and verify steps that gave up (exhausted)."}, []string{"reason"}),
 		Holds: prometheus.NewCounter(prometheus.CounterOpts{
 			Name: "triage_record_holds_total", Help: "Hold rounds: a record failed because a dependency was down and waits to be tried again."}),
+		Yielding: prometheus.NewGauge(prometheus.GaugeOpts{
+			Name: "triage_llm_yielding", Help: "Model calls held while the priority lane has lag."}),
+		LagCheckErrors: prometheus.NewCounter(prometheus.CounterOpts{
+			Name: "triage_lag_check_errors_total", Help: "Failed priority-lane lag checks; each let its model call through."}),
 		ReloadFailures: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "triage_inventory_reload_failures_total", Help: "Inventory reloads that failed, by step: check (the load count could not be read) or build (the rebuild after a load failed). The worker kept serving the inventory it had."}, []string{"step"}),
 		InventoryAt: prometheus.NewGauge(prometheus.GaugeOpts{
@@ -79,7 +87,7 @@ func NewMetrics(reg prometheus.Registerer) *Metrics {
 			Name: "triage_lane_lag_records", Help: "Records on the lane past the consumer group's committed offset (high watermark minus committed, summed over partitions), read from the broker every minute."}, []string{"lane"}),
 	}
 	reg.MustRegister(m.Records, m.HandlerSeconds, m.LLMSeconds, m.LLMWait, m.LLMErrors, m.LLMTokens, m.Repairs,
-		m.Results, m.SourceEvidence, m.FetchFailures, m.BreakerOpen, m.Canaries, m.VerifyFailures, m.Holds, m.ReloadFailures, m.InventoryAt, m.LaneOldest, m.LaneLag)
+		m.Results, m.SourceEvidence, m.FetchFailures, m.BreakerOpen, m.Canaries, m.VerifyFailures, m.Holds, m.Yielding, m.LagCheckErrors, m.ReloadFailures, m.InventoryAt, m.LaneOldest, m.LaneLag)
 	// increase() cannot see a series' first sample, so a labelled counter
 	// an alert reads (ops/alerts.yml) is exported at 0 from start; else the
 	// first dead letter or failed reload would not fire.

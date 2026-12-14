@@ -9,8 +9,11 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"unicode"
+
+	"cvetriage/internal/cve"
 )
 
 // Asset is one thing the organisation runs: a package inside an application
@@ -210,4 +213,15 @@ func clean(name string) string {
 		}
 		return -1
 	}, name)
+}
+
+// Off reports whether some asset's notes say the precondition does not hold
+// for it: the one answer of preconditions that can lower a priority.
+func (inv *Inventory) Off(precondition string) bool {
+	for _, assets := range inv.byProduct {
+		if slices.ContainsFunc(assets, func(a Asset) bool { return preconditions([]string{precondition}, a.Notes) == cve.No }) {
+			return true
+		}
+	}
+	return false
 }

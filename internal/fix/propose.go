@@ -23,7 +23,8 @@ import (
 // Manifests are the files Find looks for, at the top of the repository.
 var Manifests = []string{"go.mod", "package.json", "requirements.txt"}
 
-// maxManifest bounds what is read from the repository.
+// maxManifest bounds what is read from the repository. shortcut: not
+// measured; go.mod, package.json and requirements.txt are far smaller.
 const maxManifest = 1 << 20
 
 // Proposal is one suggested manifest change.
@@ -60,10 +61,20 @@ func Propose(manifest []byte, kind, pkg, from, to string) (diff string, ok bool)
 	return p.Diff, ok
 }
 
+// versionShape is dotted numbers with an optional semver pre-release or build
+// part, which also covers Go's "+incompatible" and pseudo-versions.
+var versionShape = regexp.MustCompile(`^\d+(\.\d+)*([-+][0-9A-Za-z.+-]+)?$`)
+
 // propose takes the manifest's path in the repository; its base name is the kind.
 func propose(manifest []byte, file, pkg, from, to string) (Proposal, bool) {
 	kind := path.Base(file)
 	from, to = strings.TrimPrefix(from, "v"), strings.TrimPrefix(to, "v")
+	// to comes from advisory pages, and Compare reads only the numbers before a
+	// "-" or "+": a quote, space or new line after them would go into the
+	// manifest as written (a new package.json key, a pip --index-url line).
+	if !versionShape.MatchString(to) {
+		return Proposal{}, false
+	}
 	if c, ok := match.Compare(to, from); !ok || c <= 0 || segment(from, 0) < 0 || segment(from, 0) != segment(to, 0) {
 		return Proposal{}, false
 	}

@@ -16,6 +16,7 @@ pipeline:
             verb: GET
             headers:
               User-Agent: ${HTTP_USER_AGENT:cve-triage/0.1}
+            # rule: one whole-catalogue download an hour; 5 tries x 60 s plus at most 4 x 300 s of 429/503 backoff (Connect's max_retry_backoff) is 25 min, inside KEV_POLL_INTERVAL (1h).
             timeout: 60s
             retries: 4
             backoff_on: [429, 503]

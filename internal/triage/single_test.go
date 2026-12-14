@@ -239,7 +239,7 @@ func TestModeSwitchDoesNotReuseTheOtherModesSkip(t *testing.T) {
 	} {
 		llm := goodLLM(0.9, "P2")
 		llm.answers["single"] = []string{singleJSON("Acme Server", "P2", 0.9)}
-		s := setup{llm: llm, mode: c.mode, seen: fakeSeen{hash: hash, prompt: c.stored}}
+		s := setup{llm: llm, mode: c.mode, seen: fakeSeen{hash: hash, prompt: c.stored, model: "test-model"}}
 		_, skip, err := s.pipeline(t).Run(context.Background(), acme)
 		if err != nil || skip != c.skip {
 			t.Errorf("%s: skip=%v err=%v, want skip=%v", name, skip, err, c.skip)

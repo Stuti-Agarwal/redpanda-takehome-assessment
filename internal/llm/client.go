@@ -1,6 +1,6 @@
 // Client for any OpenAI-compatible endpoint (Ollama by default): Complete posts to /chat/completions with temperature 0 and a JSON schema.
-// Ping for readiness and the breaker's probe; request timeout and max tokens from config.
-// classify maps 429, 5xx, 401, 403, 404 and network failures to transient errors and other 4xx to permanent ones.
+// Ping for readiness; Wait holds callers while the breaker is open and closes it once a canary completion is answered. Request timeout and max tokens from config.
+// classify maps 400, 413 and 422 to permanent errors and every other status and network failure to transient ones.
 // Hold tells the worker whether a failed record waits for the server; after a 5xx it sends a canary to tell a down server from a record that crashes it.
 
 package llm
@@ -34,6 +34,10 @@ type Client struct {
 	// at a time; without a bound every partition's call queues inside the
 	// server and each one's timeout runs while it waits. nil means no bound.
 	slots chan struct{}
+	// Yield, when set, is called once a call holds its slot, just before it
+	// is sent, and blocks while another lane has first claim on the model;
+	// it returns an error only when ctx ends. Its time counts as slot wait.
+	Yield func(ctx context.Context) error
 	// OnWait, when set, is told how long each call waited for a slot.
 	OnWait func(time.Duration)
 	// OnUsage, when set, is told the tokens the server billed for each
@@ -41,6 +45,8 @@ type Client struct {
 	OnUsage func(prompt, completion int)
 	// OnCanary, when set, is told whether each canary Hold sent was answered.
 	OnCanary func(ok bool)
+	// main, set by For, is the client whose calls this one makes as its own.
+	main *Client
 }
 
 // New returns a Client. breaker may be shared between clients that talk to
@@ -52,6 +58,20 @@ func New(cfg config.LLM, breaker *Breaker) *Client {
 		c.slots = make(chan struct{}, cfg.MaxConcurrency)
 	}
 	return c
+}
+
+// For returns a client for cfg's model on c's endpoint. It shares c's slots,
+// breaker and hooks, so calls to both models together stay within the
+// endpoint's MaxConcurrency, one outage opens one breaker, and every token is
+// counted. Its calls read c at call time, so a hook set on c after For (say
+// one that makes calls wait for another lane) applies to them too.
+// Hooks set on the returned client itself are not used: set them on c.
+func (c *Client) For(cfg config.LLM) *Client {
+	d := *c
+	d.cfg = cfg
+	d.cfg.BaseURL = c.cfg.BaseURL
+	d.main = c
+	return &d
 }
 
 // Model returns the model name, recorded on every result.
@@ -101,6 +121,11 @@ type chatResponse struct {
 // The returned error is about the call (network, HTTP status), never about
 // the content of the answer.
 func (c *Client) Complete(ctx context.Context, system, user string, schema []byte) (string, error) {
+	if c.main != nil {
+		d := *c.main
+		d.cfg = c.cfg
+		return d.Complete(ctx, system, user, schema)
+	}
 	req := chatRequest{
 		Model:           c.cfg.Model,
 		Messages:        []chatMessage{{Role: "system", Content: system}, {Role: "user", Content: user}},
@@ -122,19 +147,26 @@ func (c *Client) Complete(ctx context.Context, system, user string, schema []byt
 		return "", retry.Permanent(fmt.Errorf("encode model request: %w", err))
 	}
 
-	// Wait for a slot before the breaker and before the HTTP timeout start,
-	// so time spent queueing is neither a failure nor part of the call.
+	// Wait for a slot, then yield, before the breaker and the HTTP timeout
+	// start, so time spent queueing is neither a failure nor part of the call.
+	// Yield comes last so its answer is fresh when the call is sent; holding
+	// this client's slot meanwhile only queues this lane's own calls.
+	start := time.Now()
 	if c.slots != nil {
-		start := time.Now()
 		select {
 		case c.slots <- struct{}{}:
 			defer func() { <-c.slots }()
-			if c.OnWait != nil {
-				c.OnWait(time.Since(start))
-			}
 		case <-ctx.Done():
 			return "", ctx.Err()
 		}
+	}
+	if c.Yield != nil {
+		if err := c.Yield(ctx); err != nil {
+			return "", err
+		}
+	}
+	if c.slots != nil && c.OnWait != nil {
+		c.OnWait(time.Since(start))
 	}
 
 	var text string
@@ -223,13 +255,14 @@ func (c *Client) Ping(ctx context.Context) error {
 }
 
 // classify turns an HTTP status into nil, a transient error or a permanent
-// one. Rate limits and server errors pass with time. So does 404, which a
-// local server returns while its model is still downloading; Ping keeps the
-// breaker open until the model is there. 401 and 403 are about the endpoint
-// or the key, not the record: treated as permanent they dead-letter every
-// record within seconds of a bad key or a proxy that refuses us, so they
-// open the breaker and hold the records instead. Any other 4xx means the
-// request itself is wrong and will fail the same way again.
+// one. Only 400, 413 and 422 say the request itself is wrong (malformed, too
+// large, or invalid), so it fails the same way again: those are permanent.
+// Every other status is about the endpoint and passes with time: a rate limit
+// or a spent quota (429, or 402 from a provider out of credits), a server
+// error, a 404 while a local model downloads, a bad key or a proxy that
+// refuses us (401, 403). Treated as permanent, any of these dead-letters
+// every record within seconds; transient, it opens the breaker and the
+// records wait until a canary completion is answered (Wait).
 //
 // Every transient status is also marked Unavailable. Ollama answers 500 both
 // when its runner crashed ("llama-server process no longer running") and for
@@ -243,13 +276,10 @@ func classify(status int, body []byte) error {
 	msg := strings.TrimSpace(string(body[:min(len(body), 200)]))
 	err := fmt.Errorf("model call: status %d: %s", status, msg)
 	switch status {
-	case http.StatusTooManyRequests, http.StatusNotFound, http.StatusUnauthorized, http.StatusForbidden:
-		return unavailable{err, status}
+	case http.StatusBadRequest, http.StatusRequestEntityTooLarge, http.StatusUnprocessableEntity:
+		return retry.Permanent(err)
 	}
-	if status >= 500 {
-		return unavailable{err, status}
-	}
-	return retry.Permanent(err)
+	return unavailable{err, status}
 }
 
 // unavailable marks an error that is about the model server, not the request.
@@ -281,7 +311,8 @@ func Unavailable(err error) bool {
 
 // blameAfter is how many tries a record gets before a 5xx is blamed on it.
 // The first 500 can be a runner crash unrelated to the record; a second, with
-// the server answering a canary right after, implicates the record.
+// the server answering a canary right after, implicates the record. So 2 is a
+// rule, not a tuned figure: the fewest tries that can show the 500 repeats.
 const blameAfter = 2
 
 // Hold reports whether a record whose handling failed with err should wait
@@ -291,8 +322,8 @@ const blameAfter = 2
 // After a 5xx it sends a canary, the smallest call the client makes. If the
 // server does not answer that either, it is down and the record waits. If it
 // does, the record is the cause and is dead-lettered once it has had
-// blameAfter tries. Every other status keeps its classification: 429, 401,
-// 403 and 404 are about the endpoint, and a canary would get them too.
+// blameAfter tries. Every other status keeps its classification: a 4xx other
+// than 400, 413 and 422 is about the endpoint, and a canary would get it too.
 //
 // The breaker is checked as well as the error: another partition's probe can
 // close it between this record's refusal and the check.
@@ -300,10 +331,7 @@ func (c *Client) Hold(ctx context.Context, err error, attempts int) (bool, error
 	if u, ok := errors.AsType[unavailable](err); !ok || u.status < 500 {
 		return Unavailable(err) || c.breaker != nil && c.breaker.Open(), err
 	}
-	// The canary skips the breaker: this record's own 5xx may have opened it.
-	bare := *c
-	bare.breaker = nil
-	_, cerr := bare.Complete(ctx, "Answer with one word.", "Say ok.", nil)
+	cerr := c.canary(ctx)
 	if c.OnCanary != nil {
 		c.OnCanary(cerr == nil)
 	}
@@ -314,6 +342,27 @@ func (c *Client) Hold(ctx context.Context, err error, attempts int) (bool, error
 		return true, fmt.Errorf("%w (canary answered, trying the record once more)", err)
 	}
 	return false, fmt.Errorf("%w (canary answered after %d tries, so this record makes the model server fail)", err, attempts)
+}
+
+// canary sends the smallest completion the client makes. It skips the
+// breaker: the failure it checks on may have opened it.
+func (c *Client) canary(ctx context.Context) error {
+	bare := *c
+	bare.breaker = nil
+	_, err := bare.Complete(ctx, "Answer with one word.", "Say ok.", nil)
+	return err
+}
+
+// Wait returns at once while the breaker is closed. While it is open it
+// sends a canary every cooldown and closes the breaker once one is answered.
+// Ping would not do: an endpoint out of quota, or whose runner keeps
+// crashing, still lists its models, so the breaker would close, the held
+// records would fail again, and after their outage rounds be dead-lettered.
+func (c *Client) Wait(ctx context.Context) error {
+	if c.breaker == nil {
+		return ctx.Err()
+	}
+	return c.breaker.Wait(ctx, c.canary)
 }
 
 // Reason names the kind of failure err is, from a fixed set for a metric

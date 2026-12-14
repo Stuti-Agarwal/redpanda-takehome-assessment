@@ -36,7 +36,7 @@ type fakeLLM struct {
 }
 
 func (f *fakeLLM) Complete(_ context.Context, system, user string, _ []byte) (string, error) {
-	step := map[string]string{routeSystem: "route", extractSystem: "extract", extractVerifySystem: "verify", decideSystem: "decide", singleSystem: "single", linkSystem: "link", breakingSystem: "breaking", notesSystem: "notes", fixLineSystem: "fixline"}[system]
+	step := map[string]string{routeSystem: "route", extractSystem: "extract", extractVerifySystem: "verify", decideSystem: "decide", singleSystem: "single", linkSystem: "link", breakingSystem: "breaking", notesSystem: "notes", fixLineSystem: "fixline", boundsSystem: "bounds", preconditionSystem: "precondition"}[system]
 	if f.calls == nil {
 		f.calls = map[string]int{}
 		f.prompts = map[string][]string{}
@@ -75,12 +75,12 @@ type fakeKEV struct {
 func (f fakeKEV) Listed(context.Context, string) (bool, error) { return f.listed, f.err }
 
 type fakeSeen struct {
-	hash, prompt, priority string
-	epss                   float64
+	hash, prompt, model, priority string
+	epss                          float64
 }
 
-func (f fakeSeen) Prior(context.Context, string) (string, string, string, float64, error) {
-	return f.hash, f.prompt, f.priority, f.epss, nil
+func (f fakeSeen) Prior(context.Context, string) (string, string, string, string, float64, error) {
+	return f.hash, f.prompt, f.model, f.priority, f.epss, nil
 }
 
 const (
@@ -281,14 +281,14 @@ func TestUnusableRouteAnswerDoesNotStop(t *testing.T) {
 
 func TestUnchangedSkip(t *testing.T) {
 	llm := goodLLM(0.9, "P2")
-	seen := fakeSeen{hash: run(t, setup{llm: goodLLM(0.9, "P2")}, acme).InputHash, prompt: Prompts, priority: "P2"}
+	seen := fakeSeen{hash: run(t, setup{llm: goodLLM(0.9, "P2")}, acme).InputHash, prompt: Prompts, model: "test-model", priority: "P2"}
 	_, skip, err := setup{llm: llm, seen: seen}.pipeline(t).Run(context.Background(), acme)
 	if err != nil || !skip || llm.total() != 0 {
 		t.Errorf("skip=%v err=%v model calls=%d; want a skip with zero calls", skip, err, llm.total())
 	}
 
-	// Triaged again when the prompts changed, the input changed, or the CVE
-	// has since been added to the exploited list.
+	// Triaged again when the prompts or the model changed, the input changed,
+	// or the CVE has since been added to the exploited list.
 	changed := acme
 	changed.Description += " More detail."
 	for name, c := range map[string]struct {
@@ -296,7 +296,8 @@ func TestUnchangedSkip(t *testing.T) {
 		rec  cve.Record
 		kev  bool
 	}{
-		"older prompt version":  {fakeSeen{hash: seen.hash, prompt: "v1"}, acme, false},
+		"older prompt version":  {fakeSeen{hash: seen.hash, prompt: "v1", model: seen.model}, acme, false},
+		"another model":         {fakeSeen{hash: seen.hash, prompt: Prompts, model: "test-model-text"}, acme, false},
 		"input changed":         {seen, changed, false},
 		"newly on the KEV list": {seen, acme, true},
 	} {
@@ -327,7 +328,7 @@ func TestInventoryChangeRetriages(t *testing.T) {
 		"version changed":       {[]match.Asset{unrelated, moved}, []match.Asset{unrelated, handWritten}},
 		"name-only match added": {[]match.Asset{unrelated, handWritten}, []match.Asset{unrelated, handWritten, otherVendor}},
 	} {
-		seen := fakeSeen{hash: run(t, setup{llm: goodLLM(0.9, "P2"), assets: c.before}, acme).InputHash, prompt: Prompts}
+		seen := fakeSeen{hash: run(t, setup{llm: goodLLM(0.9, "P2"), assets: c.before}, acme).InputHash, prompt: Prompts, model: "test-model"}
 		llm := goodLLM(0.9, "P2")
 		_, skip, err := setup{llm: llm, seen: seen, assets: c.now}.pipeline(t).Run(context.Background(), acme)
 		if err != nil || skip || llm.total() == 0 {
@@ -353,7 +354,7 @@ func TestInventoryChangeRetriages(t *testing.T) {
 func TestEPSSOutageKeepsTheStoredResult(t *testing.T) {
 	scored := acme
 	scored.Signals = cve.Signals{CVSSScore: 6.9, EPSS: 0.6}
-	stored := fakeSeen{hash: run(t, setup{llm: goodLLM(0.9, "P2")}, scored).InputHash, prompt: Prompts, priority: "P2", epss: 0.6}
+	stored := fakeSeen{hash: run(t, setup{llm: goodLLM(0.9, "P2")}, scored).InputHash, prompt: Prompts, model: "test-model", priority: "P2", epss: 0.6}
 	outage := scored
 	outage.Signals = cve.Signals{CVSSScore: 6.9, EPSSUnavailable: true}
 	changed := outage
@@ -383,7 +384,7 @@ func TestEPSSOutageKeepsTheStoredResult(t *testing.T) {
 func TestEPSSOutageWithNewBandRetriages(t *testing.T) {
 	low := acme
 	low.Signals = cve.Signals{CVSSScore: 6.9, EPSS: 0.05}
-	seen := fakeSeen{hash: run(t, setup{llm: goodLLM(0.9, "P4")}, low).InputHash, prompt: Prompts, priority: "P4", epss: 0.05}
+	seen := fakeSeen{hash: run(t, setup{llm: goodLLM(0.9, "P4")}, low).InputHash, prompt: Prompts, model: "test-model", priority: "P4", epss: 0.05}
 	critical := low
 	critical.Signals = cve.Signals{CVSSScore: 9.8, EPSSUnavailable: true}
 	_, skip, err := setup{llm: goodLLM(0.9, "P2"), seen: seen}.pipeline(t).Run(context.Background(), critical)
@@ -507,7 +508,7 @@ func TestVerifyErrorReplayIsSkipped(t *testing.T) {
 		t.Fatalf("review reason %q, want %s", res.ReviewReason, VerifyError)
 	}
 	llm, healthy := goodLLM(0.9, "P2"), &fakeLLM{}
-	seen := fakeSeen{hash: res.InputHash, prompt: res.PromptVersion, priority: string(res.Decision.Priority)}
+	seen := fakeSeen{hash: res.InputHash, prompt: res.PromptVersion, model: res.Model, priority: string(res.Decision.Priority)}
 	_, skip, err := setup{llm: llm, verifier: healthy, verify: policy, seen: seen}.pipeline(t).Run(context.Background(), acme)
 	if err != nil || !skip || llm.total()+healthy.total() != 0 {
 		t.Errorf("replay: skip=%v err=%v after %d model calls; want a skip with none", skip, err, llm.total()+healthy.total())
@@ -977,9 +978,14 @@ func TestScanVerdictIsPerAssetNotPerCVE(t *testing.T) {
 	}
 }
 
-// A scan confirms an asset is affected; it says nothing about how the asset
-// is deployed, so "the precondition does not hold" still caps the priority.
-func TestScanKeepsThePreconditionAnswer(t *testing.T) {
+// ldapOnly is an advisory sentence that states a precondition.
+const ldapOnly = "The flaw is reachable only when LDAP authentication is enabled"
+
+// preconditionRun runs acme, which a scan finds reachable, with a reading
+// whose precondition "LDAP enabled" is backed by quote and an asset whose
+// notes say LDAP is off, and the given answer to the precondition question.
+func preconditionRun(t *testing.T, quote string, answer ...string) (cve.Result, *fakeLLM) {
+	t.Helper()
 	withNote := scanned
 	withNote.Notes = map[string]string{"ldap_enabled": "no"}
 	llm := goodLLM(0.9, "P1")
@@ -988,12 +994,49 @@ func TestScanKeepsThePreconditionAnswer(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.Preconditions = []string{"LDAP enabled"}
-	e.Evidence = append(e.Evidence, cve.Evidence{Field: "preconditions", Quote: quoteAffected, Source: "nvd"})
+	e.Evidence = append(e.Evidence, cve.Evidence{Field: "preconditions", Quote: quote, Source: "nvd"})
 	b, _ := json.Marshal(e)
 	llm.answers["extract"] = []string{string(b)}
-	res := run(t, setup{llm: llm, reach: finding(acme.ID, "billing", cve.Yes), assets: []match.Asset{withNote}}, acme)
+	llm.answers["precondition"] = answer
+	rec := acme
+	rec.Description += " " + ldapOnly + "."
+	return run(t, setup{llm: llm, reach: finding(acme.ID, "billing", cve.Yes), assets: []match.Asset{withNote}}, rec), llm
+}
+
+// A scan confirms an asset is affected; it says nothing about how the asset
+// is deployed, so a confirmed "the precondition does not hold" still caps
+// the priority.
+func TestScanKeepsThePreconditionAnswer(t *testing.T) {
+	res, _ := preconditionRun(t, ldapOnly, `{"answers":[{"id":1,"stated":"yes","words":"reachable only when LDAP authentication is enabled"}]}`)
 	if res.Match.PreconditionMet != cve.No || res.Decision.Priority != cve.P3 {
 		t.Errorf("precondition %s, priority %s; want no and P3", res.Match.PreconditionMet, res.Decision.Priority)
+	}
+	if !slices.Equal(res.Extraction.Preconditions, []string{"LDAP enabled"}) {
+		t.Errorf("stored preconditions %q, want the confirmed one kept", res.Extraction.Preconditions)
+	}
+}
+
+// A real quote about something else must not cap the priority at P3: the
+// precondition counts only when the model confirms a quote states it, with
+// words found in that quote.
+func TestUnconfirmedPreconditionDoesNotCap(t *testing.T) {
+	for name, c := range map[string]struct{ quote, answer string }{
+		"another condition": {quoteAffected, `{"answers":[{"id":1,"stated":"no","words":""}]}`},
+		"words not quoted":  {quoteAffected, `{"answers":[{"id":1,"stated":"yes","words":"only when LDAP authentication is enabled"}]}`},
+		"too few words":     {ldapOnly, `{"answers":[{"id":1,"stated":"yes","words":"LDAP authentication"}]}`},
+		"unreadable answer": {ldapOnly, `not json`},
+	} {
+		res, llm := preconditionRun(t, c.quote, c.answer)
+		if res.Match.PreconditionMet == cve.No || res.Decision.Priority != cve.P1 {
+			t.Errorf("%s: precondition %s, priority %s; want not no and P1", name, res.Match.PreconditionMet, res.Decision.Priority)
+		}
+		// What did not cap the priority is not stored as the advisory's.
+		if len(res.Extraction.Preconditions) != 0 {
+			t.Errorf("%s: stored preconditions %q, want the unconfirmed one dropped", name, res.Extraction.Preconditions)
+		}
+		if d := llm.prompts["decide"]; len(d) != 1 || strings.Contains(d[0], `"LDAP enabled"`) {
+			t.Errorf("%s: decide prompts %q, want one without the unconfirmed precondition", name, d)
+		}
 	}
 }
 
@@ -1214,24 +1257,55 @@ func TestScanLiftsTheVendorNameCheck(t *testing.T) {
 }
 
 // "X and below" must not clear the version we run, whichever bound the model
-// puts X in. The first case is the shape of CVE-2025-69223 (aiohttp "3.13.2
-// and below" read as a lower bound, which cleared 3.9.3).
+// puts X in: the range's own quote sends it to the bounds question, and the
+// answer moves the bound. The first case is the shape of CVE-2025-69223
+// (aiohttp "3.13.2 and below" read as a lower bound, which cleared 3.9.3).
+// An answer that does not settle the bound drops the range and sends the
+// result to review.
 func TestAndBelowDoesNotClearTheAsset(t *testing.T) {
 	for _, c := range []struct {
-		text string
-		r    cve.Range
+		text   string
+		r      cve.Range
+		answer string
+		want   cve.Tri
 	}{
-		{"Acme Server 5.3.48 and below is affected", cve.Range{From: "5.3.48"}},
-		{"Acme Server 5.3.10 and below is affected", cve.Range{ToExcl: "5.3.10"}},
+		{"Acme Server 5.3.48 and below is affected", cve.Range{From: "5.3.48"}, `{"answers":[{"id":1,"bound":"through","words":"Acme Server 5.3.48 and below"}]}`, cve.Yes},
+		{"Acme Server 5.3.10 and below is affected", cve.Range{ToExcl: "5.3.10"}, `{"answers":[{"id":1,"bound":"through","words":"Acme Server 5.3.10 and below"}]}`, cve.Yes},
+		{"Acme Server 5.3.10 and below is affected", cve.Range{ToExcl: "5.3.10"}, `{"answers":[{"id":1,"bound":"unclear","words":""}]}`, cve.Unknown},
+		// The words must hold the version.
+		{"Acme Server 5.3.10 and below is affected", cve.Range{ToExcl: "5.3.10"}, `{"answers":[{"id":1,"bound":"through","words":"Acme Server and below is"}]}`, cve.Unknown},
 	} {
 		rec := acme
 		rec.Description = c.text + "."
 		ext := cve.Extraction{Product: "Acme Server", AttackVector: "network", AffectedRanges: []cve.Range{c.r},
 			Evidence: []cve.Evidence{{Field: "affected_ranges", Quote: c.text, Source: "nvd"}}}
 		b, _ := json.Marshal(ext)
-		llm := &fakeLLM{answers: map[string][]string{"route": {routeVendor}, "extract": {string(b)}, "decide": {decideJSON("P3")}}}
-		if res := run(t, setup{llm: llm}, rec); res.Match.Affected != cve.Yes {
-			t.Errorf("%q read as %+v: affected %s, want yes for 5.3.10", c.text, c.r, res.Match.Affected)
+		llm := &fakeLLM{answers: map[string][]string{"route": {routeVendor}, "extract": {string(b)}, "decide": {decideJSON("P3")}, "bounds": {c.answer}}}
+		res := run(t, setup{llm: llm}, rec)
+		unsettled := strings.Contains(res.ReviewReason, reasonUnsettledBound)
+		if res.Match.Affected != c.want || unsettled != (c.want == cve.Unknown) || llm.calls["bounds"] != 1 {
+			t.Errorf("%q read as %+v, answer %s: affected %s, review %q after %d bounds calls; want %s", c.text, c.r, c.answer, res.Match.Affected, res.ReviewReason, llm.calls["bounds"], c.want)
+		}
+	}
+}
+
+// Only the range's own quote can move its bound: another sentence that words
+// the same version as an upper bound is about another product. Read across
+// every source, "Acme Client through 5.3.0" turned "Acme Server 5.3.0 and
+// later" into "through 5.3.0" and cleared the 5.3.10 we run.
+func TestOtherSentenceDoesNotMoveTheBound(t *testing.T) {
+	quote := "Acme Server 5.3.0 and later is affected"
+	rec := acme
+	rec.Description = quote + ". Acme Client through 5.3.0 is not affected."
+	ext := cve.Extraction{Product: "Acme Server", AttackVector: "network", AffectedRanges: []cve.Range{{From: "5.3.0"}},
+		Evidence: []cve.Evidence{{Field: "affected_ranges", Quote: quote, Source: "nvd"}}}
+	b, _ := json.Marshal(ext)
+	sb, _ := json.Marshal(singleAnswer{AssetClass: "vendor_product", Extraction: ext, Priority: "P3", Rationale: "Patch billing-api."})
+	for _, mode := range []string{ModeMulti, ModeSingle} {
+		llm := &fakeLLM{answers: map[string][]string{"route": {routeVendor}, "extract": {string(b)}, "decide": {decideJSON("P3")}, "single": {string(sb)}}}
+		res := run(t, setup{llm: llm, mode: mode}, rec)
+		if res.Match.Affected != cve.Yes || llm.calls["bounds"] != 0 {
+			t.Errorf("%s: affected %s after %d bounds calls; want yes for 5.3.10 and no question", mode, res.Match.Affected, llm.calls["bounds"])
 		}
 	}
 }
@@ -1581,6 +1655,25 @@ func TestPublisherDefaultAffectedAndUnaffected(t *testing.T) {
 		}
 		if h.Affected != want {
 			t.Errorf("Linux kernel %s: affected %s, want %s", v, h.Affected, want)
+		}
+	}
+}
+
+// The CVE-2026-46316 shape without its defaultStatus: the publisher lists a
+// lone version, read as exactly that version, so the asset we run reads as not affected. On a KEV
+// CVE that answer must not drop it to P4: it keeps the class ceiling and goes
+// to review, in both modes.
+func TestKEVNotAffectedByVersionGoesToReview(t *testing.T) {
+	rec := acme
+	rec.Description = "A flaw in Acme Server allows remote code execution."
+	rec.Affected = []cve.Affected{{Vendor: "Acme", Product: "Acme Server", Ranges: []cve.Range{{From: "5.3.0"}}}}
+	b, _ := json.Marshal(cve.Extraction{Product: "Acme Server", AttackVector: "network", Mitigation: "disable the plugin"})
+	for _, mode := range []string{"", ModeSingle} {
+		llm := &fakeLLM{answers: map[string][]string{"route": {routeVendor}, "extract": {string(b)}, "decide": {decideJSON("P4")},
+			"single": {singleJSON("Acme Server", "P4", 0.9)}}}
+		res := run(t, setup{llm: llm, kev: fakeKEV{listed: true}, mode: mode}, rec)
+		if res.Match.Affected != cve.No || res.Decision.Priority != cve.P1 || res.Status != cve.StatusReview || !strings.Contains(res.ReviewReason, reasonKEVNotAffected) {
+			t.Errorf("mode %q: affected %s, %s %s (%s); want not affected, P1, review", mode, res.Match.Affected, res.Decision.Priority, res.Status, res.ReviewReason)
 		}
 	}
 }

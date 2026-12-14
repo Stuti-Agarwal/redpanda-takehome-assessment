@@ -34,8 +34,10 @@ func run(ctx context.Context, cmd, dsn string) error {
 	if dsn == "" {
 		return fmt.Errorf("MIGRATE_DSN is not set")
 	}
-	// Bounded, so a database that never answers fails the start instead of hanging it.
-	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	// Bounded, so a database that never answers fails the start instead of
+	// hanging it. shortcut: not measured, revisit if a large migration needs longer.
+	const migrateTimeout = 2 * time.Minute
+	ctx, cancel := context.WithTimeout(ctx, migrateTimeout)
 	defer cancel()
 	conn, err := sql.Open("pgx", dsn)
 	if err != nil {

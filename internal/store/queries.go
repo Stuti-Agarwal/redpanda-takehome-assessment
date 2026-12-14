@@ -17,7 +17,8 @@ import (
 // ErrNotFound is returned when a CVE has no triage row.
 var ErrNotFound = errors.New("not found")
 
-// MaxLimit caps how many rows one List call returns.
+// MaxLimit caps how many rows one List call returns. shortcut: not
+// measured, revisit if API clients need more rows than this.
 const MaxLimit = 200
 
 // Filter narrows List. Zero values mean "no filter".
@@ -60,6 +61,16 @@ const summaryColumns = `cve_id, priority, status, kev,
 	coalesce(payload ->> 'review_reason', ''),
 	updated_at`
 
+// listQuery is List's statement: $1 priority, $2 status, $3 since, $4 limit.
+const listQuery = `
+		SELECT ` + summaryColumns + `
+		FROM triage
+		WHERE ($1 = '' OR priority = $1)
+		  AND ($2 = '' OR status = $2)
+		  AND updated_at >= $3
+		ORDER BY updated_at DESC
+		LIMIT $4`
+
 // List returns triage rows, newest first. Empty filter fields are ignored by
 // the query itself, so there is one statement and no string building.
 func (s *Store) List(ctx context.Context, f Filter) ([]Summary, error) {
@@ -67,14 +78,7 @@ func (s *Store) List(ctx context.Context, f Filter) ([]Summary, error) {
 	if limit <= 0 || limit > MaxLimit {
 		limit = MaxLimit
 	}
-	rows, err := s.pool.Query(ctx, `
-		SELECT `+summaryColumns+`
-		FROM triage
-		WHERE ($1 = '' OR priority = $1)
-		  AND ($2 = '' OR status = $2)
-		  AND updated_at >= $3
-		ORDER BY updated_at DESC
-		LIMIT $4`, f.Priority, f.Status, f.Since, limit)
+	rows, err := s.pool.Query(ctx, listQuery, f.Priority, f.Status, f.Since, limit)
 	if err != nil {
 		return nil, fmt.Errorf("list triage: %w", err)
 	}
@@ -125,7 +129,9 @@ func (s *Store) History(ctx context.Context, id string) ([]Change, error) {
 
 // queryTimeout bounds the lookups the worker makes. Its context has no
 // deadline of its own, so without this a database that stops answering
-// would hold a partition forever.
+// would hold a partition forever. Ping uses it too, so a database too slow
+// for a lookup counts as down. shortcut: not measured, revisit if a lookup
+// on a healthy database comes near it.
 const queryTimeout = 5 * time.Second
 
 // Listed reports whether a CVE is on CISA's Known Exploited Vulnerabilities
@@ -142,17 +148,20 @@ func (s *Store) Listed(ctx context.Context, id string) (bool, error) {
 }
 
 // Prior returns what is stored for a CVE from its last triage, or empty
-// strings when there is none.
-func (s *Store) Prior(ctx context.Context, id string) (inputHash, promptVersion, priority string, epss float64, err error) {
+// strings and 0 when there is none. The model is read from the payload; a row
+// without one gives "", which matches no model and so is triaged again. The
+// EPSS is the stored signals.epss, 0 when there is none.
+func (s *Store) Prior(ctx context.Context, id string) (inputHash, promptVersion, model, priority string, epss float64, err error) {
 	ctx, cancel := context.WithTimeout(ctx, queryTimeout)
 	defer cancel()
-	err = s.pool.QueryRow(ctx, `SELECT input_hash, prompt_version, priority, coalesce((payload -> 'signals' ->> 'epss')::float8, 0)
-		FROM triage WHERE cve_id = $1`, id).Scan(&inputHash, &promptVersion, &priority, &epss)
+	err = s.pool.QueryRow(ctx, `SELECT input_hash, prompt_version, coalesce(payload->>'model', ''), priority,
+		coalesce((payload -> 'signals' ->> 'epss')::float8, 0)
+		FROM triage WHERE cve_id = $1`, id).Scan(&inputHash, &promptVersion, &model, &priority, &epss)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return "", "", "", 0, nil
+		return "", "", "", "", 0, nil
 	}
 	if err != nil {
-		return "", "", "", 0, fmt.Errorf("prior lookup %s: %w", id, err)
+		return "", "", "", "", 0, fmt.Errorf("prior lookup %s: %w", id, err)
 	}
-	return inputHash, promptVersion, priority, epss, nil
+	return inputHash, promptVersion, model, priority, epss, nil
 }

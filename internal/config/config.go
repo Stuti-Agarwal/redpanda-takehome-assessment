@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"strconv"
 	"strings"
 	"time"
@@ -25,6 +26,9 @@ type Kafka struct {
 	TLS          bool
 	SASLUser     string
 	SASLPassword string
+	// YieldToGroup, when set, is another lane's consumer group: this
+	// worker's model calls wait while that group has records left.
+	YieldToGroup string
 }
 
 // LLM points at one OpenAI-compatible endpoint.
@@ -125,6 +129,7 @@ func LoadWorker(getenv func(string) string) (Worker, error) {
 		Kafka: Kafka{
 			Brokers:      e.list("KAFKA_BROKERS", "redpanda:9092"),
 			Group:        e.str("GROUP_ID", "triage-priority"),
+			YieldToGroup: e.str("YIELD_TO_GROUP_ID", ""),
 			InputTopic:   e.str("LANE_TOPIC", "cve.priority"),
 			ResultsTopic: e.str("RESULTS_TOPIC", "triage.results"),
 			AlertsTopic:  e.str("ALERTS_TOPIC", "triage.alerts"),
@@ -233,6 +238,13 @@ func (w Worker) validate() []error {
 	if (w.Kafka.SASLUser == "") != (w.Kafka.SASLPassword == "") {
 		errs = append(errs, errors.New("KAFKA_SASL_USER and KAFKA_SASL_PASSWORD must be set together"))
 	}
+	// Its own in-flight record is lag, so a worker yielding to itself would wait forever.
+	if w.Kafka.YieldToGroup != "" && w.Kafka.YieldToGroup == w.Kafka.Group {
+		errs = append(errs, errors.New("YIELD_TO_GROUP_ID: must not be this worker's own GROUP_ID"))
+	}
+	if w.Verify.Model == "" && (w.Verify.BaseURL != "" || w.Verify.APIKey != "") {
+		errs = append(errs, errors.New("VERIFY_BASE_URL and VERIFY_API_KEY need VERIFY_MODEL: without it the second extraction runs on the main model and ignores them"))
+	}
 	for name, n := range map[string]int{
 		"RETRY_ATTEMPTS": w.Retry.Attempts, "BREAKER_FAILURES": w.BreakerFailures, "VERIFY_RETRY_MAX": w.VerifyRetry.Attempts,
 		"FETCH_MAX_REFS": w.Fetch.MaxRefs, "FETCH_MAX_CHARS": w.Fetch.MaxChars, "LLM_MAX_TOKENS": w.LLM.MaxTokens,
@@ -300,6 +312,18 @@ func (w Worker) validate() []error {
 	}
 	if w.MaxRepairs < 0 {
 		errs = append(errs, fmt.Errorf("MAX_REPAIRS: must not be negative, got %d", w.MaxRepairs))
+	}
+	// The pages, the answer and the rest of the prompt must fit the context the
+	// server runs, or every long prompt is refused with a 400 and dead-lettered.
+	// The figures are docker-compose.yml's FETCH_MAX_CHARS derivation: 2.79
+	// chars a token (densest page measured), 886 tokens of other prompt text
+	// and 1041 for one repair round.
+	if w.MinContext > 0 {
+		need := int(math.Ceil(float64(w.Fetch.MaxRefs)*float64(w.Fetch.MaxChars)/2.79)) + w.LLM.MaxTokens + 886 + 1041
+		if need > w.MinContext {
+			errs = append(errs, fmt.Errorf("FETCH_MAX_REFS x FETCH_MAX_CHARS: %d pages of %d chars, LLM_MAX_TOKENS and the prompt need %d tokens, more than LLM_MIN_CONTEXT (%d)",
+				w.Fetch.MaxRefs, w.Fetch.MaxChars, need, w.MinContext))
+		}
 	}
 	return errs
 }

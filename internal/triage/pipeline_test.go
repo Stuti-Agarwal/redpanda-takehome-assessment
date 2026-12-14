@@ -435,7 +435,9 @@ func TestExtractionFailure(t *testing.T) {
 func TestUnknownEPSSDoesNotLowerThePriority(t *testing.T) {
 	rec := acme
 	rec.Signals = cve.Signals{CVSSScore: 6.9, EPSSUnavailable: true}
-	llm := &fakeLLM{errs: map[string]error{"decide": errors.New("timeout")}, answers: map[string][]string{
+	// A decide answer that is not JSON hands the priority to the rules. Not a
+	// failed call: a failed call holds the record (#12) instead.
+	llm := &fakeLLM{answers: map[string][]string{"decide": {"not json"},
 		"route": {routeVendor}, "extract": {extractionJSON("Acme Server", 0.9, "5.3.50")}}}
 	res := run(t, setup{llm: llm}, rec)
 	// CVSS 6.9 with a real EPSS of 0 is P4; an unknown EPSS may be 0.5 or

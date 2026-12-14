@@ -18,10 +18,38 @@ create() {
   out=$(rpk -X brokers="$brokers" topic create "$@" 2>&1)
   rc=$?
   printf '%s\n' "$out"
-  [ "$rc" -eq 0 ] && return
-  if printf '%s\n' "$out" | grep -Evq '^TOPIC +STATUS$|^[^ ]+ +(OK|TOPIC_ALREADY_EXISTS: .*)$'; then
+  if [ "$rc" -ne 0 ] && printf '%s\n' "$out" | grep -Evq '^TOPIC +STATUS$|^[^ ]+ +(OK|TOPIC_ALREADY_EXISTS: .*)$'; then
     exit 1
   fi
+  verify "$@"
+}
+
+# verify reads each topic's configs back and stops topic-init on any -c key
+# the topic lacks or holds with another value. The broker takes a misspelt
+# key (retention.msx) without an error, and an existing topic keeps the
+# configs it was first made with, so neither shows in create's answer.
+verify() {
+  topics=""
+  want=""
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      -p) shift ;;
+      -c) want="$want $2"; shift ;;
+      *) topics="$topics $1" ;;
+    esac
+    shift
+  done
+  # Unquoted on purpose: topic names and key=value configs hold no spaces.
+  for t in $topics; do
+    got=$(rpk -X brokers="$brokers" topic describe -c "$t") || exit 1
+    for kv in $want; do
+      # rpk prints one KEY VALUE SOURCE row per config.
+      if ! printf '%s\n' "$got" | awk -v k="${kv%%=*}" -v v="${kv#*=}" '$1 == k && $2 == v { ok = 1 } END { exit !ok }'; then
+        echo "topic $t: ${kv%%=*} is not ${kv#*=}" >&2
+        exit 1
+      fi
+    done
+  done
 }
 
 # Compacted: the latest record per CVE is the state.

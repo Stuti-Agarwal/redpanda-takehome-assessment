@@ -5,8 +5,53 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 )
+
+// fakeRPK answers create with $RPK_OUT and $RPK_RC, and keeps each topic's
+// -c configs so describe -c can print them back as rpk does (KEY VALUE
+// SOURCE). It drops the key in $RPK_IGNORE, as a broker drops a key it does
+// not know, and holds another value for the key in $RPK_SKEW.
+const fakeRPK = `#!/bin/sh
+shift 2
+case "$1 $2" in
+'topic create')
+  shift 2
+  topics=""
+  rows=""
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      -p) shift ;;
+      -c)
+        k=${2%%=*}
+        v=${2#*=}
+        [ "$k" = "${RPK_SKEW:-}" ] && v=other
+        [ "$k" = "${RPK_IGNORE:-}" ] || rows="$rows$k  $v  DYNAMIC_TOPIC_CONFIG
+"
+        shift ;;
+      *) topics="$topics $1" ;;
+    esac
+    shift
+  done
+  for t in $topics; do printf '%s' "$rows" > "$RPK_STATE/$t"; done
+  printf '%s' "$RPK_OUT"
+  exit "$RPK_RC" ;;
+'topic describe') printf 'KEY  VALUE  SOURCE\n'; cat "$RPK_STATE/$4" ;;
+esac
+`
+
+func runTopics(t *testing.T, env ...string) (string, error) {
+	t.Helper()
+	bin, state := t.TempDir(), t.TempDir()
+	if err := os.WriteFile(filepath.Join(bin, "rpk"), []byte(fakeRPK), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("sh", "topics.sh")
+	cmd.Env = append(os.Environ(), append(env, "PATH="+bin+":"+os.Getenv("PATH"), "RPK_STATE="+state)...)
+	out, err := cmd.CombinedOutput()
+	return string(out), err
+}
 
 // topics.sh may be re-run, so a topic that already exists is fine; any
 // other failure must stop topic-init, or the stack starts on topics that
@@ -28,17 +73,31 @@ func TestTopicsFailsOnAnythingButAlreadyExists(t *testing.T) {
 		{"failed with no output", "", 1, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			bin := t.TempDir()
-			// alter-config succeeds, so only create's answer decides the case.
-			fake := "#!/bin/sh\ncase \"$*\" in *'topic create'*) printf '%s' \"$RPK_OUT\"; exit $RPK_RC;; *'topic alter-config'*) printf 'TOPIC  STATUS\\nt  OK\\n';; esac\n"
-			if err := os.WriteFile(filepath.Join(bin, "rpk"), []byte(fake), 0o755); err != nil {
-				t.Fatal(err)
-			}
-			cmd := exec.Command("sh", "topics.sh")
-			cmd.Env = append(os.Environ(), "PATH="+bin+":"+os.Getenv("PATH"), "RPK_OUT="+tc.out, "RPK_RC="+strconv.Itoa(tc.rc))
-			out, err := cmd.CombinedOutput()
+			// Every config reads back as set, so only create's answer decides the case.
+			out, err := runTopics(t, "RPK_OUT="+tc.out, "RPK_RC="+strconv.Itoa(tc.rc))
 			if failed := err != nil; failed != tc.fails {
 				t.Errorf("failed = %v, want %v:\n%s", failed, tc.fails, out)
+			}
+		})
+	}
+}
+
+// create succeeds on a key the broker does not know and on a topic that
+// already exists with other configs, so topics.sh reads every config back.
+func TestTopicsFailsOnAConfigNotReadBack(t *testing.T) {
+	ok := []string{"RPK_OUT=TOPIC  STATUS\nt  OK\n", "RPK_RC=0"}
+	if out, err := runTopics(t, ok...); err != nil {
+		t.Fatalf("every config read back, yet it failed:\n%s", out)
+	}
+	for name, env := range map[string]string{
+		"key the broker dropped": "RPK_IGNORE=retention.ms",
+		"key with another value": "RPK_SKEW=cleanup.policy",
+	} {
+		t.Run(name, func(t *testing.T) {
+			out, err := runTopics(t, append(ok, env)...)
+			key := env[strings.IndexByte(env, '=')+1:]
+			if err == nil || !strings.Contains(out, ": "+key+" is not ") {
+				t.Errorf("want a failure naming %s, got err %v:\n%s", key, err, out)
 			}
 		})
 	}

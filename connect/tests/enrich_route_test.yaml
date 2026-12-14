@@ -1,5 +1,5 @@
 # Connect unit tests for the mappings in enrich_route and for ingest_nvd: the window, its narrowing to one page of new records, the page loop and a failed page.
-# Cases: CVSS choice order (4.0 > 3.1 > 3.0, Primary first), projection and version stamp, EPSS string to number, every lane rule.
+# Cases: CVSS choice order (4.0 > 3.1 > 3.0, Primary first), projection and version stamp, a NUL dropped from the projection, EPSS string to number, every lane rule.
 # Run with `connect test` (see `make test-connect`); the EPSS call is mocked, so no network is used.
 
 tests:
@@ -206,6 +206,16 @@ tests:
             reason: kev_added
             version: 0
             signals: {kev: false, epss: 0, cvss_version: "", cvss_score: 0}
+
+  # Postgres jsonb refuses a NUL (\u0000), and sink_results dead-letters a result holding one. The literal
+  # characters \u0000 (an escaped backslash) are plain text and stay.
+  - name: a NUL in a projected string is dropped, the literal text \u0000 is kept
+    target_processors: '../streams/enrich_route.yaml#/pipeline/processors/0'
+    input_batch:
+      - metadata: {kafka_timestamp_ms: 0}
+        content: '{"id":"CVE-2026-10003","descriptions":[{"lang":"en","value":"a\u0000flaw, a null byte (\\u0000) in a path"}],"affected":[{"affectedData":[{"vendor":"x\u0000","product":"y","versions":[{"version":"1\u0000.0","status":"affected"}]}]}]}'
+    output_batches:
+      - - bloblang: '!errored() && this.description == "aflaw, a null byte (\\u0000) in a path" && this.affected.0.vendor == "x" && this.affected.0.ranges.0.from == "1.0" && this.version == 0 && this.signals.cvss_score == 0'
 
   - name: CVSS choice prefers 4.0, then 3.1, then 3.0, and Primary inside a version
     target_processors: '../streams/enrich_route.yaml#/pipeline/processors/0'

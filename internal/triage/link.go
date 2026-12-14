@@ -118,11 +118,18 @@ func (p *Pipeline) SamePackages(ctx context.Context, checks []cve.NameCheck, sou
 		c := &checks[i]
 		c.By = "model"
 		// Two advisories can use one product name for different software, so an
-		// earlier answer is reused only while it fits this text: a yes when
-		// these sources name the package, a no when they do not. A no for a
-		// first-word candidate is never reused: here it would be demoted.
+		// earlier answer is reused only while it fits this text: a yes when its
+		// quote passes judgeLink on these sources (the name alone can be a
+		// common word here), a no when they do not name the package. A no for
+		// a first-word candidate is never reused: here it would be demoted.
 		if v, ok := p.links.Load(linkKey(*c)); ok {
-			if a := v.(cve.NameCheck); (a.Verdict == "yes") == namedIn(sources, *c) && !(c.FirstWord && a.Verdict == "no") {
+			a := v.(cve.NameCheck)
+			fits := !namedIn(sources, *c)
+			if a.Verdict == "yes" {
+				verdict, _, _ := judgeLink(linkAnswer{SamePackage: "yes", Quote: a.Quote}, c.Ecosystem, c.Package, sources)
+				fits = verdict == "yes"
+			}
+			if fits && !(c.FirstWord && a.Verdict == "no") {
 				c.Verdict, c.Quote, c.By, c.Note = a.Verdict, a.Quote, a.By, "answered earlier for the same pair"
 				continue
 			}

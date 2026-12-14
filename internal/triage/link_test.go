@@ -435,6 +435,25 @@ func TestSamePairIsAskedOnce(t *testing.T) {
 	}
 }
 
+// A cached yes is reused only where its quote would pass the guards again:
+// a later advisory that names the package only as a word is asked anew.
+func TestCachedYesNeedsItsQuoteHere(t *testing.T) {
+	llm := linkLLM("Next.js", yes(quoteNext))
+	p := New(Deps{LLM: llm}, Options{})
+	for _, text := range []string{
+		advisoryFor("Next.js").Description,
+		"A flaw in Next.js lets the next request read another user's session.",
+	} {
+		checks := []cve.NameCheck{{Product: "Next.js", Ecosystem: "npm", Package: "next"}}
+		if err := p.SamePackages(context.Background(), checks, []Source{{Name: "advisory", Text: text}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if llm.calls["link"] < 2 {
+		t.Errorf("%d questions: the yes was reused where its quote is not in the text", llm.calls["link"])
+	}
+}
+
 func TestOSVOutranksTheModel(t *testing.T) {
 	next := pkg("npm", "next", "5.3.10")
 	entry := func(name string) *osv.Index {

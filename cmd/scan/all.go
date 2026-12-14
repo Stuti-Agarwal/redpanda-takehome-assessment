@@ -11,11 +11,13 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"maps"
 	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -234,6 +236,31 @@ var goModGraph = func(ctx context.Context, dir string) ([]byte, error) {
 	return out, nil
 }
 
+// graphable leaves out of go mod graph each go.mod that lists a module on
+// the -osv-skip list, matched as check matches it: the command would ask
+// the module proxy for that module by name. That go.mod gets no pairs.
+// shortcut: only the modules a go.mod lists are checked; a module reached
+// only through an older (pre go 1.17, unpruned) requirement is still asked
+// for, match the graph's own lines too if a skipped module arrives that way.
+func graphable(name string, assets []scan.Asset, skip osv.Skip) []scan.Asset {
+	held := map[string]bool{}
+	for _, a := range assets {
+		if a.Ecosystem == "go" && skip.Match(a.OSVName) {
+			held[a.Source] = true
+		}
+	}
+	var out []scan.Asset
+	for _, a := range assets {
+		if !held[a.Source] {
+			out = append(out, a)
+		}
+	}
+	for _, source := range slices.Sorted(maps.Keys(held)) {
+		fmt.Fprintf(os.Stderr, "scan: %s/%s: go mod graph not run, it lists a module on the -osv-skip list\n", name, source)
+	}
+	return out
+}
+
 // scanSource scans one source. An error means nothing usable was produced;
 // a call-path scan that fails is not an error, the snapshot only says
 // reach_scanned false and why.
@@ -259,7 +286,7 @@ func scanSource(ctx context.Context, s Source, o options) (graph.Snapshot, error
 	// Without the module graph the Go packages only lack DEPENDS_ON edges;
 	// the inventory is complete, so the source is not marked stale.
 	if !o.offline {
-		goDeps, err := scan.GoDeps(ctx, dir, assets, goModGraph)
+		goDeps, err := scan.GoDeps(ctx, dir, graphable(s.Name, assets, o.skip), goModGraph)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "scan: %s: no Go dependency pairs: %v\n", s.Name, err)
 		}

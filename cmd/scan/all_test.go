@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -310,8 +311,8 @@ func TestOfflineSkipsGoModGraph(t *testing.T) {
 		t.Fatal(err)
 	}
 	payments := sources[0]
-	// Every name is on the skip list, so OSV is not asked when online either.
-	online := options{skip: osv.Skip{regexp.MustCompile(`^.*$`)}}
+	// OSV is answered by a stand-in.
+	online := options{osv: osv.Client{HTTP: &http.Client{Transport: noAdvisories{}}}}
 	if _, err := scanSource(context.Background(), payments, online); err != nil || calls == 0 {
 		t.Fatalf("online: %d go mod graph runs, %v", calls, err)
 	}
@@ -387,4 +388,41 @@ func TestAllReplacesItsFilesWhole(t *testing.T) {
 	if left, _ := filepath.Glob(filepath.Join(out, "*.tmp")); len(left) > 0 {
 		t.Errorf("temporary files left behind: %v", left)
 	}
+}
+
+// A go.mod listing a module on the -osv-skip list is not given to go mod
+// graph, which would ask the module proxy for it by name; another go.mod of
+// the same repository still is.
+func TestSkipListHoldsGoModGraph(t *testing.T) {
+	stubGo(t)
+	var graphed []string
+	goModGraph = func(_ context.Context, dir string) ([]byte, error) {
+		b, err := os.ReadFile(filepath.Join(dir, "go.mod"))
+		graphed = append(graphed, strings.SplitN(string(b), "\n", 2)[0])
+		return nil, err
+	}
+	root := t.TempDir()
+	for name, req := range map[string]string{"billing": "git.corp.example/ledger v1.2.0", "web": "golang.org/x/text v0.3.5"} {
+		dir := filepath.Join(root, name)
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module example.com/"+name+"\n\ngo 1.22\n\nrequire "+req+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	o := options{osv: osv.Client{HTTP: &http.Client{Transport: noAdvisories{}}}, skip: osv.Skip{regexp.MustCompile(`^git\.corp\.example/.*$`)}}
+	if _, err := scanSource(context.Background(), Source{Name: "r", Path: root}, o); err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"module example.com/web"}; !reflect.DeepEqual(graphed, want) {
+		t.Errorf("go mod graph ran for %q, want %q", graphed, want)
+	}
+}
+
+// noAdvisories answers an OSV batch of one query with no advisories.
+type noAdvisories struct{}
+
+func (noAdvisories) RoundTrip(*http.Request) (*http.Response, error) {
+	return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{"results":[{}]}`)), Header: http.Header{}}, nil
 }

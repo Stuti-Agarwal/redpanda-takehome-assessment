@@ -28,7 +28,13 @@ ensure() {
   done
   # Unquoted on purpose: topic names and key=value configs hold no spaces.
   # shellcheck disable=SC2086
-  rpk -X brokers="$brokers" topic alter-config $topics $sets || exit 1
+  out=$(rpk -X brokers="$brokers" topic alter-config $topics $sets 2>&1)
+  rc=$?
+  printf '%s\n' "$out"
+  # rpk v26.3.2 exits 0 on INVALID_CONFIG, so every topic's status must be OK.
+  if [ "$rc" -ne 0 ] || printf '%s\n' "$out" | grep -Evq '^TOPIC +STATUS$|^[^ ]+ +OK$'; then
+    exit 1
+  fi
 }
 
 # Compacted: the latest record per CVE is the state.
@@ -44,9 +50,10 @@ ensure kev.events triage.results -p 12 -c cleanup.policy=compact
 # The lanes never expire (eval M1): at the design's CPU capacity the backlog
 # can outgrow any fixed window, and expiry would then delete untriaged CVEs
 # with no error. A record must never vanish before a worker reads it.
-# No byte cap either: that is expiry by size. Cost: the lanes are never
-# trimmed, so broker disk grows by every routed CVE.
-ensure cve.priority cve.standard -p 3 -c retention.ms=-1
+# No byte cap either: that is expiry by size. retention.bytes=-1 is explicit
+# so a cluster-wide retention_bytes cannot add one. Cost: the lanes are
+# never trimmed, so broker disk grows by every routed CVE.
+ensure cve.priority cve.standard -p 3 -c retention.ms=-1 -c retention.bytes=-1
 ensure cve.ignored -p 12 -c retention.ms=$((30 * day))
 # 14 days, as triage.dlq: 3 days could expire P1 alerts before a long webhook outage ends.
 ensure triage.alerts -p 12 -c retention.ms=$((14 * day))

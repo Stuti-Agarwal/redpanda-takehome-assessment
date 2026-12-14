@@ -12,8 +12,8 @@ import (
 
 // runTopics runs topics.sh against a stub rpk that answers every create as
 // rpk v26.3.2 does for an existing topic, and every alter-config with
-// alterRC. It returns the rpk calls, one per line, without -X brokers.
-func runTopics(t *testing.T, alterRC int) ([]string, error) {
+// alterStatus and exit code alterRC. It returns the rpk calls, one per line, without -X brokers.
+func runTopics(t *testing.T, alterRC int, alterStatus string) ([]string, error) {
 	t.Helper()
 	dir := t.TempDir()
 	calls := filepath.Join(dir, "calls")
@@ -21,13 +21,13 @@ func runTopics(t *testing.T, alterRC int) ([]string, error) {
 		"shift 2\n" + // drop -X brokers=...
 		"echo \"$*\" >> \"$CALLS\"\n" +
 		"[ \"$2\" = create ] && printf 'TOPIC  STATUS\\nt  TOPIC_ALREADY_EXISTS: The topic has already been created\\n' && exit 1\n" +
-		"[ \"$2\" = alter-config ] && exit \"$ALTER_RC\"\n" +
+		"[ \"$2\" = alter-config ] && printf 'TOPIC  STATUS\\nt  %s\\n' \"$ALTER_STATUS\" && exit \"$ALTER_RC\"\n" +
 		"exit 0\n"
 	if err := os.WriteFile(filepath.Join(dir, "rpk"), []byte(stub), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	cmd := exec.Command("sh", "topics.sh")
-	cmd.Env = append(os.Environ(), "PATH="+dir+":"+os.Getenv("PATH"), "CALLS="+calls, "ALTER_RC="+strconv.Itoa(alterRC))
+	cmd.Env = append(os.Environ(), "PATH="+dir+":"+os.Getenv("PATH"), "CALLS="+calls, "ALTER_RC="+strconv.Itoa(alterRC), "ALTER_STATUS="+alterStatus)
 	out, runErr := cmd.CombinedOutput()
 	b, err := os.ReadFile(calls)
 	if err != nil {
@@ -39,7 +39,7 @@ func runTopics(t *testing.T, alterRC int) ([]string, error) {
 // An existing topic must get every -c config again, so a stack started
 // before a retention change gets the new value.
 func TestTopicsReapplyConfig(t *testing.T) {
-	lines, err := runTopics(t, 0)
+	lines, err := runTopics(t, 0, "OK")
 	if err != nil {
 		t.Fatalf("topics.sh: %v", err)
 	}
@@ -76,16 +76,31 @@ func TestTopicsReapplyConfig(t *testing.T) {
 	if creates == 0 {
 		t.Fatal("topics.sh made no create call")
 	}
+	// The lanes are work queues: neither time nor a cluster-wide byte limit
+	// may expire them.
+	lanes := "topic alter-config cve.priority cve.standard --set retention.ms=-1 --set retention.bytes=-1"
+	if !slices.Contains(lines, lanes) {
+		t.Errorf("no %q in the rpk calls:\n%s", lanes, strings.Join(lines, "\n"))
+	}
 }
 
 // A failed alter-config stops topic-init, or the stack starts on a lane
-// that still expires records.
+// that still expires records. rpk v26.3.2 exits 0 on INVALID_CONFIG, as a
+// throwaway broker showed, so the status counts as well as the exit code.
 func TestTopicsFailsWhenAlterFails(t *testing.T) {
-	lines, err := runTopics(t, 1)
-	if err == nil {
-		t.Fatal("topics.sh succeeded after alter-config failed")
-	}
-	if n := len(lines); n != 2 {
-		t.Errorf("rpk called %d times, want 2 (create, alter-config, then stop)", n)
+	for name, c := range map[string]struct {
+		rc     int
+		status string
+	}{
+		"non-zero exit":          {1, "OK"},
+		"INVALID_CONFIG, exit 0": {0, `INVALID_CONFIG: unable to parse property retention.bytes value optional("x")`},
+	} {
+		lines, err := runTopics(t, c.rc, c.status)
+		if err == nil {
+			t.Errorf("%s: topics.sh succeeded after alter-config failed", name)
+		}
+		if n := len(lines); n != 2 {
+			t.Errorf("%s: rpk called %d times, want 2 (create, alter-config, then stop)", name, n)
+		}
 	}
 }

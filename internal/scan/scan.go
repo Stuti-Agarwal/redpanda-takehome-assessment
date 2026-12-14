@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"log/slog"
 	"os"
 	"path"
 	"path/filepath"
@@ -113,7 +114,12 @@ func ScanWithDeps(root, name string) ([]Asset, []Dep, error) {
 		}
 		rel, _ := filepath.Rel(root, path)
 		if d.IsDir() {
-			if rel != "." && (skipDirs[d.Name()] || strings.Count(rel, string(filepath.Separator)) >= maxDepth) {
+			if rel != "." && skipDirs[d.Name()] {
+				return filepath.SkipDir
+			}
+			if strings.Count(rel, string(filepath.Separator)) >= maxDepth {
+				// Unlike skipDirs, this may hide a real manifest, so it is said.
+				slog.Warn("scan: directory is deeper than the scan reads; manifests under it are not scanned", "dir", filepath.ToSlash(rel), "max_depth", maxDepth)
 				return filepath.SkipDir
 			}
 			return nil

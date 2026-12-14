@@ -526,7 +526,9 @@ func (p *Pipeline) inventoryHash(rec cve.Record, hits []cve.AssetHit) string {
 		for _, x := range p.d.Inventory.Lookup(a.Vendor, a.Product) {
 			add(x)
 		}
-		for _, x := range p.d.Inventory.Candidates(a.Product) {
+		// The same call as the candidate check in Run, so the hash covers what it reads.
+		c, _ := p.d.Inventory.Candidates([]string{a.Vendor}, a.Product)
+		for _, x := range c {
 			add(x)
 		}
 	}

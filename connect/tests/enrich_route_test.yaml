@@ -131,6 +131,29 @@ tests:
         - json_contains: {signals: {cvss_version: "3.0", cvss_score: 6.1}}
         - json_contains: {signals: {cvss_version: "", cvss_score: 0}}
 
+  # ---- enrich_route, step 2: the lookup keys built from a record ----
+
+  # The keys must be the ones graph.Keys writes for the worker's spellings
+  # (TestAliasKeysAgree asserts the same rows): "wärtsilä" for the alias of
+  # Wartsila, "zürichsoft/zürichsuite" for Zürich Soft's Zürich Suite Server.
+  # Cleaned to ASCII they were "wrtsil" and "zrichsoft/zrichsuite", which no
+  # key matched. The lookup is replaced by a mock that returns the request.
+  - name: names outside ASCII are cleaned as the worker cleans them
+    target_processors: '../streams/enrich_route.yaml#/pipeline/processors/1'
+    mocks:
+      /pipeline/processors/1/branch/processors/0:
+        mapping: 'root.vendor_hit = this'
+    input_batch:
+      - json_content: {id: CVE-2026-10070, affected: [{vendor: "Zürich Soft", product: "Zürich Suite"}]}
+      - json_content: {id: CVE-2026-10071, affected: [{vendor: "Wärtsilä", product: "Navi-Planner"}]}
+    output_batches:
+      - - json_contains:
+            signals:
+              vendor_hit: {cve: CVE-2026-10070, vendors: [zürichsoft], products: [zürichsuite], stems: [zürichsuite], words: [zürichsoft/zürich, zürichsoft/suite], prefixes: [zürichsoft/zürichsuite]}
+        - json_contains:
+            signals:
+              vendor_hit: {cve: CVE-2026-10071, vendors: [wärtsilä], products: [naviplanner], stems: [naviplanner], words: [wärtsilä/navi, wärtsilä/planner], prefixes: [wärtsilä/naviplanner]}
+
   # ---- enrich_route, all steps: the lane each record ends up in ----
   # The EPSS call is replaced by a mock that returns the score named in the
   # test_epss metadata (as a string, like the real API), or fails for "down".

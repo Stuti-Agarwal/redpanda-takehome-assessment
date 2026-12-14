@@ -64,13 +64,16 @@ pipeline:
           # word. The same patterns and words as Stem in
           # internal/match/candidates.go; change them together.
           map stem {
-            let s = this.re_replace_all("^.*[/:]", "").lowercase().re_replace_all("[^a-z0-9]", "")
+            let s = this.re_replace_all("^.*[/:]", "").lowercase().re_replace_all("[^\\p{L}\\p{Nd}]", "")
             let t = $s.re_replace_all("^(node|python|py|go|lib)(.{4,})$", "$2").re_replace_all("^(.{4,}?)(js|s)$", "$1")
             let common = ["server", "client", "config", "core", "utils", "util", "common", "tools", "tool", "base", "main", "test", "http", "json", "data", "text", "plugin", "api", "app", "cli", "sdk", "lib"]
             root = if $s.length() < 4 || $common.contains($s) || $common.contains($t) { "" } else { $t }
           }
-          root.vendors = this.affected.map_each(a -> a.vendor.lowercase().re_replace_all("[^a-z0-9]", "")).filter(v -> v != "").unique()
-          root.products = this.affected.map_each(a -> a.product.lowercase().re_replace_all("[^a-z0-9]", "")).unique()
+          # Names are cleaned as clean in internal/match/inventory.go cleans
+          # them: lower case, every letter and digit kept, not only ASCII ones
+          # (CNAs write "Wärtsilä"), so graph.Keys can emit the worker's spellings.
+          root.vendors = this.affected.map_each(a -> a.vendor.lowercase().re_replace_all("[^\\p{L}\\p{Nd}]", "")).filter(v -> v != "").unique()
+          root.products = this.affected.map_each(a -> a.product.lowercase().re_replace_all("[^\\p{L}\\p{Nd}]", "")).unique()
           # A scanned package with a close name is a candidate: the worker
           # asks the model whether it is the same software.
           root.stems = this.affected.map_each(a -> a.product.apply("stem")).filter(s -> s != "").unique()
@@ -81,11 +84,11 @@ pipeline:
           # owner/first word, one per vendor spelling that owns the package,
           # aliases included (match.Inventory.Owners), so the vendor here is
           # only normalised. Unscoped npm and PyPI packages have no owner.
-          root.words = this.affected.map_each(a -> a.product.lowercase().re_find_all("[a-z0-9]+").map_each(w -> a.vendor.lowercase().re_replace_all("[^a-z0-9]", "") + "/" + w)).flatten().unique()
+          root.words = this.affected.map_each(a -> a.product.lowercase().re_find_all("[\\p{L}\\p{Nd}]+").map_each(w -> a.vendor.lowercase().re_replace_all("[^\\p{L}\\p{Nd}]", "") + "/" + w)).flatten().unique()
           # A hand-written product whose leading words are the whole product
           # name, under the same vendor (vCenter for VMware vCenter Server,
           # see match.Inventory.Lookup); the "prefix" keys are vendor/words.
-          root.prefixes = this.affected.map_each(a -> a.vendor.lowercase().re_replace_all("[^a-z0-9]", "") + "/" + a.product.lowercase().re_replace_all("[^a-z0-9]", "")).unique()
+          root.prefixes = this.affected.map_each(a -> a.vendor.lowercase().re_replace_all("[^\\p{L}\\p{Nd}]", "") + "/" + a.product.lowercase().re_replace_all("[^\\p{L}\\p{Nd}]", "")).unique()
           # A scan (`scan reach`, `scan vulns`) that tied this CVE to a
           # package version we hold counts as a product we run, whatever
           # name the record gives it.

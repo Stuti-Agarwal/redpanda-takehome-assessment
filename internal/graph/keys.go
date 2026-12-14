@@ -3,20 +3,16 @@
 package graph
 
 import (
-	"regexp"
 	"sort"
-	"strings"
 
 	"cvetriage/internal/match"
 )
 
-var notKey = regexp.MustCompile(`[^a-z0-9]`)
-
 // Keys returns the (kind, key) rows for the inventory: every vendor and
 // product name as enrich_route normalises them (lower case, letters and
-// digits only), with every spelling the inventory's aliases make the same
-// name (match.Inventory.Spellings: "redhatinc" for Red Hat), the stem of
-// every scanned package (match.Stem), its first word under each vendor
+// digits of any script), with every spelling the inventory's aliases make
+// the same name (match.Inventory.Spellings: "redhatinc" for Red Hat), the
+// stem of every scanned package (match.Stem), its first word under each vendor
 // spelling that owns it ("spring/spring" for
 // org.springframework:spring-core; see match.FirstWord and
 // match.Inventory.Owners), each run of leading words of a hand-written
@@ -28,14 +24,13 @@ func Keys(assets []match.Asset, aliases map[string]string, cves []string) [][2]s
 	inv, _ := match.New(nil, aliases) // only its alias table is read; with no assets New cannot fail
 	set := map[[2]string]bool{{"meta", "loaded"}: true}
 	for _, a := range assets {
-		// The name as written too: enrich_route keeps ASCII letters only, Normalize keeps every letter.
-		vendors := append(inv.Spellings(inv.Normalize(a.Vendor)), notKey.ReplaceAllString(strings.ToLower(a.Vendor), ""))
+		vendors := inv.Spellings(inv.Normalize(a.Vendor))
 		for _, v := range vendors {
 			if v != "" {
 				set[[2]string{"vendor", v}] = true
 			}
 		}
-		for _, p := range append(inv.Spellings(inv.Normalize(a.Product)), notKey.ReplaceAllString(strings.ToLower(a.Product), "")) {
+		for _, p := range inv.Spellings(inv.Normalize(a.Product)) {
 			set[[2]string{"product", p}] = true
 		}
 		if a.Package != "" {

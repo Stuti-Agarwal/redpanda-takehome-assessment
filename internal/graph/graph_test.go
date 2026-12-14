@@ -399,7 +399,7 @@ func TestWordKeysAgree(t *testing.T) {
 	for _, k := range Keys(assets, aliases, nil) {
 		keys[k] = true
 	}
-	words := regexp.MustCompile(`[a-z0-9]+`)
+	words := regexp.MustCompile(`[\p{L}\p{Nd}]+`) // as enrich_route splits a product into words
 	for _, c := range []struct {
 		vendor, product string
 		want            bool
@@ -418,7 +418,7 @@ func TestWordKeysAgree(t *testing.T) {
 		cands, _ := inv.Candidates([]string{c.vendor}, c.product)
 		router := false
 		for _, w := range words.FindAllString(strings.ToLower(c.product), -1) {
-			router = router || keys[[2]string{"word", notKey.ReplaceAllString(strings.ToLower(c.vendor), "") + "/" + w}]
+			router = router || keys[[2]string{"word", routerKey(c.vendor) + "/" + w}]
 		}
 		if (len(cands) > 0) != c.want || router != c.want {
 			t.Errorf("%s / %s: worker %d candidates, router %v, want %v", c.vendor, c.product, len(cands), router, c.want)
@@ -443,6 +443,13 @@ func TestAliasKeysAgree(t *testing.T) {
 	if err := json.Unmarshal(b, &f); err != nil {
 		t.Fatal(err)
 	}
+	// Names with letters outside ASCII, as CNAs write them in NVD's affected
+	// data (Wärtsilä, in the 5 to 12 December 2026 change files): an asset
+	// named so, and an alias so spelled for an asset named in ASCII.
+	f.Assets = append(f.Assets, match.Asset{Name: "zurich-suite", Vendor: "Zürich Soft", Product: "Zürich Suite Server"},
+		match.Asset{Name: "npl", Vendor: "Wartsila", Product: "Navi-Planner"})
+	f.Aliases["wärtsilä"] = "wartsila"
+	f.Aliases["zürichsoftag"] = "zürichsoft"
 	inv, err := match.New(f.Assets, f.Aliases)
 	if err != nil {
 		t.Fatal(err)
@@ -451,16 +458,23 @@ func TestAliasKeysAgree(t *testing.T) {
 	for _, k := range Keys(f.Assets, f.Aliases, nil) {
 		keys[k] = true
 	}
-	// Every name a record could carry that either side might know: each
-	// alias and what it leads to, and each asset's vendor, product and runs
-	// of leading words.
-	clean := func(s string) string { return notKey.ReplaceAllString(strings.ToLower(s), "") }
+	// The rows the Connect test "names outside ASCII are cleaned as the
+	// worker cleans them" finds enrich_route asking for.
+	for _, k := range [][2]string{{"vendor", "wärtsilä"}, {"prefix", "wärtsilä/navi"}, {"prefix", "zürichsoft/zürichsuite"}} {
+		if !keys[k] {
+			t.Errorf("Keys has no row %v", k)
+		}
+	}
+	// Every name a record could carry that either side might know, as the
+	// record writes it: each alias and what it leads to, and each asset's
+	// vendor, product and runs of leading words. The router looks a name up
+	// as routerKey cleans it; the worker reads it as written.
 	names := map[string]bool{}
 	for from, to := range f.Aliases {
 		names[from], names[to] = true, true
 	}
 	for _, a := range f.Assets {
-		names[clean(a.Vendor)], names[clean(a.Product)] = true, true
+		names[a.Vendor], names[a.Product] = true, true
 		for _, w := range match.LeadingWords(a.Product) {
 			names[w] = true
 		}
@@ -471,12 +485,12 @@ func TestAliasKeysAgree(t *testing.T) {
 		for _, a := range f.Assets {
 			ours = ours || inv.Normalize(a.Vendor) == inv.Normalize(v)
 		}
-		if keys[[2]string{"vendor", v}] != ours {
+		if keys[[2]string{"vendor", routerKey(v)}] != ours {
 			t.Errorf("vendor %s: router %v, worker %v", v, !ours, ours)
 		}
 		for p := range names {
 			worker := len(inv.Lookup(v, p)) > 0
-			if router := keys[[2]string{"product", p}] || keys[[2]string{"prefix", v + "/" + p}]; router != worker {
+			if router := keys[[2]string{"product", routerKey(p)}] || keys[[2]string{"prefix", routerKey(v) + "/" + routerKey(p)}]; router != worker {
 				t.Errorf("%s / %s: router %v, worker %v", v, p, router, worker)
 			}
 		}
@@ -571,3 +585,10 @@ func TestScale(t *testing.T) {
 		return len(got), err
 	})
 }
+
+// routerKey cleans a name as enrich_route's request_map does; the Connect
+// test "names outside ASCII are cleaned as the worker cleans them" checks
+// that the YAML gives the keys this test expects.
+func routerKey(s string) string { return notRouterKey.ReplaceAllString(strings.ToLower(s), "") }
+
+var notRouterKey = regexp.MustCompile(`[^\p{L}\p{Nd}]`)

@@ -20,7 +20,7 @@ func TestWorkerDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if w.LLM.Model != "qwen3.5:4b" || w.LLM.ReasoningEffort != "none" || w.LLM.MaxConcurrency != 1 {
+	if w.LLM.Model != "gemma4:e4b-it-q4_K_M-text" || w.LLM.ReasoningEffort != "none" || w.LLM.MaxConcurrency != 1 {
 		t.Errorf("model defaults: %q, %q", w.LLM.Model, w.LLM.ReasoningEffort)
 	}
 	if w.MaxRepairs != 2 || w.Kafka.InputTopic != "cve.priority" || w.Kafka.DLQTopic != "triage.dlq" ||
@@ -48,11 +48,12 @@ func TestWorkerReportsEveryError(t *testing.T) {
 		"RETRY_ATTEMPTS":   "0",
 		"VERIFY_RETRY_MAX": "0",
 		"VERIFY_BASE_URL":  "http://verify:11434/v1",
+		"LLM_FALLBACK_URL": "http://ollama:11434/v1",
 	}))
 	if err == nil {
 		t.Fatal("no error")
 	}
-	for _, key := range []string{"DATABASE_URL", "LLM_TIMEOUT", "MAX_REPAIRS", "KAFKA_BROKERS", "KAFKA_SASL_USER", "RETRY_ATTEMPTS", "VERIFY_RETRY_MAX", "VERIFY_BASE_URL"} {
+	for _, key := range []string{"DATABASE_URL", "LLM_TIMEOUT", "MAX_REPAIRS", "KAFKA_BROKERS", "KAFKA_SASL_USER", "RETRY_ATTEMPTS", "VERIFY_RETRY_MAX", "VERIFY_BASE_URL", "LLM_FALLBACK_URL"} {
 		if !strings.Contains(err.Error(), key) {
 			t.Errorf("error does not mention %s:\n%v", key, err)
 		}

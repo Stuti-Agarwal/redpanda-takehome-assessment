@@ -35,7 +35,8 @@ func readJSON(path string, v any) error {
 // call-path finding counts only when the worker would tie it to an asset.
 func fileKeys(inventory, reachPath, vulnsPath string) ([][2]string, error) {
 	var inv struct {
-		Assets []match.Asset `json:"assets"`
+		Assets  []match.Asset     `json:"assets"`
+		Aliases map[string]string `json:"aliases"`
 	}
 	if err := readJSON(inventory, &inv); err != nil {
 		return nil, err
@@ -65,7 +66,7 @@ func fileKeys(inventory, reachPath, vulnsPath string) ([][2]string, error) {
 			cves = append(cves, v.CVEs...)
 		}
 	}
-	return graph.Keys(inv.Assets, cves), nil
+	return graph.Keys(inv.Assets, inv.Aliases, cves), nil
 }
 
 // keys writes the lookup keys to a file instead of the database; the

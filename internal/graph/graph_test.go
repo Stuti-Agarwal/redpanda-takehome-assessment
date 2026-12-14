@@ -258,6 +258,33 @@ func TestQueries(t *testing.T) {
 	}
 }
 
+// A stored row whose attrs do not decode is an error, not an answer with "no
+// fix" or "no owner" in it.
+func TestCorruptAttrs(t *testing.T) {
+	s := open(t)
+	ctx := context.Background()
+	for _, c := range []struct{ name, update string }{
+		{"fix on the AFFECTS edge", `UPDATE edges SET attrs = '{"fixed": 1}' WHERE kind = 'AFFECTS'`},
+		{"repository owner", `UPDATE nodes SET attrs = '{"owner": 1}' WHERE key = 'repo:payments'`},
+	} {
+		load(t, s, fixture())
+		if _, err := s.Pool.Exec(ctx, c.update); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := s.BlastRadius(ctx, "CVE-2021-38561"); err == nil {
+			t.Errorf("%s: blast radius gave %+v, want an error", c.name, got)
+		}
+	}
+	// The first case's edge, as OpenCVEs reads it.
+	load(t, s, fixture())
+	if _, err := s.Pool.Exec(ctx, `UPDATE edges SET attrs = '{"fixed": 1}' WHERE kind = 'AFFECTS'`); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s.OpenCVEs(ctx, "payments"); err == nil {
+		t.Errorf("open CVEs gave %+v, want an error", got)
+	}
+}
+
 // A load replaces each source's rows and deletes the rows of a source it no
 // longer lists; an edge two sources hold is walked once.
 func TestLoadFollowsTheConfig(t *testing.T) {

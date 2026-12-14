@@ -1,3 +1,5 @@
+// Tests for the scoring in `eval pairs`, `eval breaking` and `eval notes` with scripted model answers, and that every notes row matches its recorded page.
+
 package main
 
 import (

@@ -279,7 +279,7 @@ func TestUnfilteredListUsesAnIndex(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer tx.Rollback(ctx)
+	defer func() { _ = tx.Rollback(ctx) }() // cleanup of a read-only test transaction: nothing to undo
 	// Without this a near-empty table is cheaper to sort than to read by index.
 	if _, err := tx.Exec(ctx, `SET LOCAL enable_sort = off`); err != nil {
 		t.Fatal(err)

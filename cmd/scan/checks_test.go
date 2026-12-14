@@ -160,7 +160,8 @@ func TestReachFailsWhenNothingCouldBeScanned(t *testing.T) {
 }
 
 // A linked repository root is followed, as the inventory follows it: through
-// the link the module is still found, not reported as "no Go module".
+// the link the module is still found, not reported as "no Go module", and the
+// default name is the target's, as on the inventory's assets.
 func TestReachFollowsALinkedRoot(t *testing.T) {
 	real := scanModule
 	defer func() { scanModule = real }()
@@ -173,8 +174,8 @@ func TestReachFollowsALinkedRoot(t *testing.T) {
 	if err := os.Symlink(repo, link); err != nil {
 		t.Fatal(err)
 	}
-	report, err := reachRepo(t.Context(), link, "repo", nil)
-	if err != nil || len(report.Findings) != 1 || report.Findings[0].Source != "go.mod" {
+	report, err := reachRepo(t.Context(), link, "", nil)
+	if err != nil || len(report.Findings) != 1 || report.Findings[0].Source != "go.mod" || report.Repo != filepath.Base(repo) {
 		t.Errorf("linked root: %+v, %v", report, err)
 	}
 }

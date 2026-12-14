@@ -41,9 +41,6 @@ func runReach(args []string) error {
 	if err != nil {
 		return err
 	}
-	if *name == "" {
-		*name = filepath.Base(root)
-	}
 	ctx, cancel := context.WithTimeout(context.Background(), *timeout)
 	defer cancel()
 	report, err := reachRepo(ctx, root, *name, nil)
@@ -59,7 +56,7 @@ func runReach(args []string) error {
 	if err := os.WriteFile(*out, append(b, '\n'), 0o644); err != nil {
 		return err
 	}
-	fmt.Fprintf(os.Stderr, "scan: %d findings for %s written to %s\n", len(report.Findings), *name, *out)
+	fmt.Fprintf(os.Stderr, "scan: %d findings for %s written to %s\n", len(report.Findings), report.Repo, *out)
 	return nil
 }
 
@@ -78,13 +75,18 @@ func runReach(args []string) error {
 var untrusted = []string{"GOTOOLCHAIN=local", "GOWORK=off", "GOVCS=*:off", "GOAUTH=off", "NETRC=/dev/null",
 	"GIT_TERMINAL_PROMPT=0", "CGO_ENABLED=0"}
 
-// reachRepo scans every Go module under root and returns one report.
+// reachRepo scans every Go module under root and returns one report. An
+// empty name is the name of the directory the root resolves to.
 func reachRepo(ctx context.Context, root, name string, env []string) (reach.Report, error) {
 	// As scan.ScanWithDeps does: a link at the root is the caller's choice and
 	// is followed; WalkDir would otherwise see one file and find no module.
 	root, err := filepath.EvalSymlinks(root)
 	if err != nil {
 		return reach.Report{}, fmt.Errorf("reach: %w", err)
+	}
+	// The inventory's default name (scan.ScanWithDeps), so findings join its assets.
+	if name == "" {
+		name = filepath.Base(root)
 	}
 	// Every Go module in the repository is scanned on its own. One that does
 	// not build is named and left out: it then has no findings, which the

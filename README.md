@@ -37,7 +37,7 @@ Useful commands:
 | `make logs` | Follow all logs |
 | `docker-compose logs webhook` | The P1 alerts that were sent (the default webhook is a stand-in that prints them) |
 | `curl -s http://127.0.0.1:8080/api/cves` | Results as JSON |
-| `make test` / `make lint` | Go and Connect unit tests; gofmt, vet and Connect lint. Need Go on the host: both build `seed/inventory.json` first, which Connect reads |
+| `make test` / `make lint` | Go and Connect unit tests; gofmt, vet, golangci-lint (v2.16.0 on PATH; `.golangci.yml` is Connect's config, gated to findings new since the phase branch) and Connect lint. Need Go on the host: both build `seed/inventory.json` first, which Connect reads |
 | `make drill-status` | Record counts per topic, backlog per lane, rows by status, and any CVE a lane handed over that has no row |
 | `make replay-dlq` | Copy every record in `triage.dlq` back to the topic it came from, once the cause is fixed |
 | `make migrate` / `make migrate-status` | Apply pending schema migrations (every start already does); list each migration as applied or pending |
@@ -491,4 +491,4 @@ _(placeholder)_
 | `eval/` | The labelled evaluation set (`labels.json`, a draft until its status says reviewed) and a second, model-made set (`labels.fable.json`); `labels.json` takes its primaries on 15 rows and keeps the vendor-checked ones on the rows settled from vendor advisories (see Label decisions). Scored with `go run ./cmd/eval score`. |
 | `internal/graph` | The dependency graph: `graph.go` builds nodes and edges from scan results, `store.go` loads them into Postgres and answers the three questions, `keys.go` builds Connect's lookup keys. |
 | `seed/` | Data shipped with the repo: the software inventory, a recorded NVD sample for offline runs, the demo fixtures and `sample-repo/`, manifests for `scan inventory`. |
-| `.github/workflows/` | CI on every push (`ci.yml`): `make lint` (gofmt, `go vet`, Connect lint), `make test` (`go test -race` with the store and graph tests against a Postgres 16 service container, and the Connect unit tests) and `govulncheck ./...`. It does not run the model or the evaluation. |
+| `.github/workflows/` | CI on every push (`ci.yml`): `make lint` (gofmt, `go vet`, golangci-lint pinned by checksum, Connect lint), `make test` (`go test -race` with the store and graph tests against a Postgres 16 service container, and the Connect unit tests) and `govulncheck ./...`. It does not run the model or the evaluation. |

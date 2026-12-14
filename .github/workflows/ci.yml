@@ -1,6 +1,6 @@
-# On every push, and on every pull request into feature/merge-reach-confidence or main: gofmt, go vet and Connect lint (make lint), the Go tests with the race detector against a real Postgres plus the Connect unit tests (make test), and govulncheck.
+# On every push, and on every pull request into feature/merge-reach-confidence or main: gofmt, go vet, golangci-lint and Connect lint (make lint), the Go tests with the race detector against a real Postgres plus the Connect unit tests (make test), and govulncheck.
 # The Connect steps run the same pinned image as compose, through docker on the runner.
-# Actions are pinned to commit SHAs; the job only reads the repository and uses no secrets.
+# Actions are pinned to commit SHAs and golangci-lint to its release checksum; the job only reads the repository and uses no secrets.
 
 name: ci
 
@@ -39,9 +39,21 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # Full history: .golangci.yml compares against the merge base with origin/feature/merge-reach-confidence.
+          fetch-depth: 0
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
+      # The SHA-256 is the linux-amd64 line of golangci-lint-2.16.0-checksums.txt on the v2.16.0 release.
+      - name: install golangci-lint
+        env:
+          VERSION: 2.16.0
+          SHA256: 9bb2f6f4a1d527a30f4dbf185efcb6435e86578f3bef62eb0a476467ca15e758
+        run: |
+          curl -sSfL -o "$RUNNER_TEMP/golangci-lint.tar.gz" "https://github.com/golangci/golangci-lint/releases/download/v$VERSION/golangci-lint-$VERSION-linux-amd64.tar.gz"
+          echo "$SHA256  $RUNNER_TEMP/golangci-lint.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/golangci-lint.tar.gz" -C "$RUNNER_TEMP" --strip-components=1 "golangci-lint-$VERSION-linux-amd64/golangci-lint"
+          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
       - run: make lint
       - run: make test
       - run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...

@@ -1,4 +1,4 @@
-# Short aliases: up, up-offline, down, logs and ps for the compose stack; inventory and repo-check for the repository scan; test (Go and Connect unit tests) and lint (gofmt, go vet, connect lint).
+# Short aliases: up, up-offline, down, logs and ps for the compose stack; inventory and repo-check for the repository scan; test (Go and Connect unit tests) and lint (gofmt, go vet, golangci-lint, connect lint).
 # Every target is a thin wrapper over one command so the README can show either form.
 # No build logic lives here that CI does not also run.
 
@@ -75,9 +75,11 @@ test-go:
 test-connect: inventory
 	$(CONNECT) test /c/tests/enrich_route_test.yaml /c/tests/sink_results_test.yaml /c/tests/retriage_test.yaml
 
+# golangci-lint must be v2.16.0, the version CI installs; .golangci.yml reports only findings new since the phase branch.
 lint: inventory
 	@test -z "$$(gofmt -l .)" || (gofmt -l . && exit 1)
 	go vet ./...
+	golangci-lint run ./...
 	$(CONNECT) lint --deprecated -r /c/resources.yaml '/c/streams/*.yaml' /c/offline/ingest_nvd.yaml /c/tools/replay_dlq.yaml
 
 # Copies every record in triage.dlq back to the topic it came from. Run it once the cause is fixed.

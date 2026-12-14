@@ -32,7 +32,7 @@ type Metrics struct {
 	// the worker is down or unscraped, not idle: TriageWorkerDown in
 	// ops/alerts.yml, where its for: 2m is derived.
 	LaneOldest *prometheus.GaugeVec // by lane: unix time the oldest fetched, unfinished record was written to the lane; 0 when none
-	// LaneLag is read from the broker (kafka.Lag), so it counts the records
+	// LaneLag is read from the broker (kafka.GroupLag), so it counts the records
 	// waiting even when the consumer fetches nothing and LaneOldest reads 0.
 	LaneLag *prometheus.GaugeVec // by lane: records past the group's committed offset
 }

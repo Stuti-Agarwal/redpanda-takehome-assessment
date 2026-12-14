@@ -260,7 +260,7 @@ func run(ctx context.Context, getenv func(string) string) error {
 		// call costs the broker one lag lookup (four requests) per second.
 		const lagRecheck = time.Second
 		model.Yield = kafka.Precedence{
-			Lag:   kafka.GroupLag(client, cfg.Kafka.YieldToGroup),
+			Lag:   kafka.GroupLag(client, cfg.Kafka.YieldToGroup, true),
 			Every: lagRecheck,
 			OnError: func(err error) {
 				log.Warn("priority lane lag check failed, not waiting for it", "group", cfg.Kafka.YieldToGroup, "err", err)
@@ -289,7 +289,7 @@ func run(ctx context.Context, getenv func(string) string) error {
 		return consumer.Run(ctx)
 	})
 	g.Go(func() error {
-		watchLag(ctx, client, cfg.Kafka.Group, cfg.Kafka.InputTopic, metrics.LaneLag.WithLabelValues(cfg.Kafka.InputTopic), log)
+		watchLag(ctx, client, cfg.Kafka.Group, metrics.LaneLag.WithLabelValues(cfg.Kafka.InputTopic), log)
 		return nil
 	})
 	g.Go(func() error {
@@ -306,15 +306,17 @@ const lagEvery = time.Minute
 
 // watchLag sets gauge to the lane's group lag every lagEvery until ctx ends.
 // It reads the broker, not the consumer, so a consumer wedged before its
-// next fetch still shows the records waiting for it.
-func watchLag(ctx context.Context, cl *kgo.Client, group, topic string, gauge prometheus.Gauge, log *slog.Logger) {
+// next fetch still shows the records waiting for it. shortcut: kadm counts a
+// partition with no commit only while a member holds it, so a lane that has
+// never committed and whose consumer never joined reads 0; list the topic's
+// offsets as well if a worker is ever seen stuck before its first join.
+func watchLag(ctx context.Context, cl *kgo.Client, group string, gauge prometheus.Gauge, log *slog.Logger) {
+	lag := kafka.GroupLag(cl, group, false)
 	tick := time.NewTicker(lagEvery)
 	defer tick.Stop()
 	for {
-		// Bounded by the interval, so one slow read never overlaps the next.
-		lctx, cancel := context.WithTimeout(ctx, lagEvery)
-		n, err := kafka.Lag(lctx, cl, group, topic)
-		cancel()
+		// GroupLag bounds each read well inside lagEvery, so reads never overlap.
+		n, err := lag(ctx)
 		switch {
 		case ctx.Err() != nil:
 			return

@@ -1,5 +1,5 @@
 // Precedence.Wait with a fake lag source: holds while there is lag, proceeds at 0 or on a failed check (fail open), and a cancelled context ends the wait.
-// GroupLag against kfake: a member's uncommitted records are lag; a group nobody is consuming is not.
+// GroupLag against kfake: a member's uncommitted records are lag; a group nobody is consuming is not, unless idleIsZero is false.
 
 package kafka
 
@@ -92,11 +92,16 @@ func TestGroupLag(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer admin.Close()
-	lag := GroupLag(admin, group)
+	lag := GroupLag(admin, group, true)
+	// The lane-lag gauge reads its own group whether or not a member is up.
+	backlog := GroupLag(admin, group, false)
 
 	// Never consumed: no members, no commits.
 	if n, err := lag(ctx); err != nil || n != 0 {
 		t.Fatalf("unknown group: lag %d, err %v; want 0, nil", n, err)
+	}
+	if n, err := backlog(ctx); err != nil || n != 0 {
+		t.Fatalf("unknown group: backlog %d, err %v; want 0, nil", n, err)
 	}
 	for range 3 {
 		if err := admin.ProduceSync(ctx, &kgo.Record{Topic: topic, Value: []byte("x")}).FirstErr(); err != nil {
@@ -129,5 +134,8 @@ func TestGroupLag(t *testing.T) {
 	member.Close()
 	if n, err := lag(ctx); err != nil || n != 0 {
 		t.Fatalf("group with no members: lag %d, err %v; want 0, nil", n, err)
+	}
+	if n, err := backlog(ctx); err != nil || n != 2 {
+		t.Fatalf("group with no members: backlog %d, err %v; want 2, nil", n, err)
 	}
 }

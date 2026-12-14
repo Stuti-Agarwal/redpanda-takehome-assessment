@@ -480,7 +480,7 @@ func printPublished(out io.Writer, r report, published []label, got map[string]o
 	case pr.scored < minScored:
 		_, _ = fmt.Fprintf(out, "published rows only (%d): fewer than %d, no accuracy printed\n", pr.scored, minScored)
 	default:
-		fmt.Fprintf(out, "published rows only (%d):\n", pr.scored)
+		_, _ = fmt.Fprintf(out, "published rows only (%d):\n", pr.scored)
 		for _, f := range fields {
 			fmt.Fprintf(out, "  %-22s %s\n", f, pct(pr.right[f], pr.scored))
 		}

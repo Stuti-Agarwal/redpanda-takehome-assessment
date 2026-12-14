@@ -6,7 +6,7 @@ package cve
 
 import (
 	"encoding/json"
-	"fmt"
+	"errors"
 	"strings"
 	"time"
 )
@@ -24,13 +24,15 @@ const (
 )
 
 // ParseAssetClass normalises a model-supplied label and checks it is known.
+// Neither parser repeats the label in its error: the error goes back to
+// the model in a repair prompt, outside the untrusted block.
 func ParseAssetClass(s string) (AssetClass, error) {
 	c := AssetClass(normalizeLabel(s))
 	switch c {
 	case ClassOSSPackage, ClassVendorProduct, ClassSaaS, ClassOS, ClassHobbyProject, ClassUnknown:
 		return c, nil
 	}
-	return ClassUnknown, fmt.Errorf("unknown asset class %q", s)
+	return ClassUnknown, errors.New("not one of oss_package, vendor_product, saas, os, hobby_project, unknown")
 }
 
 // Priority is the urgency of a CVE for this organisation. P1 is most urgent.
@@ -47,7 +49,7 @@ const (
 func ParsePriority(s string) (Priority, error) {
 	p := Priority(strings.ToUpper(strings.TrimSpace(s)))
 	if p.rank() == 0 {
-		return "", fmt.Errorf("unknown priority %q", s)
+		return "", errors.New("not one of P1, P2, P3, P4")
 	}
 	return p, nil
 }

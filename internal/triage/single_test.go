@@ -69,7 +69,7 @@ func TestSingleRepairsOnce(t *testing.T) {
 		t.Fatalf("calls = %d, status = %s; want 2 calls and a published result", llm.total(), res.Status)
 	}
 	repair := llm.users[1]
-	if !strings.Contains(repair, "<<<SOURCE your previous answer>>>") || !strings.Contains(repair, `version "9.9.9" does not appear in the sources`) {
+	if !strings.Contains(repair, "<<<SOURCE your previous answer>>>") || !strings.Contains(repair, `fixed_versions: fixed_versions[0] does not appear in the sources`) {
 		t.Errorf("repair prompt does not carry the wrapped answer and the reason:\n%s", repair)
 	}
 }

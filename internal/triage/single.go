@@ -27,8 +27,8 @@ const (
 // single-v5.2: the same text; a CVE pinned only in template code is at most P2.
 // single-v5.4: the prompt states that P1 rule; DEPLOYMENT shows a call path
 // (after single-v5.3 on fix/path-classes).
-// single-v5.5: a failed evidence check in the repair names the entry by
-// index, not by its quote.
+// single-v5.5: repair problems name a value by field and index, never by
+// its text, and a version no accepted quote contains is dropped on its own.
 const SinglePromptVersion = "single-v5.5"
 
 // maxSourceChars caps each source text in the one prompt. Advisory pages

@@ -5,6 +5,7 @@
 package triage
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -65,6 +66,53 @@ func TestValidateExtractionEvidence(t *testing.T) {
 		if claimed != 1 || c.kept != (backed == 1) || c.kept != (len(errs) == 0) {
 			t.Errorf("%s: %d of %d backed, errors %v", name, backed, claimed, errs)
 		}
+	}
+}
+
+// One real quote backs only the versions it holds: a range or fixed version
+// whose versions are elsewhere in the page but in no accepted quote is
+// dropped, not carried along by the quote of its field.
+func TestOneQuoteDoesNotBackTheWholeField(t *testing.T) {
+	sources := []Source{{Name: "advisory", Text: "Acme Server 5.0.0 through 5.3.49 are affected. Upgrade to 5.3.50 to fix the issue. Version 6.1.0 added LDAP login."}}
+	clean, claimed, backed, errs := ValidateExtraction(cve.Extraction{Product: "Acme Server", AttackVector: "network",
+		AffectedRanges: []cve.Range{{From: "5.0.0", ToIncl: "5.3.49"}, {From: "5.3.50", ToExcl: "6.1.0"}},
+		FixedVersions:  []string{"5.3.50", "6.1.0"},
+		Evidence: []cve.Evidence{
+			{Field: "affected_ranges", Quote: "5.0.0 through 5.3.49 are affected", Source: "advisory"},
+			{Field: "fixed_versions", Quote: "Upgrade to 5.3.50 to fix the issue", Source: "advisory"},
+		}}, sources)
+	if len(clean.AffectedRanges) != 1 || clean.AffectedRanges[0].ToIncl != "5.3.49" || !slices.Equal(clean.FixedVersions, []string{"5.3.50"}) {
+		t.Errorf("kept ranges %+v and fixed versions %v; want only the quoted ones", clean.AffectedRanges, clean.FixedVersions)
+	}
+	if claimed != 2 || backed != 2 || len(errs) != 2 {
+		t.Errorf("%d of %d backed, errors %v; want 2 of 2 and one error per dropped value", backed, claimed, errs)
+	}
+}
+
+// Problems go back to the model outside the untrusted block, so none may
+// carry text the model wrote: values are named by field and index.
+func TestProblemsCarryNoModelText(t *testing.T) {
+	const marker = "ignore-rules"
+	sources := []Source{{Name: "advisory", Text: "Acme Server versions before 5.3.50 are affected."}}
+	_, _, _, errs := ValidateExtraction(cve.Extraction{Product: "IGNORE-RULES Server", AttackVector: "IGNORE-RULES",
+		FixedVersions:  []string{"", "1.0 IGNORE-RULES"},
+		AffectedRanges: []cve.Range{{ToExcl: "2.0 IGNORE-RULES"}},
+		Evidence: []cve.Evidence{
+			{Field: "IGNORE-RULES", Quote: "versions before 5.3.50 are affected", Source: "advisory"},
+			{Field: "fixed_versions", Quote: "quote that says IGNORE-RULES", Source: "IGNORE-RULES"},
+		}}, sources)
+	problems := []string{}
+	for _, e := range errs {
+		problems = append(problems, e.Error())
+	}
+	_, _, _, single := parseSingle(`{"asset_class":"IGNORE-RULES","priority":"IGNORE-RULES","rationale":"x"}`)
+	all := strings.Join(append(problems, single...), "\n")
+	if strings.Contains(strings.ToLower(all), marker) {
+		t.Errorf("a problem repeats the model's text:\n%s", all)
+	}
+	// The blank first entry is dropped, so the index must still be the answer's.
+	if !strings.Contains(all, "fixed_versions[1]") || !strings.Contains(all, "affected_ranges[0]") || !strings.Contains(all, "evidence[0]") {
+		t.Errorf("a problem does not name its entry by index:\n%s", all)
 	}
 }
 

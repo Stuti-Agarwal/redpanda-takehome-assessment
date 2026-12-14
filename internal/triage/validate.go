@@ -92,10 +92,21 @@ func ValidateExtraction(e cve.Extraction, sources []Source) (clean cve.Extractio
 	// schema wants a value. That is "not stated", not an invented value:
 	// it is dropped here, before the checks, so it costs no repair call.
 	e.Mitigation = blank(e.Mitigation)
-	e.FixedVersions = slices.DeleteFunc(slices.Clone(e.FixedVersions), func(v string) bool { return blank(v) == "" })
+	// A problem names a value by its index in the model's answer, never by
+	// its text: problems sit outside the untrusted block in the repair
+	// prompt, and the answer comes from a model that read page text.
+	// fixedAt and rangeAt map each kept entry back to that index.
+	var fixedAt, rangeAt []int
+	var fixed []string
+	for i, v := range e.FixedVersions {
+		if blank(v) != "" {
+			fixed, fixedAt = append(fixed, v), append(fixedAt, i)
+		}
+	}
+	e.FixedVersions = fixed
 	e.Preconditions = slices.DeleteFunc(slices.Clone(e.Preconditions), func(v string) bool { return blank(v) == "" })
 	ranges := make([]cve.Range, 0, len(e.AffectedRanges))
-	for _, r := range e.AffectedRanges {
+	for i, r := range e.AffectedRanges {
 		if r = (cve.Range{From: blank(r.From), ToExcl: blank(r.ToExcl), ToIncl: blank(r.ToIncl)}); r != (cve.Range{}) {
 			stated := func(v string) bool {
 				return slices.ContainsFunc(texts, func(t string) bool { return upperBoundAsLower(t, v) })
@@ -112,7 +123,7 @@ func ValidateExtraction(e cve.Extraction, sources []Source) (clean cve.Extractio
 				// "X and below" written as "before X" leaves X itself out.
 				r.ToExcl, r.ToIncl = "", r.ToExcl
 			}
-			ranges = append(ranges, r)
+			ranges, rangeAt = append(ranges, r), append(rangeAt, i)
 		}
 	}
 	e.AffectedRanges = ranges
@@ -123,7 +134,7 @@ func ValidateExtraction(e cve.Extraction, sources []Source) (clean cve.Extractio
 	clean.Confidence = min(max(e.Confidence, 0), 1)
 
 	if clean.AttackVector = strings.ToLower(strings.TrimSpace(e.AttackVector)); !attackVectors[clean.AttackVector] {
-		reject("attack_vector", "%q is not one of network, adjacent, local, physical, unknown", e.AttackVector)
+		reject("attack_vector", "the value is not one of network, adjacent, local, physical, unknown")
 		clean.AttackVector = "unknown"
 	}
 
@@ -143,7 +154,7 @@ func ValidateExtraction(e cve.Extraction, sources []Source) (clean cve.Extractio
 			}
 		}
 		if clean.Product = first; first == "" {
-			reject("product", "product %q is not named in the sources; give one product name exactly as a source writes it", e.Product)
+			reject("product", "the product is not named in the sources; give one product name exactly as a source writes it")
 			clean.Vendor = ""
 		}
 	}
@@ -151,24 +162,25 @@ func ValidateExtraction(e cve.Extraction, sources []Source) (clean cve.Extractio
 	// Versions must be copied from a source. This is the check that catches
 	// a model inventing a plausible-looking version number.
 	clean.FixedVersions = nil
-	for _, v := range e.FixedVersions {
+	var cleanFixedAt, cleanRangeAt []int
+	for j, v := range e.FixedVersions {
 		if v = strings.TrimSpace(v); versionInSource(v) {
-			clean.FixedVersions = append(clean.FixedVersions, v)
+			clean.FixedVersions, cleanFixedAt = append(clean.FixedVersions, v), append(cleanFixedAt, fixedAt[j])
 		} else {
-			reject("fixed_versions", "version %q does not appear in the sources", v)
+			reject("fixed_versions", "fixed_versions[%d] does not appear in the sources", fixedAt[j])
 		}
 	}
 	clean.AffectedRanges = nil
-	for _, r := range e.AffectedRanges {
+	for j, r := range e.AffectedRanges {
 		ok := r != cve.Range{}
 		for _, bound := range []string{r.From, r.ToExcl, r.ToIncl} {
 			if bound != "" && !versionInSource(bound) {
-				reject("affected_ranges", "version %q does not appear in the sources", bound)
+				reject("affected_ranges", "a version in affected_ranges[%d] does not appear in the sources", rangeAt[j])
 				ok = false
 			}
 		}
 		if ok {
-			clean.AffectedRanges = append(clean.AffectedRanges, r)
+			clean.AffectedRanges, cleanRangeAt = append(clean.AffectedRanges, r), append(cleanRangeAt, rangeAt[j])
 		}
 	}
 
@@ -178,13 +190,12 @@ func ValidateExtraction(e cve.Extraction, sources []Source) (clean cve.Extractio
 	// paraphrased by the model, so they have no such value to look for.
 	// Both keys are always present: a version field whose values were all
 	// rejected above has nothing left for a quote to back.
-	// A rejected entry is named by its index, not its text: the reasons sit
-	// outside the untrusted block in the repair prompt, and a quote is page text.
 	values := map[string][]string{"fixed_versions": clean.FixedVersions, "affected_ranges": nil}
 	for _, r := range clean.AffectedRanges {
 		values["affected_ranges"] = append(values["affected_ranges"], r.From, r.ToExcl, r.ToIncl)
 	}
 	quoted := map[string]bool{}
+	accepted := map[string][]string{} // the normalised quotes kept, by field
 	clean.Evidence = nil
 	stated := map[string]bool{
 		"affected_ranges": len(e.AffectedRanges) > 0, "fixed_versions": len(e.FixedVersions) > 0,
@@ -200,6 +211,10 @@ func ValidateExtraction(e cve.Extraction, sources []Source) (clean cve.Extractio
 		known, found := quoteIn(ev.Source, ev.Quote)
 		vals, versioned := values[ev.Field]
 		switch {
+		case !slices.Contains(evidenced, ev.Field):
+			// The field name is the model's text too, so the problem is filed
+			// under "evidence" rather than under it.
+			reject("evidence", "evidence[%d] names a field that is not one of %s", i, strings.Join(evidenced, ", "))
 		case len(normalizeText(ev.Quote)) < minQuoteLen:
 			reject(ev.Field, "the quote in evidence[%d] is too short to be evidence", i)
 		case !known:
@@ -211,7 +226,38 @@ func ValidateExtraction(e cve.Extraction, sources []Source) (clean cve.Extractio
 		default:
 			clean.Evidence = append(clean.Evidence, ev)
 			quoted[ev.Field] = true
+			accepted[ev.Field] = append(accepted[ev.Field], normalizeText(ev.Quote))
 		}
+	}
+
+	// A quote backs only the versions it holds. A fixed version, or a range
+	// with a bound, that no accepted quote of its field contains is dropped,
+	// so an invented range cannot ride on one real quote. A field with no
+	// accepted quote at all is cleared as a whole below.
+	inQuote := func(field, v string) bool {
+		return v == "" || slices.ContainsFunc(accepted[field], func(q string) bool { return containsVersion(q, v) })
+	}
+	if quoted["fixed_versions"] {
+		var kept []string
+		for j, v := range clean.FixedVersions {
+			if inQuote("fixed_versions", v) {
+				kept = append(kept, v)
+			} else {
+				reject("fixed_versions", "no accepted evidence quote contains fixed_versions[%d]", cleanFixedAt[j])
+			}
+		}
+		clean.FixedVersions, quoted["fixed_versions"] = kept, len(kept) > 0
+	}
+	if quoted["affected_ranges"] {
+		var kept []cve.Range
+		for j, r := range clean.AffectedRanges {
+			if inQuote("affected_ranges", r.From) && inQuote("affected_ranges", r.ToExcl) && inQuote("affected_ranges", r.ToIncl) {
+				kept = append(kept, r)
+			} else {
+				reject("affected_ranges", "no accepted evidence quote contains every version in affected_ranges[%d]", cleanRangeAt[j])
+			}
+		}
+		clean.AffectedRanges, quoted["affected_ranges"] = kept, len(kept) > 0
 	}
 
 	// A filled-in field with no valid quote behind it is cleared.

@@ -21,7 +21,8 @@ import (
 // v5.2: the same text; a CVE pinned only in template code is at most P2.
 // v5.3: the same text; dev dependencies are at most P2 and test folders at most P3.
 // v5.4: the extraction repair wraps the previous answer as untrusted data.
-// v5.5: a failed evidence check names the entry by index, not by its quote.
+// v5.5: repair problems name a value by field and index, never by its text,
+// and a version no accepted quote contains is dropped on its own.
 const PromptVersion = "v5.5"
 
 var (

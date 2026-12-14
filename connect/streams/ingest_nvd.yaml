@@ -129,9 +129,21 @@ pipeline:
 
         # 6. A page that answered without `vulnerabilities` also drops the
         #    whole poll: a partial window must never advance the cursor.
+        #    So does a window that changed between pages: a record modified
+        #    mid-poll leaves the window and shifts every later index down by
+        #    one, so the first record of the next page was never fetched. NVD
+        #    reports that as a different totalResults on a later page, or a
+        #    first page holding more records than the loop above read.
+        #    shortcut: one record leaving and one arriving between two pages
+        #    keeps the totals equal and still skips one; upgrade by fetching
+        #    each later page one record early and failing when its first CVE
+        #    is not the previous page's last.
         - mapping: |
+            let first = this.pages.index(0).totalResults
             root = if this.pages.any(page -> !page.exists("vulnerabilities")) {
               throw("a page of the NVD window failed; the window will be retried")
+            } else if this.pages.any(page -> page.totalResults != $first) || $first > this.pages.length() * ${NVD_PAGE_SIZE:2000} {
+              throw("NVD totalResults changed during the poll (first page %v, per page %v); the window will be retried".format($first, this.pages.map_each(p -> p.totalResults.string()).join(",")))
             } else {
               this.pages.map_each(page -> page.vulnerabilities).flatten().map_each(v -> v.cve)
             }

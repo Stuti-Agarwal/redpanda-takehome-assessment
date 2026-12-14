@@ -36,6 +36,7 @@ tests:
         mapping: |
           let a = this.start.ts_parse("2006-01-02T15:04:05Z").ts_unix() - 1796083200
           let b = this.end.ts_parse("2006-01-02T15:04:05Z").ts_unix() - 1796083200
+          root.totalResults = range(-5, 6).filter(s -> s >= $a && s <= $b).length()
           root.vulnerabilities = range(-5, 6).filter(s -> s >= $a && s <= $b).slice(this.index, this.index + this.size).map_each(s -> {"cve": {"id": "CVE-2026-" + (1000 + s).string()}})
     input_batch:
       - json_content: {}
@@ -68,6 +69,7 @@ tests:
         mapping: |
           let a = this.start.ts_parse("2006-01-02T15:04:05Z").ts_unix() - 1796083200
           let b = this.end.ts_parse("2006-01-02T15:04:05Z").ts_unix() - 1796083200
+          root.totalResults = [0, 0, 0, 0, 0, 3].filter(s -> s >= $a && s <= $b).length()
           root.vulnerabilities = [0, 0, 0, 0, 0, 3].filter(s -> s >= $a && s <= $b).slice(this.index, this.index + this.size).map_each(s -> {"cve": {"id": "CVE-2026-" + (1000 + s).string()}})
     input_batch:
       - json_content: {}

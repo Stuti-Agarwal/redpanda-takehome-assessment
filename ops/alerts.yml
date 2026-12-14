@@ -2,7 +2,8 @@
 # Scrape the workers (worker-priority:9100, worker-standard:9100) and Connect (connect:4195) from inside the compose network.
 # Each rule's runbook is a row of the table under "Operating it" in README.md.
 # internal/ops/alerts_test.go checks every rule has expr, for, summary and runbook, and that every metric
-# named here is one the worker registers (ops.NewMetrics) or a Connect pipeline declares (connect/streams).
+# named here is one the worker registers (ops.NewMetrics), a Connect pipeline declares (connect/streams), or
+# Connect's redpanda input sets (redpanda_lag, for an input with a consumer group).
 #
 # Thresholds: a failure counter alerts on any increase (> 0); there is no count to derive, one failure is one
 # too many to miss. In increase(...[1h]) the range is not a threshold: any range spanning two scrapes sees
@@ -74,6 +75,30 @@ groups:
         annotations:
           summary: "The results sink dead-lettered a result: its CVE gets no row"
           runbook: "README.md#operating-it (row: Dead letters)"
+
+      - alert: P1AlertRejected
+        # The alerts sink dead-letters only a payload the webhook refuses (400,
+        # 413, 415, 422) or a record with no cve_id or triaged_at: that P1
+        # reached nobody until `make replay-dlq`.
+        expr: increase(triage_alerts_dead_lettered[1h]) > 0
+        for: 0m
+        annotations:
+          summary: "The alerts sink dead-lettered a P1 alert: nobody was told about it"
+          runbook: "README.md#operating-it (row: P1 alert rejected)"
+
+      - alert: P1AlertsHeld
+        # redpanda_lag is the unread count per partition of the sink-alerts
+        # group, the only reader of triage.alerts. An outage, a revoked token
+        # or a deleted webhook is retried, so the alerts wait there unsent.
+        expr: sum(redpanda_lag{topic="triage.alerts"}) > 0
+        # A healthy post ends within its 10 s timeout, and the input commits
+        # and refreshes its lag every 5 s (Connect defaults), so lag left over
+        # two default 1m scrapes is an alert the webhook has not taken. A burst
+        # of P1s that takes over 2m to post fires too: that is the delay.
+        for: 2m
+        annotations:
+          summary: "{{ $value }} P1 alert(s) waiting in triage.alerts: the webhook is not taking them"
+          runbook: "README.md#operating-it (row: P1 alerts held)"
 
       - alert: NVDPollFailing
         expr: increase(nvd_poll_failures[1h]) > 0

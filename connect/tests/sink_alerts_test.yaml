@@ -3,7 +3,7 @@
 # Cases: a 4xx rejection leaves the retry on the first answer, errored with the status but not the URL, and
 # marked for replay to triage.alerts; 503 and 429 are retried until the webhook answers and are not dead-lettered
 # (the 503 mock only answers 200 to the expected body, with its CVE/version idempotency key); a record without a
-# version is errored before any post.
+# version is errored before any post; a retried failure (a 503, or no HTTP answer) carries the status but not the URL.
 # Run with `connect test` (see `make test-connect`); no network is used.
 
 tests:
@@ -76,3 +76,22 @@ tests:
         content: '{"cve_id":"CVE-2026-10004"}'
     output_batches:
       - - bloblang: 'errored() && error().contains("alert has no cve_id or version") && meta("dlq-topic") == null'
+
+  # Only the branch, so the error the retry would log can be read: it names the status, never the URL.
+  - name: a retried failure carries the status but not the webhook URL
+    target_processors: '../streams/sink_alerts.yaml#/pipeline/processors/1/switch/0/processors/0/retry/processors'
+    mocks:
+      /pipeline/processors/1/switch/0/processors/0/retry/processors/0/branch/processors/0:
+        switch:
+          - check: this.cve_id == "CVE-2026-10005"
+            processors:
+              - mutation: meta http_status_code = 503
+              - mapping: 'root = throw("https://hooks.example/services/T0/SECRET: HTTP request returned unexpected response code (503)")'
+          - processors:
+              - mapping: 'root = throw("https://hooks.example/services/T0/SECRET: Post \"https://hooks.example/services/T0/SECRET\": dial tcp: connection refused")'
+    input_batch:
+      - content: '{"cve_id":"CVE-2026-10005","version":1765533600126}'
+      - content: '{"cve_id":"CVE-2026-10006","version":1765533600127}'
+    output_batches:
+      - - bloblang: 'errored() && error().contains("webhook answered HTTP 503") && !error().contains("SECRET")'
+        - bloblang: 'errored() && error().contains("webhook gave no HTTP answer") && !error().contains("SECRET")'

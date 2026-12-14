@@ -44,6 +44,11 @@ pipeline:
                       processors:
                         # One attempt per pass: the retry above does every retry,
                         # so the status can decide whether to retry at all.
+                        # shortcut: Connect 4.122.0's http processor logs each failed post at ERROR with the
+                        # URL path in clear (it redacts only userinfo and query values), and streams mode has
+                        # no per-stream or per-component log level, so a secret-path webhook shows in the
+                        # connect logs; restrict who reads them until Connect redacts the path or the post
+                        # goes through a relay that holds the secret.
                         - http:
                             url: ${ALERT_WEBHOOK_URL}
                             verb: POST
@@ -56,14 +61,17 @@ pipeline:
                       # 408 and 429 mean "try again later" (RFC 9110, RFC 6585);
                       # any other 4xx is a request the webhook will never take.
                       # metadata() reads the branch result; @ would read the alert.
-                      # The dead letter names the status only: the error text holds
-                      # the webhook URL, whose path is the secret for chat webhooks.
+                      # The dead letter and the retried error name the status only:
+                      # the error text holds the webhook URL, whose path is the
+                      # secret for chat webhooks, and the branch logs this error.
                       result_map: |
                         let failure = metadata("webhook_error")
                         let code = metadata("http_status_code").or(0).number()
                         let rejected = $failure != null && $code >= 400 && $code < 500 && ![408, 429].contains($code)
                         meta webhook_rejected = if $rejected { "webhook rejected the alert with HTTP " + $code.string() }
-                        root = if $failure != null && !$rejected { throw($failure) }
+                        root = if $failure != null && !$rejected {
+                          throw(if $code > 0 { "webhook answered HTTP " + $code.string() } else { "webhook gave no HTTP answer" })
+                        }
             # Out of the retry, a rejected alert becomes an error so the output
             # dead-letters it; dlq-topic lets `make replay-dlq` send it again
             # once the webhook is fixed; the replay posts the same idempotency

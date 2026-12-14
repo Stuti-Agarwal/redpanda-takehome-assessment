@@ -1,5 +1,5 @@
 // Bad CVE ID gives 400; limit is capped at 200; unknown priority, status, since or limit rejected.
-// A script tag inside a rationale or a quote is rendered escaped; a link that is not https is not rendered as a link.
+// A script tag inside a rationale or a quote is rendered escaped; a link that is not https is not rendered as a link. The detail page lists asset reach, name-only matches and the answer checks.
 // Security headers are present on every response; every request reaches the store with a deadline; internal errors are not leaked.
 
 package api
@@ -240,5 +240,34 @@ func TestInternalErrorsAreNotLeaked(t *testing.T) {
 	New(nil, slog.New(slog.NewTextHandler(io.Discard, nil))).ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/cves", nil))
 	if w.Code != http.StatusInternalServerError || strings.Contains(w.Body.String(), "nil pointer") {
 		t.Errorf("panic: status %d, body %s", w.Code, w.Body.String())
+	}
+}
+
+// The detail page shows each asset's reachability and name-only match, and
+// the checks single mode ran on the model's answer.
+func TestDetailShowsAssetReachAndNameOnly(t *testing.T) {
+	res := cve.Result{
+		CVEID:    "CVE-2026-10001",
+		Decision: cve.Decision{Priority: cve.P2, DecidedBy: "rules"},
+		Match: cve.Match{Assets: []cve.AssetHit{
+			{Name: "svc", Version: "0.3.5", Affected: cve.Yes, Reachable: cve.No, ReachNote: "no call path found"},
+			{Name: "server", Version: "1.0.0", Affected: cve.Unknown, NameOnly: true},
+		}},
+		Guards: []cve.Guard{
+			{Name: "schema", Outcome: "pass"},
+			{Name: "evidence", Outcome: "cleaned", Detail: "rejected: fixed_versions"},
+		},
+	}
+	payload, _ := json.Marshal(res)
+	s := &fakeStore{detail: store.Detail{Summary: store.Summary{CVEID: res.CVEID, Priority: "P2", Status: "published"}, Payload: payload}}
+	_, body := get(t, s, "/cve/CVE-2026-10001")
+	for _, want := range []string{
+		"svc at 0.3.5: affected yes, vulnerable code reachable no (no call path found)",
+		"server at 1.0.0: affected unknown (matched on the package name alone)",
+		"Checks on the answer: schema pass; evidence cleaned (rejected: fixed_versions)",
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("page lacks %q", want)
+		}
 	}
 }

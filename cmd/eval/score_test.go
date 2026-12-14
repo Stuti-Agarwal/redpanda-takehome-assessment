@@ -114,10 +114,10 @@ func TestLabelsFileMatchesTheSeedData(t *testing.T) {
 				t.Errorf("%s: %s is labelled but not in the seed data", path, l.CVEID)
 			}
 		}
-		// The set must be big enough to quote a number from, and the test
-		// split must name scored rows only.
+		// Each split must be big enough to quote a number from on its own, and
+		// the test split must name scored rows only.
 		_, scored, laneOnly, dev, test, err := lf.pick("all")
-		if err != nil || scored < minScored || test < 20 || dev+test != scored || test != len(lf.Split.Test) || laneOnly == 0 {
+		if err != nil || dev < minScored || test < minScored || dev+test != scored || test != len(lf.Split.Test) || laneOnly == 0 {
 			t.Errorf("%s rows: %d scored, %d lane-only, %d dev, %d test (%d named), err %v", path, scored, laneOnly, dev, test, len(lf.Split.Test), err)
 		}
 		if rows, _, _, _, _, _ := lf.pick("test"); len(rows) != test {

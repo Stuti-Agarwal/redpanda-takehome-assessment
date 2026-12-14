@@ -174,15 +174,12 @@ func classNote(f Facts, m cve.Match) string {
 // FallbackPriority decides without a model, from severity and exploitation
 // probability, inside the same bounds.
 func FallbackPriority(f Facts) cve.Priority {
-	p := cve.P4
-	switch {
 	// An unknown EPSS may be high, so it does not lower the priority.
-	case f.CVSS >= 9 || f.EPSS >= 0.5 || f.EPSSUnknown:
-		p = cve.P2
-	case f.CVSS >= 7 || f.EPSS >= 0.1:
-		p = cve.P3
+	epss := f.EPSS
+	if f.EPSSUnknown {
+		epss = 1
 	}
-	return p.Clamp(Bounds(f))
+	return cve.ScoreBand(f.CVSS, epss).Clamp(Bounds(f))
 }
 
 type decideAnswer struct {

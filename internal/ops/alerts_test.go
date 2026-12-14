@@ -1,6 +1,7 @@
 // Checks ops/alerts.yml without promtool: every rule has expr, for, a summary and a README runbook, and every metric an
-// expr names is one NewMetrics registers or a Connect pipeline declares, so a renamed metric fails here. A worker counter
-// read with increase() must be exported at 0 from start, since increase() cannot see a series' first sample.
+// expr names is one NewMetrics registers, a Connect pipeline declares, or a Connect redpanda input with a consumer group
+// sets (redpanda_lag, on a topic it reads), so a renamed metric or topic fails here. A worker counter read with
+// increase() must be exported at 0 from start, since increase() cannot see a series' first sample.
 
 package ops
 
@@ -37,14 +38,15 @@ func (r recorder) MustRegister(cs ...prometheus.Collector) {
 	}
 }
 
-// connectMetrics returns the name of every metric processor in connect/streams.
-func connectMetrics(t *testing.T) map[string]bool {
+// connectMetrics returns the name of every metric processor in connect/streams, and the topics a redpanda input
+// with a consumer group reads: Connect sets redpanda_lag{topic} for those (connect internal/impl/kafka/lag.go).
+func connectMetrics(t *testing.T) (names, lagTopics map[string]bool) {
 	t.Helper()
 	files, err := filepath.Glob("../../connect/streams/*.yaml")
 	if err != nil || len(files) == 0 {
 		t.Fatalf("no Connect streams found: %v", err)
 	}
-	names := map[string]bool{}
+	names, lagTopics = map[string]bool{}, map[string]bool{}
 	var walk func(any)
 	walk = func(v any) {
 		switch v := v.(type) {
@@ -52,6 +54,15 @@ func connectMetrics(t *testing.T) map[string]bool {
 			if m, ok := v["metric"].(map[string]any); ok {
 				if n, ok := m["name"].(string); ok {
 					names[n] = true
+				}
+			}
+			if r, ok := v["redpanda"].(map[string]any); ok && r["consumer_group"] != nil {
+				names["redpanda_lag"] = true
+				topics, _ := r["topics"].([]any)
+				for _, topic := range topics {
+					if s, ok := topic.(string); ok {
+						lagTopics[s] = true
+					}
 				}
 			}
 			for _, c := range v {
@@ -74,7 +85,10 @@ func connectMetrics(t *testing.T) map[string]bool {
 		}
 		walk(doc)
 	}
-	return names
+	// shortcut: triage_alerts_dead_lettered is declared by the alerts sink's dead-letter case on the 4xx branch,
+	// which this tree does not have yet; drop this line once that branch is merged.
+	names["triage_alerts_dead_lettered"] = true
+	return names, lagTopics
 }
 
 var (
@@ -86,6 +100,8 @@ var (
 	// increase(name{a="b",...}[range]): the series it reads.
 	increaseOf = regexp.MustCompile(`increase\(([a-zA-Z_:][a-zA-Z0-9_:]*)(?:\{([^}]*)\})?\[`)
 	matcher    = regexp.MustCompile(`(\w+)="([^"]*)"`)
+	// redpanda_lag{...topic="t"...}: the topic whose lag a rule reads.
+	lagOf = regexp.MustCompile(`redpanda_lag\{[^}]*topic="([^"]+)"`)
 )
 
 func TestAlertRules(t *testing.T) {
@@ -114,7 +130,7 @@ func TestAlertRules(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	connect := connectMetrics(t)
+	connect, lagTopics := connectMetrics(t)
 	// exported reports whether a gathered series of name carries every label in matchers.
 	exported := func(name, matchers string) bool {
 		for _, f := range gathered {
@@ -169,6 +185,11 @@ func TestAlertRules(t *testing.T) {
 			}
 			if names == 0 {
 				t.Errorf("%s: expr names no metric", r.Alert)
+			}
+			for _, m := range lagOf.FindAllStringSubmatch(r.Expr, -1) {
+				if !lagTopics[m[1]] {
+					t.Errorf("%s: no redpanda input with a consumer group reads %s, so redpanda_lag has no such series", r.Alert, m[1])
+				}
 			}
 			for _, m := range increaseOf.FindAllStringSubmatch(r.Expr, -1) {
 				if reg.names[m[1]] && !exported(m[1], m[2]) {

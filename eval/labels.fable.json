@@ -338,6 +338,9 @@
         "priority": [
           "P3",
           "P4"
+        ],
+        "remediation": [
+          "upgrade_needs_code_changes"
         ]
       },
       "label_confidence": "high",
@@ -1535,6 +1538,9 @@
         "priority": [
           "P3",
           "P4"
+        ],
+        "remediation": [
+          "upgrade_needs_code_changes"
         ]
       },
       "label_confidence": "medium",

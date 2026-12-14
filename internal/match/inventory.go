@@ -1,5 +1,5 @@
 // Inventory and Asset; Load reads and validates the inventory file once at startup.
-// Lookup(vendor, product) over normalised names; ByPackage(repo, package) for assets that came from a scanned manifest.
+// Lookup(vendor, product) over normalised names, or over the leading words of a product name under the same vendor; ByPackage(repo, package) for assets that came from a scanned manifest.
 // normalize: lowercase, strip punctuation, apply the vendor alias table.
 
 package match
@@ -44,6 +44,8 @@ type Inventory struct {
 	byProduct map[string][]Asset
 	byPackage map[string][]Asset
 	byStem    map[string][]Asset // scanned packages by Stem of the package name
+	byWord    map[string][]Asset // scanned packages by FirstWord of the package name
+	byPrefix  map[string][]Asset // hand-written assets by each run of leading words of the product, shorter than the whole name
 	aliases   map[string]string
 }
 
@@ -71,6 +73,8 @@ func New(assets []Asset, aliases map[string]string) (*Inventory, error) {
 		byProduct: map[string][]Asset{},
 		byPackage: map[string][]Asset{},
 		byStem:    map[string][]Asset{},
+		byWord:    map[string][]Asset{},
+		byPrefix:  map[string][]Asset{},
 		aliases:   map[string]string{},
 	}
 	for from, to := range aliases {
@@ -89,6 +93,13 @@ func New(assets []Asset, aliases map[string]string) (*Inventory, error) {
 			if stem := Stem(a.Package); stem != "" {
 				inv.byStem[stem] = append(inv.byStem[stem], a)
 			}
+			if w := FirstWord(a.Package); w != "" {
+				inv.byWord[w] = append(inv.byWord[w], a)
+			}
+			continue
+		}
+		for _, p := range LeadingWords(a.Product) {
+			inv.byPrefix[p] = append(inv.byPrefix[p], a)
 		}
 	}
 	return inv, errors.Join(errs...)
@@ -100,18 +111,32 @@ func New(assets []Asset, aliases map[string]string) (*Inventory, error) {
 // product name alone decides: publishers file one product under several
 // vendor names (Spring Framework under "Spring" and "VMware", Debian's
 // redis), and a wrong extra match is seen by a person while a miss is silent.
+// With no product of that name, a hand-written asset whose product starts
+// with product's words ("vCenter" for "vCenter Server") is returned when the
+// vendor is named on both sides and the same: leading words alone ("Red
+// Hat") name too many products.
 //
 // shortcut: a generic product name ("Server") can match another vendor's
 // product; key assets by CPE or purl when the inventory carries them.
 func (inv *Inventory) Lookup(vendor, product string) []Asset {
+	key := inv.normalize(product)
 	var out []Asset
-	for _, a := range inv.byProduct[inv.normalize(product)] {
+	for _, a := range inv.byProduct[key] {
 		if inv.vendorAgrees(vendor, a) {
 			out = append(out, a)
 		}
 	}
-	if len(out) == 0 {
-		return inv.byProduct[inv.normalize(product)]
+	if len(out) > 0 {
+		return out
+	}
+	if all := inv.byProduct[key]; len(all) > 0 {
+		return all
+	}
+	want := inv.normalize(vendor)
+	for _, a := range inv.byPrefix[key] {
+		if want != "" && want != "na" && want == inv.normalize(a.Vendor) {
+			out = append(out, a)
+		}
 	}
 	return out
 }
@@ -140,6 +165,24 @@ func (inv *Inventory) normalize(name string) string {
 		return to
 	}
 	return c
+}
+
+// LeadingWords returns each run of product's leading words shorter than the
+// whole name, joined as normalize joins them: "vCenter Server" gives
+// [vcenter], "Red Hat OpenShift" gives [red redhat].
+func LeadingWords(product string) []string {
+	w := words(product)
+	var out []string
+	for k := 1; k < len(w); k++ {
+		out = append(out, strings.Join(w[:k], ""))
+	}
+	return out
+}
+
+// words splits name at every character that is not a letter or digit and
+// lowercases each part: "vCenter Server" is [vcenter server].
+func words(name string) []string {
+	return strings.FieldsFunc(strings.ToLower(name), func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) })
 }
 
 // clean lowercases and keeps only letters and digits.

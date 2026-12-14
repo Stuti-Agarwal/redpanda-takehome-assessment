@@ -25,6 +25,7 @@ type namePair struct {
 	Package   string `json:"package"`
 	Expect    string `json:"expect"`
 	Text      string `json:"text"`
+	FirstWord bool   `json:"first_word"` // the worker finds this package only by its first word (see match.Inventory.Candidates)
 }
 
 func runPairs(ctx context.Context, args []string, out io.Writer) error {
@@ -80,7 +81,7 @@ func scorePairs(ctx context.Context, p *triage.Pipeline, pairs []namePair, out i
 	tw := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
 	fmt.Fprintln(tw, "product\tpackage\texpected\tgot\tnote")
 	for _, row := range pairs {
-		c := []cve.NameCheck{{Product: row.Product, Ecosystem: row.Ecosystem, Package: row.Package}}
+		c := []cve.NameCheck{{Product: row.Product, Ecosystem: row.Ecosystem, Package: row.Package, FirstWord: row.FirstWord}}
 		p.SamePackages(ctx, c, []triage.Source{{Name: "advisory", Text: row.Text}})
 		got, note := c[0].Verdict, c[0].Note
 		if got == row.Expect {

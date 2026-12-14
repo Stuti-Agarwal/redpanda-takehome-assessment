@@ -203,6 +203,7 @@ type NameCheck struct {
 	By        string `json:"by"`      // model, model_recheck (a yes on the recheck after a word-only first yes), osv, or rule (a scan ties the CVE to another ecosystem)
 	Quote     string `json:"quote,omitempty"`
 	Note      string `json:"note,omitempty"`
+	FirstWord bool   `json:"first_word,omitempty"` // found only because the package's first word is a word of Product (spring-core for Spring Framework)
 }
 
 // Holder is one place an affected package version is held: a manifest of a

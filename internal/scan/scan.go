@@ -15,6 +15,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"syscall"
 
 	"cvetriage/internal/match"
 )
@@ -267,13 +268,26 @@ func validName(s string) bool {
 	return true
 }
 
-// readBounded reads a manifest, refusing one larger than maxBytes.
+// readBounded reads a manifest, refusing one larger than maxBytes and
+// anything that is not a regular file: a link (its target may be anywhere on
+// the machine), a device or a pipe (a read could block forever).
 func readBounded(path string) ([]byte, error) {
-	f, err := os.Open(path)
+	// O_NOFOLLOW refuses a link as the last path element and O_NONBLOCK keeps
+	// a pipe from blocking the open; the mode is checked on the opened file,
+	// so it cannot be swapped between check and read.
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if errors.Is(err, syscall.ELOOP) {
+		return nil, fmt.Errorf("%s is a symbolic link, not read", filepath.Base(path))
+	}
 	if err != nil {
 		return nil, err
 	}
 	defer f.Close()
+	if info, err := f.Stat(); err != nil {
+		return nil, err
+	} else if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("%s is not a regular file, not read", filepath.Base(path))
+	}
 	b, err := io.ReadAll(io.LimitReader(f, maxBytes+1))
 	if err != nil {
 		return nil, err

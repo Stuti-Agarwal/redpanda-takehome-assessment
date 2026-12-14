@@ -74,6 +74,18 @@ pipeline:
           # A scanned package with a close name is a candidate: the worker
           # asks the model whether it is the same software.
           root.stems = this.affected.map_each(a -> a.product.apply("stem")).filter(s -> s != "").unique()
+          # A scanned package whose first word is a word of the product
+          # (spring-core for Spring Framework) is a candidate too, when the
+          # vendor named with the product owns the package: equals a whole
+          # segment of its group or owner path. The "word" keys are
+          # owner/first word, one per vendor spelling that owns the package,
+          # aliases included (match.Inventory.Owners), so the vendor here is
+          # only normalised. Unscoped npm and PyPI packages have no owner.
+          root.words = this.affected.map_each(a -> a.product.lowercase().re_find_all("[a-z0-9]+").map_each(w -> a.vendor.lowercase().re_replace_all("[^a-z0-9]", "") + "/" + w)).flatten().unique()
+          # A hand-written product whose leading words are the whole product
+          # name, under the same vendor (vCenter for VMware vCenter Server,
+          # see match.Inventory.Lookup); the "prefix" keys are vendor/words.
+          root.prefixes = this.affected.map_each(a -> a.vendor.lowercase().re_replace_all("[^a-z0-9]", "") + "/" + a.product.lowercase().re_replace_all("[^a-z0-9]", "")).unique()
           # A scan (`scan reach`, `scan vulns`) that tied this CVE to a
           # package version we hold counts as a product we run, whatever
           # name the record gives it.
@@ -94,8 +106,10 @@ pipeline:
                         EXISTS (SELECT 1 FROM inventory_keys k JOIN jsonb_array_elements_text($1::jsonb) v ON k.key = v WHERE k.kind = 'vendor') AS vendor_hit,
                         EXISTS (SELECT 1 FROM inventory_keys k JOIN jsonb_array_elements_text($2::jsonb) v ON k.key = v WHERE k.kind = 'product')
                           OR EXISTS (SELECT 1 FROM inventory_keys k JOIN jsonb_array_elements_text($3::jsonb) v ON k.key = v WHERE k.kind = 'stem')
-                          OR EXISTS (SELECT 1 FROM inventory_keys WHERE kind = 'cve' AND key = $4) AS product_hit
-                    args_mapping: 'root = [this.vendors.format_json().string(), this.products.format_json().string(), this.stems.format_json().string(), this.cve]'
+                          OR EXISTS (SELECT 1 FROM inventory_keys WHERE kind = 'cve' AND key = $4)
+                          OR EXISTS (SELECT 1 FROM inventory_keys k JOIN jsonb_array_elements_text($5::jsonb) v ON k.key = v WHERE k.kind = 'word')
+                          OR EXISTS (SELECT 1 FROM inventory_keys k JOIN jsonb_array_elements_text($6::jsonb) v ON k.key = v WHERE k.kind = 'prefix') AS product_hit
+                    args_mapping: 'root = [this.vendors.format_json().string(), this.products.format_json().string(), this.stems.format_json().string(), this.cve, this.words.format_json().string(), this.prefixes.format_json().string()]'
                 - mapping: |
                     root = if this.index(0).loaded { this.index(0) } else { throw("inventory keys are not loaded yet (scan load has not run)") }
         result_map: |

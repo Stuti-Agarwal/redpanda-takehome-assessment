@@ -65,7 +65,7 @@ func (h *Handler) Handle(ctx context.Context, in *kgo.Record) ([]*kgo.Record, er
 				h.Metrics.StaleSkips.Inc()
 			}
 			if h.Log != nil {
-				h.Log.Info("older than the stored result, skipped", "cve", rec.ID, "version", rec.Version, "stored", stored)
+				h.Log.Debug("older than the stored result, skipped", "cve", rec.ID, "version", rec.Version, "stored", stored)
 			}
 			return nil, nil
 		}

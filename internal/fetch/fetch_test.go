@@ -302,8 +302,31 @@ func TestHTMLToText(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := Sanitize(text, 1000)
-	if want := "T Advisory Fixed in 5.3.50 . one two"; got != want {
+	if want := "T Advisory Fixed in 5.3.50. one two"; got != want {
 		t.Errorf("text = %q, want %q", got, want)
+	}
+}
+
+// Block and void tags separate words; inline tags do not.
+func TestHTMLToTextBoundaries(t *testing.T) {
+	for in, want := range map[string]string{
+		"fixed in 2.4.1<br>2.5.3":                             "fixed in 2.4.1 2.5.3",
+		"fixed in 2.4.1<br/>2.5.3":                            "fixed in 2.4.1 2.5.3",
+		"<ul><li>2.4.1<li>2.5.3</ul>":                         "2.4.1 2.5.3",
+		"<table><tr><td>2.4.1<td>2.5.3</table>":               "2.4.1 2.5.3",
+		"<p>2.4.1<p>2.5.3":                                    "2.4.1 2.5.3",
+		"<div>2.4.1</div><div>2.5.3</div>":                    "2.4.1 2.5.3",
+		"<span>2.4.1</span><span>2.5.3</span>":                "2.4.1 2.5.3",
+		"up<b>grade</b> to <code>5.3</code>.50":               "upgrade to 5.3.50",
+		"CVE-<span>2024</span>-<a href=x>1234</a>, <i>ok</i>": "CVE-2024-1234, ok",
+	} {
+		text, err := HTMLToText(strings.NewReader(in))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := Sanitize(text, 1000); got != want {
+			t.Errorf("HTMLToText(%q) = %q, want %q", in, got, want)
+		}
 	}
 }
 

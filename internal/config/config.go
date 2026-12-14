@@ -7,6 +7,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	"log/slog"
 	"strconv"
 	"strings"
 	"time"
@@ -95,7 +96,7 @@ type Worker struct {
 	// it off stops telling GitHub which package versions we look at.
 	ReleaseNotesFetch bool
 	OpsAddr           string
-	LogLevel          string
+	LogLevel          slog.Level
 	Pprof             bool // serve Go's profiler on the ops port
 	MaxRepairs        int
 	BreakerFailures   int
@@ -115,7 +116,7 @@ type API struct {
 	Addr     string
 	OpsAddr  string
 	DSN      string
-	LogLevel string
+	LogLevel slog.Level
 	Pprof    bool // serve Go's profiler on the ops port
 }
 
@@ -158,17 +159,6 @@ func LoadWorker(getenv func(string) string) (Worker, error) {
 		FallbackModel: e.str("LLM_FALLBACK_MODEL", ""),
 		// Off unless set: compose sets it to the bundled Ollama's OLLAMA_CONTEXT_LENGTH.
 		MinContext: e.integer("LLM_MIN_CONTEXT", 0),
-		Verify: LLM{
-			BaseURL:         e.str("VERIFY_BASE_URL", ""),
-			Model:           e.str("VERIFY_MODEL", ""),
-			APIKey:          e.str("VERIFY_API_KEY", ""),
-			Timeout:         e.duration("LLM_TIMEOUT", 330*time.Second),
-			MaxTokens:       e.integer("LLM_MAX_TOKENS", 1024),
-			ReasoningEffort: e.str("LLM_REASONING_EFFORT", "none"),
-			MaxConcurrency:  e.integer("LLM_MAX_CONCURRENCY", 1),
-			MaxTokensField:  e.str("LLM_MAX_TOKENS_FIELD", "max_tokens"),
-			OmitTemperature: e.boolean("LLM_OMIT_TEMPERATURE", false),
-		},
 		Fetch: Fetch{
 			Timeout:   e.duration("FETCH_TIMEOUT", 10*time.Second),
 			MaxBytes:  int64(e.integer("FETCH_MAX_BYTES", 2<<20)),
@@ -189,7 +179,7 @@ func LoadWorker(getenv func(string) string) (Worker, error) {
 		VulnsPath:         e.str("VULNS_PATH", ""),
 		ReleaseNotesFetch: e.boolean("RELEASE_NOTES_FETCH", true),
 		OpsAddr:           e.str("OPS_ADDR", ":9100"),
-		LogLevel:          e.str("LOG_LEVEL", "info"),
+		LogLevel:          e.level("LOG_LEVEL", slog.LevelInfo),
 		Pprof:             e.boolean("PPROF_ENABLED", false),
 		MaxRepairs:        e.integer("MAX_REPAIRS", 2),
 		BreakerFailures:   e.integer("BREAKER_FAILURES", 3),
@@ -213,11 +203,10 @@ func LoadWorker(getenv func(string) string) (Worker, error) {
 	if w.LLM.ReasoningEffort == "omit" {
 		w.LLM.ReasoningEffort = ""
 	}
-	if w.Verify.ReasoningEffort == "omit" {
-		w.Verify.ReasoningEffort = ""
-	}
-	// The verifier talks to the same kind of endpoint as the main model.
-	w.Verify.MaxTokensField, w.Verify.OmitTemperature = w.LLM.MaxTokensField, w.LLM.OmitTemperature
+	// The verifier shares every LLM_* setting, so each is read and reported once;
+	// only its endpoint, model and key come from VERIFY_*.
+	w.Verify = w.LLM
+	w.Verify.BaseURL, w.Verify.Model, w.Verify.APIKey = e.str("VERIFY_BASE_URL", ""), e.str("VERIFY_MODEL", ""), e.str("VERIFY_API_KEY", "")
 	e.errs = append(e.errs, w.validate()...)
 	return w, errors.Join(e.errs...)
 }
@@ -229,7 +218,7 @@ func LoadAPI(getenv func(string) string) (API, error) {
 		Addr:     e.str("API_ADDR", ":8080"),
 		OpsAddr:  e.str("OPS_ADDR", ":9100"),
 		DSN:      e.required("DATABASE_URL"),
-		LogLevel: e.str("LOG_LEVEL", "info"),
+		LogLevel: e.level("LOG_LEVEL", slog.LevelInfo),
 		Pprof:    e.boolean("PPROF_ENABLED", false),
 	}
 	return a, errors.Join(e.errs...)
@@ -252,10 +241,26 @@ func (w Worker) validate() []error {
 	for name, n := range map[string]int{
 		"RETRY_ATTEMPTS": w.Retry.Attempts, "BREAKER_FAILURES": w.BreakerFailures, "VERIFY_RETRY_MAX": w.VerifyRetry.Attempts,
 		"FETCH_MAX_REFS": w.Fetch.MaxRefs, "FETCH_MAX_CHARS": w.Fetch.MaxChars, "LLM_MAX_TOKENS": w.LLM.MaxTokens,
-		"LLM_MAX_CONCURRENCY": w.LLM.MaxConcurrency,
+		"LLM_MAX_CONCURRENCY": w.LLM.MaxConcurrency, "FETCH_MAX_BYTES": int(w.Fetch.MaxBytes),
 	} {
 		if n < 1 {
 			errs = append(errs, fmt.Errorf("%s: must be at least 1, got %d", name, n))
+		}
+	}
+	// Zero means no timeout to net/http, and a negative retry delay panics in the jitter.
+	const verifyBackoff = "VERIFY_RETRY_BACKOFF (default BREAKER_COOLDOWN)"
+	for name, d := range map[string]time.Duration{
+		"LLM_TIMEOUT": w.LLM.Timeout, "FETCH_TIMEOUT": w.Fetch.Timeout, "FETCH_CACHE_TTL": w.Fetch.CacheTTL,
+		"RETRY_BASE": w.Retry.Base, "RETRY_MAX": w.Retry.Max, "BREAKER_COOLDOWN": w.BreakerCooldown, verifyBackoff: w.VerifyRetry.Base,
+	} {
+		if d <= 0 {
+			errs = append(errs, fmt.Errorf("%s: must be more than 0, got %s", name, d))
+		}
+	}
+	// retry.Do caps only the doubled delays, so the first wait is the base itself.
+	for name, r := range map[string]Retry{"RETRY_BASE": w.Retry, verifyBackoff: w.VerifyRetry} {
+		if r.Base > r.Max {
+			errs = append(errs, fmt.Errorf("%s: must not exceed RETRY_MAX (%s), got %s", name, r.Max, r.Base))
 		}
 	}
 	// "owner/name", or "scanned=owner/name,..." with one entry per scanned
@@ -364,7 +369,20 @@ func (e *env) integer(key string, def int) int {
 }
 
 func (e *env) duration(key string, def time.Duration) time.Duration {
-	return parse(e, key, def, time.ParseDuration)
+	return parse(e, key, def, func(s string) (time.Duration, error) {
+		d, err := time.ParseDuration(s)
+		if err != nil {
+			err = fmt.Errorf("%w (a number with a unit, e.g. 30s or 5m)", err)
+		}
+		return d, err
+	})
+}
+
+func (e *env) level(key string, def slog.Level) slog.Level {
+	return parse(e, key, def, func(s string) (l slog.Level, err error) {
+		err = l.UnmarshalText([]byte(s))
+		return
+	})
 }
 
 func (e *env) boolean(key string, def bool) bool {

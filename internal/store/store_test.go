@@ -117,7 +117,7 @@ func dbNow(t *testing.T, s *Store) time.Time {
 // reports: whether it wrote, and the version stored before it ran.
 func sink(t *testing.T, s *Store, query, id, priority, status string, version int64) (written bool, stored *int64) {
 	t.Helper()
-	payload := fmt.Sprintf(`{"cve_id":%q,"reason":"kev_added","review_reason":"a check failed","extraction":{"product":"Acme Server"},"decision":{"priority":%q,"rationale":"v%d"}}`, id, priority, version)
+	payload := fmt.Sprintf(`{"cve_id":%q,"model":"m","reason":"kev_added","review_reason":"a check failed","extraction":{"product":"Acme Server"},"decision":{"priority":%q,"rationale":"v%d"}}`, id, priority, version)
 	args := []any{id, priority, status, true, fmt.Sprintf("hash-%d", version), "v2", version, payload}
 	if strings.Contains(query, "$9") {
 		// A query that still stores the worker's time ($9) gets one an hour behind
@@ -263,12 +263,12 @@ func TestReads(t *testing.T) {
 		t.Errorf("History of a missing CVE: %v, %v", h, err)
 	}
 
-	hash, prompt, priority, err := s.Prior(ctx, "CVE-2026-10002")
-	if err != nil || hash != "hash-1" || prompt != "v2" || priority != "P1" {
-		t.Errorf("Prior = %q %q %q, %v", hash, prompt, priority, err)
+	hash, prompt, model, priority, err := s.Prior(ctx, "CVE-2026-10002")
+	if err != nil || hash != "hash-1" || prompt != "v2" || model != "m" || priority != "P1" {
+		t.Errorf("Prior = %q %q %q %q, %v", hash, prompt, model, priority, err)
 	}
-	if hash, prompt, priority, err := s.Prior(ctx, "CVE-2026-99999"); err != nil || hash+prompt+priority != "" {
-		t.Errorf("Prior of a missing CVE = %q %q %q, %v", hash, prompt, priority, err)
+	if hash, prompt, model, priority, err := s.Prior(ctx, "CVE-2026-99999"); err != nil || hash+prompt+model+priority != "" {
+		t.Errorf("Prior of a missing CVE = %q %q %q %q, %v", hash, prompt, model, priority, err)
 	}
 
 	if _, err := s.pool.Exec(ctx, `INSERT INTO kev (cve_id, entry) VALUES ('CVE-2026-10001', '{}')`); err != nil {
@@ -288,5 +288,38 @@ func TestNewDoesNotEchoTheDSN(t *testing.T) {
 	_, err := New(context.Background(), "postgres://user:hunter2@:not-a-port/db")
 	if err == nil || strings.Contains(err.Error(), "hunter2") {
 		t.Errorf("err = %v", err)
+	}
+}
+
+// The board with no filter lists the newest rows first. It reads them in
+// index order (triage_updated) instead of sorting the whole table; the two
+// older indexes lead with priority or status and cannot serve it.
+func TestUnfilteredListUsesAnIndex(t *testing.T) {
+	s := open(t)
+	ctx := context.Background()
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }() // cleanup of a read-only test transaction: nothing to undo
+	// Without this a near-empty table is cheaper to sort than to read by index.
+	if _, err := tx.Exec(ctx, `SET LOCAL enable_sort = off`); err != nil {
+		t.Fatal(err)
+	}
+	// List's own statement with the arguments it passes for an unfiltered board.
+	rows, err := tx.Query(ctx, "EXPLAIN "+listQuery, "", "", time.Time{}, MaxLimit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var plan strings.Builder
+	for rows.Next() {
+		var line string
+		if err := rows.Scan(&line); err != nil {
+			t.Fatal(err)
+		}
+		plan.WriteString(line + "\n")
+	}
+	if rows.Err() != nil || strings.Contains(plan.String(), "Sort") || !strings.Contains(plan.String(), "triage_updated") {
+		t.Errorf("plan (%v):\n%s", rows.Err(), plan.String())
 	}
 }

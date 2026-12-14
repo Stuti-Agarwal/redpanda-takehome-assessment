@@ -1,0 +1,23 @@
+{
+  "type": "object",
+  "properties": {
+    "answers": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "integer" },
+          "bound": {
+            "type": "string",
+            "enum": ["from", "through", "before", "unclear"]
+          },
+          "words": { "type": "string" }
+        },
+        "required": ["id", "bound", "words"],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": ["answers"],
+  "additionalProperties": false
+}

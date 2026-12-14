@@ -32,12 +32,21 @@ type client interface {
 	CommitRecords(ctx context.Context, rs ...*kgo.Record) error
 }
 
-// maxPollRecords bounds how far the worker reads ahead of a slow model.
-// Offsets are committed per record, so it does not bound replay after a crash.
+// maxPollRecords caps the records one poll hands out. It sets how long a graph
+// load waits for the batch (docs/tradeoffs.md: minutes, accepted) and how many
+// records of a revoked partition still run after a rebalance. It does not
+// bound read-ahead (franz-go buffers whole fetches) or replay after a crash
+// (offsets are committed per record).
+// shortcut: 24 is not measured, revisit if a graph load must apply sooner
+// than 24 records of model time.
 const maxPollRecords = 24
 
 // maxOutageRounds is how many times one record is retried across dependency
 // outages before it is dead-lettered after all.
+// shortcut: 5 is not derived from a measured outage, and a record that keeps a
+// dependency failing holds its partition for up to 5 x RETRY_ATTEMPTS tries;
+// revisit once the drills record how many rounds a real model or database
+// restart uses.
 const maxOutageRounds = 5
 
 // recordRefusals are the produce errors a broker gives for the record itself
@@ -92,12 +101,17 @@ func (c *Consumer) Run(ctx context.Context) error {
 				c.Log.Error("fetch failed", "topic", e.Topic, "partition", e.Partition, "err", e.Err)
 			}
 			// A persistent fetch error (bad credentials, missing topic)
-			// returns at once on every poll. Pause so it cannot spin a CPU
-			// and flood the log.
+			// comes back every time franz-go retries, which it backs off
+			// from about 250 ms up to 5 s (kgo's default RetryBackoffFn).
+			// The pause caps the log at one line per error per second during
+			// the short early backoffs, and delays a recovered fetch by at
+			// most 1 s. shortcut: 1 s is not measured, revisit if fetch
+			// errors still flood the log.
+			const fetchErrorPause = time.Second
 			select {
 			case <-ctx.Done():
 				return nil
-			case <-time.After(time.Second):
+			case <-time.After(fetchErrorPause):
 			}
 		}
 
@@ -234,7 +248,11 @@ func (c *Consumer) processPartition(ctx context.Context, recs []*kgo.Record) err
 		// guard absorb. BlockRebalanceOnPoll would prevent it, but would
 		// stall every rebalance for the minutes one record takes.
 		// shortcut: one commit request per record, fine while a record costs seconds of model time; batch per poll if records ever get cheap.
-		commitCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+		// 10 s is franz-go's per-request deadline (kgo RequestTimeoutOverhead
+		// default): one commit attempt, not kgo's 30 s of retries, because
+		// a lost commit costs only a replay.
+		const commitTimeout = 10 * time.Second
+		commitCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), commitTimeout)
 		err := c.Client.CommitRecords(commitCtx, rec)
 		cancel()
 		if err != nil {

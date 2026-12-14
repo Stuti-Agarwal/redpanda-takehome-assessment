@@ -226,7 +226,7 @@ func TestYesNeedsThePackageNamedAsAPackage(t *testing.T) {
 		{"pypi", "yaml", "The yaml 5 branch is affected", "unclear"}, // a bare number is not a version
 		{"pypi", "yaml", "Upgrade with pip install yaml", "yes"},
 		{"pypi", "yaml", "Fixed in yaml 5.4.1", "yes"},
-		{"pypi", "yaml", "see pkg:pypi/yaml@5.4.1", "yes"},
+		{"pypi", "yaml", "Fixed in yaml 5.4.1, see pkg:pypi/yaml@5.4.1", "yes"},
 		{"pypi", "PyYAML", "Code that runs import yaml and calls full_load", "yes"}, // the module, through pypiImports
 		{"pypi", "PyYAML", "processing untrusted YAML files", "unclear"},            // the module, but only as a word
 		{"pypi", "PyYAML", "Upgrade with pip install PyYAML", "yes"},
@@ -597,5 +597,41 @@ func TestFixForAModelLinkedPackage(t *testing.T) {
 	res = run(t, setup{llm: linkLLM("Next.js", no), assets: []match.Asset{pkg("npm", "next", "5.3.10")}}, advisoryFor("Next.js"))
 	if got := f.For(context.Background(), res); got != nil {
 		t.Errorf("fix for a rejected name: %+v", got)
+	}
+}
+
+// A "no" takes an exact-name match out, so its quote passes the same check as
+// a "yes": a word or a few letters any page holds is not a quote of it. The
+// same check guards the breaking-change quotes.
+func TestShortOrPartialQuoteDoesNotBackAnAnswer(t *testing.T) {
+	sources := []Source{{Name: "advisory", Text: "The flaw allows remote attackers to run code in the Acme Java client, not the npm package."}}
+	for quote, want := range map[string]string{
+		"e":                               "unclear",
+		"the":                             "unclear",
+		"allows":                          "unclear",
+		"he flaw allows remote attackers": "unclear", // starts inside a word
+		"the Acme Java client, not the npm package": "no",
+	} {
+		if got, _, note := judgeLink(linkAnswer{ID: 1, SamePackage: "no", Quote: quote}, "npm", "acme", sources); got != want {
+			t.Errorf("no with quote %q: %s (%s), want %s", quote, got, note, want)
+		}
+	}
+	for quote, want := range map[string]bool{"allows": false, "he flaw allows remote attackers": false, "allows remote attackers to run code": true} {
+		if got := quoteIn(quote, sources, "acme"); got != want {
+			t.Errorf("quoteIn(%q) = %v, want %v", quote, got, want)
+		}
+	}
+}
+
+// minQuoteWords is the number every prompt states in quoteLength, and every
+// prompt that asks for a quote states it.
+func TestQuoteLengthMatchesThePrompts(t *testing.T) {
+	if !strings.Contains(quoteLength, " "+[]string{"zero", "one", "two", "three", "four", "five", "six"}[minQuoteWords]+" ") {
+		t.Errorf("quoteLength %q does not state minQuoteWords %d", quoteLength, minQuoteWords)
+	}
+	for name, prompt := range map[string]string{"extract": extractRules, "link": linkSystem, "breaking": breakingSystem, "bounds": boundsSystem, "precondition": preconditionSystem} {
+		if !strings.Contains(prompt, quoteLength) {
+			t.Errorf("the %s prompt does not state %q", name, quoteLength)
+		}
 	}
 }

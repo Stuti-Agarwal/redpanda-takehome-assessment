@@ -21,8 +21,11 @@ func TestBounds(t *testing.T) {
 		f               Facts
 		highest, lowest cve.Priority
 	}{
-		"not in inventory":                       {Facts{KEV: true, Affected: cve.Yes}, cve.P4, cve.P4},
-		"we run a fixed version":                 {Facts{InInventory: true, KEV: true, Affected: cve.No}, cve.P4, cve.P4},
+		"not in inventory":       {Facts{KEV: true, Affected: cve.Yes}, cve.P4, cve.P4},
+		"we run a fixed version": {Facts{InInventory: true, Affected: cve.No}, cve.P4, cve.P4},
+		// The versions can be read wrong; an exploited CVE we hold keeps its ceiling and goes to review.
+		"exploited, versions say fixed":          {Facts{InInventory: true, KEV: true, Affected: cve.No}, cve.P1, cve.P1},
+		"exploited, fixed, test folder only":     {Facts{InInventory: true, KEV: true, Affected: cve.No, Class: Test}, cve.P3, cve.P3},
 		"exploited and we run it":                {Facts{InInventory: true, KEV: true, Affected: cve.Yes}, cve.P1, cve.P1},
 		"exploited, affected unknown":            {Facts{InInventory: true, KEV: true, Affected: cve.Unknown}, cve.P1, cve.P1},
 		"exploited beats a missing precondition": {Facts{InInventory: true, KEV: true, Affected: cve.Yes, Precondition: cve.No}, cve.P1, cve.P1},
@@ -72,6 +75,8 @@ func TestCheck(t *testing.T) {
 	page := []cve.Document{{URL: "https://acme.example/adv"}}
 	noProduct := acme
 	noProduct.Affected = []cve.Affected{{Vendor: "Acme", Product: "n/a"}}
+	django := acme
+	django.Affected = []cve.Affected{{Vendor: "Django Software Foundation", Product: "Django"}}
 	for name, c := range map[string]struct {
 		rec             cve.Record
 		class           cve.AssetClass
@@ -92,8 +97,10 @@ func TestCheck(t *testing.T) {
 		"no advisory page":          {acme, cve.ClassVendorProduct, "Acme Server", 2, 2, nil, Verify, []string{reasonNoAdvisory}},
 		// A review reason wins, and the verify reasons are kept beside it.
 		"review and verify": {acme, cve.ClassUnknown, "Acme Server", 2, 0, nil, Review, []string{reasonNoQuote, reasonUnclassified, reasonNoAdvisory}},
-		// Either name containing the other is the same product.
-		"shorter product name": {acme, cve.ClassVendorProduct, "acme server 5", 2, 2, page, Publish, nil},
+		// Either name containing the other on whole words is the same
+		// product; "go" is not part of "django".
+		"shorter product name":       {acme, cve.ClassVendorProduct, "acme server 5", 2, 2, page, Publish, nil},
+		"a word inside another word": {django, cve.ClassVendorProduct, "go", 2, 2, page, Review, []string{reasonOtherProduct}},
 	} {
 		ext.Product = c.product
 		got, reasons := check(c.rec, c.class, ext, c.claimed, c.backed, nil, c.docs)
@@ -143,6 +150,8 @@ func TestWithMatchChecks(t *testing.T) {
 		"verify becomes review":             {Verify, []string{reasonNoAdvisory}, notRan, noCallPath, Review, unreached},
 		"after an existing review":          {Review, []string{reasonNoQuote}, ran, nameOnlyPkg, Review, reasonNameOnlyPackage},
 		"other vendor's name, after verify": {Verify, []string{reasonNoAdvisory}, ran, otherVendor, Review, nameOnlyReason},
+		"unsettled bound":                   {Publish, nil, Facts{InInventory: true, Affected: cve.Unknown, Unsettled: []string{"affected_ranges[0]"}}, exact, Review, reasonUnsettledBound + "affected_ranges[0]"},
+		"unsettled bound, not ours":         {Publish, nil, Facts{Unsettled: []string{"affected_ranges[0]"}}, cve.Match{}, Publish, ""},
 	} {
 		got, reasons := withMatchChecks(c.action, c.failed, c.f, c.m)
 		if got != c.want {
@@ -303,21 +312,22 @@ func TestClassOf(t *testing.T) {
 		assets []cve.AssetHit
 		want   Class
 	}{
-		"template dir":                 {[]cve.AssetHit{hit("internal/agent/template/uv.lock", cve.Yes)}, Template},
-		"any case, nested":             {[]cve.AssetHit{hit("Examples/a/b/package-lock.json", cve.Unknown)}, Template},
-		"scaffold, samples, templates": {[]cve.AssetHit{hit("scaffold/go.mod", cve.Yes), hit("samples/x/requirements.txt", cve.Yes), hit("templates/go.mod", cve.Yes)}, Template},
-		"repository root":              {[]cve.AssetHit{hit("go.mod", cve.Yes)}, Product},
-		"a word inside a name":         {[]cve.AssetHit{hit("internal/templating/go.mod", cve.Yes), hit("internal/testing/go.mod", cve.Yes)}, Product},
-		"declared, not scanned":        {[]cve.AssetHit{hit("", cve.Yes)}, Product},
-		"image named like a folder":    {[]cve.AssetHit{hit("image:ghcr.io/acme/examples/web@1.0", cve.Yes)}, Product},
-		"also in product code":         {[]cve.AssetHit{hit("template/uv.lock", cve.Yes), hit("go.mod", cve.Unknown)}, Product},
-		"product copy is fixed":        {[]cve.AssetHit{hit("template/uv.lock", cve.Yes), hit("go.mod", cve.No)}, Template},
-		"nothing affected":             {[]cve.AssetHit{hit("template/uv.lock", cve.No)}, Product},
-		"dev dependency":               {[]cve.AssetHit{dev("frontend/package-lock.json")}, Dev},
-		"dev and runtime copies":       {[]cve.AssetHit{dev("frontend/package-lock.json"), hit("go.mod", cve.Yes)}, Product},
-		"test folders, any case":       {[]cve.AssetHit{hit("Tests/go.mod", cve.Yes), hit("a/test/x/package-lock.json", cve.Yes), hit("fixtures/uv.lock", cve.Yes), hit("src/__tests__/package-lock.json", cve.Yes), hit("spec/requirements.txt", cve.Yes)}, Test},
-		"test folder beats template":   {[]cve.AssetHit{hit("examples/app/tests/requirements.txt", cve.Yes)}, Test},
-		"test folder beats dev":        {[]cve.AssetHit{dev("tests/package-lock.json")}, Test},
+		"template dir":                   {[]cve.AssetHit{hit("internal/agent/template/uv.lock", cve.Yes)}, Template},
+		"any case, nested":               {[]cve.AssetHit{hit("Examples/a/b/package-lock.json", cve.Unknown)}, Template},
+		"scaffold, samples, templates":   {[]cve.AssetHit{hit("scaffold/go.mod", cve.Yes), hit("samples/x/requirements.txt", cve.Yes), hit("templates/go.mod", cve.Yes)}, Template},
+		"repository root":                {[]cve.AssetHit{hit("go.mod", cve.Yes)}, Product},
+		"a word inside a name":           {[]cve.AssetHit{hit("internal/templating/go.mod", cve.Yes), hit("internal/testing/go.mod", cve.Yes)}, Product},
+		"declared, not scanned":          {[]cve.AssetHit{hit("", cve.Yes)}, Product},
+		"image named like a folder":      {[]cve.AssetHit{hit("image:ghcr.io/acme/examples/web@1.0", cve.Yes)}, Product},
+		"also in product code":           {[]cve.AssetHit{hit("template/uv.lock", cve.Yes), hit("go.mod", cve.Unknown)}, Product},
+		"product copy is fixed":          {[]cve.AssetHit{hit("template/uv.lock", cve.Yes), hit("go.mod", cve.No)}, Template},
+		"nothing affected: the held one": {[]cve.AssetHit{hit("template/uv.lock", cve.No)}, Template},
+		"nothing affected, product held": {[]cve.AssetHit{hit("template/uv.lock", cve.No), hit("go.mod", cve.No)}, Product},
+		"dev dependency":                 {[]cve.AssetHit{dev("frontend/package-lock.json")}, Dev},
+		"dev and runtime copies":         {[]cve.AssetHit{dev("frontend/package-lock.json"), hit("go.mod", cve.Yes)}, Product},
+		"test folders, any case":         {[]cve.AssetHit{hit("Tests/go.mod", cve.Yes), hit("a/test/x/package-lock.json", cve.Yes), hit("fixtures/uv.lock", cve.Yes), hit("src/__tests__/package-lock.json", cve.Yes), hit("spec/requirements.txt", cve.Yes)}, Test},
+		"test folder beats template":     {[]cve.AssetHit{hit("examples/app/tests/requirements.txt", cve.Yes)}, Test},
+		"test folder beats dev":          {[]cve.AssetHit{dev("tests/package-lock.json")}, Test},
 	} {
 		if got := classOf(c.assets); got != c.want {
 			t.Errorf("%s: classOf = %q, want %q", name, got, c.want)

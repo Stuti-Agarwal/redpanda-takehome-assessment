@@ -17,7 +17,8 @@ import (
 )
 
 // BreakingPromptVersion is the version of the breaking-change prompt and schema.
-const BreakingPromptVersion = "breaking-v2"
+// v3: a quote is minQuoteWords words or more, found on word boundaries.
+const BreakingPromptVersion = "breaking-v3"
 
 //go:embed prompts/breaking.json
 var breakingSchema []byte
@@ -28,7 +29,7 @@ breaking:
 - "yes" if the notes state a change that makes existing users change their code or configuration: a removed or renamed function, option or default, a dropped runtime or language version, a changed format.
 - "no" if the notes show only fixes and additions.
 - "unclear" if the notes do not cover this step or do not say.
-quotes: text copied word for word from the notes that supports the answer. At least one for "yes" or "no".
+quotes: each one unbroken run of ` + quoteLength + ` copied word for word from the notes, supporting the answer. At least one for "yes" or "no".
 must_change: for "yes", one short sentence on what a user has to change; otherwise "".`
 
 type breakingAnswer struct {
@@ -116,10 +117,7 @@ func (p *Pipeline) Breaking(ctx context.Context, cveID string, a cve.AssetHit, t
 		}
 		ans, err = ParseJSON[breakingAnswer](raw)
 		// Every quote must be in the notes, and there must be one.
-		quoted := err == nil && len(ans.Quotes) > 0 && !slices.ContainsFunc(ans.Quotes, func(q string) bool {
-			n := normalizeText(q)
-			return !quoteSaysMore(q, a.Package) || !slices.ContainsFunc(notes, func(s Source) bool { return strings.Contains(normalizeText(s.Text), n) })
-		})
+		quoted := err == nil && len(ans.Quotes) > 0 && !slices.ContainsFunc(ans.Quotes, func(q string) bool { return !quoteIn(q, notes, a.Package) })
 		if !quoted || (ans.Breaking != "yes" && ans.Breaking != "no") {
 			fix.BreakingReasons = append(fix.BreakingReasons, "release notes of "+to+" read; the model's answer was unclear or its quotes are not in them")
 			return fix, nil

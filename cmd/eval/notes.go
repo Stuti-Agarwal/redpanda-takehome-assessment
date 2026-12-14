@@ -63,7 +63,7 @@ func runNotes(ctx context.Context, args []string, out io.Writer) error {
 	if err := json.Unmarshal(b, &file); err != nil {
 		return fmt.Errorf("%s: %w", *path, err)
 	}
-	client := llm.New(config.LLM{BaseURL: *baseURL, Model: *model, APIKey: *apiKey, Timeout: *timeout, MaxTokens: 1024, ReasoningEffort: *effort}, nil)
+	client := llm.New(config.LLM{BaseURL: *baseURL, Model: *model, APIKey: *apiKey, Timeout: *timeout, MaxTokens: maxTokens, ReasoningEffort: *effort}, nil)
 	right, wrong, missed, review := scoreNotes(ctx, client, file.Pages, file.Rows, out)
 	_, _ = fmt.Fprintf(out, "%s on %d rows (%s): %d right; %d with a release not expected (the answer that can clear an asset); %d with some expected releases missing; %d sent to review where a release was expected\n",
 		*model, len(file.Rows), file.Status, right, wrong, missed, review)

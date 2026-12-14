@@ -256,6 +256,20 @@ func TestReads(t *testing.T) {
 		}
 	}
 
+	// A card names the assets not ruled out and the fix version.
+	_, err = s.pool.Exec(ctx, `INSERT INTO triage (cve_id, priority, status, input_hash, prompt_version, version, payload)
+		VALUES ('CVE-2026-10009', 'P1', 'published', 'h', 'v2', 1, $1)`,
+		`{"match":{"assets":[{"name":"billing","affected":"yes"},{"name":"search","affected":"no"},{"name":"edge","affected":"unknown"}]},"remediation":{"action":"bump","to":"1.2.4"}}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d, err := s.Get(ctx, "CVE-2026-10009"); err != nil || strings.Join(d.Assets, ",") != "billing,edge" || d.FixTo != "1.2.4" {
+		t.Errorf("Get: assets %v, fix %q, err %v; want billing,edge and 1.2.4", d.Assets, d.FixTo, err)
+	}
+	if rows, err := s.List(ctx, Filter{Priority: "P2"}); err != nil || len(rows) != 1 || len(rows[0].Assets) != 0 || rows[0].FixTo != "" {
+		t.Errorf("a result without assets or remediation: %+v, %v", rows, err)
+	}
+
 	if _, err := s.Get(ctx, "CVE-2026-99999"); !errors.Is(err, ErrNotFound) {
 		t.Errorf("Get of a missing CVE: %v", err)
 	}

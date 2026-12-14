@@ -2,6 +2,7 @@
 // A script tag inside a rationale or a quote is rendered escaped; a link that is not https is not rendered as a link. The detail page lists asset reach, name-only matches and the answer checks.
 // Security headers are present on every response; every request reaches the store with a deadline; internal errors are not leaked.
 // The board marks a full column with "+", tags each card with its priority and links what it leaves out; the detail page says yes, no or unknown and explains each fix action.
+// Every P1 is in the P1 column whatever its status, tagged with it, and not in the review column; a card names assets and fix version; the detail page shows KEV, CVSS and EPSS; a page's 500 keeps refreshing.
 
 package api
 
@@ -29,7 +30,8 @@ type fakeStore struct {
 	err      error
 	deadline time.Duration // time left on the last request's context
 	gets     int
-	fill     bool // List returns as many rows as the filter allows
+	fill     bool                               // List returns as many rows as the filter allows
+	list     func(store.Filter) []store.Summary // when set, List's rows per filter
 }
 
 func (f *fakeStore) note(ctx context.Context) {
@@ -41,6 +43,9 @@ func (f *fakeStore) note(ctx context.Context) {
 func (f *fakeStore) List(ctx context.Context, fl store.Filter) ([]store.Summary, error) {
 	f.note(ctx)
 	f.filters = append(f.filters, fl)
+	if f.list != nil {
+		return f.list(fl), f.err
+	}
 	if f.fill {
 		return slices.Repeat([]store.Summary{f.detail.Summary}, fl.Limit), f.err
 	}
@@ -359,5 +364,83 @@ func TestDetailExplainsTheVerdict(t *testing.T) {
 		if !strings.Contains(body, "In inventory: no · affected: unknown · precondition met: unknown") {
 			t.Errorf("%s: an empty match is not shown as no and unknown", action)
 		}
+	}
+}
+
+// A P1 waiting for review or whose extraction failed is in the P1 column,
+// tagged with its status, and the review column leaves P1 out, so a review
+// P1 cannot sink under newer P2-P4 reviews.
+func TestBoardShowsEveryP1(t *testing.T) {
+	p1Review := store.Summary{CVEID: "CVE-2026-10011", Priority: "P1", Status: "review"}
+	p1Failed := store.Summary{CVEID: "CVE-2026-10012", Priority: "P1", Status: "extraction_failed", Assets: []string{"billing", "edge"}, FixTo: "1.2.4"}
+	p2Review := store.Summary{CVEID: "CVE-2026-10013", Priority: "P2", Status: "review"}
+	s := &fakeStore{list: func(f store.Filter) []store.Summary {
+		switch {
+		case f.Priority == "P1" && f.Status == "":
+			return []store.Summary{p1Review, p1Failed}
+		case f.Status == "review":
+			return []store.Summary{p1Review, p2Review}
+		}
+		return nil
+	}}
+	_, body := get(t, s, "/")
+	sections := strings.Split(body, "<section>")
+	if len(sections) != 4 {
+		t.Fatalf("%d columns, want 3", len(sections)-1)
+	}
+	p1, review := sections[1], sections[3]
+	for _, want := range []string{
+		"P1: patch now (2)",
+		`CVE-2026-10011</a> <span class="tag">P1</span> <span class="tag">review</span>`,
+		`CVE-2026-10012</a> <span class="tag">P1</span> <span class="tag">extraction_failed</span>`,
+		"Affects billing, edge · fix version 1.2.4",
+	} {
+		if !strings.Contains(p1, want) {
+			t.Errorf("P1 column lacks %s", want)
+		}
+	}
+	if strings.Contains(review, "CVE-2026-10011") || !strings.Contains(review, "Needs review (1)") || !strings.Contains(review, "CVE-2026-10013") {
+		t.Errorf("review column should hold the P2 only:\n%s", review)
+	}
+}
+
+// The detail page says why a CVE is P1: the KEV listing and the CVSS and
+// EPSS the rules used, and says so when EPSS is unknown.
+func TestDetailShowsSignals(t *testing.T) {
+	s := hostile()
+	var res cve.Result
+	if err := json.Unmarshal(s.detail.Payload, &res); err != nil {
+		t.Fatal(err)
+	}
+	res.Signals = cve.Signals{CVSSScore: 9.8, CVSSVersion: "3.1", EPSS: 0.42}
+	s.detail.Payload, _ = json.Marshal(res)
+	_, body := get(t, s, "/cve/CVE-2026-10001")
+	for _, want := range []string{`<span class="tag">exploited</span>`, "On CISA's known-exploited list · CVSS 9.8 (3.1) · EPSS 0.42"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("page lacks %s", want)
+		}
+	}
+	res.Signals = cve.Signals{EPSSUnavailable: true}
+	s.detail.Payload, _ = json.Marshal(res)
+	_, body = get(t, s, "/cve/CVE-2026-10001")
+	if !strings.Contains(body, "CVSS not stated · EPSS unknown (lookup failed)") {
+		t.Error("missing CVSS and unknown EPSS are not said")
+	}
+}
+
+// A page's 500 is HTML that keeps the board's refresh, so an open board comes
+// back by itself after a database outage; the JSON API stays JSON.
+func TestPageErrorKeepsRefreshing(t *testing.T) {
+	s := hostile()
+	s.err = errors.New("connection refused")
+	for _, target := range []string{"/", "/cve/CVE-2026-10001"} {
+		resp, body := get(t, s, target)
+		if resp.StatusCode != http.StatusInternalServerError || !strings.HasPrefix(resp.Header.Get("Content-Type"), "text/html") ||
+			!strings.Contains(body, `<meta http-equiv="refresh" content="5">`) {
+			t.Errorf("%s: status %d, type %s, body %s", target, resp.StatusCode, resp.Header.Get("Content-Type"), body)
+		}
+	}
+	if resp, _ := get(t, s, "/api/cves"); !strings.HasPrefix(resp.Header.Get("Content-Type"), "application/json") {
+		t.Errorf("/api/cves 500 is %s, want JSON", resp.Header.Get("Content-Type"))
 	}
 }

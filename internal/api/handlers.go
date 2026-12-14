@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -50,7 +51,9 @@ type column struct {
 	Full bool
 }
 
-// index serves the board: P1 and P2 columns and the review queue.
+// index serves the board: P1 and P2 columns and the review queue. The P1
+// column holds every P1 whatever its status, so a P1 waiting for review or
+// whose extraction failed is never hidden; the review queue leaves P1 out.
 func (s *server) index(w http.ResponseWriter, r *http.Request) {
 	// Rows per board column. shortcut: not measured, revisit if a column
 	// fills; the JSON API returns up to store.MaxLimit.
@@ -59,7 +62,7 @@ func (s *server) index(w http.ResponseWriter, r *http.Request) {
 		title  string
 		filter store.Filter
 	}{
-		{"P1: patch now", store.Filter{Priority: "P1", Status: "published", Limit: columnLimit}},
+		{"P1: patch now", store.Filter{Priority: "P1", Limit: columnLimit}},
 		{"P2: patch this cycle", store.Filter{Priority: "P2", Status: "published", Limit: columnLimit}},
 		{"Needs review", store.Filter{Status: "review", Limit: columnLimit}},
 	}
@@ -70,9 +73,15 @@ func (s *server) index(w http.ResponseWriter, r *http.Request) {
 			s.fail(w, r, err)
 			return
 		}
-		board = append(board, column{Title: c.title, Rows: rows, Full: len(rows) == c.filter.Limit})
+		full := len(rows) == c.filter.Limit
+		if c.filter.Priority == "" {
+			// shortcut: P1 rows are dropped after the query, so the review column can show fewer
+			// than columnLimit while more reviews exist (still marked +); filter in SQL if that bites.
+			rows = slices.DeleteFunc(rows, func(r store.Summary) bool { return r.Priority == "P1" })
+		}
+		board = append(board, column{Title: c.title, Rows: rows, Full: full})
 	}
-	s.render(w, "index.html", board)
+	s.render(w, http.StatusOK, "index.html", board)
 }
 
 // detail serves the evidence view for one CVE.
@@ -86,7 +95,7 @@ func (s *server) detail(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, fmt.Errorf("decode stored result for %s: %w", d.CVEID, err))
 		return
 	}
-	s.render(w, "detail.html", map[string]any{
+	s.render(w, http.StatusOK, "detail.html", map[string]any{
 		"Summary": d.Summary,
 		"Result":  res,
 		"History": history,
@@ -126,14 +135,20 @@ func (s *server) load(w http.ResponseWriter, r *http.Request) (store.Detail, []s
 }
 
 // fail logs the real error and returns a generic one, so database details
-// never reach a client.
+// never reach a client. A page gets an HTML error that keeps refreshing, so
+// an open board recovers by itself once the database is back.
 func (s *server) fail(w http.ResponseWriter, r *http.Request, err error) {
 	s.log.Error("request failed", "path", r.URL.Path, "err", err)
-	writeError(w, http.StatusInternalServerError, "internal error")
+	if strings.HasPrefix(r.URL.Path, "/api/") {
+		writeError(w, http.StatusInternalServerError, "internal error")
+		return
+	}
+	s.render(w, http.StatusInternalServerError, "error.html", nil)
 }
 
-func (s *server) render(w http.ResponseWriter, name string, data any) {
+func (s *server) render(w http.ResponseWriter, status int, name string, data any) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.WriteHeader(status)
 	if err := s.pages.ExecuteTemplate(w, name, data); err != nil {
 		// Headers are already sent, so all that is left is to record it.
 		s.log.Error("render failed", "template", name, "err", err)

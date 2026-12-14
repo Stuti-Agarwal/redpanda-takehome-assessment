@@ -1,5 +1,5 @@
 {{/*
-  One CVE: decision and rationale, why it needs review, which checks failed and the checks run on the model's answer (single mode), extraction fields with their evidence quotes, match, remediation and priority history.
+  One CVE: priority, status and exploited tags with the KEV, CVSS and EPSS signals, decision and rationale, why it needs review, which checks failed and the checks run on the model's answer (single mode), extraction fields with their evidence quotes, match, remediation and priority history.
   Advisory links are https only with rel="noopener noreferrer".
   Every value is escaped by html/template; quotes and rationales are untrusted text.
   Each fix action is explained by one fixed line written here, never by the model.
@@ -14,7 +14,8 @@
 </head>
 <body>
   <p><a href="/">← Board</a></p>
-  <h1>{{.Summary.CVEID}} <span class="tag">{{.Summary.Priority}}</span> <span class="tag">{{.Summary.Status}}</span></h1>
+  <h1>{{.Summary.CVEID}} <span class="tag">{{.Summary.Priority}}</span> <span class="tag">{{.Summary.Status}}</span>{{if .Summary.KEV}} <span class="tag">exploited</span>{{end}}</h1>
+  {{with .Result.Signals}}<p class="meta">{{if $.Summary.KEV}}On CISA's known-exploited list · {{end}}CVSS {{if .CVSSScore}}{{.CVSSScore}} ({{.CVSSVersion}}){{else}}not stated{{end}} · EPSS {{if .EPSSUnavailable}}unknown (lookup failed){{else}}{{.EPSS}}{{end}}</p>{{end}}
   <p>{{.Result.Decision.Rationale}}</p>
   {{with .Result.ReviewReason}}<p>Needs review: {{.}}</p>{{end}}
   {{with .Result.FailedChecks}}<p class="meta">Failed checks: {{range $i, $c := .}}{{if $i}}; {{end}}{{$c}}{{end}}</p>{{end}}

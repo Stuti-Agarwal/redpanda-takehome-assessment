@@ -1,0 +1,18 @@
+{{/*
+  The page a board or detail request gets when the database or a decode fails: no details, and the same 5-second
+  refresh as the board, so an open tab comes back by itself once the cause is fixed.
+*/}}
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="refresh" content="5">
+  <title>CVE exposure triage: unavailable</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <h1>CVE exposure triage</h1>
+  <p>The board cannot read its data right now. This page tries again every 5 seconds. <code>make ps</code> and <code>docker-compose logs api</code> show why.</p>
+</body>
+</html>

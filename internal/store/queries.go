@@ -31,14 +31,18 @@ type Filter struct {
 
 // Summary is one row of the board.
 type Summary struct {
-	CVEID        string    `json:"cve_id"`
-	Priority     string    `json:"priority"`
-	Status       string    `json:"status"`
-	KEV          bool      `json:"kev"`
-	Product      string    `json:"product"`
-	Rationale    string    `json:"rationale"`
-	ReviewReason string    `json:"review_reason,omitempty"`
-	UpdatedAt    time.Time `json:"updated_at"`
+	CVEID        string `json:"cve_id"`
+	Priority     string `json:"priority"`
+	Status       string `json:"status"`
+	KEV          bool   `json:"kev"`
+	Product      string `json:"product"`
+	Rationale    string `json:"rationale"`
+	ReviewReason string `json:"review_reason,omitempty"`
+	// Assets are the inventory assets not ruled out (affected yes or
+	// unknown); FixTo is the version the remediation moves to, if any.
+	Assets    []string  `json:"assets"`
+	FixTo     string    `json:"fix_to,omitempty"`
+	UpdatedAt time.Time `json:"updated_at"`
 }
 
 // Detail is one CVE with its full result payload.
@@ -59,6 +63,8 @@ const summaryColumns = `cve_id, priority, status, kev,
 	coalesce(payload #>> '{extraction,product}', ''),
 	coalesce(payload #>> '{decision,rationale}', ''),
 	coalesce(payload ->> 'review_reason', ''),
+	jsonb_path_query_array(payload, '$.match.assets[*] ? (@.affected != "no").name'),
+	coalesce(payload #>> '{remediation,to}', ''),
 	updated_at`
 
 // listQuery is List's statement: $1 priority, $2 status, $3 since, $4 limit.
@@ -84,7 +90,7 @@ func (s *Store) List(ctx context.Context, f Filter) ([]Summary, error) {
 	}
 	out, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (Summary, error) {
 		var sm Summary
-		err := row.Scan(&sm.CVEID, &sm.Priority, &sm.Status, &sm.KEV, &sm.Product, &sm.Rationale, &sm.ReviewReason, &sm.UpdatedAt)
+		err := row.Scan(&sm.CVEID, &sm.Priority, &sm.Status, &sm.KEV, &sm.Product, &sm.Rationale, &sm.ReviewReason, &sm.Assets, &sm.FixTo, &sm.UpdatedAt)
 		return sm, err
 	})
 	if err != nil {
@@ -97,7 +103,7 @@ func (s *Store) List(ctx context.Context, f Filter) ([]Summary, error) {
 func (s *Store) Get(ctx context.Context, id string) (Detail, error) {
 	var d Detail
 	err := s.pool.QueryRow(ctx, `SELECT `+summaryColumns+`, payload FROM triage WHERE cve_id = $1`, id).
-		Scan(&d.CVEID, &d.Priority, &d.Status, &d.KEV, &d.Product, &d.Rationale, &d.ReviewReason, &d.UpdatedAt, &d.Payload)
+		Scan(&d.CVEID, &d.Priority, &d.Status, &d.KEV, &d.Product, &d.Rationale, &d.ReviewReason, &d.Assets, &d.FixTo, &d.UpdatedAt, &d.Payload)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Detail{}, ErrNotFound
 	}

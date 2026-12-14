@@ -82,6 +82,19 @@ func TestReportSaysWhenLabelsAreDraft(t *testing.T) {
 	}
 }
 
+func TestAccuracyNeedsEnoughScoredRows(t *testing.T) {
+	// The bar is on the rows this run scores, not on the whole file: a
+	// -split or -only run below it prints no accuracy.
+	for _, n := range []int{minScored - 1, minScored} {
+		var out bytes.Buffer
+		r := report{scored: n, right: map[string]int{}}
+		r.withhold(&out)
+		if withheld := r.right == nil; withheld != (n < minScored) {
+			t.Errorf("%d rows: withheld=%v, out %q", n, withheld, out.String())
+		}
+	}
+}
+
 func TestLabelsFileMatchesTheSeedData(t *testing.T) {
 	// Every labelled CVE must exist in the recorded data, or a run fails late.
 	// This also keeps the projection honest on the two facts the rules use.

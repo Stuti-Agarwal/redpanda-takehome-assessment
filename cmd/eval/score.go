@@ -201,6 +201,15 @@ func score(labels []label, got map[string]outcome) report {
 	return r
 }
 
+// withhold drops the accuracy of a run that scores too few rows to quote,
+// whatever -split or -only chose; the counts and mismatches still print.
+func (r *report) withhold(out io.Writer) {
+	if r.scored < minScored {
+		fmt.Fprintf(out, "\nNO ACCURACY PRINTED: this run scores %d rows and %d are needed.\n", r.scored, minScored)
+		r.right = nil
+	}
+}
+
 // print writes the report. While the labels are a draft every run says so
 // before any number, so a figure cannot be quoted without the caveat.
 func (r report) print(w io.Writer, status string) {
@@ -382,10 +391,7 @@ func runScore(ctx context.Context, args []string, out io.Writer) error {
 		}
 	}
 	r := score(rows, got)
-	if scored < minScored {
-		fmt.Fprintf(out, "\nNO ACCURACY PRINTED: the label file holds %d scored rows and %d are needed.\n", scored, minScored)
-		r.right = nil
-	}
+	r.withhold(out)
 	r.print(out, lf.Status)
 
 	// Where the checks sent each row, and accuracy on the published rows

@@ -35,6 +35,11 @@ type Handler struct {
 	Topics   Topics
 	Metrics  *ops.Metrics
 	Log      *slog.Logger
+	// Versions, when set, gives the stored result's version for a CVE (0 when
+	// none). A record older than it is skipped before the pipeline runs.
+	Versions interface {
+		Version(ctx context.Context, id string) (int64, error)
+	}
 	// Fix, when set, proposes a manifest change for a result (the optional
 	// dry-run fix). Nil means the feature is off.
 	Fix func(ctx context.Context, res cve.Result) *cve.Fix
@@ -46,6 +51,24 @@ func (h *Handler) Handle(ctx context.Context, in *kgo.Record) ([]*kgo.Record, er
 	if err != nil {
 		// Retrying cannot fix a record that does not parse.
 		return nil, retry.Permanent(err)
+	}
+	if h.Versions != nil {
+		stored, err := h.Versions.Version(ctx, rec.ID)
+		if err != nil {
+			return nil, err
+		}
+		// The sink's guard (sink_results.yaml: triage.version <= EXCLUDED.version)
+		// would drop this result; deciding it here saves the model calls when
+		// a lane is replayed from the start. The sink keeps the guard for races.
+		if stored > rec.Version {
+			if h.Metrics != nil {
+				h.Metrics.StaleSkips.Inc()
+			}
+			if h.Log != nil {
+				h.Log.Debug("older than the stored result, skipped", "cve", rec.ID, "version", rec.Version, "stored", stored)
+			}
+			return nil, nil
+		}
 	}
 	res, skip, err := h.Pipeline.Run(ctx, rec)
 	if err != nil {

@@ -80,7 +80,7 @@ test-go:
 	go test -race -count=1 ./...
 
 test-connect: inventory
-	$(CONNECT) test /c/tests/enrich_route_test.yaml /c/tests/sink_results_test.yaml /c/tests/retriage_test.yaml /c/tests/replay_dlq_test.yaml /c/tests/resend_test.yaml
+	$(CONNECT) test /c/tests/enrich_route_test.yaml /c/tests/sink_results_test.yaml /c/tests/retriage_test.yaml /c/tests/sink_alerts_test.yaml /c/tests/replay_dlq_test.yaml /c/tests/resend_test.yaml
 
 lint: inventory
 	@test -z "$$(gofmt -l .)" || (gofmt -l . && exit 1)
@@ -96,8 +96,12 @@ model-text:
 	LLM_MODEL=gemma4:e4b-it-q4_K_M-text sh scripts/model-pull.sh
 
 # Copies every record in triage.dlq back to the topic it came from. Run it once the cause is fixed.
+# REPLAY_START_MS is the start in milliseconds, read by Connect inside the container just before the run: macOS `date`
+# has no milliseconds, and whole seconds either stop the replay on a dead letter written earlier in the start second
+# (rounded down) or copy again a record that fails again before that second ends (rounded up).
 replay-dlq:
-	$(COMPOSE) run --rm --no-deps -e REPLAY_START_MS=$$(date +%s)000 $(if $(REPLAY_IDLE_TIMEOUT),-e REPLAY_IDLE_TIMEOUT=$(REPLAY_IDLE_TIMEOUT)) --entrypoint /redpanda-connect connect run /connect/tools/replay_dlq.yaml
+	$(COMPOSE) run --rm --no-deps $(if $(REPLAY_IDLE_TIMEOUT),-e REPLAY_IDLE_TIMEOUT=$(REPLAY_IDLE_TIMEOUT)) --entrypoint /bin/sh connect -c \
+		'REPLAY_START_MS=$$(echo | /redpanda-connect blobl "root = now().ts_unix_milli()") && export REPLAY_START_MS && exec /redpanda-connect run /connect/tools/replay_dlq.yaml'
 
 # After an inventory change (a new scan loaded, an asset added or upgraded): sends every stored CVE back as it was triaged, and every
 # other CVE in cve.raw back through enrich_route. The worker re-runs the model only where the inventory matches changed; see connect/tools/resend.yaml.

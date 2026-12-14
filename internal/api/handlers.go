@@ -1,5 +1,5 @@
 // list, get, index and detail handlers.
-// parseFilter validates priority, status, since and limit; a bad CVE ID is a 400.
+// parseFilter validates priority, status, since, before and limit; a bad CVE ID is a 400.
 // writeJSON and writeError keep response shapes uniform.
 
 package api
@@ -18,7 +18,8 @@ import (
 	"cvetriage/internal/store"
 )
 
-// list serves GET /api/cves?priority=&status=&since=&limit=.
+// list serves GET /api/cves?priority=&status=&since=&before=&limit=, newest
+// first; before=<the last row's updated_at>,<its cve_id> gives the next page.
 func (s *server) list(w http.ResponseWriter, r *http.Request) {
 	f, err := parseFilter(r.URL.Query())
 	if err != nil {
@@ -50,7 +51,9 @@ type column struct {
 	Full bool
 }
 
-// index serves the board: P1 and P2 columns and the review queue.
+// index serves the board: P1 and P2 columns and the review queue. The P1
+// column holds every P1 whatever its status, so a P1 waiting for review or
+// whose extraction failed is never hidden; the review queue leaves P1 out.
 func (s *server) index(w http.ResponseWriter, r *http.Request) {
 	// Rows per board column. shortcut: not measured, revisit if a column
 	// fills; the JSON API returns up to store.MaxLimit.
@@ -59,9 +62,10 @@ func (s *server) index(w http.ResponseWriter, r *http.Request) {
 		title  string
 		filter store.Filter
 	}{
-		{"P1: patch now", store.Filter{Priority: "P1", Status: "published", Limit: columnLimit}},
+		// Not "patch now": a card tagged with a status other than published is a P1 still in review.
+		{"P1", store.Filter{Priority: "P1", Limit: columnLimit}},
 		{"P2: patch this cycle", store.Filter{Priority: "P2", Status: "published", Limit: columnLimit}},
-		{"Needs review", store.Filter{Status: "review", Limit: columnLimit}},
+		{"Needs review", store.Filter{Status: "review", NotPriority: "P1", Limit: columnLimit}},
 	}
 	board := make([]column, 0, len(columns))
 	for _, c := range columns {
@@ -165,6 +169,15 @@ func parseFilter(q url.Values) (store.Filter, error) {
 			return f, errors.New("since must be an RFC 3339 timestamp")
 		}
 		f.Since = t
+	}
+	if v := q.Get("before"); v != "" {
+		ts, id, _ := strings.Cut(v, ",")
+		t, err := time.Parse(time.RFC3339, ts)
+		id = strings.ToUpper(id)
+		if err != nil || !cve.ValidID(id) {
+			return f, errors.New("before must be the last row's updated_at and cve_id, as <RFC 3339 timestamp>,<CVE id>")
+		}
+		f.Before, f.BeforeID = t, id
 	}
 	if v := q.Get("limit"); v != "" {
 		n, err := strconv.Atoi(v)

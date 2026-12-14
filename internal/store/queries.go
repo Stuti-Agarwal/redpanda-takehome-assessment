@@ -1,5 +1,5 @@
 // List, Get and History for the API, with parameterised SQL and a capped limit.
-// Listed implements triage.KEV; Prior implements triage.Seen.
+// Listed implements triage.KEV; Prior implements triage.Seen; Version is the worker's stale-record check.
 // Maps rows to small structs; no business rules.
 
 package store
@@ -23,9 +23,15 @@ const MaxLimit = 200
 
 // Filter narrows List. Zero values mean "no filter".
 type Filter struct {
-	Priority string
-	Status   string
-	Since    time.Time
+	Priority    string
+	NotPriority string // leaves this priority out
+	Status      string
+	Since       time.Time
+	// Before and BeforeID page back: the next page starts below the last
+	// row's (updated_at, cve_id), so rows stored in the same microsecond are
+	// split by cve_id instead of skipped.
+	Before   time.Time
+	BeforeID string
 	Limit    int
 }
 
@@ -38,6 +44,8 @@ type Summary struct {
 	Product      string    `json:"product"`
 	Rationale    string    `json:"rationale"`
 	ReviewReason string    `json:"review_reason,omitempty"`
+	Assets       []string  `json:"assets,omitempty"` // inventory assets not ruled out (affected yes or unknown)
+	FixTo        string    `json:"fix_to,omitempty"` // the version the remediation moves to
 	UpdatedAt    time.Time `json:"updated_at"`
 }
 
@@ -59,16 +67,21 @@ const summaryColumns = `cve_id, priority, status, kev,
 	coalesce(payload #>> '{extraction,product}', ''),
 	coalesce(payload #>> '{decision,rationale}', ''),
 	coalesce(payload ->> 'review_reason', ''),
+	jsonb_path_query_array(payload, '$.match.assets[*] ? (@.affected != "no").name'),
+	coalesce(payload #>> '{remediation,to}', ''),
 	updated_at`
 
-// listQuery is List's statement: $1 priority, $2 status, $3 since, $4 limit.
+// listQuery is List's statement: $1 priority, $2 status, $3 since, $4 limit,
+// $5 and $6 the page cursor (updated_at, cve_id), $7 a priority to leave out.
 const listQuery = `
 		SELECT ` + summaryColumns + `
 		FROM triage
 		WHERE ($1 = '' OR priority = $1)
 		  AND ($2 = '' OR status = $2)
 		  AND updated_at >= $3
-		ORDER BY updated_at DESC
+		  AND ($5::timestamptz IS NULL OR (updated_at, cve_id) < ($5, $6))
+		  AND ($7 = '' OR priority <> $7)
+		ORDER BY updated_at DESC, cve_id DESC
 		LIMIT $4`
 
 // List returns triage rows, newest first. Empty filter fields are ignored by
@@ -78,13 +91,17 @@ func (s *Store) List(ctx context.Context, f Filter) ([]Summary, error) {
 	if limit <= 0 || limit > MaxLimit {
 		limit = MaxLimit
 	}
-	rows, err := s.pool.Query(ctx, listQuery, f.Priority, f.Status, f.Since, limit)
+	var before any // nil: no upper bound
+	if !f.Before.IsZero() {
+		before = f.Before
+	}
+	rows, err := s.pool.Query(ctx, listQuery, f.Priority, f.Status, f.Since, limit, before, f.BeforeID, f.NotPriority)
 	if err != nil {
 		return nil, fmt.Errorf("list triage: %w", err)
 	}
 	out, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (Summary, error) {
 		var sm Summary
-		err := row.Scan(&sm.CVEID, &sm.Priority, &sm.Status, &sm.KEV, &sm.Product, &sm.Rationale, &sm.ReviewReason, &sm.UpdatedAt)
+		err := row.Scan(&sm.CVEID, &sm.Priority, &sm.Status, &sm.KEV, &sm.Product, &sm.Rationale, &sm.ReviewReason, &sm.Assets, &sm.FixTo, &sm.UpdatedAt)
 		return sm, err
 	})
 	if err != nil {
@@ -97,7 +114,7 @@ func (s *Store) List(ctx context.Context, f Filter) ([]Summary, error) {
 func (s *Store) Get(ctx context.Context, id string) (Detail, error) {
 	var d Detail
 	err := s.pool.QueryRow(ctx, `SELECT `+summaryColumns+`, payload FROM triage WHERE cve_id = $1`, id).
-		Scan(&d.CVEID, &d.Priority, &d.Status, &d.KEV, &d.Product, &d.Rationale, &d.ReviewReason, &d.UpdatedAt, &d.Payload)
+		Scan(&d.CVEID, &d.Priority, &d.Status, &d.KEV, &d.Product, &d.Rationale, &d.ReviewReason, &d.Assets, &d.FixTo, &d.UpdatedAt, &d.Payload)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Detail{}, ErrNotFound
 	}
@@ -162,4 +179,20 @@ func (s *Store) Prior(ctx context.Context, id string) (inputHash, promptVersion,
 		return "", "", "", "", fmt.Errorf("prior lookup %s: %w", id, err)
 	}
 	return inputHash, promptVersion, model, priority, nil
+}
+
+// Version returns the stored result's version for a CVE, or 0 when there is
+// none. Versions are never negative, so 0 is older than any record.
+func (s *Store) Version(ctx context.Context, id string) (int64, error) {
+	ctx, cancel := context.WithTimeout(ctx, queryTimeout)
+	defer cancel()
+	var v int64
+	err := s.pool.QueryRow(ctx, `SELECT version FROM triage WHERE cve_id = $1`, id).Scan(&v)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, fmt.Errorf("version lookup %s: %w", id, err)
+	}
+	return v, nil
 }

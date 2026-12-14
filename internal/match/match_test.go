@@ -32,6 +32,8 @@ func TestCompare(t *testing.T) {
 		{"build-7", "9.1", 0, false},
 		{"", "1.0", 0, false},
 		{"1..2", "1.2", 0, false},
+		{"20.10.7+incompatible", "25.0.2+incompatible", -1, true}, // build metadata never orders (semver §10)
+		{"1.0.0+build.1", "1.0.0", 0, true},
 	} {
 		got, ok := Compare(c.a, c.b)
 		if got != c.want || ok != c.ok {
@@ -156,6 +158,10 @@ func TestRemediate(t *testing.T) {
 			&cve.Remediation{Action: cve.ActionBump, From: "0.13.2", To: "0.14.4-rc.1"}},
 		"fix cannot be compared: upgrade to the first listed": {hit("5.3.10"), []string{"hotfix-2024"}, cve.ClassVendorProduct,
 			&cve.Remediation{Action: cve.ActionUpgrade, From: "5.3.10", To: "hotfix-2024", Workaround: "disable the plugin"}},
+		"the release beats its own candidate": {hit("1.2.3"), []string{"1.2.4-rc1", "1.2.4"}, cve.ClassOSSPackage,
+			&cve.Remediation{Action: cve.ActionBump, From: "1.2.3", To: "1.2.4"}},
+		"a Go +incompatible fix compares": {hit("20.10.7"), []string{"20.10.11+incompatible"}, cve.ClassOSSPackage,
+			&cve.Remediation{Action: cve.ActionBump, From: "20.10.7", To: "20.10.11+incompatible"}},
 		"not in inventory: nothing":              {cve.Match{}, []string{"9.9"}, cve.ClassOSSPackage, nil},
 		"in inventory but not affected: nothing": {cve.Match{InInventory: true, Affected: cve.No}, []string{"9.9"}, cve.ClassOSSPackage, nil},
 	} {

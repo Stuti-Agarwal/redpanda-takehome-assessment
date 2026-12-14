@@ -135,8 +135,15 @@ func bumpLine(kind, line, pkg, from, to string) (next string, hit bool) {
 		if m == nil {
 			return "", false
 		}
-		if m[2] != from {
+		// The inventory stores a version without "+incompatible" and OSV may
+		// add it to the fix, so compare without it and keep the line's own form.
+		v, inc := strings.CutSuffix(m[2], "+incompatible")
+		if v != strings.TrimSuffix(from, "+incompatible") {
 			return "", true
+		}
+		to = strings.TrimSuffix(to, "+incompatible")
+		if inc {
+			to += "+incompatible"
 		}
 		return m[1] + to + m[3], true
 	case "package.json":

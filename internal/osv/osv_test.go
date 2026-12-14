@@ -279,3 +279,22 @@ func TestIndex(t *testing.T) {
 		t.Error("missing file: no error")
 	}
 }
+
+// The release wins over its own candidate in either order, and a Go
+// "+incompatible" fix compares instead of being dropped.
+func TestNewVulnFixPick(t *testing.T) {
+	for _, c := range []struct{ eco, version, events, want string }{
+		{"npm", "1.2.3", `{"fixed":"1.2.4-rc1"},{"fixed":"1.2.4"}`, "1.2.4"},
+		{"npm", "1.2.3", `{"fixed":"1.2.4"},{"fixed":"1.2.4-rc1"}`, "1.2.4"},
+		{"Go", "20.10.7", `{"fixed":"20.10.11+incompatible"}`, "20.10.11+incompatible"},
+	} {
+		var adv Advisory
+		doc := `{"id":"X","affected":[{"package":{"ecosystem":"` + c.eco + `","name":"p"},"ranges":[{"type":"ECOSYSTEM","events":[{"introduced":"0"},` + c.events + `]}]}]}`
+		if err := json.Unmarshal([]byte(doc), &adv); err != nil {
+			t.Fatal(err)
+		}
+		if v := NewVuln(match.Asset{Package: "p", Version: c.version}, Package{c.eco, "p", c.version}, adv); v.Fixed != c.want {
+			t.Errorf("%s %s: fixed %q, want %q", c.eco, c.events, v.Fixed, c.want)
+		}
+	}
+}

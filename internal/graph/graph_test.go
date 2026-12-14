@@ -262,6 +262,33 @@ func TestQueries(t *testing.T) {
 	}
 }
 
+// A stored row whose attrs do not decode is an error, not an answer with "no
+// fix" or "no owner" in it.
+func TestCorruptAttrs(t *testing.T) {
+	s := open(t)
+	ctx := context.Background()
+	for _, c := range []struct{ name, update string }{
+		{"fix on the AFFECTS edge", `UPDATE edges SET attrs = '{"fixed": 1}' WHERE kind = 'AFFECTS'`},
+		{"repository owner", `UPDATE nodes SET attrs = '{"owner": 1}' WHERE key = 'repo:payments'`},
+	} {
+		load(t, s, fixture())
+		if _, err := s.Pool.Exec(ctx, c.update); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := s.BlastRadius(ctx, "CVE-2021-38561"); err == nil {
+			t.Errorf("%s: blast radius gave %+v, want an error", c.name, got)
+		}
+	}
+	// The first case's edge, as OpenCVEs reads it.
+	load(t, s, fixture())
+	if _, err := s.Pool.Exec(ctx, `UPDATE edges SET attrs = '{"fixed": 1}' WHERE kind = 'AFFECTS'`); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s.OpenCVEs(ctx, "payments"); err == nil {
+		t.Errorf("open CVEs gave %+v, want an error", got)
+	}
+}
+
 // A load replaces each source's rows and deletes the rows of a source it no
 // longer lists; an edge two sources hold is walked once.
 func TestLoadFollowsTheConfig(t *testing.T) {
@@ -403,7 +430,7 @@ func TestWordKeysAgree(t *testing.T) {
 	for _, k := range Keys(assets, aliases, nil) {
 		keys[k] = true
 	}
-	words := regexp.MustCompile(`[a-z0-9]+`)
+	words := regexp.MustCompile(`[\p{L}\p{Nd}]+`) // as enrich_route splits a product into words
 	for _, c := range []struct {
 		vendor, product string
 		want            bool
@@ -422,10 +449,81 @@ func TestWordKeysAgree(t *testing.T) {
 		cands, _ := inv.Candidates([]string{c.vendor}, c.product)
 		router := false
 		for _, w := range words.FindAllString(strings.ToLower(c.product), -1) {
-			router = router || keys[[2]string{"word", notKey.ReplaceAllString(strings.ToLower(c.vendor), "") + "/" + w}]
+			router = router || keys[[2]string{"word", routerKey(c.vendor) + "/" + w}]
 		}
 		if (len(cands) > 0) != c.want || router != c.want {
 			t.Errorf("%s / %s: worker %d candidates, router %v, want %v", c.vendor, c.product, len(cands), router, c.want)
+		}
+	}
+}
+
+// The router (the vendor, product and prefix keys, looked up with the names
+// enrich_route cleans) and the worker (match.Inventory.Normalize and Lookup)
+// must read every spelling in the alias table of seed/infrastructure.json
+// alike: "Red Hat, Inc." is a vendor we buy from, and "Grafana OSS" a
+// product we run, on both sides.
+func TestAliasKeysAgree(t *testing.T) {
+	b, err := os.ReadFile("../../seed/infrastructure.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var f struct {
+		Assets  []match.Asset     `json:"assets"`
+		Aliases map[string]string `json:"aliases"`
+	}
+	if err := json.Unmarshal(b, &f); err != nil {
+		t.Fatal(err)
+	}
+	// Names with letters outside ASCII, as CNAs write them in NVD's affected
+	// data (Wärtsilä, in the 5 to 12 December 2026 change files): an asset
+	// named so, and an alias so spelled for an asset named in ASCII.
+	f.Assets = append(f.Assets, match.Asset{Name: "zurich-suite", Vendor: "Zürich Soft", Product: "Zürich Suite Server"},
+		match.Asset{Name: "npl", Vendor: "Wartsila", Product: "Navi-Planner"})
+	f.Aliases["wärtsilä"] = "wartsila"
+	f.Aliases["zürichsoftag"] = "zürichsoft"
+	inv, err := match.New(f.Assets, f.Aliases)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keys := map[[2]string]bool{}
+	for _, k := range Keys(f.Assets, f.Aliases, nil) {
+		keys[k] = true
+	}
+	// The rows the Connect test "names outside ASCII are cleaned as the
+	// worker cleans them" finds enrich_route asking for.
+	for _, k := range [][2]string{{"vendor", "wärtsilä"}, {"prefix", "wärtsilä/navi"}, {"prefix", "zürichsoft/zürichsuite"}} {
+		if !keys[k] {
+			t.Errorf("Keys has no row %v", k)
+		}
+	}
+	// Every name a record could carry that either side might know, as the
+	// record writes it: each alias and what it leads to, and each asset's
+	// vendor, product and runs of leading words. The router looks a name up
+	// as routerKey cleans it; the worker reads it as written.
+	names := map[string]bool{}
+	for from, to := range f.Aliases {
+		names[from], names[to] = true, true
+	}
+	for _, a := range f.Assets {
+		names[a.Vendor], names[a.Product] = true, true
+		for _, w := range match.LeadingWords(a.Product) {
+			names[w] = true
+		}
+	}
+	delete(names, "")
+	for v := range names {
+		ours := false
+		for _, a := range f.Assets {
+			ours = ours || inv.Normalize(a.Vendor) == inv.Normalize(v)
+		}
+		if keys[[2]string{"vendor", routerKey(v)}] != ours {
+			t.Errorf("vendor %s: router %v, worker %v", v, !ours, ours)
+		}
+		for p := range names {
+			worker := len(inv.Lookup(v, p)) > 0
+			if router := keys[[2]string{"product", routerKey(p)}] || keys[[2]string{"prefix", routerKey(v) + "/" + routerKey(p)}]; router != worker {
+				t.Errorf("%s / %s: router %v, worker %v", v, p, router, worker)
+			}
 		}
 	}
 }
@@ -520,6 +618,13 @@ func TestScale(t *testing.T) {
 		return len(got), err
 	})
 }
+
+// routerKey cleans a name as enrich_route's request_map does; the Connect
+// test "names outside ASCII are cleaned as the worker cleans them" checks
+// that the YAML gives the keys this test expects.
+func routerKey(s string) string { return notRouterKey.ReplaceAllString(strings.ToLower(s), "") }
+
+var notRouterKey = regexp.MustCompile(`[^\p{L}\p{Nd}]`)
 
 // A folder with poetry.lock and uv.lock: Scan keeps one asset per version
 // both pin, from poetry.lock, so uv.lock's pairs must still reach it.

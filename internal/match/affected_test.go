@@ -98,6 +98,7 @@ func TestFixFor(t *testing.T) {
 		{"5.3.10", []string{"5.2.9"}, ""},                         // only below v on another line
 		{"5.3.10", []string{"nightly", "5.4.1"}, "5.4.1"},         // a fix that does not compare is skipped
 		{"5.3.10", []string{"5.3.10-rc1", "5.4.1"}, "5.3.10-rc1"}, // v's own line wins even unordered; Affected then says not known
+		{"5.3.10", []string{"5.4.1-rc1", "5.4.1"}, "5.4.1"},       // above v: the release, not its candidate
 		{"5.3.10", nil, ""},
 	} {
 		if got := FixFor(c.v, c.fixes); got != c.want {

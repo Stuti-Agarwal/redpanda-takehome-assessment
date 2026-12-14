@@ -281,7 +281,8 @@ func Unavailable(err error) bool {
 
 // blameAfter is how many tries a record gets before a 5xx is blamed on it.
 // The first 500 can be a runner crash unrelated to the record; a second, with
-// the server answering a canary right after, implicates the record.
+// the server answering a canary right after, implicates the record. So 2 is a
+// rule, not a tuned figure: the fewest tries that can show the 500 repeats.
 const blameAfter = 2
 
 // Hold reports whether a record whose handling failed with err should wait

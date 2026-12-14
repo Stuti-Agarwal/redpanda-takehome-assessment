@@ -30,12 +30,21 @@ type client interface {
 	CommitRecords(ctx context.Context, rs ...*kgo.Record) error
 }
 
-// maxPollRecords bounds how far the worker reads ahead of a slow model.
-// Offsets are committed per record, so it does not bound replay after a crash.
+// maxPollRecords caps the records one poll hands out. It sets how long a graph
+// load waits for the batch (docs/tradeoffs.md: minutes, accepted) and how many
+// records of a revoked partition still run after a rebalance. It does not
+// bound read-ahead (franz-go buffers whole fetches) or replay after a crash
+// (offsets are committed per record).
+// shortcut: 24 is not measured, revisit if a graph load must apply sooner
+// than 24 records of model time.
 const maxPollRecords = 24
 
 // maxOutageRounds is how many times one record is retried across dependency
 // outages before it is dead-lettered after all.
+// shortcut: 5 is not derived from a measured outage, and a record that keeps a
+// dependency failing holds its partition for up to 5 x RETRY_ATTEMPTS tries;
+// revisit once the drills record how many rounds a real model or database
+// restart uses.
 const maxOutageRounds = 5
 
 // Consumer runs the consume, process, produce, commit loop.

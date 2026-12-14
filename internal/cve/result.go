@@ -188,6 +188,9 @@ type AssetHit struct {
 	// or the nearest release above it when its line has none: the fix that
 	// closed a range with no upper bound for this asset.
 	NotesFix string `json:"notes_fix,omitempty"`
+	// Dev: the manifest lists the package for development only (see
+	// match.Asset.Dev).
+	Dev bool `json:"dev,omitempty"`
 }
 
 // NameCheck is one question "is this scanned package the advisory's

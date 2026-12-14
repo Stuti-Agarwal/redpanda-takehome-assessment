@@ -17,7 +17,7 @@ SCAN = go run ./cmd/scan
 # The image `make repo-check` scans. It must already be in the local Docker daemon; nothing is pulled for you.
 IMAGE ?= alpine:3.14.0
 
-.PHONY: up up-offline down clean logs ps migrate migrate-status test test-go test-connect merged-view lint golangci-version tools hooks replay-dlq reroute retriage-all inventory repo-check repo-graph model-text
+.PHONY: up up-offline down clean logs ps migrate migrate-status test test-go test-connect merged-view lint golangci-version tools hooks replay-dlq reroute retriage-all inventory repo-check repo-graph model-text e2e
 
 # Builds the image and starts everything. The first start downloads the model (about 6.6 GB).
 # It first stops if Docker has less memory than the services' caps add up to (scripts/preflight.sh).
@@ -145,3 +145,9 @@ hooks:
 	if [ "$$(readlink "$$h")" = "$(CURDIR)/.githooks/pre-commit" ]; then echo "already linked: $$h"; exit 0; fi; \
 	if [ -e "$$h" ] || [ -L "$$h" ]; then echo "$$h already exists and was left alone; call .githooks/pre-commit from it by hand"; exit 1; fi; \
 	mkdir -p "$$(dirname "$$h")" && ln -s "$(CURDIR)/.githooks/pre-commit" "$$h" && echo "linked $$h"
+
+# End-to-end checks against a live stack of its own (compose project uc1-e2e): the offline first start, KEV precedence, an EPSS
+# outage, the model-down and poison drills with replay-dlq, live mode with NVD unreachable, and your own repository (e2e/).
+# Not in CI: it needs the model on the host's Ollama with an 8192-token context, and Docker with about 11 GiB. See e2e/e2e_test.go.
+e2e:
+	go test -tags e2e -count=1 -v -timeout 0 ./e2e/

@@ -1,10 +1,14 @@
-# On every push: gofmt, go vet and Connect lint (make lint), the Go tests with the race detector against a real Postgres plus the Connect unit tests (make test), and govulncheck.
+# On every push, and on every pull request into feature/merge-reach-confidence or main: gofmt, go vet and Connect lint (make lint), the Go tests with the race detector against a real Postgres plus the Connect unit tests (make test), and govulncheck.
 # The Connect steps run the same pinned image as compose, through docker on the runner.
 # Actions are pinned to commit SHAs; the job only reads the repository and uses no secrets.
 
 name: ci
 
-on: push
+on:
+  push:
+  # Runs the check on the PR itself, so a red PR shows before it is merged.
+  pull_request:
+    branches: [feature/merge-reach-confidence, main]
 
 permissions:
   contents: read

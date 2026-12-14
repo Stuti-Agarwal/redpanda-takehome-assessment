@@ -121,3 +121,12 @@ groups:
         annotations:
           summary: "{{ $value }} KEV rerun(s) used their round of sends and never landed: the CVE keeps its pre-KEV priority"
           runbook: "README.md#operating-it (row: Stuck KEV rerun)"
+
+      - alert: KEVRerunCountFailing
+        # While the count fails, kev_reruns_not_landed keeps its last value,
+        # so KEVRerunStopped cannot fire.
+        expr: increase(kev_rerun_count_failures[1h]) > 0
+        for: 0m
+        annotations:
+          summary: "The KEV rerun count failed: KEVRerunStopped is blind until it reads again"
+          runbook: "README.md#operating-it (row: Stuck KEV rerun)"

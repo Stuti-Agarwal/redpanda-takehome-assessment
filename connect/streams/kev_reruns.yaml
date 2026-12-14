@@ -1,6 +1,6 @@
 # Every KEV poll: count the KEV reruns retriage has claimed (a kev_refetch row) whose result has not landed (the stored result still says signals.kev false).
 # Exports the gauge kev_reruns_not_landed{stopped}: "false" while retriage will still send it again, "true" once it has used its round and will not.
-# Writes nothing; an alert on stopped="true" replaces reading "KEV reruns not landed" in `make drill-status` by hand.
+# Writes nothing; a failed count is logged and counted in kev_rerun_count_failures. Alerts: KEVRerunStopped, KEVRerunCountFailing (ops/alerts.yml).
 
 input:
   generate:
@@ -36,11 +36,15 @@ pipeline:
             name: kev_reruns_not_landed
             labels: { stopped: "true" }
             value: ${! this.stopped }
-    # A failed count keeps the last value; the next poll tries again.
+    # A failed count leaves the gauge at its last value, so it is counted
+    # (alert KEVRerunCountFailing) instead of passing as "none stuck".
     - catch:
         - log:
             level: WARN
             message: "KEV rerun count failed: ${! error() }"
+        - metric:
+            type: counter
+            name: kev_rerun_count_failures
 
 output:
   drop: {}

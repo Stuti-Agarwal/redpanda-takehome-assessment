@@ -42,6 +42,13 @@ func New(cfg config.Fetch, log *slog.Logger) *Fetcher {
 		// shortcut: not measured; idle connections only save a handshake
 		// when several references of one CVE share a host.
 		idleTimeout = 30 * time.Second
+		// Caps what a hostile host can make us buffer before the body;
+		// Go's default is 10 MiB. shortcut: not measured against real
+		// advisory hosts, revisit if one fails on header size.
+		maxHeaderBytes = 64 << 10
+		// shortcut: not measured; it only bounds the idle connections kept
+		// for reuse, never the fetches in flight.
+		maxIdleConns = 16
 	)
 	dialer := &net.Dialer{Timeout: dialTimeout, Control: safeControl}
 	return &Fetcher{
@@ -59,8 +66,8 @@ func New(cfg config.Fetch, log *slog.Logger) *Fetcher {
 				Proxy:                  nil,
 				TLSHandshakeTimeout:    tlsTimeout,
 				ResponseHeaderTimeout:  cfg.Timeout,
-				MaxResponseHeaderBytes: 64 << 10,
-				MaxIdleConns:           16,
+				MaxResponseHeaderBytes: maxHeaderBytes,
+				MaxIdleConns:           maxIdleConns,
 				IdleConnTimeout:        idleTimeout,
 			},
 		},

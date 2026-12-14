@@ -33,6 +33,8 @@ type Asset struct {
 	OSVName      string `json:"osv_name,omitempty"`
 }
 
+// shortcut: maxDepth is not measured; revisit if a repository keeps
+// manifests deeper than this.
 const (
 	maxDepth = 8        // directories below the root
 	maxBytes = 32 << 20 // per manifest; a lockfile of a large app is a few MiB
@@ -256,7 +258,10 @@ func keepFirst(a, b string) bool {
 
 // validName accepts what a registry would: short, printable, no spaces.
 func validName(s string) bool {
-	if len(s) > 256 {
+	// shortcut: not measured; above npm's 214-character limit for package
+	// names. Revisit if a real registry name is rejected.
+	const maxNameLen = 256
+	if len(s) > maxNameLen {
 		return false
 	}
 	for _, r := range s {

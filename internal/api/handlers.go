@@ -50,13 +50,16 @@ type column struct {
 
 // index serves the board: P1 and P2 columns and the review queue.
 func (s *server) index(w http.ResponseWriter, r *http.Request) {
+	// Rows per board column. shortcut: not measured, revisit if a column
+	// fills; the JSON API returns up to store.MaxLimit.
+	const columnLimit = 50
 	columns := []struct {
 		title  string
 		filter store.Filter
 	}{
-		{"P1: patch now", store.Filter{Priority: "P1", Status: "published", Limit: 50}},
-		{"P2: patch this cycle", store.Filter{Priority: "P2", Status: "published", Limit: 50}},
-		{"Needs review", store.Filter{Status: "review", Limit: 50}},
+		{"P1: patch now", store.Filter{Priority: "P1", Status: "published", Limit: columnLimit}},
+		{"P2: patch this cycle", store.Filter{Priority: "P2", Status: "published", Limit: columnLimit}},
+		{"Needs review", store.Filter{Status: "review", Limit: columnLimit}},
 	}
 	board := make([]column, 0, len(columns))
 	for _, c := range columns {

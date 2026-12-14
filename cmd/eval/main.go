@@ -134,9 +134,16 @@ func modelFlags(fs *flag.FlagSet) flags {
 }
 
 // client returns a model client and the running token count it feeds.
+// The worker's defaults (LLM_MAX_TOKENS and MAX_REPAIRS in internal/config),
+// so the evaluation measures what the worker runs.
+const (
+	maxTokens  = 1024
+	maxRepairs = 2
+)
+
 // The commands call the model one record at a time, so no lock is needed.
 func (f flags) client(baseURL, model, apiKey string) (*llm.Client, *tokens) {
-	c := llm.New(config.LLM{BaseURL: baseURL, Model: model, APIKey: apiKey, Timeout: *f.timeout, MaxTokens: 1024,
+	c := llm.New(config.LLM{BaseURL: baseURL, Model: model, APIKey: apiKey, Timeout: *f.timeout, MaxTokens: maxTokens,
 		ReasoningEffort: *f.effort, MaxTokensField: *f.tokensField, OmitTemperature: *f.omitTemperature}, nil)
 	used := &tokens{}
 	c.OnUsage = func(in, out int) { used.in, used.out = used.in+in, used.out+out }
@@ -164,7 +171,7 @@ func bench(ctx context.Context, client *llm.Client, inv *match.Inventory, record
 	s := &stats{statuses: map[string]int{}}
 	p := triage.New(triage.Deps{LLM: client, Fetcher: noFetch{}, KEV: never{}, Seen: never{}, Inventory: inv},
 		triage.Options{
-			MaxRepairs: 2,
+			MaxRepairs: maxRepairs,
 			Mode:       mode,
 			Model:      client.Model(),
 			Observe: func(c triage.Call) {

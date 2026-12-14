@@ -17,7 +17,8 @@ import (
 // ErrNotFound is returned when a CVE has no triage row.
 var ErrNotFound = errors.New("not found")
 
-// MaxLimit caps how many rows one List call returns.
+// MaxLimit caps how many rows one List call returns. shortcut: not
+// measured, revisit if API clients need more rows than this.
 const MaxLimit = 200
 
 // Filter narrows List. Zero values mean "no filter".

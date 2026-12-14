@@ -23,6 +23,8 @@ import (
 // Host is the only place the client sends anything.
 const Host = "https://api.osv.dev"
 
+// shortcut: batchSize, maxBody and concurrency are not measured against
+// OSV; revisit if a scan is throttled or a response is cut.
 const (
 	batchSize   = 100     // queries per request
 	maxBody     = 8 << 20 // bytes read from one response

@@ -312,7 +312,7 @@ func runScore(ctx context.Context, args []string, out io.Writer) error {
 	}
 	p := triage.New(triage.Deps{LLM: client, Fetcher: noFetch{}, KEV: never{}, Seen: never{}, Inventory: inv},
 		triage.Options{
-			MaxRepairs: 2,
+			MaxRepairs: maxRepairs,
 			Mode:       *m.mode,
 			Model:      client.Model(),
 			Observe:    steps.observe,
@@ -507,7 +507,10 @@ func deciderFor(name, baseURL string) (func(context.Context, string, triage.Fact
 			} `json:"answers"`
 			Error string `json:"error"`
 		}
-		if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&out); err != nil || resp.StatusCode != http.StatusOK {
+		// The same cap as internal/llm's maxResponseBytes: an answer is a
+		// few kilobytes, anything larger is a fault.
+		const maxDeciderBody = 1 << 20
+		if err := json.NewDecoder(io.LimitReader(resp.Body, maxDeciderBody)).Decode(&out); err != nil || resp.StatusCode != http.StatusOK {
 			return "", fmt.Errorf("systemone: status %d %s", resp.StatusCode, out.Error)
 		}
 		a := out.Answers["priority"]

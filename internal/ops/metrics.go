@@ -25,7 +25,9 @@ type Metrics struct {
 // NewMetrics creates the metrics and registers them on reg.
 func NewMetrics(reg prometheus.Registerer) *Metrics {
 	// Model calls on CPU take seconds to minutes, so the default
-	// sub-second buckets would put everything in the last one.
+	// sub-second buckets would put everything in the last one. shortcut:
+	// roughly doubling, not measured; anything over 160 s, including model
+	// calls near LLM_TIMEOUT's 330 s, lands in +Inf.
 	slow := []float64{0.5, 1, 2, 5, 10, 20, 40, 80, 160}
 	m := &Metrics{
 		Records: prometheus.NewCounterVec(prometheus.CounterOpts{

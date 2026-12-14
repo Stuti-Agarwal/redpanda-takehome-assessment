@@ -24,7 +24,8 @@ type FieldError struct {
 func (e FieldError) Error() string { return e.Field + ": " + e.Reason }
 
 // minQuoteLen stops a one-word "quote" such as the product name from
-// counting as evidence.
+// counting as evidence. shortcut: not measured, revisit if real short
+// quotes are rejected.
 const minQuoteLen = 12
 
 // Package-level tables here are read-only after start-up, so they are safe to

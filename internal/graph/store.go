@@ -18,7 +18,9 @@ import (
 
 // MaxDepth bounds every answer. The longest fixed path is four edges
 // (vulnerability, package, image, service, repository); a dependent more
-// than this many hops away is not listed.
+// than this many hops away is not listed. That leaves eight hops for
+// package-to-package chains. shortcut: not measured, revisit if a real
+// chain is cut.
 const MaxDepth = 12
 
 // queryTimeout bounds one graph query, so a database that stops answering

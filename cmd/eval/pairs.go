@@ -52,7 +52,7 @@ func runPairs(ctx context.Context, args []string, out io.Writer) error {
 	if err := json.Unmarshal(b, &file); err != nil {
 		return fmt.Errorf("%s: %w", *path, err)
 	}
-	client := llm.New(config.LLM{BaseURL: *baseURL, Model: *model, APIKey: *apiKey, Timeout: *timeout, MaxTokens: 1024, ReasoningEffort: *effort}, nil)
+	client := llm.New(config.LLM{BaseURL: *baseURL, Model: *model, APIKey: *apiKey, Timeout: *timeout, MaxTokens: maxTokens, ReasoningEffort: *effort}, nil)
 	var in, outTok, calls int
 	var took time.Duration
 	client.OnUsage = func(i, o int) { in, outTok = in+i, outTok+o }

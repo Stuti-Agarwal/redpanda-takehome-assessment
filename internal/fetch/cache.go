@@ -11,7 +11,9 @@ import (
 	"cvetriage/internal/cve"
 )
 
-// maxEntries bounds memory: each entry holds at most FETCH_MAX_CHARS of text.
+// maxEntries bounds memory: each entry holds at most FETCH_MAX_CHARS of text,
+// so about 3.7 million characters at the default 7,300. shortcut: the count
+// is not measured against the hit rate.
 const maxEntries = 512
 
 type entry struct {

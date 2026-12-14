@@ -1,6 +1,5 @@
 // Report is the file `scan reach` writes; Index answers lookups by CVE over one loaded report.
 // A nil Index answers "no finding" to everything, so reachability stays optional for callers.
-// shortcut: one report file for one repository, merge the findings of several reports here when more than one repo is scanned.
 
 package reach
 

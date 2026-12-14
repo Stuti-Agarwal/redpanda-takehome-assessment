@@ -102,6 +102,10 @@ func TestNoProposal(t *testing.T) {
 		"name is a prefix of another":      {goMod, "go.mod", "github.com/acme", "1.4.2", "1.4.9"},
 		"the app's own version is not hit": {npm, "package.json", "version", "1.4.2", "1.4.9"},
 		"empty package name":               {npm, "package.json", "", "6.1.0", "6.2.2"},
+		// A fixed version read from an advisory page that carries more than a version.
+		"injected package.json key": {npm, "package.json", "css-what", "6.1.0", `6.2.2-x", "evil": "https://a.example/e.tgz`},
+		"injected pip index line":   {pip, "requirements.txt", "Django", "4.2.1", "4.2.17-x\n--index-url https://a.example/simple"},
+		"space after the version":   {pip, "requirements.txt", "Django", "4.2.1", "4.2.17 --hash=sha256:00"},
 	} {
 		if diff, ok := Propose([]byte(c.manifest), c.kind, c.pkg, c.from, c.to); ok {
 			t.Errorf("%s: proposed\n%s", name, diff)
@@ -171,6 +175,7 @@ type github struct {
 	exists   bool   // the fix branch is already there
 	prs      []pull // pull requests on the fix branch, newest first
 	failPut  bool
+	losePR   bool               // the pull request is opened but the answer is a 502
 	path     string             // the manifest as it appears in request paths; "package.json" when empty
 	cancel   context.CancelFunc // called once the file is written: the deadline passes mid-sequence
 	deleted  bool               // the fix branch was deleted
@@ -238,6 +243,11 @@ func (g *github) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			reply(200, map[string]string{})
 		}
 	case "POST /repos/acme/web-app/pulls":
+		if g.losePR {
+			g.prs = append(g.prs, pull{"https://github.example/acme/web-app/pull/7", "open"})
+			reply(502, nil)
+			return
+		}
 		reply(201, map[string]string{"html_url": "https://github.example/acme/web-app/pull/7"})
 	case "DELETE /repos/acme/web-app/git/refs/heads/cve-fix/CVE-2026-10001":
 		g.deleted = true
@@ -829,5 +839,16 @@ func TestFixerOpensAssetPullRequestsWithNoTopLevelProposal(t *testing.T) {
 	out := Fixer{Dir: dir, GitHub: gh, Log: slog.New(slog.NewTextHandler(io.Discard, nil))}.For(context.Background(), res)
 	if a := res.Remediation.Assets[1]; out != nil || a.Diff == "" || a.PullRequest != "https://github.example/acme/search/pull/1" {
 		t.Errorf("top level %+v, search %+v\n%s", out, a, strings.Join(g.calls, "\n"))
+	}
+}
+
+// GitHub can open the pull request and lose the answer. OpenPR asks for it
+// before the deferred delete, which would close it, and returns it.
+func TestOpenPRKeepsAPullRequestWhoseAnswerWasLost(t *testing.T) {
+	g := &github{losePR: true}
+	gh, p := newGitHub(t, g)
+	url, err := gh.OpenPR(context.Background(), "CVE-2026-10001", p)
+	if url != "https://github.example/acme/web-app/pull/7" || err != nil || g.deleted {
+		t.Errorf("url %q, err %v, branch deleted %v\n%s", url, err, g.deleted, strings.Join(g.calls, "\n"))
 	}
 }

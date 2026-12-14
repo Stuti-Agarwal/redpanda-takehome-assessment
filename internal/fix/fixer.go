@@ -113,7 +113,7 @@ func (f Fixer) For(ctx context.Context, res cve.Result) *cve.Fix {
 			}
 			return "", ""
 		}
-		// One pull request: up to seven GitHub calls (GitHub.OpenPR).
+		// One pull request: eight GitHub calls (GitHub.OpenPR), ten when the last one fails.
 		// shortcut: not measured, revisit if pull requests time out while
 		// GitHub is up.
 		const openPRTimeout = 30 * time.Second

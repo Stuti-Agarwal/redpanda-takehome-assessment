@@ -30,12 +30,14 @@ while read -r n head; do
   # refs/pull/<n>/head also holds PRs from forks, and needs no trust in the branch name.
   git -C "$wt" fetch -q origin "refs/pull/$n/head"
   sha=$(git -C "$wt" rev-parse FETCH_HEAD)
-  if git -C "$wt" -c user.name=ci -c user.email=ci@invalid merge -q --no-edit "$sha" >/dev/null 2>&1; then
+  if out=$(git -C "$wt" -c user.name=ci -c user.email=ci@invalid merge -q --no-edit "$sha" 2>&1); then
     echo "merged #$n $head"
     merged="$merged $n:$sha"
     continue
   fi
   files=$(git -C "$wt" diff --name-only --diff-filter=U)
+  # A merge that stopped for any other reason (a hook, unrelated histories) leaves nothing to abort: show git's own message.
+  [ -n "$files" ] || { echo "merging #$n $head failed:"; echo "$out"; exit 1; }
   git -C "$wt" merge --abort
   failed=1
   # The other side of the pair: each PR merged earlier that changed one of the conflicted files; none means the base itself.

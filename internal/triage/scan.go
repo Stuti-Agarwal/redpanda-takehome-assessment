@@ -27,7 +27,7 @@ func (p *Pipeline) scanHits(cveID string) (hits []cve.AssetHit, fixed string, or
 			}
 			hits = append(hits, cve.AssetHit{Name: a.Name, Version: a.Version, Affected: cve.Yes, Precondition: cve.Unknown,
 				Package: a.Package, Source: a.Source, Repo: a.Repo, Reachable: f.Reachable, ConfirmedBy: "govulncheck",
-				Ecosystem: a.Ecosystem, Fixed: strings.TrimPrefix(f.FixedVersion, "v"), Dev: a.Dev})
+				Ecosystem: a.Ecosystem, Fixed: strings.TrimPrefix(f.FixedVersion, "v"), Dev: a.Dev, VersionFloor: a.VersionFloor})
 			if fixed == "" {
 				fixed = strings.TrimPrefix(f.FixedVersion, "v")
 			}

@@ -25,7 +25,7 @@ func TestGoDeps(t *testing.T) {
 	write("go.sum", "sums\n")
 	write("main.go", "package main\n")
 	write("tool/go.mod", "module example.com/tool\n\ngo 1.27\n\nrequire github.com/a/one v1.2.0\n")
-	assets, _, err := ScanWithDeps(root, "app")
+	assets, _, _, err := ScanWithDeps(root, "app")
 	if err != nil {
 		t.Fatal(err)
 	}

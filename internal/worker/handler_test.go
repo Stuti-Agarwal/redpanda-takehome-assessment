@@ -1,13 +1,15 @@
 // Output fan-out table: every result goes to the results topic; an alert only when a CVE becomes P1, whatever its status.
-// Malformed input returns a permanent error; a skip produces nothing; a pipeline error is passed on for retry.
+// Malformed input returns a permanent error; a skip produces nothing; a pipeline error is passed on for retry. Per-record lines are Debug, with one Info summary of the counts.
 // Result JSON round-trips and carries version, prompt_version, input_hash and review_reason.
 
 package worker
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"strings"
 	"testing"
 
@@ -198,6 +200,14 @@ func TestHandleSkipsOlderThanStored(t *testing.T) {
 		if got := counter(t, reg, "triage_records_stale_total"); got != want {
 			t.Errorf("%s: triage_records_stale_total = %v, want %v", name, got, want)
 		}
+		// A stale skip, like the pipeline's own skip, counts in the summary line.
+		wantSkipped := 1
+		if c.wantErr != nil {
+			wantSkipped = 0
+		}
+		if h.skipped != wantSkipped {
+			t.Errorf("%s: summary skipped = %d, want %d", name, h.skipped, wantSkipped)
+		}
 	}
 }
 
@@ -262,5 +272,33 @@ func TestFixProposalIsAttachedAndPublished(t *testing.T) {
 	h = &Handler{Pipeline: &fakeRunner{res: bump}, Topics: all}
 	if out, err := h.Handle(context.Background(), in); err != nil || len(out) != 1 || strings.Contains(string(out[0].Value), `"fix"`) {
 		t.Errorf("off: %d records, err %v", len(out), err)
+	}
+}
+
+// Per-record lines are Debug; at Info the log has one summary line with
+// the counts since the last one, and none for a quiet minute.
+func TestSummaryReplacesPerRecordInfoLines(t *testing.T) {
+	var buf bytes.Buffer
+	h := &Handler{Topics: topics, Log: slog.New(slog.NewTextHandler(&buf, nil))}
+	in := &kgo.Record{Value: []byte(`{"id":"CVE-2026-10001","description":"A flaw.","version":42}`)}
+	ctx := context.Background()
+	for _, r := range []*fakeRunner{
+		{skip: true},
+		{res: cve.Result{CVEID: "CVE-2026-10001", Status: cve.StatusPublished}},
+		{res: cve.Result{CVEID: "CVE-2026-10001", Status: cve.StatusReview}},
+	} {
+		h.Pipeline = r
+		if _, err := h.Handle(ctx, in); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if buf.Len() != 0 {
+		t.Errorf("per-record lines at Info: %s", buf.String())
+	}
+	h.logSummary()
+	h.logSummary()
+	if got := strings.TrimSpace(buf.String()); strings.Count(got, "\n") != 0 ||
+		!strings.Contains(got, `level=INFO msg="records handled" skipped=1 triaged=2 published=1`) {
+		t.Errorf("summary: %q", got)
 	}
 }

@@ -272,12 +272,16 @@ func TestReads(t *testing.T) {
 		t.Errorf("History of a missing CVE: %v, %v", h, err)
 	}
 
-	hash, prompt, model, priority, err := s.Prior(ctx, "CVE-2026-10002")
-	if err != nil || hash != "hash-1" || prompt != "v2" || model != "m" || priority != "P1" {
-		t.Errorf("Prior = %q %q %q %q, %v", hash, prompt, model, priority, err)
+	// The stored EPSS comes from the result's signals; 0 when it has none.
+	if _, err := s.pool.Exec(ctx, `UPDATE triage SET payload = payload || '{"signals":{"epss":0.6}}' WHERE cve_id = 'CVE-2026-10002'`); err != nil {
+		t.Fatal(err)
 	}
-	if hash, prompt, model, priority, err := s.Prior(ctx, "CVE-2026-99999"); err != nil || hash+prompt+model+priority != "" {
-		t.Errorf("Prior of a missing CVE = %q %q %q %q, %v", hash, prompt, model, priority, err)
+	hash, prompt, model, priority, epss, err := s.Prior(ctx, "CVE-2026-10002")
+	if err != nil || hash != "hash-1" || prompt != "v2" || model != "m" || priority != "P1" || epss != 0.6 {
+		t.Errorf("Prior = %q %q %q %q %v, %v", hash, prompt, model, priority, epss, err)
+	}
+	if hash, prompt, model, priority, epss, err := s.Prior(ctx, "CVE-2026-99999"); err != nil || hash+prompt+model+priority != "" || epss != 0 {
+		t.Errorf("Prior of a missing CVE = %q %q %q %q %v, %v", hash, prompt, model, priority, epss, err)
 	}
 	if v, err := s.Version(ctx, "CVE-2026-10002"); err != nil || v != 1 {
 		t.Errorf("Version = %d, %v; want 1", v, err)

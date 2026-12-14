@@ -179,6 +179,18 @@ func (p *Pipeline) promptVersion() string {
 	return Prompts
 }
 
+// keepsEPSS reports whether rec differs from the stored result only in that
+// EPSS was unavailable this time: its hash with the stored EPSS put back
+// matches the stored hash, which also proves the stored result had EPSS.
+// Re-triaging it would replace a decision made with EPSS by one made without.
+func (p *Pipeline) keepsEPSS(rec cve.Record, kev bool, priorEPSS float64, priorHash, rest string) bool {
+	if !rec.Signals.EPSSUnavailable {
+		return false
+	}
+	rec.Signals.EPSS, rec.Signals.EPSSUnavailable = priorEPSS, false
+	return rec.InputHash(kev)+rest == priorHash
+}
+
 // Run triages one record. skip is true when the same input was already
 // triaged with the current prompts and model, in which case there is no result.
 //
@@ -203,7 +215,8 @@ func (p *Pipeline) Run(ctx context.Context, rec cve.Record) (res cve.Result, ski
 	}
 	kev = kev || rec.Signals.KEV
 
-	hash := rec.InputHash(kev)
+	base := rec.InputHash(kev)
+	hash := base
 	// A scan verdict is part of the input: when it changes, the stored
 	// result no longer counts as "already triaged".
 	// Every repository's verdict counts, not only the strongest: a second
@@ -224,13 +237,13 @@ func (p *Pipeline) Run(ctx context.Context, rec cve.Record) (res cve.Result, ski
 	var sc scanResult
 	sc.hits, sc.fix, sc.ordered = p.scanHits(rec.ID)
 	hash += p.inventoryHash(rec, sc.hits)
-	priorHash, priorPrompt, priorModel, priorPriority, err := p.d.Seen.Prior(ctx, rec.ID)
+	priorHash, priorPrompt, priorModel, priorPriority, priorEPSS, err := p.d.Seen.Prior(ctx, rec.ID)
 	if err != nil {
 		return cve.Result{}, false, fmt.Errorf("prior lookup: %w", err)
 	}
 	// Another model (the -text fallback at start, or a new LLM_MODEL) may
 	// answer differently, so its results are not reused.
-	if priorHash == hash && priorPrompt == p.promptVersion() && priorModel == p.o.Model {
+	if priorPrompt == p.promptVersion() && priorModel == p.o.Model && (priorHash == hash || p.keepsEPSS(rec, kev, priorEPSS, priorHash, hash[len(base):])) {
 		return cve.Result{}, true, nil
 	}
 
@@ -270,7 +283,7 @@ func (p *Pipeline) Run(ctx context.Context, rec cve.Record) (res cve.Result, ski
 	// answer from better evidence: the module path and version, not a name.
 	known := p.publisherProductInInventory(rec) || len(sc.hits) > 0
 	facts := Facts{KEV: kev, InInventory: known, EPSS: rec.Signals.EPSS, CVSS: rec.Signals.CVSSScore,
-		Affected: cve.Unknown, Precondition: cve.Unknown}
+		Affected: cve.Unknown, Precondition: cve.Unknown, EPSSUnknown: rec.Signals.EPSSUnavailable}
 	// A package with a close name is reason enough to read the advisory.
 	candidate := slices.ContainsFunc(rec.Affected, func(a cve.Affected) bool {
 		c, _ := p.d.Inventory.Candidates([]string{a.Vendor}, a.Product)
@@ -402,6 +415,9 @@ func (p *Pipeline) extractionFailed(ctx context.Context, res *cve.Result, sc sca
 		markRepoOrg(res.Sources, res.Match.Assets)
 	}
 	res.Decision = cve.Decision{Priority: FallbackPriority(facts), DecidedBy: "rules", Rationale: rationale}
+	if facts.EPSSUnknown && !facts.KEV {
+		res.FailedChecks = append(res.FailedChecks, reasonEPSSUnavailable)
+	}
 	res.Match.BlastRadius = blastRadius(holders, res.Match.Assets)
 	res.Decision.Rationale += holdersNote(res.Match.BlastRadius) + classNote(facts, res.Match)
 	return nil
@@ -415,8 +431,12 @@ func (p *Pipeline) extractionFailed(ctx context.Context, res *cve.Result, sc sca
 // breaking-change. The error is a failed model call or the context's.
 func (p *Pipeline) matchInventory(ctx context.Context, rec cve.Record, ext cve.Extraction, class cve.AssetClass, sources []Source, sc scanResult, res *cve.Result, facts Facts) (Facts, error) {
 	var err error
-	if ext, facts.Unsettled, err = p.settleBounds(ctx, ext); err != nil {
-		return facts, err
+	// The extracted ranges judge only assets held under the extracted name,
+	// so a CVE we hold nothing under it for does not pay for the question.
+	if p.heldUnder(rec, ext) {
+		if ext, facts.Unsettled, err = p.settleBounds(ctx, ext); err != nil {
+			return facts, err
+		}
 	}
 	res.Extraction.AffectedRanges = ext.AffectedRanges
 	if ext, err = p.settlePreconditions(ctx, ext); err != nil {
@@ -594,8 +614,22 @@ func (p *Pipeline) judge(ctx context.Context, rec cve.Record, text []cve.Range, 
 // if they do not, h.OpenEnded says why and the result goes to review. The
 // error is a failed release-notes model call (FixFromNotes).
 func (p *Pipeline) judgeHit(ctx context.Context, rec cve.Record, text []cve.Range, h *cve.AssetHit) error {
+	defer match.NotBelowFloor(h) // every return below
 	pub := p.publisherRanges(rec, []cve.AssetHit{*h})
 	h.OpenEnded, h.NotesFix = "", ""
+	// The publisher marks this very version not affected: nothing to weigh.
+	for _, a := range p.publisherEntries(rec, []cve.AssetHit{*h}) {
+		if match.Unaffected(h.Version, a.Unaffected) {
+			h.Affected = cve.No
+			return nil
+		}
+		// An entry with defaultStatus affected that lists only unaffected
+		// ranges (as Red Hat publishes) marks every other version affected:
+		// a range holding exactly h's version says so to match.Affected.
+		if a.DefaultStatus == "affected" && len(a.Ranges) == 0 && match.OutsideUnaffected(h.Version, a.Unaffected) {
+			pub = append(pub, cve.Range{From: h.Version, ToIncl: h.Version})
+		}
+	}
 	affected, open := match.Affected(h.Version, text, pub, "")
 	h.Affected = affected
 	if !open {
@@ -674,21 +708,31 @@ func (p *Pipeline) inventoryHash(rec cve.Record, hits []cve.AssetHit) string {
 // publisherRanges returns the affected ranges the publisher lists for the
 // product that matched these assets; ranges of another product in the same
 // CVE are left out. A lone version with no upper bound names exactly that
-// version in the CVE record format, so it is closed rather than left open.
+// version in the CVE record format, so it is closed rather than left open,
+// unless the product's default status is affected: then every version no
+// entry marks unaffected is affected, and the lone version is where it starts.
 func (p *Pipeline) publisherRanges(rec cve.Record, matched []cve.AssetHit) []cve.Range {
 	var out []cve.Range
-	for _, a := range rec.Affected {
-		same := slices.ContainsFunc(p.d.Inventory.Lookup(a.Vendor, a.Product), func(asset match.Asset) bool {
-			return slices.ContainsFunc(matched, func(h cve.AssetHit) bool { return h.Name == asset.Name })
-		})
-		if !same {
-			continue
-		}
+	for _, a := range p.publisherEntries(rec, matched) {
 		for _, r := range a.Ranges {
-			if r.ToExcl == "" && r.ToIncl == "" && !strings.ContainsAny(r.From, "<>=") {
+			if a.DefaultStatus != "affected" && r.ToExcl == "" && r.ToIncl == "" && !strings.ContainsAny(r.From, "<>=") {
 				r.ToIncl = r.From
 			}
 			out = append(out, r)
+		}
+	}
+	return out
+}
+
+// publisherEntries returns the publisher's entries for the product that
+// matched these assets.
+func (p *Pipeline) publisherEntries(rec cve.Record, matched []cve.AssetHit) []cve.Affected {
+	var out []cve.Affected
+	for _, a := range rec.Affected {
+		if slices.ContainsFunc(p.d.Inventory.Lookup(a.Vendor, a.Product), func(asset match.Asset) bool {
+			return slices.ContainsFunc(matched, func(h cve.AssetHit) bool { return h.Name == asset.Name })
+		}) {
+			out = append(out, a)
 		}
 	}
 	return out
@@ -724,7 +768,7 @@ func (p *Pipeline) lookupHits(rec cve.Record) []cve.AssetHit {
 	for _, a := range rec.Affected {
 		for _, asset := range p.d.Inventory.Lookup(a.Vendor, a.Product) {
 			if !slices.ContainsFunc(hits, func(h cve.AssetHit) bool { return h.Name == asset.Name }) {
-				hits = append(hits, cve.AssetHit{Name: asset.Name, Version: asset.Version})
+				hits = append(hits, cve.AssetHit{Name: asset.Name, Version: asset.Version, VersionFloor: asset.VersionFloor})
 			}
 		}
 	}
@@ -759,4 +803,21 @@ func FirstVendor(rec cve.Record) string {
 		}
 	}
 	return ""
+}
+
+// heldUnder reports whether an asset may be judged on the extracted ranges:
+// one the extracted name matches, or one linkNames may ask about under that
+// name (the only one whose links take the extracted ranges).
+func (p *Pipeline) heldUnder(rec cve.Record, ext cve.Extraction) bool {
+	if match.Match(p.d.Inventory, ext).InInventory || len(p.sameName(ext.Product)) > 0 {
+		return true
+	}
+	vendors := []string{ext.Vendor}
+	for _, a := range rec.Affected {
+		if a.Product == ext.Product {
+			vendors = append(vendors, a.Vendor)
+		}
+	}
+	asks, _ := p.d.Inventory.Candidates(vendors, ext.Product)
+	return len(asks) > 0
 }

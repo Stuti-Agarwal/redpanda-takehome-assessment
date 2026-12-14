@@ -1,5 +1,5 @@
 // Metrics struct and NewMetrics: Prometheus counters and histograms on an injected registry.
-// Covers records by outcome, LLM latency and errors, repair attempts, results by status, pages by vendor evidence, fetch failures, breaker state, canaries after a model 5xx, verify failures by reason, hold rounds, calls held for the priority lane and failed lag checks.
+// Covers records by outcome, LLM latency and errors, repair attempts, results by status, pages by vendor evidence, fetch failures, breaker state, canaries after a model 5xx, verify failures by reason, hold rounds, calls held for the priority lane, failed lag checks, inventory reload failures, the time the served inventory was built and the timestamp of the oldest unfinished lane record.
 // Passed into adapters and glue; pure logic packages take none.
 
 package ops
@@ -26,6 +26,16 @@ type Metrics struct {
 	Holds          prometheus.Counter       // hold rounds: a record waiting for a dependency to come back
 	Yielding       prometheus.Gauge         // model calls held while the priority lane has lag (YIELD_TO_GROUP_ID)
 	LagCheckErrors prometheus.Counter       // failed lag checks; each let its call through
+	ReloadFailures *prometheus.CounterVec   // by step: check (load count unreadable), build (rebuild after a load failed); the worker kept the inventory it had
+	InventoryAt    prometheus.Gauge         // unix time the inventory the worker serves was built
+	// A dead worker exports nothing, so the lane-age alert goes silent with
+	// it. The worker sets its lane's series at start, so its absence means
+	// the worker is down or unscraped, not idle: TriageWorkerDown in
+	// ops/alerts.yml, where its for: 2m is derived.
+	LaneOldest *prometheus.GaugeVec // by lane: unix time the oldest fetched, unfinished record was written to the lane; 0 when none
+	// LaneLag is read from the broker (kafka.GroupLag), so it counts the records
+	// waiting even when the consumer fetches nothing and LaneOldest reads 0.
+	LaneLag *prometheus.GaugeVec // by lane: records past the group's committed offset
 }
 
 // NewMetrics creates the metrics and registers them on reg.
@@ -70,9 +80,27 @@ func NewMetrics(reg prometheus.Registerer) *Metrics {
 			Name: "triage_llm_yielding", Help: "Model calls held while the priority lane has lag."}),
 		LagCheckErrors: prometheus.NewCounter(prometheus.CounterOpts{
 			Name: "triage_lag_check_errors_total", Help: "Failed priority-lane lag checks; each let its model call through."}),
+		ReloadFailures: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "triage_inventory_reload_failures_total", Help: "Inventory reloads that failed, by step: check (the load count could not be read) or build (the rebuild after a load failed). The worker kept serving the inventory it had."}, []string{"step"}),
+		InventoryAt: prometheus.NewGauge(prometheus.GaugeOpts{
+			Name: "triage_inventory_loaded_timestamp_seconds", Help: "Unix time the inventory the worker serves was built."}),
+		LaneOldest: prometheus.NewGaugeVec(prometheus.GaugeOpts{
+			Name: "triage_lane_oldest_record_timestamp_seconds", Help: "Unix time the oldest record the worker fetched from its lane and has not finished was written to the lane; 0 when none is waiting. Alert on its age."}, []string{"lane"}),
+		LaneLag: prometheus.NewGaugeVec(prometheus.GaugeOpts{
+			Name: "triage_lane_lag_records", Help: "Records on the lane past the consumer group's committed offset (high watermark minus committed, summed over partitions), read from the broker every minute."}, []string{"lane"}),
 	}
 	reg.MustRegister(m.StaleSkips)
 	reg.MustRegister(m.Records, m.HandlerSeconds, m.LLMSeconds, m.LLMWait, m.LLMErrors, m.LLMTokens, m.Repairs,
-		m.Results, m.SourceEvidence, m.FetchFailures, m.BreakerOpen, m.Canaries, m.VerifyFailures, m.Holds, m.Yielding, m.LagCheckErrors)
+		m.Results, m.SourceEvidence, m.FetchFailures, m.BreakerOpen, m.Canaries, m.VerifyFailures, m.Holds, m.Yielding, m.LagCheckErrors, m.ReloadFailures, m.InventoryAt, m.LaneOldest, m.LaneLag)
+	// increase() cannot see a series' first sample, so every value of the
+	// labelled counters alerts read (ops/alerts.yml) is exported at 0 from
+	// start; else the first dead letter or failed reload after a start would
+	// not fire. The values are those kafka.Consumer and worker.Reloader use.
+	for _, outcome := range []string{"ok", "skipped", "dlq"} {
+		m.Records.WithLabelValues(outcome)
+	}
+	for _, step := range []string{"check", "build"} {
+		m.ReloadFailures.WithLabelValues(step)
+	}
 	return m
 }

@@ -18,10 +18,37 @@ create() {
   out=$(rpk -X brokers="$brokers" topic create "$@" 2>&1)
   rc=$?
   printf '%s\n' "$out"
-  [ "$rc" -eq 0 ] && return
-  if printf '%s\n' "$out" | grep -Evq '^TOPIC +STATUS$|^[^ ]+ +(OK|TOPIC_ALREADY_EXISTS: .*)$'; then
+  if [ "$rc" -ne 0 ] && printf '%s\n' "$out" | grep -Evq '^TOPIC +STATUS$|^[^ ]+ +(OK|TOPIC_ALREADY_EXISTS: .*)$'; then
     exit 1
   fi
+}
+
+# verify reads each topic's configs back and stops topic-init on any -c key
+# the topic lacks or holds with another value. The broker takes a misspelt
+# key (retention.msx) without an error, and an existing topic keeps the
+# configs it was first made with, so neither shows in create's answer.
+verify() {
+  topics=""
+  want=""
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      -p) shift ;;
+      -c) want="$want $2"; shift ;;
+      *) topics="$topics $1" ;;
+    esac
+    shift
+  done
+  # Unquoted on purpose: topic names and key=value configs hold no spaces.
+  for t in $topics; do
+    got=$(rpk -X brokers="$brokers" topic describe -c "$t") || exit 1
+    for kv in $want; do
+      # rpk prints one KEY VALUE SOURCE row per config.
+      if ! printf '%s\n' "$got" | awk -v k="${kv%%=*}" -v v="${kv#*=}" '$1 == k && $2 == v { ok = 1 } END { exit !ok }'; then
+        echo "topic $t: ${kv%%=*} is not ${kv#*=}" >&2
+        exit 1
+      fi
+    done
+  done
 }
 
 # ensure creates the topics, then sets every -c config on them, so a stack
@@ -31,10 +58,11 @@ ensure() {
   create "$@"
   topics=""
   sets=""
+  cfgs=""
   while [ $# -gt 0 ]; do
     case "$1" in
       -p) shift ;;
-      -c) sets="$sets --set $2"; shift ;;
+      -c) sets="$sets --set $2"; cfgs="$cfgs -c $2"; shift ;;
       *) topics="$topics $1" ;;
     esac
     shift
@@ -48,6 +76,8 @@ ensure() {
   if [ "$rc" -ne 0 ] || printf '%s\n' "$out" | grep -Evq '^TOPIC +STATUS$|^[^ ]+ +OK$'; then
     exit 1
   fi
+  # shellcheck disable=SC2086
+  verify $topics $cfgs
 }
 
 # Compacted: the latest record per CVE is the state.
@@ -56,7 +86,6 @@ ensure() {
 # whichever producer wrote the record.
 ensure cve.raw -p 12 -c cleanup.policy=compact -c message.timestamp.type=LogAppendTime
 ensure kev.events triage.results -p 12 -c cleanup.policy=compact
-# Work queues, never expired, and audit trails, kept for a fixed time.
 # The lanes feed the model, which is the bottleneck: three partitions are
 # three workers' worth of parallelism, and LLM_MAX_CONCURRENCY bounds the
 # calls below that. Partitions can be added later, never removed.
@@ -66,7 +95,11 @@ ensure kev.events triage.results -p 12 -c cleanup.policy=compact
 # No byte cap either: that is expiry by size. retention.bytes=-1 is explicit
 # so a cluster-wide retention_bytes cannot add one. Cost: the lanes are
 # never trimmed, so broker disk grows by every routed CVE.
-ensure cve.priority cve.standard -p 3 -c retention.ms=-1 -c retention.bytes=-1
+# Not compacted: compaction keeps the last record written per CVE, and the KEV
+# rerun and make retriage-all write an older stored record, which could replace
+# a newer unread NVD record with no count of the loss.
+ensure cve.priority cve.standard -p 3 -c cleanup.policy=delete -c retention.ms=-1 -c retention.bytes=-1
+# Audit trails: kept for a fixed time.
 ensure cve.ignored -p 12 -c retention.ms=$((30 * day))
 # 14 days, as triage.dlq: 3 days could expire P1 alerts before a long webhook outage ends.
 ensure triage.alerts -p 12 -c retention.ms=$((14 * day))

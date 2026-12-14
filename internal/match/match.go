@@ -34,7 +34,7 @@ func Match(inv *Inventory, ext cve.Extraction) cve.Match {
 // Hit is one asset judged against an extraction: the version against the
 // affected ranges, the deployment notes against the preconditions.
 func Hit(a Asset, ext cve.Extraction) cve.AssetHit {
-	return cve.AssetHit{
+	h := cve.AssetHit{
 		Name:         a.Name,
 		Version:      a.Version,
 		Affected:     affected(a.Version, ext.AffectedRanges),
@@ -46,7 +46,18 @@ func Hit(a Asset, ext cve.Extraction) cve.AssetHit {
 		Dev:          a.Dev,
 		// A scanned package matched on its name alone when either side has
 		// no vendor to compare ("n/a" is how CVE records say none).
-		NameOnly: a.Package != "" && (a.Vendor == "" || clean(ext.Vendor) == "" || clean(ext.Vendor) == "na"),
+		NameOnly:     a.Package != "" && (a.Vendor == "" || clean(ext.Vendor) == "" || clean(ext.Vendor) == "na"),
+		VersionFloor: a.VersionFloor,
+	}
+	NotBelowFloor(&h)
+	return h
+}
+
+// NotBelowFloor turns a no into unknown for an asset whose version is only
+// the least the build may use: a later version it may run can be affected.
+func NotBelowFloor(h *cve.AssetHit) {
+	if h.VersionFloor && h.Affected == cve.No {
+		h.Affected = cve.Unknown
 	}
 }
 

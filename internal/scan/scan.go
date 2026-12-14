@@ -66,6 +66,21 @@ var parsers = map[string]func([]byte) ([]Asset, error){
 	"uv.lock":           parseUVLock,
 	"Pipfile.lock":      parsePipfileLock,
 	"bun.lock":          parseBunLock,
+	"pnpm-lock.yaml":    parsePnpmLock,
+}
+
+// unread names the manifests of ecosystems no parser reads. Each one found is
+// logged and returned, so a source that has one says its inventory is short.
+var unread = map[string]bool{
+	"Cargo.lock": true, "Gemfile.lock": true, "pom.xml": true, "build.gradle": true, "build.gradle.kts": true,
+	"gradle.lockfile": true, "bun.lockb": true, "packages.lock.json": true, "mix.lock": true,
+	"Podfile.lock": true, "Package.resolved": true, "pubspec.lock": true,
+}
+
+// isUnread is unread plus pip's other requirement files (requirements-dev.txt
+// and the like), which only requirements.txt's parser could read.
+func isUnread(name string) bool {
+	return unread[name] || name != "requirements.txt" && strings.HasPrefix(name, "requirements") && strings.HasSuffix(name, ".txt")
 }
 
 // Scan returns one asset per pinned dependency found under root, sorted. A
@@ -73,30 +88,31 @@ var parsers = map[string]func([]byte) ([]Asset, error){
 // other manifests are still returned, so the caller decides whether a partial
 // inventory is acceptable.
 func Scan(root string) ([]Asset, error) {
-	assets, _, err := ScanWithDeps(root, "")
+	assets, _, _, err := ScanWithDeps(root, "")
 	return assets, err
 }
 
 // ScanWithDeps is Scan plus the "depends on" pairs the lockfiles record
-// (package-lock.json, poetry.lock, uv.lock, bun.lock, yarn.lock), sorted. name is the
-// repository's name on every asset; empty means the directory's name.
-func ScanWithDeps(root, name string) ([]Asset, []Dep, error) {
+// (package-lock.json, poetry.lock, uv.lock, bun.lock, yarn.lock), sorted, and the
+// manifests found that no parser reads (see unread). name is the repository's
+// name on every asset; empty means the directory's name.
+func ScanWithDeps(root, name string) ([]Asset, []Dep, []string, error) {
 	// The root is the caller's choice, so a link there is followed; WalkDir
 	// would otherwise treat a linked root as a single file and find nothing.
 	root, err := filepath.EvalSymlinks(root)
 	if err != nil {
-		return nil, nil, fmt.Errorf("scan: %w", err)
+		return nil, nil, nil, fmt.Errorf("scan: %w", err)
 	}
 	info, err := os.Stat(root)
 	if err != nil {
-		return nil, nil, fmt.Errorf("scan: %w", err)
+		return nil, nil, nil, fmt.Errorf("scan: %w", err)
 	}
 	if !info.IsDir() {
-		return nil, nil, fmt.Errorf("scan: %s is not a directory", root)
+		return nil, nil, nil, fmt.Errorf("scan: %s is not a directory", root)
 	}
 	abs, err := filepath.Abs(root)
 	if err != nil {
-		return nil, nil, fmt.Errorf("scan: %w", err)
+		return nil, nil, nil, fmt.Errorf("scan: %w", err)
 	}
 	repo := filepath.Base(abs)
 	if name != "" {
@@ -104,9 +120,10 @@ func ScanWithDeps(root, name string) ([]Asset, []Dep, error) {
 	}
 
 	var (
-		assets []Asset
-		deps   []Dep
-		errs   []error
+		assets  []Asset
+		deps    []Dep
+		skipped []string
+		errs    []error
 	)
 	// WalkDir does not follow symbolic links, so a link cannot lead the walk
 	// outside root.
@@ -117,12 +134,22 @@ func ScanWithDeps(root, name string) ([]Asset, []Dep, error) {
 		}
 		rel, _ := filepath.Rel(root, path)
 		if d.IsDir() {
-			if rel != "." && (skipDirs[d.Name()] || strings.Count(rel, string(filepath.Separator)) >= maxDepth) {
+			if rel != "." && skipDirs[d.Name()] {
+				return filepath.SkipDir
+			}
+			if strings.Count(rel, string(filepath.Separator)) >= maxDepth {
+				// Unlike skipDirs, this may hide a real manifest, so it is said.
+				slog.Warn("scan: directory is deeper than the scan reads; manifests under it are not scanned", "dir", filepath.ToSlash(rel), "max_depth", maxDepth)
 				return filepath.SkipDir
 			}
 			return nil
 		}
 		parse := parsers[d.Name()]
+		if parse == nil && isUnread(d.Name()) {
+			skipped = append(skipped, filepath.ToSlash(rel))
+			slog.Warn("scan: no parser reads this manifest, so its packages are not listed or checked", "file", filepath.ToSlash(rel))
+			return nil
+		}
 		// A manifest that is a link (or a device, or a pipe) is not opened:
 		// its target may be anywhere on the machine.
 		if parse == nil || !d.Type().IsRegular() {
@@ -242,7 +269,7 @@ func ScanWithDeps(root, name string) ([]Asset, []Dep, error) {
 		a, b := deps[i], deps[j]
 		return a.Source+"\x00"+a.From+"\x00"+a.To < b.Source+"\x00"+b.From+"\x00"+b.To
 	})
-	return out, slices.Compact(deps), errors.Join(errs...)
+	return out, slices.Compact(deps), skipped, errors.Join(errs...)
 }
 
 // installKey is what makes two scanned assets one install: same directory,

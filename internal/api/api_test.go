@@ -1,6 +1,6 @@
 // Bad CVE ID gives 400; limit is capped at 200; unknown priority, status, since, before or limit rejected.
-// A script tag inside a rationale or a quote is rendered escaped; a link that is not https is not rendered as a link.
-// Security headers are present on every response; every request reaches the store with a deadline; internal errors are not leaked.
+// A script tag inside a rationale or a quote is rendered escaped; a link that is not https is not rendered as a link. The detail page lists asset reach, name-only matches and the answer checks.
+// Security headers are present on every response; every request reaches the store with a deadline; internal errors are not leaked; the request log line is Debug, Warn for a 5xx.
 // The board marks a full column with "+", tags each card with its priority and links what it leaves out; the detail page says yes, no or unknown and explains each fix action.
 // Every P1 is in the P1 column whatever its status, tagged with it, and the review column's query leaves P1 out. A card names the assets and fix version; the detail page shows KEV, CVSS and EPSS, and the rules' bounds when they decided.
 
@@ -260,6 +260,35 @@ func TestInternalErrorsAreNotLeaked(t *testing.T) {
 	}
 }
 
+// The detail page shows each asset's reachability and name-only match, and
+// the checks single mode ran on the model's answer.
+func TestDetailShowsAssetReachAndNameOnly(t *testing.T) {
+	res := cve.Result{
+		CVEID:    "CVE-2026-10001",
+		Decision: cve.Decision{Priority: cve.P2, DecidedBy: "rules"},
+		Match: cve.Match{Assets: []cve.AssetHit{
+			{Name: "svc", Version: "0.3.5", Affected: cve.Yes, Reachable: cve.No, ReachNote: "no call path found"},
+			{Name: "server", Version: "1.0.0", Affected: cve.Unknown, NameOnly: true},
+		}},
+		Guards: []cve.Guard{
+			{Name: "schema", Outcome: "pass"},
+			{Name: "evidence", Outcome: "cleaned", Detail: "rejected: fixed_versions"},
+		},
+	}
+	payload, _ := json.Marshal(res)
+	s := &fakeStore{detail: store.Detail{Summary: store.Summary{CVEID: res.CVEID, Priority: "P2", Status: "published"}, Payload: payload}}
+	_, body := get(t, s, "/cve/CVE-2026-10001")
+	for _, want := range []string{
+		"svc at 0.3.5: affected yes, vulnerable code reachable no (no call path found)",
+		"server at 1.0.0: affected unknown (matched on the package name alone)",
+		"Checks on the answer: schema pass; evidence cleaned (rejected: fixed_versions)",
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("page lacks %q", want)
+		}
+	}
+}
+
 // Every pull request opened for a fix is a link on the page, the per-asset
 // ones included, and one that failed says why instead of looking like a dry
 // run.
@@ -396,9 +425,31 @@ func TestDetailShowsSignals(t *testing.T) {
 	if _, body := get(t, s, "/cve/CVE-2026-10001"); !strings.Contains(body, `exploited</span></h1>`) || !strings.Contains(body, "On CISA's known-exploited list · CVSS 9.8 (3.1) · EPSS 0.42") || strings.Contains(body, "Rules bound") {
 		t.Errorf("signals missing or bounds shown for a model decision:\n%s", body)
 	}
+	res.Signals = cve.Signals{CVSSScore: 9.8}
+	s.detail.Payload, _ = json.Marshal(res)
+	if _, body := get(t, s, "/cve/CVE-2026-10001"); !strings.Contains(body, "CVSS 9.8 · EPSS none") {
+		t.Errorf("a score with no version must print no brackets:\n%s", body)
+	}
 	res.Signals, res.Decision.DecidedBy = cve.Signals{}, "rules"
 	s.detail.Payload, _ = json.Marshal(res)
 	if _, body := get(t, s, "/cve/CVE-2026-10001"); !strings.Contains(body, "CVSS not stated · EPSS none") || !strings.Contains(body, "otherwise a P1 needs a call path") {
 		t.Errorf("missing signals or the rules' bounds:\n%s", body)
+	}
+}
+
+// The board polls every 5 s, so a normal request must stay out of an Info
+// log; a 5xx must show at Warn.
+func TestRequestLogLevel(t *testing.T) {
+	var buf strings.Builder
+	h := logRequests(slog.New(slog.NewTextHandler(&buf, nil)), http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/fail" {
+			w.WriteHeader(http.StatusServiceUnavailable)
+		}
+	}))
+	for _, target := range []string{"/", "/fail"} {
+		h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, target, nil))
+	}
+	if out := buf.String(); strings.Count(out, "\n") != 1 || !strings.Contains(out, "level=WARN") || !strings.Contains(out, "path=/fail status=503") {
+		t.Errorf("want one Warn line for the 503 and none for the 200, got:\n%s", out)
 	}
 }

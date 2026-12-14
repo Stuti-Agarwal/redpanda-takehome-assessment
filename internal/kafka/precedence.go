@@ -56,10 +56,14 @@ func (p Precedence) Wait(ctx context.Context) error {
 	}
 }
 
-// GroupLag returns a Lag that reads group's lag through cl. A group with no
+// GroupLag returns a Lag that reads group's lag through cl: records past its
+// committed offsets, summed over partitions. With idleIsZero, a group with no
 // members counts as no lag: nobody is consuming it, so its records take no
-// model time and holding back for them would only stall the caller.
-func GroupLag(cl *kgo.Client, group string) func(context.Context) (int64, error) {
+// model time and holding back for them would only stall the caller
+// (Precedence). Without it, a group with no members still counts the records
+// past its commits, so a lane whose consumer has left or never fetches still
+// shows its backlog (the worker's lane-lag gauge).
+func GroupLag(cl *kgo.Client, group string, idleIsZero bool) func(context.Context) (int64, error) {
 	adm := kadm.NewClient(cl)
 	return func(ctx context.Context) (int64, error) {
 		// franz-go's per-request deadline (kgo RequestTimeoutOverhead
@@ -76,14 +80,14 @@ func GroupLag(cl *kgo.Client, group string) func(context.Context) (int64, error)
 		if !ok {
 			return 0, fmt.Errorf("group %s: not in the lag response", group)
 		}
-		// A group that never joined is not consuming either.
+		// A group that never joined has no commits and no members: no lag.
 		if errors.Is(l.DescribeErr, kerr.GroupIDNotFound) {
 			return 0, nil
 		}
 		if err := l.Error(); err != nil {
 			return 0, err
 		}
-		if len(l.Members) == 0 {
+		if idleIsZero && len(l.Members) == 0 {
 			return 0, nil
 		}
 		for _, m := range l.Lag.Sorted() {

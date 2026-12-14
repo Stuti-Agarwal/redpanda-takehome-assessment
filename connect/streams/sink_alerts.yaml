@@ -45,6 +45,9 @@ pipeline:
                         # and comes back at the same version (retriage-all, KEV rerun)
                         # is a new triage, so it alerts again. A worker crash before
                         # its commit re-triages too: a duplicate, never a loss.
+                        # A rebalance cancels the call in flight uncommitted (`kafka.Consumer.Revoked`);
+                        # it can still duplicate when the call finishes first and its commit fails or
+                        # lands after the partition was lost.
                         root.idempotency_key = this.cve_id + "/" + this.triaged_at
                       processors:
                         # One attempt per pass: the retry above does every retry,

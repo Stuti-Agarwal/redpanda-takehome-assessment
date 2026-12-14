@@ -13,24 +13,51 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"go.yaml.in/yaml/v3"
 )
 
 // retriageSQL returns the query in retriage.yaml that contains marker,
 // exactly as Connect runs it.
 func retriageSQL(t *testing.T, marker string) string {
 	t.Helper()
-	raw, err := os.ReadFile("../../connect/streams/retriage.yaml")
+	return streamSQL(t, "retriage.yaml", marker)
+}
+
+// streamSQL returns the query in connect/streams/<stream> that contains
+// marker, read from the parsed YAML.
+func streamSQL(t *testing.T, stream, marker string) string {
+	t.Helper()
+	raw, err := os.ReadFile("../../connect/streams/" + stream)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, block := range strings.Split(string(raw), "query: |\n")[1:] {
-		query, _, _ := strings.Cut(block, "args_mapping:")
-		if strings.Contains(query, marker) {
-			return query
+	var doc any
+	if err := yaml.Unmarshal(raw, &doc); err != nil {
+		t.Fatal(err)
+	}
+	var found string
+	var walk func(any)
+	walk = func(v any) {
+		switch v := v.(type) {
+		case map[string]any:
+			if q, ok := v["query"].(string); ok && strings.Contains(q, marker) {
+				found = q
+			}
+			for _, c := range v {
+				walk(c)
+			}
+		case []any:
+			for _, c := range v {
+				walk(c)
+			}
 		}
 	}
-	t.Fatalf("no query with %q in retriage.yaml", marker)
-	return ""
+	walk(doc)
+	if found == "" {
+		t.Fatalf("no query with %q in %s", marker, stream)
+	}
+	return found
 }
 
 func TestKEVRefetchBackoff(t *testing.T) {

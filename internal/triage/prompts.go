@@ -28,7 +28,12 @@ import (
 // rewritten from wording anywhere in the sources (settleBounds asks); the
 // publisher check compares whole words, and an unconfirmed precondition is
 // neither stored nor shown to the decide step.
-const PromptVersion = "v5.6"
+// v5.7: the same text on top of v5.6; a version the publisher marks unaffected
+// is not affected, and a lone version under defaultStatus affected starts a
+// range. The bounds question is asked only when an asset is held under the
+// extracted name (heldUnder), so a CVE we do not run keeps the model's ranges
+// as read.
+const PromptVersion = "v5.7"
 
 var (
 	//go:embed prompts/route.json
@@ -154,8 +159,17 @@ func decidePrompt(rec cve.Record, ext cve.Extraction, m cve.Match, rem *cve.Reme
 		Match       cve.Match        `json:"inventory_match"`
 		Remediation *cve.Remediation `json:"remediation"`
 		KEV         bool             `json:"known_exploited"`
-		EPSS        float64          `json:"epss"`
+		EPSS        *float64         `json:"epss"`
 		CVSS        float64          `json:"cvss_score"`
-	}{rec.ID, ext, m, rem, f.KEV, f.EPSS, f.CVSS}, "", " ")
+	}{rec.ID, ext, m, rem, f.KEV, epssFact(f), f.CVSS}, "", " ")
 	return decideSystem, wrapUntrusted("facts", string(facts)), decideSchema
+}
+
+// epssFact is the EPSS score shown to the model: null when the lookup
+// failed, so the model does not read the 0 as a low score.
+func epssFact(f Facts) *float64 {
+	if f.EPSSUnknown {
+		return nil
+	}
+	return &f.EPSS
 }

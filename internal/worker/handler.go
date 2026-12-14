@@ -1,6 +1,7 @@
 // Glue between Kafka and the pipeline: Handle parses the record, calls Pipeline.Run and encodes the result.
 // outputs: always `triage.results`; also `triage.alerts` when a CVE becomes P1, whatever its status, and `fix.proposals` when a fix diff was proposed.
 // Malformed input is a permanent error (dead-lettered at once); a skip produces nothing.
+// Per-record lines are Debug; LogSummary writes one Info line a minute with the counts.
 
 package worker
 
@@ -9,6 +10,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"sync"
+	"time"
 
 	"github.com/twmb/franz-go/pkg/kgo"
 
@@ -43,6 +46,9 @@ type Handler struct {
 	// Fix, when set, proposes a manifest change for a result (the optional
 	// dry-run fix). Nil means the feature is off.
 	Fix func(ctx context.Context, res cve.Result) *cve.Fix
+
+	mu                          sync.Mutex // guards the counts below, which LogSummary reads and resets
+	skipped, triaged, published int
 }
 
 // Handle implements kafka.Handler.
@@ -61,6 +67,7 @@ func (h *Handler) Handle(ctx context.Context, in *kgo.Record) ([]*kgo.Record, er
 		// would drop this result; deciding it here saves the model calls when
 		// a lane is replayed from the start. The sink keeps the guard for races.
 		if stored > rec.Version {
+			h.count(true, false)
 			if h.Metrics != nil {
 				h.Metrics.StaleSkips.Inc()
 			}
@@ -75,8 +82,9 @@ func (h *Handler) Handle(ctx context.Context, in *kgo.Record) ([]*kgo.Record, er
 		return nil, err
 	}
 	if skip {
+		h.count(true, false)
 		if h.Log != nil {
-			h.Log.Info("unchanged, skipped", "cve", rec.ID, "version", rec.Version)
+			h.Log.Debug("unchanged, skipped", "cve", rec.ID, "version", rec.Version)
 		}
 		return nil, nil
 	}
@@ -85,10 +93,11 @@ func (h *Handler) Handle(ctx context.Context, in *kgo.Record) ([]*kgo.Record, er
 	}
 	if h.Log != nil {
 		// One line per record: what was decided and what it cost.
-		h.Log.Info("triaged", "cve", res.CVEID, "version", res.Version, "priority", res.Decision.Priority,
+		h.Log.Debug("triaged", "cve", res.CVEID, "version", res.Version, "priority", res.Decision.Priority,
 			"status", res.Status, "decided_by", res.Decision.DecidedBy, "failed_checks", res.FailedChecks,
 			"model_calls", res.ModelCalls, "model_seconds", res.ModelSeconds, "name_checks_dropped", res.Match.NameChecksDropped, "reason", res.Reason)
 	}
+	h.count(false, res.Status == cve.StatusPublished)
 	if h.Metrics != nil {
 		h.Metrics.Results.WithLabelValues(string(res.Status), string(res.Decision.Priority)).Inc()
 		for _, d := range res.Sources {
@@ -137,4 +146,48 @@ func outputs(res cve.Result, t Topics) ([]*kgo.Record, error) {
 		out = append(out, &kgo.Record{Topic: t.Fixes, Key: key, Value: fixValue})
 	}
 	return append(out, &kgo.Record{Topic: t.Results, Key: key, Value: value}), nil
+}
+
+// summaryEvery is how often LogSummary writes its line.
+// shortcut: one minute is a reading cadence for a person tailing the log, not derived from load; make it a config field if an operator needs another.
+const summaryEvery = time.Minute
+
+func (h *Handler) count(skipped, published bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if skipped {
+		h.skipped++
+		return
+	}
+	h.triaged++
+	if published {
+		h.published++
+	}
+}
+
+// LogSummary logs at Info, once a minute, how many records were skipped,
+// triaged and published since the last line, so the per-record lines can
+// stay at Debug. A minute with no records logs nothing. It returns when
+// ctx ends.
+func (h *Handler) LogSummary(ctx context.Context) {
+	t := time.NewTicker(summaryEvery)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			h.logSummary()
+		}
+	}
+}
+
+func (h *Handler) logSummary() {
+	h.mu.Lock()
+	skipped, triaged, published := h.skipped, h.triaged, h.published
+	h.skipped, h.triaged, h.published = 0, 0, 0
+	h.mu.Unlock()
+	if skipped+triaged > 0 && h.Log != nil {
+		h.Log.Info("records handled", "skipped", skipped, "triaged", triaged, "published", published)
+	}
 }

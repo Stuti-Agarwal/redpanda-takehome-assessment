@@ -636,7 +636,7 @@ func TestBuildKeepsPairsOfAMergedLockfile(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	assets, deps, err := scan.ScanWithDeps(root, "r")
+	assets, deps, _, err := scan.ScanWithDeps(root, "r")
 	if err != nil {
 		t.Fatal(err)
 	}

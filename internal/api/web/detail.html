@@ -1,5 +1,5 @@
 {{/*
-  One CVE: decision and rationale, why it needs review and which checks failed, extraction fields with their evidence quotes, match, remediation and priority history.
+  One CVE: decision and rationale, why it needs review, which checks failed and the checks run on the model's answer (single mode), extraction fields with their evidence quotes, match, remediation and priority history.
   Advisory links are https only with rel="noopener noreferrer".
   Every value is escaped by html/template; quotes and rationales are untrusted text.
   Each fix action is explained by one fixed line written here, never by the model.
@@ -15,11 +15,12 @@
 <body>
   <p><a href="/">← Board</a></p>
   <h1>{{.Summary.CVEID}} <span class="tag">{{.Summary.Priority}}</span> <span class="tag">{{.Summary.Status}}</span>{{if .Summary.KEV}} <span class="tag">exploited</span>{{end}}</h1>
-  {{with .Result.Signals}}<p class="meta">{{if $.Summary.KEV}}On CISA's known-exploited list · {{end}}CVSS {{if .CVSSScore}}{{.CVSSScore}} ({{.CVSSVersion}}){{else}}not stated{{end}} · EPSS {{or .EPSS "none (not looked up, the lookup failed, or FIRST has no score)"}}</p>{{end}}
+  {{with .Result.Signals}}<p class="meta">{{if $.Summary.KEV}}On CISA's known-exploited list · {{end}}CVSS {{if .CVSSScore}}{{.CVSSScore}}{{with .CVSSVersion}} ({{.}}){{end}}{{else}}not stated{{end}} · EPSS {{or .EPSS "none (not looked up, the lookup failed, or FIRST has no score)"}}</p>{{end}}
   <p>{{.Result.Decision.Rationale}}</p>
   {{if eq .Result.Decision.DecidedBy "rules"}}<p class="meta">Rules bound the model: exploited and ours is P1, even when the versions say we run a fixed one, and then a person checks it; not ours, or fixed and not exploited, is P4; otherwise a P1 needs a call path from our code, so advisory text alone tops out at P2; ours but not in the configuration the attack needs is at most P3; template, dev-only and test-only code is capped lower. Inside those bounds the model picks the level; when the model fails, severity and EPSS pick it. See README, How the priority is set.</p>{{end}}
   {{with .Result.ReviewReason}}<p>Needs review: {{.}}</p>{{end}}
   {{with .Result.FailedChecks}}<p class="meta">Failed checks: {{range $i, $c := .}}{{if $i}}; {{end}}{{$c}}{{end}}</p>{{end}}
+  {{with .Result.Guards}}<p class="meta">Checks on the answer: {{range $i, $g := .}}{{if $i}}; {{end}}{{$g.Name}} {{$g.Outcome}}{{with $g.Detail}} ({{.}}){{end}}{{end}}</p>{{end}}
   <p class="meta">Decided by {{.Result.Decision.DecidedBy}} ·
     model {{.Result.Model}} · prompt {{.Result.PromptVersion}}</p>
 

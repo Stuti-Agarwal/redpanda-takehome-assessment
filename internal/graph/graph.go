@@ -30,12 +30,15 @@ type Snapshot struct {
 	Error     string    `json:"error,omitempty"`
 	// VulnsChecked is false when OSV was not asked (offline): no entry
 	// then means "not checked", never "nothing found".
-	VulnsChecked bool            `json:"vulns_checked"`
-	ReachScanned bool            `json:"reach_scanned"`
-	Assets       []scan.Asset    `json:"assets"`
-	Deps         []scan.Dep      `json:"deps,omitempty"`
-	Findings     []reach.Finding `json:"findings,omitempty"`
-	Vulns        []osv.Vuln      `json:"vulns,omitempty"`
+	VulnsChecked bool `json:"vulns_checked"`
+	ReachScanned bool `json:"reach_scanned"`
+	// Unread lists the manifests found that no parser reads: their packages
+	// are missing from Assets, so the inventory of this source is short.
+	Unread   []string        `json:"unread,omitempty"`
+	Assets   []scan.Asset    `json:"assets"`
+	Deps     []scan.Dep      `json:"deps,omitempty"`
+	Findings []reach.Finding `json:"findings,omitempty"`
+	Vulns    []osv.Vuln      `json:"vulns,omitempty"`
 }
 
 // Result is one run of `scan all`: every source, sorted by name.

@@ -30,7 +30,9 @@ const (
 // single-v5.5: repair problems name a value by field and index, never by
 // its text, and a version no accepted quote contains is dropped on its own.
 // single-v5.6: as v5.6.
-const SinglePromptVersion = "single-v5.6"
+// single-v5.7: as v5.7; the publisher ranges block leaves a lone version open
+// when defaultStatus is affected.
+const SinglePromptVersion = "single-v5.7"
 
 // maxSourceChars caps each source text in the one prompt. Advisory pages
 // are already cut by the fetcher; this also bounds the feed's description.
@@ -195,12 +197,12 @@ func (p *Pipeline) deployment(rec cve.Record, f Facts) string {
 		}
 	}
 	b, _ := json.MarshalIndent(struct {
-		Assets   []asset `json:"assets_we_run_matching_the_publisher_product"`
-		KEV      bool    `json:"known_exploited"`
-		EPSS     float64 `json:"epss"`
-		CVSS     float64 `json:"cvss_score"`
-		CallPath bool    `json:"code_scan_found_a_call_path,omitempty"`
-	}{assets, f.KEV, f.EPSS, f.CVSS, f.Reachable == cve.Yes}, "", " ")
+		Assets   []asset  `json:"assets_we_run_matching_the_publisher_product"`
+		KEV      bool     `json:"known_exploited"`
+		EPSS     *float64 `json:"epss"`
+		CVSS     float64  `json:"cvss_score"`
+		CallPath bool     `json:"code_scan_found_a_call_path,omitempty"`
+	}{assets, f.KEV, epssFact(f), f.CVSS, f.Reachable == cve.Yes}, "", " ")
 	return string(b)
 }
 

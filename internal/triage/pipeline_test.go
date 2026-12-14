@@ -74,10 +74,13 @@ type fakeKEV struct {
 
 func (f fakeKEV) Listed(context.Context, string) (bool, error) { return f.listed, f.err }
 
-type fakeSeen struct{ hash, prompt, model, priority string }
+type fakeSeen struct {
+	hash, prompt, model, priority string
+	epss                          float64
+}
 
-func (f fakeSeen) Prior(context.Context, string) (string, string, string, string, error) {
-	return f.hash, f.prompt, f.model, f.priority, nil
+func (f fakeSeen) Prior(context.Context, string) (string, string, string, string, float64, error) {
+	return f.hash, f.prompt, f.model, f.priority, f.epss, nil
 }
 
 const (
@@ -345,6 +348,55 @@ func TestInventoryChangeRetriages(t *testing.T) {
 	}
 }
 
+// An EPSS outage alone does not re-triage: the stored result was decided
+// with EPSS, and one decided without it must not replace it (unless another
+// model decided it, which is never reused). CVSS 6.9 with
+// EPSS 0.6 puts the scores in a higher band than CVSS alone.
+func TestEPSSOutageKeepsTheStoredResult(t *testing.T) {
+	scored := acme
+	scored.Signals = cve.Signals{CVSSScore: 6.9, EPSS: 0.6}
+	stored := fakeSeen{hash: run(t, setup{llm: goodLLM(0.9, "P2")}, scored).InputHash, prompt: Prompts, model: "test-model", priority: "P2", epss: 0.6}
+	outage := scored
+	outage.Signals = cve.Signals{CVSSScore: 6.9, EPSSUnavailable: true}
+	changed := outage
+	changed.Description += " More detail."
+	noEPSS := stored
+	noEPSS.hash = run(t, setup{llm: goodLLM(0.9, "P2")}, outage).InputHash
+	otherModel := stored
+	otherModel.model = "test-model-text"
+	for name, c := range map[string]struct {
+		seen fakeSeen
+		rec  cve.Record
+		skip bool
+	}{
+		"only EPSS unavailable":           {stored, outage, true},
+		"EPSS unavailable, input changed": {stored, changed, false},
+		"stored without EPSS, EPSS back":  {noEPSS, scored, false},
+		"EPSS unavailable, another model": {otherModel, outage, false},
+	} {
+		llm := goodLLM(0.9, "P2")
+		_, skip, err := setup{llm: llm, seen: c.seen}.pipeline(t).Run(context.Background(), c.rec)
+		if err != nil || skip != c.skip {
+			t.Errorf("%s: skip=%v err=%v, want skip=%v", name, skip, err, c.skip)
+		}
+	}
+}
+
+// #23 x #25: during an EPSS outage the stored EPSS stands in for the missing
+// one, but a CVSS that moved the record to a higher band still re-triages.
+// CVSS 6.9 with EPSS 0.05 is the lowest band; CVSS 9.8 is the highest.
+func TestEPSSOutageWithNewBandRetriages(t *testing.T) {
+	low := acme
+	low.Signals = cve.Signals{CVSSScore: 6.9, EPSS: 0.05}
+	seen := fakeSeen{hash: run(t, setup{llm: goodLLM(0.9, "P4")}, low).InputHash, prompt: Prompts, model: "test-model", priority: "P4", epss: 0.05}
+	critical := low
+	critical.Signals = cve.Signals{CVSSScore: 9.8, EPSSUnavailable: true}
+	_, skip, err := setup{llm: goodLLM(0.9, "P2"), seen: seen}.pipeline(t).Run(context.Background(), critical)
+	if err != nil || skip {
+		t.Errorf("skip=%v err=%v; want a fresh triage", skip, err)
+	}
+}
+
 // Outcome verify: no advisory page was read, a softer check, so a second
 // extraction decides.
 func TestVerify(t *testing.T) {
@@ -592,6 +644,53 @@ func TestExtractionFailure(t *testing.T) {
 	}
 	if llm.calls["decide"] != 0 {
 		t.Error("no decide call is made without an extraction")
+	}
+}
+
+// EPSS was down when the record was routed: its 0 is not a score. The rules
+// do not lower the priority for it, the model is shown no score, and a
+// person is asked to check it.
+func TestUnknownEPSSDoesNotLowerThePriority(t *testing.T) {
+	rec := acme
+	rec.Signals = cve.Signals{CVSSScore: 6.9, EPSSUnavailable: true}
+	// A decide answer that is not JSON hands the priority to the rules. Not a
+	// failed call: a failed call holds the record (#12) instead.
+	llm := &fakeLLM{answers: map[string][]string{"decide": {"not json"},
+		"route": {routeVendor}, "extract": {extractionJSON("Acme Server", 0.9, "5.3.50")}}}
+	res := run(t, setup{llm: llm}, rec)
+	// CVSS 6.9 with a real EPSS of 0 is P4; an unknown EPSS may be 0.5 or
+	// more, which the rules make P2.
+	if res.Decision.DecidedBy != "rules" || res.Decision.Priority != cve.P2 {
+		t.Errorf("decision %+v, want P2 by rules", res.Decision)
+	}
+	if res.Status != cve.StatusReview || !strings.Contains(res.ReviewReason, reasonEPSSUnavailable) {
+		t.Errorf("status %s, review reason %q", res.Status, res.ReviewReason)
+	}
+	if all := strings.Join(llm.users, ""); !strings.Contains(all, `"epss": null`) || strings.Contains(all, `"epss": 0`) {
+		t.Error("the decide prompt must show EPSS as null, not 0")
+	}
+}
+
+// A KEV rerun can carry the flag from the stored input; KEV pins the
+// priority, so the unknown EPSS sends nothing to review.
+func TestUnknownEPSSDoesNotReviewAnExploitedCVE(t *testing.T) {
+	rec := acme
+	rec.Signals.EPSSUnavailable = true
+	res := run(t, setup{llm: goodLLM(0.9, "P1"), kev: fakeKEV{listed: true}}, rec)
+	if res.Decision.Priority != cve.P1 || strings.Contains(res.ReviewReason, reasonEPSSUnavailable) {
+		t.Errorf("priority %s, review reason %q", res.Decision.Priority, res.ReviewReason)
+	}
+}
+
+// The rules also decide when extraction fails; the page says why the
+// priority does not use EPSS.
+func TestUnknownEPSSIsNotedWhenExtractionFails(t *testing.T) {
+	rec := acme
+	rec.Signals = cve.Signals{CVSSScore: 6.9, EPSSUnavailable: true}
+	llm := &fakeLLM{answers: map[string][]string{"route": {routeVendor}, "extract": {"Sorry, I could not find a product."}}}
+	res := run(t, setup{llm: llm}, rec)
+	if res.Status != cve.StatusExtractionFailed || !slices.Contains(res.FailedChecks, reasonEPSSUnavailable) {
+		t.Errorf("status %s, failed checks %q", res.Status, res.FailedChecks)
 	}
 }
 
@@ -1194,6 +1293,34 @@ func TestAndBelowDoesNotClearTheAsset(t *testing.T) {
 	}
 }
 
+// The bounds question only moves ranges that judge an asset we hold under
+// the extracted name, directly or through a close name the model links, so
+// a CVE for a product we do not run is not asked.
+func TestBoundsAskedOnlyForAHeldProduct(t *testing.T) {
+	for name, c := range map[string]struct {
+		product string
+		assets  []match.Asset
+		calls   int
+	}{
+		"not held":   {"Zorbex Relay", nil, 0},
+		"close name": {"Next.js", []match.Asset{pkg("npm", "next", "5.3.10")}, 1},
+	} {
+		text := c.product + " 5.3.10 and below is affected"
+		rec := advisoryFor(c.product)
+		rec.Description += " " + text + "."
+		ext := cve.Extraction{Product: c.product, AttackVector: "network", AffectedRanges: []cve.Range{{ToExcl: "5.3.10"}},
+			Evidence: []cve.Evidence{{Field: "affected_ranges", Quote: text, Source: "nvd"}}}
+		b, _ := json.Marshal(ext)
+		llm := linkLLM(c.product, yes(quoteNext))
+		llm.answers["extract"] = []string{string(b)}
+		llm.answers["bounds"] = []string{`{"answers":[{"id":1,"bound":"through","words":"` + text[:len(text)-len(" is affected")] + `"}]}`}
+		res := run(t, setup{llm: llm, assets: c.assets}, rec)
+		if llm.calls["bounds"] != c.calls || res.Match.InInventory != (c.calls == 1) {
+			t.Errorf("%s: %d bounds calls, in inventory %v; want %d", name, llm.calls["bounds"], res.Match.InInventory, c.calls)
+		}
+	}
+}
+
 // Only the range's own quote can move its bound: another sentence that words
 // the same version as an upper bound is about another product. Read across
 // every source, "Acme Client through 5.3.0" turned "Acme Server 5.3.0 and
@@ -1539,8 +1666,63 @@ func TestMemoIsBounded(t *testing.T) {
 	}
 }
 
-// The CVE-2026-46316 shape: the publisher lists a lone version, read as
-// exactly that version, so the asset we run reads as not affected. On a KEV
+// CVE-2026-46316 (eval/nvd_eval.json) as the route projection carries it: the
+// Linux CNA's git-hash entry, and its semver entry with defaultStatus affected,
+// "6.10" affected and the fixed stable lines unaffected. 6.11.5 is on an
+// unfixed line, so it is affected; read as an exact version, "6.10" cleared it.
+func TestPublisherDefaultAffectedAndUnaffected(t *testing.T) {
+	rec := cve.Record{ID: "CVE-2026-46316", Affected: []cve.Affected{
+		{Vendor: "Linux", Product: "Linux", DefaultStatus: "unaffected", Ranges: []cve.Range{
+			{From: "8201d1028caa4fae88e222c4e8cf541fdf45b821", ToExcl: "b7b72e88046328c9fdc638fe887d4240257dd5dc"}}},
+		{Vendor: "Linux", Product: "Linux", DefaultStatus: "affected", Ranges: []cve.Range{{From: "6.10"}},
+			Unaffected: []cve.Range{{From: "0", ToExcl: "6.10"}, {From: "6.12.93", ToIncl: "6.12.*"},
+				{From: "6.18.35", ToIncl: "6.18.*"}, {From: "7.0.12", ToIncl: "7.0.*"}, {From: "7.1", ToIncl: "*"}}},
+	}}
+	for v, want := range map[string]cve.Tri{"6.11.5": cve.Yes, "6.12.50": cve.Yes, "6.12.95": cve.No, "6.9.2": cve.No, "7.2": cve.No} {
+		kernel := match.Asset{Name: "host-kernel", Vendor: "Linux", Product: "Linux", Version: v}
+		p := setup{llm: &fakeLLM{}, assets: []match.Asset{kernel}}.pipeline(t)
+		h := cve.AssetHit{Name: kernel.Name, Version: v}
+		if err := p.judgeHit(context.Background(), rec, nil, &h); err != nil {
+			t.Fatal(err)
+		}
+		if h.Affected != want {
+			t.Errorf("Linux kernel %s: affected %s, want %s", v, h.Affected, want)
+		}
+	}
+}
+
+// The Red Hat shape: defaultStatus affected and only unaffected ranges, each
+// the fixed build onward (lessThan "*"). A version below every one is
+// affected, as the default says. An RPM release that does not compare with
+// the version we run says nothing, so that asset stays unknown, never yes.
+func TestPublisherDefaultAffectedOnlyUnaffected(t *testing.T) {
+	entry := func(from string) cve.Record {
+		return cve.Record{ID: "CVE-2026-2001", Affected: []cve.Affected{{Vendor: "Red Hat", Product: "Red Hat Enterprise Linux 9",
+			DefaultStatus: "affected", Unaffected: []cve.Range{{From: from, ToExcl: "*"}}}}}
+	}
+	for _, c := range []struct {
+		fixed, run string
+		want       cve.Tri
+	}{
+		{"2.4.62", "2.4.57", cve.Yes},
+		{"2.4.62", "2.4.62", cve.No},
+		{"2.4.62", "2.4.70", cve.No},
+		{"0:2.4.62-1.el9", "2.4.57", cve.Unknown},
+	} {
+		httpd := match.Asset{Name: "web-httpd", Vendor: "Red Hat", Product: "Red Hat Enterprise Linux 9", Version: c.run}
+		p := setup{llm: &fakeLLM{}, assets: []match.Asset{httpd}}.pipeline(t)
+		h := cve.AssetHit{Name: httpd.Name, Version: c.run}
+		if err := p.judgeHit(context.Background(), entry(c.fixed), nil, &h); err != nil {
+			t.Fatal(err)
+		}
+		if h.Affected != c.want {
+			t.Errorf("fixed in %s, running %s: affected %s, want %s", c.fixed, c.run, h.Affected, c.want)
+		}
+	}
+}
+
+// The CVE-2026-46316 shape without its defaultStatus: the publisher lists a
+// lone version, read as exactly that version, so the asset we run reads as not affected. On a KEV
 // CVE that answer must not drop it to P4: it keeps the class ceiling and goes
 // to review, in both modes.
 func TestKEVNotAffectedByVersionGoesToReview(t *testing.T) {
@@ -1554,6 +1736,22 @@ func TestKEVNotAffectedByVersionGoesToReview(t *testing.T) {
 		res := run(t, setup{llm: llm, kev: fakeKEV{listed: true}, mode: mode}, rec)
 		if res.Match.Affected != cve.No || res.Decision.Priority != cve.P1 || res.Status != cve.StatusReview || !strings.Contains(res.ReviewReason, reasonKEVNotAffected) {
 			t.Errorf("mode %q: affected %s, %s %s (%s); want not affected, P1, review", mode, res.Match.Affected, res.Decision.Priority, res.Status, res.ReviewReason)
+		}
+	}
+}
+
+// An asset known only by a floor (a go.mod go line) above the fix is not
+// cleared: the build may run a later version on another line, so the match
+// says unknown and the result goes to review. The same asset with an exact
+// version is not affected.
+func TestVersionFloorIsNeverNotAffected(t *testing.T) {
+	for _, floor := range []bool{false, true} {
+		a := handWritten
+		a.Version, a.VersionFloor = "5.3.60", floor
+		res := run(t, setup{llm: goodLLM(0.9, "P2"), docs: advisory, assets: []match.Asset{a}}, acme)
+		review := strings.Contains(res.ReviewReason, reasonVersionFloor)
+		if want := map[bool]cve.Tri{false: cve.No, true: cve.Unknown}[floor]; res.Match.Affected != want || review != floor {
+			t.Errorf("floor %v: affected %s, review reason %q; want %s, floor reason %v", floor, res.Match.Affected, res.ReviewReason, want, floor)
 		}
 	}
 }

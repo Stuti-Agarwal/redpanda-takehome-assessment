@@ -264,6 +264,10 @@ func ValidateExtraction(e cve.Extraction, sources []Source) (clean cve.Extractio
 			reject(ev.Field, "the quote in evidence[%d] does not appear in the %s source", i, ev.Source)
 		case versioned && !slices.ContainsFunc(vals, func(v string) bool { return containsVersion(normalizeText(ev.Quote), v) }):
 			reject(ev.Field, "the quote in evidence[%d] contains none of the versions given for this field", i)
+		// A bare version ("2.1") is in the source but does not say whether it
+		// is affected or fixed: the words around it do.
+		case versioned && !quoteSaysMore(ev.Quote, append(append(productList.Split(e.Product, -1), e.Vendor), vals...)...):
+			reject(ev.Field, "the quote in evidence[%d] holds only versions and the product name, not what they are", i)
 		default:
 			clean.Evidence = append(clean.Evidence, ev)
 			quoted[ev.Field] = true

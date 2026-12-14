@@ -46,11 +46,12 @@ func TestValidateExtractionEvidence(t *testing.T) {
 		in   cve.Extraction
 		kept bool
 	}{
-		"backed by a quote that names the version":  {ext("5.3.50", good), true},
-		"truncated version is not in the source":    {ext("5.3", good), false},
-		"quote does not contain the version":        {ext("5.3.50", cve.Evidence{Field: "fixed_versions", Quote: "5.0.0 through 5.3.49 are affected", Source: "advisory"}), false},
-		"quote is in another source than the named": {ext("5.3.50", cve.Evidence{Field: "fixed_versions", Quote: good.Quote, Source: "nvd"}), false},
-		"source label is not one we gave":           {ext("5.3.50", cve.Evidence{Field: "fixed_versions", Quote: good.Quote, Source: "vendor blog"}), false},
+		"backed by a quote that names the version":       {ext("5.3.50", good), true},
+		"truncated version is not in the source":         {ext("5.3", good), false},
+		"quote does not contain the version":             {ext("5.3.50", cve.Evidence{Field: "fixed_versions", Quote: "5.0.0 through 5.3.49 are affected", Source: "advisory"}), false},
+		"quote is in another source than the named":      {ext("5.3.50", cve.Evidence{Field: "fixed_versions", Quote: good.Quote, Source: "nvd"}), false},
+		"source label is not one we gave":                {ext("5.3.50", cve.Evidence{Field: "fixed_versions", Quote: good.Quote, Source: "vendor blog"}), false},
+		"a bare version says neither affected nor fixed": {ext("5.3.50", cve.Evidence{Field: "fixed_versions", Quote: "5.3.50", Source: "advisory"}), false},
 	} {
 		clean, claimed, backed, errs := ValidateExtraction(c.in, sources)
 		// Reasons sit outside the untrusted block in the repair prompt, so

@@ -232,11 +232,13 @@ tests:
       # priority and not ignored. Decided without EPSS, so the score stays 0.
       - metadata: {kafka_timestamp_ms: 5, kafka_key: e, test_epss: "0.9"}
         json_content: {id: CVE-2020-10044, published: "2020-01-01T00:00:00.000", descriptions: [{lang: en, value: "A flaw."}], affected: [{affectedData: [{vendor: Fortinet, product: FortiOS}]}]}
-      # EPSS is down: triage carries on with a score of 0, and CVSS still routes.
+      # EPSS is down: CVSS still routes, and the 0 is flagged as no score.
       - metadata: {kafka_timestamp_ms: 4, kafka_key: d, test_epss: down}
         json_content: {id: CVE-2026-10043, published: "2099-01-01T00:00:00.000", descriptions: [{lang: en, value: "A flaw."}], affected: [{affectedData: [{vendor: Red Hat, product: Something New}]}], metrics: {cvssMetricV31: [{type: Primary, cvssData: {version: "3.1", baseScore: 8.1}}]}}
     output_batches:
+      # EPSS answered: no flag.
       - - metadata_equals: {lane: standard}
+          bloblang: '!this.signals.exists("epss_unavailable")'
         - metadata_equals: {lane: standard}
         - metadata_equals: {lane: standard}
           json_contains: {reason: kev_added}
@@ -244,7 +246,7 @@ tests:
           json_contains: {id: CVE-2020-10044, signals: {epss: 0, product_hit: true}}
         # An EPSS failure is not a failed record.
         - metadata_equals: {lane: standard}
-          json_contains: {id: CVE-2026-10043, signals: {epss: 0, vendor_hit: true}}
+          json_contains: {id: CVE-2026-10043, signals: {epss: 0, epss_unavailable: true, vendor_hit: true}}
           bloblang: 'meta("enrich-error") == null'
 
   - name: lane ignored - no product data and CVSS just under the threshold
@@ -324,7 +326,9 @@ tests:
 
   # EPSS down: a record that may be ours is triaged instead of reading the
   # missing score as 0; one ours by no signal is ignored and labelled for a
-  # replay. Without the flag the first two were ignored as low-signal.
+  # replay. The first two carry signals.epss_unavailable so the worker does
+  # not read the 0 as a score. Without the flag the first two were ignored
+  # as low-signal.
   - name: lane rule - an EPSS outage fails open for records that may be ours
     target_processors: '../streams/enrich_route.yaml#/pipeline/processors'
     mocks: *epss
@@ -340,12 +344,13 @@ tests:
         json_content: {id: CVE-2026-10082, published: "2099-01-01T00:00:00.000", descriptions: [{lang: en, value: "A flaw."}], affected: [{affectedData: [{vendor: Initech, product: Portal}]}]}
     output_batches:
       - - metadata_equals: {lane: standard}
-          json_contains: {id: CVE-2026-10080, signals: {epss: 0, vendor_hit: true}}
+          json_contains: {id: CVE-2026-10080, signals: {epss: 0, vendor_hit: true, epss_unavailable: true}}
           bloblang: '!this.exists("ignored_reason")'
         - metadata_equals: {lane: standard}
-          json_contains: {id: CVE-2026-10081}
+          json_contains: {id: CVE-2026-10081, signals: {epss_unavailable: true}}
         - metadata_equals: {lane: ignored}
           json_contains: {id: CVE-2026-10082, ignored_reason: epss_unavailable}
+          bloblang: '!this.signals.exists("epss_unavailable")'
 
   # A record that cannot be processed is not an EPSS failure: it carries the
   # error that stopped it, for the cve.ignored header, and a JSON one says

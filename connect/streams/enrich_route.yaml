@@ -202,6 +202,9 @@ pipeline:
           this.reason != "" => "standard",
           _ => "ignored"
         }
+        # Let through while EPSS was down: the 0 is not a score, and the worker
+        # must not read it as one (cve.Signals.EPSSUnavailable).
+        root.signals.epss_unavailable = if $epss_failed && $lane == "standard" { true } else { deleted() }
         # Why the record was not triaged (see step 3), for the records this
         # step decided.
         if @lane == "" && $lane == "ignored" {

@@ -89,7 +89,7 @@ func Expand(r cve.Range) cve.Range {
 		return r
 	}
 	out := cve.Range{ToExcl: r.ToExcl, ToIncl: r.ToIncl}
-	for _, part := range strings.Split(r.From, ",") {
+	for part := range strings.SplitSeq(r.From, ",") {
 		part = strings.TrimSpace(part)
 		switch {
 		case strings.HasPrefix(part, ">="):

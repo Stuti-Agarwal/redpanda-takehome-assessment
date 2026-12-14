@@ -6,6 +6,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -39,7 +40,7 @@ func runPairs(ctx context.Context, args []string, out io.Writer) error {
 		return err
 	}
 	if *model == "" {
-		return fmt.Errorf("-model is required")
+		return errors.New("-model is required")
 	}
 	b, err := os.ReadFile(*path)
 	if err != nil {
@@ -83,9 +84,10 @@ func scorePairs(ctx context.Context, p *triage.Pipeline, pairs []namePair, out i
 		c := []cve.NameCheck{{Product: row.Product, Ecosystem: row.Ecosystem, Package: row.Package}}
 		p.SamePackages(ctx, c, []triage.Source{{Name: "advisory", Text: row.Text}})
 		got, note := c[0].Verdict, c[0].Note
-		if got == row.Expect {
+		switch got {
+		case row.Expect:
 			right++
-		} else if got == "yes" {
+		case "yes":
 			wrongYes++
 		}
 		if triage.RejectedFirstYes(c[0]) {

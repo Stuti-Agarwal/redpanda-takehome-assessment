@@ -91,7 +91,7 @@ func (s *server) detail(w http.ResponseWriter, r *http.Request) {
 
 // style serves the one stylesheet, so the pages need no inline CSS and the
 // Content-Security-Policy can forbid it.
-func (s *server) style(w http.ResponseWriter, r *http.Request) {
+func (*server) style(w http.ResponseWriter, r *http.Request) {
 	http.ServeFileFS(w, r, web, "web/style.css")
 }
 

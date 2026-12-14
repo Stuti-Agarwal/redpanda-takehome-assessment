@@ -42,8 +42,11 @@ func TestCandidates(t *testing.T) {
 	pkg := func(name, eco string) Asset {
 		return Asset{Name: "repo/lock:" + name, Product: name, Package: name, Ecosystem: eco, Repo: "repo", Source: "lock"}
 	}
-	inv, err := New([]Asset{pkg("protobufjs", "npm"), pkg("next", "npm"), pkg("requests", "pypi"), pkg("google.golang.org/protobuf", "go"),
-		pkg("core", "npm"), {Name: "fw", Product: "nextjs"}}, nil)
+	inv, err := New([]Asset{
+		pkg("protobufjs", "npm"), pkg("next", "npm"), pkg("requests", "pypi"), pkg("google.golang.org/protobuf", "go"),
+		pkg("core", "npm"),
+		{Name: "fw", Product: "nextjs"},
+	}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

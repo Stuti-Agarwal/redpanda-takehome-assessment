@@ -15,7 +15,9 @@ func TestLoadSkip(t *testing.T) {
 	}
 	write := func(body string) string {
 		path := filepath.Join(t.TempDir(), "skip.json")
-		os.WriteFile(path, []byte(body), 0o600)
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
 		return path
 	}
 	s, err := LoadSkip(write(`{"skip": ["^github\\.com/acme-internal/.+$", "^(?:acme-|internal-).*$"]}`))

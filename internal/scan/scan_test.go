@@ -193,17 +193,17 @@ func TestScanNamesTheBrokenFileAndKeepsTheRest(t *testing.T) {
 }
 
 func TestScanFollowsALinkedRootAndMergesDuplicates(t *testing.T) {
-	real := t.TempDir()
-	write(t, filepath.Join(real, "go.mod"), "module m\n\nrequire gogs.io/gogs v0.13.2\n")
-	write(t, filepath.Join(real, "go.sum"), "")
+	target := t.TempDir()
+	write(t, filepath.Join(target, "go.mod"), "module m\n\nrequire gogs.io/gogs v0.13.2\n")
+	write(t, filepath.Join(target, "go.sum"), "")
 	// The same package at the same version, nested first and direct second.
-	write(t, filepath.Join(real, "package-lock.json"), `{"packages": {"": {"dependencies": {"ms": "2.1.3"}},
+	write(t, filepath.Join(target, "package-lock.json"), `{"packages": {"": {"dependencies": {"ms": "2.1.3"}},
 		"node_modules/a/node_modules/ms": {"version": "2.1.3"}, "node_modules/ms": {"version": "2.1.3"}}}`)
 	link := filepath.Join(t.TempDir(), "repo")
-	if err := os.Symlink(real, link); err != nil {
+	if err := os.Symlink(target, link); err != nil {
 		t.Skip("symlinks not available:", err)
 	}
-	for i := 0; i < 20; i++ { // map order varies between runs
+	for range 20 { // map order varies between runs
 		got, err := Scan(link)
 		if err != nil || len(got) != 2 {
 			t.Fatalf("got %+v, %v; want gogs and one ms", got, err)
@@ -899,12 +899,16 @@ dependencies = [
 		// Nested key: @babel/core's semver 6 is dev, the top-level 7 is clsx's. Shared: picocolors.
 		// An optional peer is not followed; a workspace resolves from its own copies (ui/lodash).
 		// A package no root reaches (orphan) stays product.
-		"bun.lock": {devOf(bun), map[string]bool{"@babel/core@7.29.7": true, "semver@6.3.1": true, "semver@7.8.5": false,
+		"bun.lock": {devOf(bun), map[string]bool{
+			"@babel/core@7.29.7": true, "semver@6.3.1": true, "semver@7.8.5": false,
 			"clsx@2.1.1": false, "vite@5.0.0": true, "picocolors@1.1.0": false, "fsevents@2.3.3": true, "@types/node@22.0.0": true,
-			"react@18.2.0": false, "lodash@3.10.1": true, "lodash@4.17.21": false, "orphan@1.0.0": false}},
+			"react@18.2.0": false, "lodash@3.10.1": true, "lodash@4.17.21": false, "orphan@1.0.0": false,
+		}},
 		// rich is a dev group's and an extra's: extras are runtime. idna is shared; h2, an extra of httpx, is runtime.
-		"uv.lock": {devOf(uv), map[string]bool{"httpx@0.27.0": false, "pytest@8.0.0": true, "idna@1.0": false, "h2@1.0": false,
-			"iniconfig@1.0": true, "ruff@1.0": true, "rich@1.0": false}},
+		"uv.lock": {devOf(uv), map[string]bool{
+			"httpx@0.27.0": false, "pytest@8.0.0": true, "idna@1.0": false, "h2@1.0": false,
+			"iniconfig@1.0": true, "ruff@1.0": true, "rich@1.0": false,
+		}},
 	} {
 		if fmt.Sprint(c.got) != fmt.Sprint(c.want) {
 			t.Errorf("%s: dev %v, want %v", name, c.got, c.want)

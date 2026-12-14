@@ -35,8 +35,10 @@ func holdersHash(holders []graph.Affected) string {
 func blastRadius(holders []graph.Affected, assets []cve.AssetHit) []cve.Holder {
 	var out []cve.Holder
 	for _, a := range holders {
-		h := cve.Holder{Repo: a.Repo, Owner: a.Owner, Services: a.Services, Image: a.Image, Asset: a.Asset, Package: a.Package,
-			Version: a.Version, Reachable: cve.Unknown, Fixed: a.Fixed, LinkedBy: a.LinkedBy, Stale: a.Stale, ScannedAt: a.ScannedAt, Path: a.Path}
+		h := cve.Holder{
+			Repo: a.Repo, Owner: a.Owner, Services: a.Services, Image: a.Image, Asset: a.Asset, Package: a.Package,
+			Version: a.Version, Reachable: cve.Unknown, Fixed: a.Fixed, LinkedBy: a.LinkedBy, Stale: a.Stale, ScannedAt: a.ScannedAt, Path: a.Path,
+		}
 		if i := slices.IndexFunc(assets, func(x cve.AssetHit) bool { return x.Name == a.Asset }); i >= 0 && assets[i].Reachable != "" {
 			h.Reachable = assets[i].Reachable
 		}

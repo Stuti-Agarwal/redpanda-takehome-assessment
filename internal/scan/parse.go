@@ -9,8 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-
-	"cvetriage/internal/match"
 )
 
 // osvEcosystems maps this package's ecosystem names to the strings OSV
@@ -20,7 +18,7 @@ var osvEcosystems = map[string]string{"go": "Go", "npm": "npm", "pypi": "PyPI", 
 
 func asset(ecosystem, vendor, product, pkg, version string) Asset {
 	a := Asset{
-		Asset: match.Asset{Vendor: vendor, Product: product, Version: version, Ecosystem: ecosystem, Package: pkg},
+		Vendor: vendor, Product: product, Version: version, Ecosystem: ecosystem, Package: pkg,
 	}
 	if eco := osvEcosystems[ecosystem]; eco != "" {
 		a.OSVEcosystem, a.OSVName = eco, pkg

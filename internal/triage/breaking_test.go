@@ -46,8 +46,10 @@ func breakingJSON(verdict, quote, change string) string {
 // lib is a scanned package at `from` that OSV says is fixed in `to`.
 func lib(eco, from, to string) (match.Asset, *osv.Index) {
 	a := pkg(eco, "flask", from)
-	return a, osv.NewIndex([]osv.Vuln{{Repo: a.Repo, Source: a.Source, Package: "flask", Version: from, Ecosystem: eco, Name: "flask",
-		ID: "GHSA-aaaa-bbbb-cccc", CVEs: []string{other.ID}, Fixed: to, Repository: "https://github.com/pallets/flask"}})
+	return a, osv.NewIndex([]osv.Vuln{{
+		Repo: a.Repo, Source: a.Source, Package: "flask", Version: from, Ecosystem: eco, Name: "flask",
+		ID: "GHSA-aaaa-bbbb-cccc", CVEs: []string{other.ID}, Fixed: to, Repository: "https://github.com/pallets/flask",
+	}})
 }
 
 func breakingRun(t *testing.T, eco, from, to, answer string, n Fetcher) (cve.Result, *fakeLLM) {
@@ -161,8 +163,10 @@ func TestBreakingWithoutNotes(t *testing.T) {
 	}
 	// No repository known: the advisory named none and the package is not a Go module on GitHub.
 	// Another package's repository is not ours.
-	ix = osv.NewIndex([]osv.Vuln{{Repo: a.Repo, Source: a.Source, Package: "flask", Version: "0.3.5", Ecosystem: "pypi", ID: "GHSA-aaaa-bbbb-cccc", CVEs: []string{other.ID}, Fixed: "0.4.0"},
-		{Repo: a.Repo, Source: a.Source, Package: "quart", Version: "0.1.0", Ecosystem: "pypi", ID: "GHSA-aaaa-bbbb-cccc", CVEs: []string{other.ID}, Repository: "https://github.com/pallets/quart"}})
+	ix = osv.NewIndex([]osv.Vuln{
+		{Repo: a.Repo, Source: a.Source, Package: "flask", Version: "0.3.5", Ecosystem: "pypi", ID: "GHSA-aaaa-bbbb-cccc", CVEs: []string{other.ID}, Fixed: "0.4.0"},
+		{Repo: a.Repo, Source: a.Source, Package: "quart", Version: "0.1.0", Ecosystem: "pypi", ID: "GHSA-aaaa-bbbb-cccc", CVEs: []string{other.ID}, Repository: "https://github.com/pallets/quart"},
+	})
 	n := recorded(t, "jinja2_3.1.3")
 	res = run(t, setup{llm: llm, assets: []match.Asset{a}, vulns: ix, notes: n}, other)
 	if f := res.Remediation.Assets[0]; !strings.Contains(strings.Join(f.BreakingReasons, "; "), "no GitHub repository is known") || len(n.urls) != 0 {
@@ -183,7 +187,7 @@ func TestBreakingAnswerIsCached(t *testing.T) {
 	llm.answers["breaking"] = []string{breakingJSON("no", quoteFixOnly, "")}
 	n := recorded(t, "jinja2_3.1.3")
 	p := setup{llm: llm, assets: []match.Asset{a}, vulns: ix, notes: n}.pipeline(t)
-	for i := 0; i < 2; i++ {
+	for i := range 2 {
 		res, _, err := p.Run(context.Background(), other)
 		if err != nil || res.Remediation.Assets[0].Breaking != cve.BreakNo || res.Remediation.Assets[0].BreakingDecidedBy != "model" {
 			t.Fatalf("run %d: %+v, %v", i, res.Remediation, err)

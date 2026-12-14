@@ -142,20 +142,46 @@ func TestRemediate(t *testing.T) {
 		class cve.AssetClass
 		want  *cve.Remediation
 	}{
-		"non-breaking bump picks the lowest fix in the same major": {hit("1.2.0"), []string{"2.0.1", "1.2.5", "1.3.0"}, cve.ClassOSSPackage,
-			&cve.Remediation{Action: cve.ActionBump, From: "1.2.0", To: "1.2.5"}},
-		"breaking bump when the only fix is a new major": {hit("1.2.0"), []string{"2.0.1"}, cve.ClassOSSPackage,
-			&cve.Remediation{Action: cve.ActionBump, From: "1.2.0", To: "2.0.1"}},
-		"vendor product is upgraded, never bumped": {hit("5.3.10"), []string{"6.0.0", "5.3.50"}, cve.ClassVendorProduct,
-			&cve.Remediation{Action: cve.ActionUpgrade, From: "5.3.10", To: "5.3.50"}},
-		"no fixed version: mitigate": {hit("5.3.10"), nil, cve.ClassVendorProduct,
-			&cve.Remediation{Action: cve.ActionMitigate, From: "5.3.10", Workaround: "disable the plugin"}},
-		"fix is not above what we run: mitigate": {hit("5.3.10"), []string{"5.2.0"}, cve.ClassOSSPackage,
-			&cve.Remediation{Action: cve.ActionMitigate, From: "5.3.10", Workaround: "disable the plugin"}},
-		"a release candidate is the only fix: a same-major bump": {hit("0.13.2"), []string{"0.14.4-rc.1"}, cve.ClassOSSPackage,
-			&cve.Remediation{Action: cve.ActionBump, From: "0.13.2", To: "0.14.4-rc.1"}},
-		"fix cannot be compared: upgrade to the first listed": {hit("5.3.10"), []string{"hotfix-2024"}, cve.ClassVendorProduct,
-			&cve.Remediation{Action: cve.ActionUpgrade, From: "5.3.10", To: "hotfix-2024", Workaround: "disable the plugin"}},
+		"non-breaking bump picks the lowest fix in the same major": {
+			hit("1.2.0"),
+			[]string{"2.0.1", "1.2.5", "1.3.0"},
+			cve.ClassOSSPackage,
+			&cve.Remediation{Action: cve.ActionBump, From: "1.2.0", To: "1.2.5"},
+		},
+		"breaking bump when the only fix is a new major": {
+			hit("1.2.0"),
+			[]string{"2.0.1"},
+			cve.ClassOSSPackage,
+			&cve.Remediation{Action: cve.ActionBump, From: "1.2.0", To: "2.0.1"},
+		},
+		"vendor product is upgraded, never bumped": {
+			hit("5.3.10"),
+			[]string{"6.0.0", "5.3.50"},
+			cve.ClassVendorProduct,
+			&cve.Remediation{Action: cve.ActionUpgrade, From: "5.3.10", To: "5.3.50"},
+		},
+		"no fixed version: mitigate": {
+			hit("5.3.10"), nil, cve.ClassVendorProduct,
+			&cve.Remediation{Action: cve.ActionMitigate, From: "5.3.10", Workaround: "disable the plugin"},
+		},
+		"fix is not above what we run: mitigate": {
+			hit("5.3.10"),
+			[]string{"5.2.0"},
+			cve.ClassOSSPackage,
+			&cve.Remediation{Action: cve.ActionMitigate, From: "5.3.10", Workaround: "disable the plugin"},
+		},
+		"a release candidate is the only fix: a same-major bump": {
+			hit("0.13.2"),
+			[]string{"0.14.4-rc.1"},
+			cve.ClassOSSPackage,
+			&cve.Remediation{Action: cve.ActionBump, From: "0.13.2", To: "0.14.4-rc.1"},
+		},
+		"fix cannot be compared: upgrade to the first listed": {
+			hit("5.3.10"),
+			[]string{"hotfix-2024"},
+			cve.ClassVendorProduct,
+			&cve.Remediation{Action: cve.ActionUpgrade, From: "5.3.10", To: "hotfix-2024", Workaround: "disable the plugin"},
+		},
 		"not in inventory: nothing":              {cve.Match{}, []string{"9.9"}, cve.ClassOSSPackage, nil},
 		"in inventory but not affected: nothing": {cve.Match{InInventory: true, Affected: cve.No}, []string{"9.9"}, cve.ClassOSSPackage, nil},
 	} {

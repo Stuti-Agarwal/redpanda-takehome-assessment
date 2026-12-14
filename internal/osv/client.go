@@ -164,9 +164,7 @@ func (c Client) Check(ctx context.Context, pkgs []Package) (map[Package][]Adviso
 		slots = make(chan struct{}, concurrency)
 	)
 	for _, id := range order {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			slots <- struct{}{}
 			defer func() { <-slots }()
 			var adv Advisory
@@ -177,7 +175,7 @@ func (c Client) Check(ctx context.Context, pkgs []Package) (map[Package][]Adviso
 				first = err
 			}
 			unique[id] = &adv
-		}()
+		})
 	}
 	wg.Wait()
 	if first != nil {

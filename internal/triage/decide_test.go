@@ -153,10 +153,14 @@ func TestWithMatchChecks(t *testing.T) {
 }
 
 func TestAgree(t *testing.T) {
-	a := cve.Extraction{Product: "Acme Server", FixedVersions: []string{"5.3.50", "6.0.1"},
-		AffectedRanges: []cve.Range{{From: "5.0.0", ToExcl: "5.3.50"}, {From: "6.0.0", ToExcl: "6.0.1"}}}
-	same := cve.Extraction{Product: " acme  server", FixedVersions: []string{"6.0.1", "5.3.50", "5.3.50"},
-		AffectedRanges: []cve.Range{a.AffectedRanges[1], a.AffectedRanges[0]}, Mitigation: "differs, and is not compared"}
+	a := cve.Extraction{
+		Product: "Acme Server", FixedVersions: []string{"5.3.50", "6.0.1"},
+		AffectedRanges: []cve.Range{{From: "5.0.0", ToExcl: "5.3.50"}, {From: "6.0.0", ToExcl: "6.0.1"}},
+	}
+	same := cve.Extraction{
+		Product: " acme  server", FixedVersions: []string{"6.0.1", "5.3.50", "5.3.50"},
+		AffectedRanges: []cve.Range{a.AffectedRanges[1], a.AffectedRanges[0]}, Mitigation: "differs, and is not compared",
+	}
 	if !Agree(a, same) {
 		t.Error("order, case, spacing and duplicates must not count as disagreement")
 	}

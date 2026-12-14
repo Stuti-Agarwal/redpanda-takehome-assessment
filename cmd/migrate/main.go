@@ -7,6 +7,7 @@ package main
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -32,7 +33,7 @@ func main() {
 
 func run(ctx context.Context, cmd, dsn string) error {
 	if dsn == "" {
-		return fmt.Errorf("MIGRATE_DSN is not set")
+		return errors.New("MIGRATE_DSN is not set")
 	}
 	// Bounded, so a database that never answers fails the start instead of hanging it.
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
@@ -40,7 +41,7 @@ func run(ctx context.Context, cmd, dsn string) error {
 	conn, err := sql.Open("pgx", dsn)
 	if err != nil {
 		// The driver can echo parts of the DSN, which holds a password.
-		return fmt.Errorf("invalid MIGRATE_DSN")
+		return errors.New("invalid MIGRATE_DSN")
 	}
 	defer conn.Close()
 	if err := conn.PingContext(ctx); err != nil {

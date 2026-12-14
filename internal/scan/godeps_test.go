@@ -16,7 +16,9 @@ func TestGoDeps(t *testing.T) {
 	root := t.TempDir()
 	write := func(rel, s string) {
 		t.Helper()
-		os.MkdirAll(filepath.Dir(filepath.Join(root, rel)), 0o700)
+		if err := os.MkdirAll(filepath.Dir(filepath.Join(root, rel)), 0o700); err != nil {
+			t.Fatal(err)
+		}
 		if err := os.WriteFile(filepath.Join(root, rel), []byte(s), 0o600); err != nil {
 			t.Fatal(err)
 		}
@@ -64,7 +66,9 @@ github.com/b/two@v0.3.0+incompatible github.com/c/three@v1.0.0
 
 	// A go.mod that is a link is not read.
 	os.Remove(filepath.Join(root, "go.mod"))
-	os.Symlink(filepath.Join(root, "tool", "go.mod"), filepath.Join(root, "go.mod"))
+	if err := os.Symlink(filepath.Join(root, "tool", "go.mod"), filepath.Join(root, "go.mod")); err != nil {
+		t.Fatal(err)
+	}
 	seen = nil
 	if _, err := GoDeps(context.Background(), root, assets, graph); err == nil || len(seen) != 1 {
 		t.Errorf("a linked go.mod: %v, the command ran %d times", err, len(seen))

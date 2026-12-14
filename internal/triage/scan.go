@@ -25,9 +25,11 @@ func (p *Pipeline) scanHits(cveID string) (hits []cve.AssetHit, fixed string, or
 			if !f.Pins(a) {
 				continue
 			}
-			hits = append(hits, cve.AssetHit{Name: a.Name, Version: a.Version, Affected: cve.Yes, Precondition: cve.Unknown,
+			hits = append(hits, cve.AssetHit{
+				Name: a.Name, Version: a.Version, Affected: cve.Yes, Precondition: cve.Unknown,
 				Package: a.Package, Source: a.Source, Repo: a.Repo, Reachable: f.Reachable, ConfirmedBy: "govulncheck",
-				Ecosystem: a.Ecosystem, Fixed: strings.TrimPrefix(f.FixedVersion, "v"), Dev: a.Dev})
+				Ecosystem: a.Ecosystem, Fixed: strings.TrimPrefix(f.FixedVersion, "v"), Dev: a.Dev,
+			})
 			if fixed == "" {
 				fixed = strings.TrimPrefix(f.FixedVersion, "v")
 			}
@@ -45,9 +47,11 @@ func (p *Pipeline) scanHits(cveID string) (hits []cve.AssetHit, fixed string, or
 			if strings.HasPrefix(a.Source, "image:") {
 				note = "an image scan lists installed packages, not which code runs"
 			}
-			hits = append(hits, cve.AssetHit{Name: a.Name, Version: a.Version, Affected: cve.Yes, Precondition: cve.Unknown,
+			hits = append(hits, cve.AssetHit{
+				Name: a.Name, Version: a.Version, Affected: cve.Yes, Precondition: cve.Unknown,
 				Package: a.Package, Source: a.Source, Repo: a.Repo, Reachable: cve.Unknown, ReachNote: note, ConfirmedBy: "osv:" + v.ID,
-				Ecosystem: a.Ecosystem, Fixed: v.Fixed, Dev: a.Dev})
+				Ecosystem: a.Ecosystem, Fixed: v.Fixed, Dev: a.Dev,
+			})
 			if fixed == "" && v.Fixed != "" {
 				fixed, ordered = v.Fixed, !strings.Contains(v.Ecosystem, ":")
 			}
@@ -140,7 +144,7 @@ func scanRemediation(hits []cve.AssetHit, fixed string, ordered bool) *cve.Remed
 // to the CVE (govulncheck, or an OSV entry) lifts it. OSV having no entry
 // lifts nothing and clears nothing. A model yes on the name lifts it too.
 func nameOnlyMatch(m cve.Match) bool {
-	any := false
+	found := false
 	for _, a := range m.Assets {
 		if a.Affected == cve.No {
 			continue
@@ -148,7 +152,7 @@ func nameOnlyMatch(m cve.Match) bool {
 		if !a.NameOnly {
 			return false
 		}
-		any = true
+		found = true
 	}
-	return any
+	return found
 }

@@ -38,16 +38,17 @@ func TestWorkerDefaults(t *testing.T) {
 
 func TestWorkerReportsEveryError(t *testing.T) {
 	_, err := LoadWorker(fromMap(map[string]string{
-		"LLM_TIMEOUT":     "soon",
-		"MAX_REPAIRS":     "-1",
-		"KAFKA_BROKERS":   " , ",
-		"KAFKA_SASL_USER": "svc",
-		"RETRY_ATTEMPTS":  "0",
+		"LLM_TIMEOUT":      "soon",
+		"MAX_REPAIRS":      "-1",
+		"KAFKA_BROKERS":    " , ",
+		"KAFKA_SASL_USER":  "svc",
+		"RETRY_ATTEMPTS":   "0",
+		"LLM_FALLBACK_URL": "http://ollama:11434/v1",
 	}))
 	if err == nil {
 		t.Fatal("no error")
 	}
-	for _, key := range []string{"DATABASE_URL", "LLM_TIMEOUT", "MAX_REPAIRS", "KAFKA_BROKERS", "KAFKA_SASL_USER", "RETRY_ATTEMPTS"} {
+	for _, key := range []string{"DATABASE_URL", "LLM_TIMEOUT", "MAX_REPAIRS", "KAFKA_BROKERS", "KAFKA_SASL_USER", "RETRY_ATTEMPTS", "LLM_FALLBACK_URL"} {
 		if !strings.Contains(err.Error(), key) {
 			t.Errorf("error does not mention %s:\n%v", key, err)
 		}

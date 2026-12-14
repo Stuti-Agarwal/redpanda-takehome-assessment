@@ -29,8 +29,12 @@ x-worker-env: &worker-env
   # Real pull requests need both of these and FIX_MANIFEST_DIR; either one alone does nothing.
   FIX_REPO: ${FIX_REPO:-}
   GITHUB_TOKEN: ${GITHUB_TOKEN:-}
-  LLM_BASE_URL: ${LLM_BASE_URL:-http://ollama:11434/v1}
+  # Chosen once at start (cmd/worker/endpoint.go, logged as "model endpoint chosen"): the host's Ollama (the GPU on a Mac)
+  # if it lists LLM_MODEL, else the bundled one with LLM_FALLBACK_MODEL, the text-only build that fits its memory limit.
+  LLM_BASE_URL: ${LLM_BASE_URL:-http://host.docker.internal:11434/v1}
   LLM_MODEL: ${LLM_MODEL:-gemma4:e4b-it-q4_K_M}
+  LLM_FALLBACK_URL: ${LLM_FALLBACK_URL:-http://ollama:11434/v1}
+  LLM_FALLBACK_MODEL: ${LLM_FALLBACK_MODEL:-gemma4:e4b-it-q4_K_M-text}
   LLM_API_KEY: ${LLM_API_KEY:-}
   LLM_REASONING_EFFORT: ${LLM_REASONING_EFFORT:-none}
   LLM_MAX_TOKENS_FIELD: ${LLM_MAX_TOKENS_FIELD:-max_tokens}
@@ -210,8 +214,8 @@ services:
     # gemma4:e4b-it-q4_K_M as published does not load under this limit on CPU: Ollama turns off mmap there and loads the
     # model (5.6 GiB of buffers), its image/audio projector (0.9 GiB) and draft model, and the cgroup killed every load
     # (13 December 2026, colima, 6 CPUs, 8k context).
-    # LLM_MODEL=gemma4:e4b-it-q4_K_M-text (built by model-pull from the same download, without the projector and draft
-    # model) loads at 6.3 GB. On the five demo CVEs the cgroup still killed llama-server twice while it answered; the
+    # LLM_FALLBACK_MODEL=gemma4:e4b-it-q4_K_M-text (built by model-pull from the same download, without the projector and
+    # draft model) loads at 6.3 GB. On the five demo CVEs the cgroup still killed llama-server twice while it answered; the
     # workers' retries covered both, so nothing was dead-lettered, at 141 s per CVE (wall clock, both workers sharing the one server).
     mem_limit: 7g
     restart: unless-stopped
@@ -221,24 +225,23 @@ services:
       timeout: 5s
       retries: 20
 
-  # Downloads the model once (about 6.6 GB) into the ollama-models volume, then exits.
-  # Skipped when LLM_BASE_URL points anywhere else: that model is never read from here.
+  # Downloads the model once (about 6.6 GB) into the ollama-models volume, then exits. Skipped when LLM_BASE_URL already
+  # serves LLM_MODEL, as the workers then use it (scripts/model-pull.sh). Not re-run when a worker restarts.
   model-pull:
     image: ollama/ollama:0.40.21
     depends_on:
       ollama: { condition: service_healthy }
     environment:
       OLLAMA_HOST: http://ollama:11434
-      LLM_BASE_URL: ${LLM_BASE_URL:-http://ollama:11434/v1}
+      LLM_BASE_URL: ${LLM_BASE_URL:-http://host.docker.internal:11434/v1}
       LLM_MODEL: ${LLM_MODEL:-gemma4:e4b-it-q4_K_M}
+      LLM_FALLBACK_URL: ${LLM_FALLBACK_URL:-http://ollama:11434/v1}
+      LLM_FALLBACK_MODEL: ${LLM_FALLBACK_MODEL:-gemma4:e4b-it-q4_K_M-text}
     volumes:
       # Read-only: a -text build reads the downloaded model file the server names; the server does the writing.
       - ollama-models:/root/.ollama:ro
       - ./scripts/model-pull.sh:/model-pull.sh:ro
-    entrypoint:
-      - /bin/sh
-      - -c
-      - case "$$LLM_BASE_URL" in http://ollama:*) exec /bin/sh /model-pull.sh;; *) echo "LLM_BASE_URL is not the bundled ollama, nothing to pull";; esac
+    entrypoint: ["/bin/sh", "/model-pull.sh"]
 
   # Stand-in for a chat or pager webhook: prints each alert it receives.
   # Used when ALERT_WEBHOOK_URL is not set; see `docker-compose logs webhook`.

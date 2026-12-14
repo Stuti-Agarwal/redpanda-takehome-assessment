@@ -67,9 +67,14 @@ type Retry struct {
 
 // Worker is everything the triage worker needs.
 type Worker struct {
-	Kafka         Kafka
-	LLM           LLM
-	Verify        LLM // zero Model means "verify with the main model"
+	Kafka  Kafka
+	LLM    LLM
+	Verify LLM // zero Model means "verify with the main model"
+	// FallbackURL and FallbackModel replace LLM's endpoint and model when, at
+	// start, LLM's endpoint does not list LLM.Model (cmd/worker/endpoint.go).
+	// Empty FallbackURL: LLM is used as is.
+	FallbackURL   string
+	FallbackModel string
 	Fetch         Fetch
 	Retry         Retry
 	Mode          string // "multi" (route, extract, decide) or "single" (one call)
@@ -138,6 +143,9 @@ func LoadWorker(getenv func(string) string) (Worker, error) {
 			MaxTokensField:  e.str("LLM_MAX_TOKENS_FIELD", "max_tokens"),
 			OmitTemperature: e.boolean("LLM_OMIT_TEMPERATURE", false),
 		},
+		// Off unless set: compose sets both to the bundled Ollama.
+		FallbackURL:   e.str("LLM_FALLBACK_URL", ""),
+		FallbackModel: e.str("LLM_FALLBACK_MODEL", ""),
 		Verify: LLM{
 			BaseURL:         e.str("VERIFY_BASE_URL", ""),
 			Model:           e.str("VERIFY_MODEL", ""),
@@ -254,6 +262,9 @@ func (w Worker) validate() []error {
 	}
 	if w.FixRepo != "" && w.GitHubToken != "" && w.FixDir == "" {
 		errs = append(errs, errors.New("FIX_REPO and GITHUB_TOKEN: a pull request needs FIX_MANIFEST_DIR, the checkout the fix is proposed from"))
+	}
+	if (w.FallbackURL == "") != (w.FallbackModel == "") {
+		errs = append(errs, errors.New("LLM_FALLBACK_URL and LLM_FALLBACK_MODEL must be set together"))
 	}
 	if w.Mode != "multi" && w.Mode != "single" {
 		errs = append(errs, fmt.Errorf("TRIAGE_MODE: must be multi or single, got %q", w.Mode))

@@ -245,3 +245,30 @@ func TestConnectDownIsWatched(t *testing.T) {
 	}
 	t.Error(`no rule fires on up{instance="connect:<port>"} == 0 and on its absence`)
 }
+
+// Every outcome and reload step is a series at 0 right after NewMetrics, so
+// the first increment after a worker start is an increase() can see.
+func TestLabelledCountersStartAtZero(t *testing.T) {
+	reg := prometheus.NewRegistry()
+	NewMetrics(reg)
+	gathered, err := reg.Gather()
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]bool{}
+	for _, f := range gathered {
+		for _, s := range f.GetMetric() {
+			for _, l := range s.GetLabel() {
+				if s.GetCounter() != nil && s.GetCounter().GetValue() == 0 {
+					got[f.GetName()+"{"+l.GetName()+"="+l.GetValue()+"}"] = true
+				}
+			}
+		}
+	}
+	for _, want := range []string{"triage_records_total{outcome=ok}", "triage_records_total{outcome=skipped}", "triage_records_total{outcome=dlq}",
+		"triage_inventory_reload_failures_total{step=check}", "triage_inventory_reload_failures_total{step=build}"} {
+		if !got[want] {
+			t.Errorf("%s is not exported at 0 after NewMetrics", want)
+		}
+	}
+}

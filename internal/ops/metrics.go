@@ -88,11 +88,15 @@ func NewMetrics(reg prometheus.Registerer) *Metrics {
 	}
 	reg.MustRegister(m.Records, m.HandlerSeconds, m.LLMSeconds, m.LLMWait, m.LLMErrors, m.LLMTokens, m.Repairs,
 		m.Results, m.SourceEvidence, m.FetchFailures, m.BreakerOpen, m.Canaries, m.VerifyFailures, m.Holds, m.Yielding, m.LagCheckErrors, m.ReloadFailures, m.InventoryAt, m.LaneOldest, m.LaneLag)
-	// increase() cannot see a series' first sample, so a labelled counter
-	// an alert reads (ops/alerts.yml) is exported at 0 from start; else the
-	// first dead letter or failed reload would not fire.
-	m.Records.WithLabelValues("dlq")
-	m.ReloadFailures.WithLabelValues("check")
-	m.ReloadFailures.WithLabelValues("build")
+	// increase() cannot see a series' first sample, so every value of the
+	// labelled counters alerts read (ops/alerts.yml) is exported at 0 from
+	// start; else the first dead letter or failed reload after a start would
+	// not fire. The values are those kafka.Consumer and worker.Reloader use.
+	for _, outcome := range []string{"ok", "skipped", "dlq"} {
+		m.Records.WithLabelValues(outcome)
+	}
+	for _, step := range []string{"check", "build"} {
+		m.ReloadFailures.WithLabelValues(step)
+	}
 	return m
 }

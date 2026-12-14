@@ -113,6 +113,8 @@ func contains(list []string, s string) bool {
 // RepoForm is the only shape of repository URL that is kept or fetched from.
 var RepoForm = regexp.MustCompile(`^https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$`)
 
+// idForm bounds an advisory id to 64 characters. shortcut: a cap of ours,
+// not OSV's rule; revisit if a real id is rejected.
 var idForm = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$`)
 
 // Index holds a report's entries by CVE id. Read-only after Load.

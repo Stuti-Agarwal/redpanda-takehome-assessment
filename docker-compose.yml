@@ -354,6 +354,8 @@ services:
       <<: *worker-env
       LANE_TOPIC: cve.standard
       GROUP_ID: triage-standard
+      # Strict precedence: each model call waits while triage-priority has records left (docs/tradeoffs.md).
+      YIELD_TO_GROUP_ID: triage-priority
 
   api:
     <<: *go-service

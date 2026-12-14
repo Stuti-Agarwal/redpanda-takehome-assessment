@@ -23,7 +23,8 @@ import (
 // Manifests are the files Find looks for, at the top of the repository.
 var Manifests = []string{"go.mod", "package.json", "requirements.txt"}
 
-// maxManifest bounds what is read from the repository.
+// maxManifest bounds what is read from the repository. shortcut: not
+// measured; go.mod, package.json and requirements.txt are far smaller.
 const maxManifest = 1 << 20
 
 // Proposal is one suggested manifest change.

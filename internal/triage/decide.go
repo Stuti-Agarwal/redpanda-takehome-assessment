@@ -35,6 +35,7 @@ type Facts struct {
 }
 
 // maxRationale bounds model-written text that is stored and shown on the page.
+// shortcut: not measured, revisit if rationales are cut mid-reason.
 const maxRationale = 500
 
 // Bounds returns the most urgent and least urgent priority the rules allow.

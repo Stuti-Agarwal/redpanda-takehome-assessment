@@ -34,6 +34,10 @@ type Client struct {
 	// at a time; without a bound every partition's call queues inside the
 	// server and each one's timeout runs while it waits. nil means no bound.
 	slots chan struct{}
+	// Yield, when set, is called once a call holds its slot, just before it
+	// is sent, and blocks while another lane has first claim on the model;
+	// it returns an error only when ctx ends. Its time counts as slot wait.
+	Yield func(ctx context.Context) error
 	// OnWait, when set, is told how long each call waited for a slot.
 	OnWait func(time.Duration)
 	// OnUsage, when set, is told the tokens the server billed for each
@@ -143,19 +147,26 @@ func (c *Client) Complete(ctx context.Context, system, user string, schema []byt
 		return "", retry.Permanent(fmt.Errorf("encode model request: %w", err))
 	}
 
-	// Wait for a slot before the breaker and before the HTTP timeout start,
-	// so time spent queueing is neither a failure nor part of the call.
+	// Wait for a slot, then yield, before the breaker and the HTTP timeout
+	// start, so time spent queueing is neither a failure nor part of the call.
+	// Yield comes last so its answer is fresh when the call is sent; holding
+	// this client's slot meanwhile only queues this lane's own calls.
+	start := time.Now()
 	if c.slots != nil {
-		start := time.Now()
 		select {
 		case c.slots <- struct{}{}:
 			defer func() { <-c.slots }()
-			if c.OnWait != nil {
-				c.OnWait(time.Since(start))
-			}
 		case <-ctx.Done():
 			return "", ctx.Err()
 		}
+	}
+	if c.Yield != nil {
+		if err := c.Yield(ctx); err != nil {
+			return "", err
+		}
+	}
+	if c.slots != nil && c.OnWait != nil {
+		c.OnWait(time.Since(start))
 	}
 
 	var text string
@@ -302,7 +313,8 @@ func Unavailable(err error) bool {
 
 // blameAfter is how many tries a record gets before a 5xx is blamed on it.
 // The first 500 can be a runner crash unrelated to the record; a second, with
-// the server answering a canary right after, implicates the record.
+// the server answering a canary right after, implicates the record. So 2 is a
+// rule, not a tuned figure: the fewest tries that can show the 500 repeats.
 const blameAfter = 2
 
 // Hold reports whether a record whose handling failed with err should wait

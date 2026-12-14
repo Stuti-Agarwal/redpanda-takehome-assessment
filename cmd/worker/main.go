@@ -119,6 +119,31 @@ func run(ctx context.Context, getenv func(string) string) error {
 	}
 	model.OnCanary = func(ok bool) { metrics.Canaries.WithLabelValues(strconv.FormatBool(ok)).Inc() }
 	verifier := verifierFor(cfg, model)
+	// Strict precedence at the model: with one call at a time on the server,
+	// the standard lane holds each call back while the priority lane has
+	// records left, so a KEV hit waits for at most the one call in flight.
+	if cfg.Kafka.YieldToGroup != "" {
+		// Resuming lags the priority lane's last commit by at most this,
+		// 1/40 of the fastest CPU call measured (40 s, README), and a held
+		// call costs the broker one lag lookup (four requests) per second.
+		const lagRecheck = time.Second
+		yield := kafka.Precedence{
+			Lag:   kafka.GroupLag(client, cfg.Kafka.YieldToGroup),
+			Every: lagRecheck,
+			OnError: func(err error) {
+				log.Warn("priority lane lag check failed, not waiting for it", "group", cfg.Kafka.YieldToGroup, "err", err)
+				metrics.LagCheckErrors.Inc()
+			},
+			OnHold: func(held bool) {
+				if held {
+					metrics.Yielding.Inc()
+				} else {
+					metrics.Yielding.Dec()
+				}
+			},
+		}.Wait
+		model.Yield = yield
+	}
 
 	fetcher := fetch.New(cfg.Fetch, log)
 	fetcher.OnFailure = metrics.FetchFailures.Inc
@@ -171,8 +196,8 @@ func run(ctx context.Context, getenv func(string) string) error {
 	// nothing about the record, so records wait for it instead of being
 	// dead-lettered after a few seconds of retries.
 	dbUp := func(ctx context.Context) bool {
-		ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
-		defer cancel()
+		// Ping waits no longer than a record's query would, so a database
+		// too slow for those queries counts as down: held, not dead-lettered.
 		return db.Ping(ctx) == nil
 	}
 
@@ -183,11 +208,15 @@ func run(ctx context.Context, getenv func(string) string) error {
 		Log:      log,
 	}
 	if cfg.FixDir != "" {
+		// One GitHub API call; fix.Fixer bounds a whole pull request (up to
+		// seven calls) separately. shortcut: not measured, revisit if
+		// GitHub calls time out while GitHub is up.
+		const githubCallTimeout = 15 * time.Second
 		// Dry run unless FIX_REPO and GITHUB_TOKEN are both set: the diff is
 		// attached to the result and nothing is sent anywhere.
 		handler.Fix = fix.Fixer{Dir: cfg.FixDir, Log: log, GitHub: fix.GitHub{
 			API: "https://api.github.com", Repo: cfg.FixRepo, Token: cfg.GitHubToken,
-			Client: &http.Client{Timeout: 15 * time.Second},
+			Client: &http.Client{Timeout: githubCallTimeout},
 		}}.For
 	}
 	consumer := &kafka.Consumer{
@@ -204,10 +233,16 @@ func run(ctx context.Context, getenv func(string) string) error {
 					log.Warn("database unreachable, holding records")
 					warned = true
 				}
+				// Bounds, not a derivation: resuming waits at most this long,
+				// small next to a record's seconds of model time, and a held
+				// worker sends one ping per lane partition (3, dev/topics.sh)
+				// per wait. shortcut: 2 s is not measured, revisit if the
+				// drills show resuming lags a database restart.
+				const dbRecheckWait = 2 * time.Second
 				select {
 				case <-ctx.Done():
 					return ctx.Err()
-				case <-time.After(2 * time.Second):
+				case <-time.After(dbRecheckWait):
 				}
 			}
 			return nil

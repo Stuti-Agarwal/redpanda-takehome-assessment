@@ -50,11 +50,13 @@ func TestWorkerReportsEveryError(t *testing.T) {
 		"VERIFY_RETRY_MAX": "0",
 		"VERIFY_BASE_URL":  "http://verify:11434/v1",
 		"LLM_FALLBACK_URL": "http://ollama:11434/v1",
+		// The default GROUP_ID: a worker yielding to itself would never run.
+		"YIELD_TO_GROUP_ID": "triage-priority",
 	}))
 	if err == nil {
 		t.Fatal("no error")
 	}
-	for _, key := range []string{"DATABASE_URL", "LLM_TIMEOUT", "MAX_REPAIRS", "KAFKA_BROKERS", "KAFKA_SASL_USER", "RETRY_ATTEMPTS", "VERIFY_RETRY_MAX", "VERIFY_BASE_URL", "LLM_FALLBACK_URL"} {
+	for _, key := range []string{"DATABASE_URL", "LLM_TIMEOUT", "MAX_REPAIRS", "KAFKA_BROKERS", "KAFKA_SASL_USER", "RETRY_ATTEMPTS", "VERIFY_RETRY_MAX", "VERIFY_BASE_URL", "LLM_FALLBACK_URL", "YIELD_TO_GROUP_ID"} {
 		if !strings.Contains(err.Error(), key) {
 			t.Errorf("error does not mention %s:\n%v", key, err)
 		}

@@ -1,5 +1,6 @@
 // Entry point for the triage worker; one binary serves either lane via LANE_TOPIC and GROUP_ID.
-// run(): load and validate config, build adapters (kafka, llm, fetch, store), the pipeline and the handler, then start the ops server and consumer.
+// run(): load and validate config, build adapters (kafka, llm, fetch, store), the pipeline and the handler, then start the ops server and,
+// once one small completion shows the model accepts the request (checkRequestShape), the consumer.
 // On SIGTERM: stop polling and abandon the in-flight record uncommitted (it is replayed); every finished record was already committed, one commit per record. Then close clients.
 
 package main
@@ -12,10 +13,13 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"slices"
 	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/prometheus/client_golang/prometheus"
 	"golang.org/x/sync/errgroup"
 
@@ -112,17 +116,7 @@ func run(ctx context.Context, getenv func(string) string) error {
 		metrics.LLMTokens.WithLabelValues("completion").Add(float64(completion))
 	}
 	model.OnCanary = func(ok bool) { metrics.Canaries.WithLabelValues(strconv.FormatBool(ok)).Inc() }
-	verifier := model
-	if cfg.Verify.Model != "" {
-		if cfg.Verify.BaseURL == "" {
-			cfg.Verify.BaseURL = cfg.LLM.BaseURL
-		}
-		// A separate endpoint gets no breaker: its failures must not pause
-		// the main lane. A failed verify is tried again (VERIFY_RETRY_MAX),
-		// then sends the record to review; every other failed call holds it
-		// (Hold, up to maxOutageRounds).
-		verifier = llm.New(cfg.Verify, nil)
-	}
+	verifier := verifierFor(cfg, model)
 
 	fetcher := fetch.New(cfg.Fetch, log)
 	fetcher.OnFailure = metrics.FetchFailures.Inc
@@ -167,7 +161,7 @@ func run(ctx context.Context, getenv func(string) string) error {
 	}
 	pipeline, err := worker.NewReloading(ctx, graphStore.Version, build, log)
 	if err != nil {
-		return err
+		return notMigrated(err)
 	}
 
 	// The worker reads the database at the start of every record (KEV and
@@ -200,7 +194,7 @@ func run(ctx context.Context, getenv func(string) string) error {
 		DLQTopic: cfg.Kafka.DLQTopic,
 		Retry:    retry.Policy{Attempts: cfg.Retry.Attempts, Base: cfg.Retry.Base, Max: cfg.Retry.Max},
 		Gate: func(ctx context.Context) error {
-			if err := breaker.Wait(ctx, model.Ping); err != nil {
+			if err := model.Wait(ctx); err != nil {
 				return err
 			}
 			for warned := false; !dbUp(ctx); {
@@ -237,11 +231,27 @@ func run(ctx context.Context, getenv func(string) string) error {
 		return errors.Join(db.Ping(ctx), client.Ping(ctx), model.Ping(ctx))
 	}
 	g, ctx := errgroup.WithContext(ctx)
-	g.Go(func() error { return consumer.Run(ctx) })
+	g.Go(func() error {
+		if err := checkRequestShape(ctx, log, model, verifier); err != nil {
+			return err
+		}
+		return consumer.Run(ctx)
+	})
 	g.Go(func() error {
 		return ops.ListenAndServe(ctx, cfg.OpsAddr, ops.Handler(prometheus.DefaultGatherer, ready, cfg.Pprof))
 	})
 	return g.Wait()
+}
+
+// notMigrated points at the fix when the first query finds no table
+// (SQLSTATE 42P01, undefined_table): the database was never migrated. Every
+// other error, a refused connection included, is returned unchanged.
+func notMigrated(err error) error {
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && pgErr.Code == "42P01" {
+		return fmt.Errorf("the schema is not migrated: run `make migrate` (or the migrate binary): %w", err)
+	}
+	return err
 }
 
 // observeCall turns the pipeline's report of each model call into metrics,
@@ -266,4 +276,54 @@ func observeCall(metrics *ops.Metrics, log *slog.Logger, verifyTries int) func(t
 			}
 		}
 	}
+}
+
+// verifierFor returns the client for the second extraction: the main client
+// when VERIFY_MODEL is unset. A verify model on the main endpoint (VERIFY_BASE_URL
+// unset or the same) shares that client's slots, breaker and key, so one model
+// server sized for LLM_MAX_CONCURRENCY calls never gets more. A separate
+// endpoint gets its own client and no breaker: its failures must not pause the
+// main lane. A failed verify is tried again (VERIFY_RETRY_MAX), then sends the
+// record to review. Its tokens are counted either way.
+func verifierFor(cfg config.Worker, model *llm.Client) *llm.Client {
+	v := cfg.Verify
+	if v.Model == "" {
+		return model
+	}
+	if v.BaseURL == "" || strings.TrimRight(v.BaseURL, "/") == strings.TrimRight(cfg.LLM.BaseURL, "/") {
+		if v.APIKey == "" {
+			v.APIKey = cfg.LLM.APIKey
+		}
+		return model.For(v)
+	}
+	verifier := llm.New(v, nil)
+	verifier.OnUsage = model.OnUsage
+	return verifier
+}
+
+// startSchema is the smallest structured answer, sent the way every step
+// sends its schema.
+var startSchema = []byte(`{"type":"object","properties":{"ok":{"type":"boolean"}},"required":["ok"],"additionalProperties":false}`)
+
+// checkRequestShape makes one small completion on each client before any
+// record is read, with the request fields every step sends. A permanent error
+// (400, 413 or 422) means the endpoint rejects the request itself, say an
+// unsupported temperature or reasoning_effort: every record would fail the
+// same way and be dead-lettered, so the worker stops. A transient error
+// (server down, model loading, quota spent) is only logged: the breaker and
+// Hold keep records waiting until a canary completion is answered.
+func checkRequestShape(ctx context.Context, log *slog.Logger, clients ...*llm.Client) error {
+	for i, c := range clients {
+		if slices.Contains(clients[:i], c) {
+			continue
+		}
+		_, err := c.Complete(ctx, `Answer with the JSON object {"ok": true}.`, "Are you there?", startSchema)
+		switch {
+		case retry.IsPermanent(err):
+			return fmt.Errorf("config: model %s rejects the worker's request (check LLM_REASONING_EFFORT, LLM_OMIT_TEMPERATURE, LLM_MAX_TOKENS_FIELD): %w", c.Model(), err)
+		case err != nil:
+			log.Warn("model did not answer the start check; records wait for it", "model", c.Model(), "err", err)
+		}
+	}
+	return nil
 }

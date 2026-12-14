@@ -31,7 +31,8 @@ type Breaker struct {
 }
 
 // Do runs fn unless the breaker is open. Permanent errors (a bad request)
-// say nothing about the dependency's health, so they do not count.
+// say nothing about the dependency's health, so they do not count. A 429
+// opens it at once.
 func (b *Breaker) Do(ctx context.Context, fn func(context.Context) error) error {
 	if b.Open() {
 		return ErrOpen
@@ -42,6 +43,11 @@ func (b *Breaker) Do(ctx context.Context, fn func(context.Context) error) error 
 		b.set(func(int) (int, bool) { return 0, false })
 	case retry.IsPermanent(err) || ctx.Err() != nil:
 		// A bad request or a cancelled caller is not a failing model.
+	case Reason(err) == "rate_limit":
+		// The server said to back off. Counting would let a call that slips
+		// through between two 429s reset the count, and the held records
+		// would then retry at once and use up their outage rounds.
+		b.set(func(n int) (int, bool) { return n + 1, true })
 	default:
 		b.set(func(n int) (int, bool) { return n + 1, n+1 >= b.Failures })
 	}

@@ -1,6 +1,7 @@
 # Consume `triage.results` and upsert into the `triage` table with parameterised SQL.
 # Version guard `WHERE triage.version <= EXCLUDED.version` so stale or replayed results never overwrite newer ones; a write the guard skips is logged (WARN) and counted (`triage_results_skipped`).
-# Malformed records go to `triage.dlq`; a Postgres outage is retried, so results back up in the topic and are never lost.
+# Malformed records, and records Postgres refuses as bad data (SQLSTATE class 22 or 23), go to `triage.dlq` with a WARN
+# and `triage_results_dead_lettered`; any other database error, an outage included, is retried, so results back up in the topic and are never lost.
 
 input:
   redpanda:
@@ -38,7 +39,8 @@ pipeline:
         - check: '!errored()'
           processors:
             # Retried until Postgres answers: an outage backs results up in
-            # the topic and never dead-letters them.
+            # the topic and never dead-letters them. A data or constraint
+            # error is not retried (see the switch at the end of the loop).
             - retry:
                 backoff:
                   max_elapsed_time: 0s
@@ -73,9 +75,22 @@ pipeline:
                       result_map: |
                         meta written = this.index(0).written
                         meta stored = this.index(0).stored
+                  # SQLSTATE class 22 (data exception) or 23 (constraint
+                  # violation) fails the same way on every try, so it would
+                  # block the partition. lib/pq, the `postgres` driver, ends its
+                  # error text with the code in brackets. The error is cleared
+                  # to leave the loop and kept in sink_error to be raised below.
+                  - switch:
+                      - check: 'errored() && error().re_match("\\((?:22|23)[0-9A-Z]{3}\\)$")'
+                        processors:
+                          - catch:
+                              - mutation: 'meta sink_error = error()'
             # Versions are milliseconds since the epoch (enrich_route); a row
             # stored before that holds a cve.raw offset and reads as 1970.
             - switch:
+                - check: '@sink_error != null'
+                  processors:
+                    - mutation: 'root = throw(@sink_error)'
                 - check: '@written == false'
                   processors:
                     - log:
@@ -94,13 +109,22 @@ output:
             seed_brokers: ["${REDPANDA_BROKERS:redpanda:9092}"]
             topic: triage.dlq
             key: ${! meta("kafka_key") }
-            # Same header the worker's dead letters carry, so one look at
-            # the topic says why a record is there.
+            # Same headers the worker's dead letters carry: why a record is
+            # there, and where replay_dlq sends it back. Replaying into
+            # triage.results is safe: the record keeps its version, so the
+            # guard skips it if a newer result was stored meanwhile.
             metadata:
-              include_patterns: ["^dlq-error$"]
+              include_patterns: ["^dlq-error$", "^dlq-topic$"]
           processors:
             - mapping: |
                 meta "dlq-error" = error()
+                meta "dlq-topic" = "triage.results"
+            - log:
+                level: WARN
+                message: 'dead-lettered result ${! meta("kafka_key") }: ${! error() }'
+            - metric:
+                type: counter
+                name: triage_results_dead_lettered
       # Valid results were written (or skipped) above.
       - output:
           drop: {}

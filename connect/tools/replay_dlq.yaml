@@ -1,6 +1,6 @@
 # One-shot tool, not a stream: copies every record in `triage.dlq` back to the topic it came from (header `dlq-topic`), then exits.
 # Run it with `make replay-dlq` after the cause of the failures is fixed; its consumer group remembers what was already replayed.
-# A record with no `dlq-topic` header (a malformed result from the sink) has no input to replay and is skipped with a log line.
+# A record with no `dlq-topic` header (a sink dead letter written before the sink set one) is skipped with a log line.
 
 input:
   read_until:

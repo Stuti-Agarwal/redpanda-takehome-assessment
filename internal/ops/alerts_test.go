@@ -92,8 +92,8 @@ func connectMetrics(t *testing.T) (names, lagTopics map[string]bool) {
 }
 
 var (
-	// Strings, label matchers and ranges hold no metric names.
-	notNames = regexp.MustCompile(`"[^"]*"|\{[^}]*\}|\[[^\]]*\]`)
+	// Strings, label matchers, ranges and grouping label lists (by (lane)) hold no metric names.
+	notNames = regexp.MustCompile(`"[^"]*"|\{[^}]*\}|\[[^\]]*\]|\b(?:by|without|on|ignoring)\s*\([^)]*\)`)
 	// A name followed by "(" is a function.
 	ident    = regexp.MustCompile(`([a-zA-Z_:][a-zA-Z0-9_:]*)(\s*\()?`)
 	keywords = map[string]bool{"and": true, "or": true, "unless": true, "by": true, "without": true, "on": true, "ignoring": true, "group_left": true, "group_right": true, "bool": true, "offset": true}

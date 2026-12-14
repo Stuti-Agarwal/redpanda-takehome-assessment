@@ -39,6 +39,24 @@ groups:
           summary: "{{ $labels.lane }}: the oldest unfinished record was written to the lane more than a day ago"
           runbook: "README.md#operating-it (row: Lane backlog)"
 
+      - alert: TriageLaneStalled
+        # TriageLaneBacklog reads only records a worker has fetched, so a
+        # consumer wedged before fetching (lost group membership, a stuck
+        # poll) leaves it at 0. The lag is read from the broker instead
+        # (committed offset against high watermark): records wait and no
+        # replica of the lane holds one. max by lane, so one idle replica
+        # beside a busy one does not fire it.
+        expr: max(triage_lane_lag_records) by (lane) > 0 and max(triage_lane_oldest_record_timestamp_seconds) by (lane) == 0
+        # The lag is read every minute (lagEvery) and scraped every minute,
+        # so after a lane drains it can show records for up to 2m while the
+        # oldest-record gauge is already 0. 3m is that plus one scrape. A
+        # failed commit also leaves lag behind with nothing in hand, until
+        # the next record of that partition commits past it.
+        for: 3m
+        annotations:
+          summary: "{{ $labels.lane }}: records wait on the lane and no worker has fetched one"
+          runbook: "README.md#operating-it (row: Lane stalled)"
+
       - alert: TriageWorkerDown
         # Each worker sets its lane's series at start, so a missing series is
         # a dead or unscraped worker, not an idle one. Fires only when every

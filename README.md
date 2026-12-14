@@ -1,6 +1,6 @@
 # CVE exposure triage
 
-Reads new and changed CVEs from NVD, keeps the ones that could touch the software we run, and has a small local model read the advisory and say what is affected. Fixed rules bound the priority the model may give. Results land in Postgres and on a board.
+New CVEs arrive faster than a team can read them, and most do not touch the software it runs. This stack reads new and changed CVEs from NVD, keeps the ones that could touch your software, and has a small local model read each advisory and say what is affected. Fixed rules bound the priority the model may give, so a wrong answer cannot hide an exploited flaw in a product you run. Results land in Postgres and on a board; each P1 is posted to a webhook.
 
 ```
 NVD, CISA KEV ──> Redpanda Connect ──> cve.raw ──> Connect: enrich + route ──> cve.priority / cve.standard / cve.ignored
@@ -12,20 +12,21 @@ NVD, CISA KEV ──> Redpanda Connect ──> cve.raw ──> Connect: enrich +
 
 ## Run it
 
-Needs Docker with at least 11 GiB of memory for the VM, and `docker-compose` (or `docker compose`). The memory caps of the services that keep running add up to 10,588 MiB (ollama 7g, redpanda 1500m, postgres and connect 512m each, the two workers and the API 256m each, the webhook stand-in 128m), and the VM keeps some for itself (colima set to 10 GiB reports 9.69 GiB to Docker): 10.34 + 0.31 = 10.65 GiB, rounded up to 11 (`colima start --memory 11`, or Resources > Memory in Docker Desktop). The caps are ceilings, not use; in a smaller VM the stack can start, but a busy model and a busy broker together can run the VM out of memory, and its kernel then kills a process. `make up` and `make up-offline` stop before starting anything when Docker reports less than the 10,588 MiB of caps, and print the command to raise it.
+Needs Docker with 11 GiB of memory for its VM (`colima start --memory 11`, or Resources > Memory in Docker Desktop) and `docker-compose` (or `docker compose`); `make up` checks the memory first. Why 11: the memory caps of the services that keep running add up to 10,588 MiB (ollama 7g, redpanda 1500m, postgres and connect 512m each, the two workers and the API 256m each, the webhook stand-in 128m), and the VM keeps some for itself (colima set to 10 GiB reports 9.69 GiB to Docker): 10.34 + 0.31 = 10.65 GiB, rounded up to 11. The caps are ceilings, not use; in a smaller VM the stack can start, but a busy model and a busy broker together can run the VM out of memory, and its kernel then kills a process. `make up` and `make up-offline` stop before starting anything when Docker reports less than the 10,588 MiB of caps, and print the command to raise it.
+
+Clone this repository and `cd` into it, then:
 
 ```sh
-git clone https://github.com/Stuti-Agarwal/redpanda-takehome-assessment.git && cd redpanda-takehome-assessment
 make up-offline        # or: NVD_OFFLINE=1 docker-compose up -d --build
 open http://127.0.0.1:8080/
 ```
 
-Without the steps in [Use it on your own software](#use-it-on-your-own-software), `make up` triages against a sample company's inventory.
+Without the steps in [Use it on your own software](#use-it-on-your-own-software), the stack triages against a sample company's inventory.
 
 What to expect:
 
-- **First start:** the model download (about 6.6 GB) decides it. Measured with the earlier 3.3 GB model: every service healthy 4 min 36 s after a clean start, 4 min 30 s of which was the download at 12 MB/s. Later starts take under a minute.
-- **The board stays empty at first:** a CVE appears only when its triage finishes, which takes minutes per CVE on the bundled CPU model (Speed, below). Until then `make drill-status` shows the lane backlog.
+- **First start:** the model download (about 6.6 GB) decides it. Measured with the earlier 3.3 GB model: every service healthy 4 min 36 s after a clean start, 4 min 30 s of which was the download at 12 MB/s. Not yet measured with the 6.6 GB model. Later starts take under a minute.
+- **The board stays empty at first:** a CVE appears only when its triage finishes. On the bundled CPU model the five demo CVEs took 141 to 283 s each, and the last of them landed 23.6 minutes after the workers started in the slower run (Speed, below). Until then `make drill-status` shows the lane backlog.
 - **Offline mode** replays 11 recorded CVEs (`seed/nvd_demo.json`, one per routing path; see `seed/README.md`), so the run does not depend on NVD. Five of them reach the model; six are ignored by rule and never appear on the board. Three of the six, the code-scan and OSV cases, reach the standard lane when `REACH_PATH` or `VULNS_PATH` names their report. Offline mode also skips the catch-up that fetches recently exploited CVEs from NVD (`KEV_RECENT_DAYS`); the known-exploited list itself is still downloaded from CISA. `NVD_SAMPLE_PATH=/seed/nvd_sample.json make up-offline` replays the full 60-record recording instead. `make up` polls the live NVD API, starting two hours back.
 - **Which model server:** the bundled Ollama (`LLM_BASE_URL=http://ollama:11434/v1`) with `LLM_MODEL=gemma4:e4b-it-q4_K_M-text`: the published tag's weights without the image/audio projector and draft model, which do not fit the bundled server's 7 GB limit. `model-pull` builds it on the first start. It runs on CPU inside the Docker VM (see Speed below). Leave `LLM_MAX_CONCURRENCY` at its default of 1: Ollama serves one call at a time, and the two workers already fill it.
 - **The host's Ollama, opt-in (the GPU on a Mac, where Docker cannot use it):** `ollama pull gemma4:e4b-it-q4_K_M`, run Ollama with at least the bundled server's context, `OLLAMA_CONTEXT_LENGTH=8192 ollama serve` or the context slider in the Ollama app ([Ollama context length](https://docs.ollama.com/context-length)), and set four lines in `.env`: `LLM_BASE_URL=http://host.docker.internal:11434/v1`, `LLM_MODEL=gemma4:e4b-it-q4_K_M`, `LLM_FALLBACK_URL=http://ollama:11434/v1` and `LLM_FALLBACK_MODEL=gemma4:e4b-it-q4_K_M-text`. Each worker then asks the host whether it lists `LLM_MODEL`. If it does not answer within 5 s or lacks the model, the worker uses the bundled Ollama with the fallback model, which `model-pull` stocks on the first start even when the host serves the model. Each worker logs its choice and the reason (`model endpoint chosen`). It chooses once, at start: if that server goes away later, records wait until it is back (the circuit breaker), and `docker-compose restart worker-priority worker-standard` chooses again.
@@ -34,9 +35,9 @@ What to expect:
   - **Docker Desktop:** `host.docker.internal` resolves to the host ([Docker Desktop networking](https://docs.docker.com/desktop/features/networking/networking-how-tos/)). Whether it reaches an Ollama listening only on 127.0.0.1 was not tested here; if the workers log the fallback with a connection error, start Ollama with `OLLAMA_HOST=0.0.0.0` (Ollama FAQ), which also opens it to your network.
   - **Linux (Docker Engine):** `host.docker.internal` is not defined unless you add it: `extra_hosts: ["host.docker.internal:host-gateway"]` on both workers in a compose override (`host-gateway` is the host's internal IP; [docker run --add-host](https://docs.docker.com/reference/cli/docker/container/run/)). Ollama must also listen on that address, not only 127.0.0.1. Without both, the workers use the bundled Ollama.
 - **Speed with the host's Ollama:** measured 13 December 2026 on an Apple-silicon Mac (Ollama on the GPU, default 4k context), offline demo: both workers chose the host; the two CVEs whose prompts fit took 34 s (3 model calls) and 40 s (6 calls) of model time, and all five were settled 85 s after `up`. The other three were refused at 4k and dead-lettered, which is why the 8k setting above is needed; a worker now refuses to start on that host instead (Context, above). Not re-measured at 8k.
-- **Speed with the bundled Ollama:** CPU only, inside the Docker VM. Measured 13 December 2026 (colima, 6 CPUs, the host endpoint made unreachable on purpose): both workers chose the bundled Ollama with the -text build; all five demo CVEs were published and none dead-lettered, 23.6 minutes from worker start to the last result (283 s per CVE, both workers sharing the one server; one model call took 17 s to 3 min). An earlier run of the same build and limit (commit `19dd1ba`) published the five at 141 s per CVE, also with two kills. The memory limit killed `llama-server` mid-answer twice; the workers' retries covered both. With `qwen3.5:4b`, the default before, a model call took 40 to 165 s on a 6-CPU VM and a CVE 4 to 9 minutes.
-- **Container health:** a worker is `healthy` while its process is alive (`/healthz`), including while it is holding records through a model or database outage; the API is `healthy` only when it can serve (`/readyz`: database and its own listener). Dependency state for a worker is on `/readyz` on its ops port.
-- **No `.env` is needed.** Every setting and its default is listed in `.env.example`.
+- **Speed with the bundled Ollama:** CPU only, inside the Docker VM. Measured 13 December 2026 (colima, 6 CPUs, the host endpoint made unreachable on purpose): both workers chose the bundled Ollama with the -text build; all five demo CVEs were published and none dead-lettered, 23.6 minutes from worker start to the last result (283 s per CVE, both workers sharing the one server; one model call took 17 s to 3 min). An earlier run of the same build and limit (commit `19dd1ba`) published the five at 141 s per CVE. In both runs the memory limit killed `llama-server` mid-answer twice; the workers' retries covered every kill. [Capacity and limits](#capacity-and-limits) works from these two figures.
+- **Container health:** a worker is `healthy` while its process is alive (`/healthz`), including while it is holding records through a model or database outage (each hold round logs a warning with the CVE and round, and counts in `triage_record_holds_total` on the ops port); the API is `healthy` only when it can serve (`/readyz`: database and its own listener). Dependency state for a worker is on `/readyz` on its ops port.
+- **No `.env` is needed.** `.env.example` lists every setting compose passes to the services, with its default. The second-extraction model (`VERIFY_MODEL`, `VERIFY_BASE_URL`, `VERIFY_API_KEY`) is not passed: set it on both workers in a `docker-compose.override.yml`.
 
 Useful commands:
 
@@ -46,11 +47,58 @@ Useful commands:
 | `make logs` | Follow all logs |
 | `docker-compose logs webhook` | The P1 alerts that were sent (the default webhook is a stand-in that prints them) |
 | `curl -s http://127.0.0.1:8080/api/cves` | Results as JSON |
-| `make test` / `make lint` | Go and Connect unit tests; gofmt, vet and Connect lint. Need Go on the host: both build `seed/inventory.json` first, which Connect reads |
-| `make drill-status` | Record counts per topic, backlog per lane, rows by status, and any CVE a lane handed over that has no row |
-| `make replay-dlq` | Once the cause is fixed, copy every record dead-lettered before the run started from `triage.dlq` back to the topic it came from. A record that fails again during the run stops it and is copied once more (with any fetched alongside it); fix that cause and run it again |
+| `make drill-status` | Record counts per topic, backlog per lane, rows by status, any CVE a lane handed over that has no row, and "KEV reruns not landed": CVEs on the KEV list whose stored result was decided without KEV (see [Operating it](#operating-it)) |
+| `make replay-dlq` | Once the cause is fixed, copy every record dead-lettered before the run started from `triage.dlq` back to the topic it came from. A record that fails again during the run stops it and is copied once more (with any fetched alongside it); fix that cause and run it again. For an alert the webhook rejected (`dlq-error` says `webhook rejected the alert with HTTP …`), fix the webhook first: while it still rejects the alert, each replay posts it once more and sends it straight back to `triage.dlq` |
+| `make reroute` | After an inventory change (a new scan or graph load, an asset added or upgraded) has been loaded: send every stored CVE back as it was triaged, and every other CVE in `cve.raw` back through routing. The worker calls the model only where the inventory matches (or the KEV flag, or the prompt version) changed |
+| `make retriage-all` | After a prompt-version bump: send every stored CVE back as it was triaged. The worker calls the model only for rows stored under another prompt version (or whose inventory matches or KEV flag changed) |
 | `make migrate` / `make migrate-status` | Apply pending schema migrations (every start already does); list each migration as applied or pending |
+| `make test` / `make lint` | Go and Connect unit tests; gofmt, vet, golangci-lint v2.16.0 (run `make tools` once if it is missing) and Connect lint. Need Go on the host: both build `seed/inventory.json` first, which Connect reads. More in [Developer workflow](#developer-workflow) |
+| `make tools` | Builds the pinned golangci-lint (v2.16.0) into ./bin with go install, downloading it through the Go module proxy. make lint and the pre-commit hook use ./bin first, else golangci-lint on PATH |
+| `make hooks` | Opt-in pre-commit hook: gofmt and golangci-lint on the staged Go packages; links .git/hooks/pre-commit and leaves core.hooksPath alone, so the secrets hook still runs |
 | `make down` / `make clean` | Stop; stop and delete the data and the downloaded model |
+
+## Reading the board
+
+The board at http://127.0.0.1:8080/ has three columns: **P1: patch now** (published P1), **P2: patch this cycle** (published P2) and **Needs review** (everything waiting for a person, whatever its priority). Each column shows at most 50 cards. A count ending in `+` means the column is full, so the API may hold more. The page reloads every 5 seconds. An empty column says so and points to `make drill-status`.
+
+Each card shows the CVE, its priority, an `exploited` tag when the CVE is on CISA's known-exploited (KEV) list, the product, when it was last updated, the rationale and, for a review, why a person must look. Click a card for the detail page.
+
+**How the priority is set.** Rules bound the model:
+
+- exploited and ours: P1;
+- not ours, or a version we run is already fixed: P4;
+- otherwise a P1 needs a call path from our code (`yes` under [Reachability](#reachability)), so advisory text alone tops out at P2;
+- ours, but not in the configuration the attack needs: at most P3;
+- template, dev-only and test-only code is capped lower (see `hard_bounds` under [Hosted model, one call](#hosted-model-one-call)).
+
+Inside those bounds the model picks the level. When the model fails, severity and EPSS pick it.
+
+**Checks, not a score.** There is no confidence number. A result is `published` when every named check passes. It goes to `review` when any check fails or a rule asks a person to confirm. The card and the detail page give the reason and the failed checks.
+
+**Other statuses**, not on the board:
+
+- `extraction_failed`: the model's answer could not be used even after one retry, so the rules set the priority.
+- `low_value`: the router stopped early, because the CVE is not about a product we run and not known to be exploited (P4).
+
+Published P3 and P4, `extraction_failed` and `low_value` are linked from the board's footer as JSON: `/api/cves?priority=P3`, `?priority=P4`, `?status=extraction_failed`, `?status=low_value`.
+
+**The detail page** has, in order:
+
+- The rationale, then **Needs review** and **Failed checks** in plain sentences when the result is in review, and **Checks on the answer**: each guard and its outcome.
+- **Decided by:** `model` when the model's priority was used as it was; `classifier` when the classifier stood in for the model, clamped to the bounds; `rules` when the model failed or went outside the bounds. The model and prompt versions follow.
+- **What the advisory says:** product, affected versions, fixed versions and preconditions.
+- **Evidence:** each quote, with the field it backs and the source it came from, then the advisory links.
+- **Does it affect us?** In inventory yes or no; affected and precondition met as `yes`, `no` or `unknown` (`unknown` when nothing settles it). Each matched asset shows its version, source file, `confirmed_by` (a scanner), reachability and how it was linked (`linked_by`). A name the model was asked about shows as **Same software**, **Not the same software** or **Possible match** (unsure: goes to review). A reachability `no` means no call path was found. It never lowers the priority, and it sends the result to review unless the CVE is exploited.
+- **Blast radius**, when a dependency graph is loaded: every repository, service and image that holds the package.
+- **Fix:** the action, then what to do:
+  - `bump`: raise the package version in the manifest to the fixed one. The only action that can get a proposed diff (see [Proposed fixes](#proposed-fixes-optional-off-by-default)).
+  - `upgrade`: upgrade to the fixed version by hand (a server or appliance, a distribution package, or a version that cannot be compared with ours). No diff is proposed.
+  - `upgrade_needs_code_changes`: a fixed version exists, but moving to it is a breaking change. Plan the code changes first. No diff is proposed.
+  - `mitigate`: no fixed version we can move to is known. Apply the advisory's workaround until one ships.
+
+  The breaking-change verdict and who decided it follow, then the pull request link or "Pull request not opened" with the reason.
+- **Proposed change:** the diff, when there is one. It is a proposal only: the manifest line changes, the lockfile does not.
+- **History:** every earlier result for the CVE.
 
 ## Use it on your own software
 
@@ -77,72 +125,62 @@ Out of the box the stack triages for a sample company: the assets declared in `s
        command: ["inventory", "-repo", "/seed/my-repo", "-merge", "/seed/my-assets.json", "-out", "/gen/inventory.json"]
    ```
 
-4. `make up` (not `make up-offline`: its recorded CVEs were chosen for the sample). No Go is needed on the host. `docker-compose config inventory` shows the command the stack will run.
+4. **Your alert receiver:** set `ALERT_WEBHOOK_URL` in `.env` to your chat or pager webhook. Each CVE that becomes P1 is POSTed there; the default is a stand-in that only prints them.
+5. `make up` (not `make up-offline`: its recorded CVEs were chosen for the sample). No Go is needed on the host. `docker-compose config inventory` shows the command the stack will run.
 
 With Go on the host, [the repository check](#the-repository-check) also adds reachability and OSV: `make repo-check SAMPLE_REPO=seed/my-repo ASSETS=seed/my-assets.json SBOM= IMAGE=<an image in the local daemon>` (`SBOM=` names your SBOM, or none), then start with the line it prints, using `make up`. It includes every SBOM already in `seed/images/`, so delete the sample's first. It sends each package name and version to api.osv.dev: put patterns for private names in `seed/osv_skip.json` first, or set `OSV_OFFLINE=1` (what leaves the machine is listed under the repository check). `make test` and `make lint` rewrite `seed/inventory.json` for the sample, so rerun `make repo-check` before a restart; the override above writes elsewhere and is not affected.
 
-## Hosted model, one call
+After you change the inventory on a running stack, run `make reroute` so CVEs already seen are checked against it. Without it, a CVE is checked against the new inventory only when it next arrives.
 
-Off by default. `TRIAGE_MODE=single` replaces the route, extract and decide calls with one call that returns the class, the facts with their quotes, a priority and a rationale. It is meant for a model large enough to hold the whole task, which in practice means a hosted one. Any OpenAI-compatible endpoint works; there is no second client.
+## Operating it
 
-```sh
-TRIAGE_MODE=single LLM_BASE_URL=https://<endpoint>/v1 LLM_API_KEY=<key> LLM_MODEL=<model> \
-  LLM_REASONING_EFFORT=omit LLM_MAX_CONCURRENCY=4 LLM_MIN_CONTEXT=0 make up-offline
-```
+One row per failure: what you see, the metric, an alert and what to do. Workers export metrics on their ops port (`worker-priority:9100/metrics`, `worker-standard:9100/metrics`), Connect on `connect:4195/metrics`; neither is published outside the compose network. Read them from inside it, as the drills do: `docker-compose exec -T connect wget -qO- http://worker-priority:9100/metrics`. No Prometheus and no alert rules ship: to alert, scrape these three targets from inside the compose network and load the expressions below as rules. Every alert fires on the first occurrence (`== 1`, `> 0`), except lane age, whose day is derived under [Capacity and limits](#capacity-and-limits), and worker down, which waits two scrapes. In `increase(…[1h])` the range only sets how long an alert stays up after the last failure; any range that spans two scrapes sees every increase.
 
-- **No model is named here on purpose.** `LLM_MODEL` has no hosted default.
-- **Request differences are switches, not code:** `LLM_MIN_CONTEXT=0` turns off the start-up context check, which asks Ollama's own API and so fails on any other server; `LLM_MAX_TOKENS_FIELD=max_completion_tokens` and `LLM_OMIT_TEMPERATURE=true` for models that refuse `max_tokens` or a temperature; `LLM_REASONING_EFFORT=omit` sends no `reasoning_effort`. The key is sent as a bearer token and is replaced by `[redacted]` in the start-up log.
-- **What the code checks after the call, in order** (each is recorded on the result as `guards`):
-  1. `input`: every source is cut to a fixed length and wrapped in markers it cannot close.
-  2. `schema`: one JSON object, a known class, a known priority, a rationale.
-  3. `evidence`: every version and quote must be in the source it names (the same check multi mode uses). A version the source states as an upper bound ("X and below", "X and earlier", "up to and including X") is kept as <= X, whichever bound the model put it in; "up to X (exclusive)" is kept as < X.
-  4. `inventory_match`: the publisher's products and the model's product against what we run. The model can add a match, never remove the publisher's. A vendor or product name in the inventory file's `aliases` table counts as the same vendor or product ("Grafana OSS" for Grafana); any other vendor mismatch (Spring Framework filed under "Spring", Debian's redis) matches by product name only and goes to review. The publisher's version ranges for each matched asset are shown to the model next to the version we run, as untrusted data. Multi mode's decide prompt leaves them out: there they raised priorities (`docs/tradeoffs.md`).
-  5. `hard_bounds`: exploited and ours is P1; not ours is P4; otherwise a P1 needs a call path from our code (`yes` under Reachability), so advisory text alone tops out at P2; whatever the model said. A CVE whose affected packages are pinned only in template code (a manifest under a directory named `template`, `templates`, `example`, `examples`, `scaffold`, `scaffolds`, `sample` or `samples`, any case) is at most P2, and exactly P2 when exploited: the product does not run it, but users who copy it do. So is one held only as a dev dependency (npm `"dev": true`, Composer `packages-dev`, Pipfile `develop`, a Poetry group other than `main`): not in the runtime, but it runs in CI and the frontend build. One pinned only under a test folder (`tests`, `test`, `fixtures`, `__tests__` or `spec`, any case) is at most P3, and exactly P3 when exploited: it runs only in the test suite. Test fixtures (`testdata`) are not in the inventory at all. A CVE takes the most urgent class among its affected packages, and the rationale names the class and the manifests. Multi mode clamps its decide step to the same bounds.
-  6. `recompute_compare`: the priority is worked out again by rules from the checked facts. A model priority more than one level away goes to review at the rule priority.
-  7. `confidence`: named checks on the answer (quotes found, publisher's product, router class, advisory page read; see `internal/triage/confidence.go`). All pass: publish. Any fails: review, with the failed checks on the result as `failed_checks`. There is no second-opinion call in this mode.
-- **On a failed check:** the answer is sent back once with the reasons. If the second answer still has rejected fields but its product is backed by the sources, it is kept with those fields cleared (the `evidence` guard records `cleaned`), and the lost fields fail a check, so the result goes to review. If the second answer is not valid JSON or its product is rejected, nothing the model wrote is stored: the status is `extraction_failed` and the rules set the priority.
-- **Switching mode re-triages:** each mode has its own prompt version, so a result stored by one is not skipped as unchanged by the other.
+| Failure | Symptom | Metric | Alert | Runbook |
+|---|---|---|---|---|
+| Model down | The board stops filling; records wait in their lane | `triage_breaker_open` (worker) | `triage_breaker_open == 1` | Check the endpoint in `LLM_BASE_URL` (the bundled one: `docker-compose logs ollama`). Records resume by themselves when it answers. `make drill-model-down` rehearses it |
+| Lane backlog | Results arrive later and later | `triage_lane_oldest_record_timestamp_seconds{lane}` (worker): when the oldest record the worker fetched and has not finished was written to its lane, 0 when none is waiting | `time() - triage_lane_oldest_record_timestamp_seconds > 86400 and triage_lane_oldest_record_timestamp_seconds > 0` | `make drill-status` shows the backlog per lane. Raise `LLM_MAX_CONCURRENCY` only if the endpoint serves calls in parallel, or point `LLM_BASE_URL` at a faster endpoint ([Capacity and limits](#capacity-and-limits)). The standard lane also waits by design while the priority lane has records left: `triage_llm_yielding` on worker-standard is above 0 while it waits. A failed lag check lets the call through, logs a warning and counts in `triage_lag_check_errors_total` |
+| Worker down | No results from one lane, and its lane-age alert cannot fire, because the dead worker exports nothing | `triage_lane_oldest_record_timestamp_seconds{lane}` (worker): each worker sets its lane series to 0 at start, so a missing series means a dead or unscraped worker, not an idle one | `TriageWorkerDown`: `absent(triage_lane_oldest_record_timestamp_seconds{lane="cve.priority"}) or absent(triage_lane_oldest_record_timestamp_seconds{lane="cve.standard"})` for 2m (two of Prometheus's default 1m scrapes, so one missed scrape does not page). It fires only when every replica of a lane is down, and the 2m assumes the default scrape interval | `make ps`; `docker-compose logs worker-priority` or `worker-standard` says why it stopped. A worker that exits at start names the setting to fix (see "At start", below) |
+| Dead letters | A lane CVE gets no row (`make drill-status`: "lane CVEs without a row") | `triage_records_total{outcome="dlq"}` (worker); `triage_results_dead_lettered` (Connect, results sink) | `increase(triage_records_total{outcome="dlq"}[1h]) > 0`; the same for `triage_results_dead_lettered` | Read the causes: `docker-compose exec redpanda rpk topic consume triage.dlq -o :end -f '%k%h{ %k=%v}\n'`. Fix by cause (below), then `make replay-dlq`. An alert the webhook rejected is in neither counter; `make drill-status` prints the topic total as `dlq=` |
+| Stuck KEV rerun | A CVE added to the KEV list keeps its old priority | none | none | `make drill-status` daily. A non-empty "KEV reruns not landed" line means a rerun result was not stored: fix the cause (dead letters above), then `make retriage-all` |
+| Stale inventory | Results match the inventory from before the last `graph-load` | `triage_inventory_reload_failures_total{step}`, `triage_inventory_loaded_timestamp_seconds` (worker) | `increase(triage_inventory_reload_failures_total[1h]) > 0` | The worker log says why the reload failed. Fix the files, then re-run `graph-load` (`make up` and `make up-offline` do); the workers take it at their next batch. After each load, every worker's `triage_inventory_loaded_timestamp_seconds` must be later than the load |
+| Prompt change | Results made with an older prompt stay as they were | none | none (re-triage is manual by design) | After an upgrade that bumps the prompt version, run `make retriage-all` |
+| NVD outage | No new CVEs; Connect logs "NVD poll failed, the window will be retried" | `nvd_poll_failures` (Connect) | `increase(nvd_poll_failures[1h]) > 0` | Nothing is lost: the cursor stays and each poll retries the same window, then catches up poll by poll. Check that `NVD_URL` answers from the Connect container |
+| EPSS outage | Records route on the other signals; review results say "EPSS was unavailable when the record was routed … check the score" | `enrich_epss_failures` (Connect) | `increase(enrich_epss_failures[1h]) > 0` | Check that `EPSS_URL` answers from the Connect container. Once it is back, `make reroute` sends the records ignored during the outage through routing again. What the outage does to records is below |
+| KEV feed outage | New KEV adds are not flagged | `kev_fetch_failures` (Connect) | `increase(kev_fetch_failures[1h]) > 0` | Each run reads the whole snapshot, so the next good run heals it. Check that `KEV_URL` answers from the Connect container |
 
-Score it against the labels and get a cost from the tokens the endpoint reports (prices are yours to supply, per million tokens):
+Dead-letter causes, by the `dlq-error` header:
 
-```sh
-make inventory && go run ./cmd/eval score -mode single -model <model> -base-url https://<endpoint>/v1 -price-in <in> -price-out <out>
-```
+- `decode record: …`: the lane record is not a valid NVD record. A replay sends it straight back; find who wrote it from `dlq-topic`, `dlq-partition` and `dlq-offset`, and do not replay it.
+- `model call: status 5xx …` ending `so this record makes the model server fail`, or `model call: status 4xx …`: the model refuses this record, most often because the prompt is longer than its context. Raise `OLLAMA_CONTEXT_LENGTH` or lower `FETCH_MAX_CHARS` (`.env.example`), then replay.
+- `… canary failed too, so the server is down` or `model unavailable: circuit breaker open`: the record was held through every outage round. Replay once the model is steady.
+- `result does not match the triage schema`, or a Postgres error ending `(SQLSTATE 22…)` or `(SQLSTATE 23…)`: the results sink refused a result its table cannot hold. That is a bug: report it with the record, and replay after the fix.
+- `webhook rejected the alert with HTTP …`: fix the webhook first (see `make replay-dlq` above).
+- `produce for <topic>[<partition>]@<offset> to <topic>: …` naming a record too large or invalid: the broker refused the worker's output for this record itself, so a replay fails the same way. Any other produce error stops the worker instead, with nothing committed, since every record would hit it.
 
-Measured with the local 4B model on the draft labels (43 dev rows, prompts v4; not re-run after the v5 wording change): single mode took 9.0 s and 1.4 calls per CVE against 12.0 s and 4.1 calls for multi, with the same extraction accuracy and a weaker priority (46% exact against 58%). The tables are in `docs/tradeoffs.md`. These figures were measured against an older generated inventory, older labels and the dev/test split drawn on 10 December 2026, not comparable with a run on the current ones.
+**A KEV add after triage.** When a CVE is added to KEV after it was triaged, `retriage` sends its stored record back for a new triage, with no NVD call. If that result never lands, it is sent again after 1, 2, 4 and 8 hours (5 sends over 15 hours), then stops. So a stuck rerun costs at most 5 model runs. `make drill-status` keeps listing it under "KEV reruns not landed" until a person fixes the cause and runs `make retriage-all`. Only the results sink sets a row's KEV flag, from the stored result.
 
-Multi mode on the labels and split of commit `961f186` (12 December 2026, `qwen3.5:4b`, reasoning off, prompts v5.1 + `link-v3` + `breaking-v2`, the 44 dev rows of the redrawn split): 4.9 calls and 20.7 s per CVE; 29 published and 15 sent to review; acceptable priority on 90% of all rows and 93% of the published ones (27 of 29), exact priority 54%, affected assets right 84%. These are draft labels and dev rows that differ from every earlier run's, so this is a first reading, not a before and after. The labels (from `5a2f0d1`) and the prompts have changed since, so a re-run today gives different numbers.
+**During an EPSS outage.** Routing records the failure in `enrich_epss_failures` and does not read the missing score as 0:
 
-Cost per CVE = (tokens in x price in + tokens out x price out) / 1,000,000. The same command with `-mode multi` gives the figure for the several-step loop. Not run against a hosted endpoint here: no key was available.
+- A record that could be ours (a vendor we list, or no product data) goes to `cve.standard`, flagged `signals.epss_unavailable`. The worker treats its EPSS as unknown, and the result goes to review.
+- Any other record goes to `cve.ignored` with `ignored_reason: epss_unavailable`, for `make reroute` once EPSS is back. Sending them all to a lane would put the whole feed on one model slot for the outage.
+- A record whose only change is that EPSS was unavailable is skipped, so the stored result decided with EPSS stays. The skip is counted in `triage_records_total{outcome="skipped"}`. A record that changed in any other way is still triaged, with EPSS treated as unknown.
 
-## Label decisions
+**At start.** Before it reads a record, each worker sends one small completion to the model and to the verifier (`VERIFY_MODEL`). A 4xx there (other than 401, 403, 404 and 429, which are logged and waited out like a down server) is a config fault, such as an unsupported field. The worker then exits and names the switches to change (see [Hosted model, one call](#hosted-model-one-call)), instead of dead-lettering every record. `VERIFY_BASE_URL` falls back to `LLM_BASE_URL`, and the verifier uses `LLM_API_KEY` unless `VERIFY_API_KEY` is set; on the same URL the two share one client, and a verifier at another URL is sent `VERIFY_API_KEY` only. `VERIFY_BASE_URL` and `VERIFY_API_KEY` need `VERIFY_MODEL`: without it the second extraction runs on the main model, so the worker refuses to start rather than ignore them.
 
-Seventeen rows in `eval/labels.json` were checked against vendor sources on 12 December 2026 (the lines below); twelve labels changed and five stayed (26855, 22527, 145693, 41840, 43954). Rule: the primary label is the vendor-checked truth. Where the description (all the pipeline reads) has no version that clears a known-exploited CVE, the hard-rule answer (unknown, P1) stays in `acceptable`, so `priority` measures truth and `priority (acceptable)` measures the safe answer. `status` stays draft. The test list under `split` was first drawn on 10 December 2026 by its `rule`; after the relabelling below it was redrawn by the same rule on 12 December 2026 (CVE ids sorted as text, which reproduces the 10 December list from that day's labels): 9 rows left test (21887, 23897, 25249, 118527, 145693, 43954, 48142, 84362, 999001) and 8 joined it (21762, 55591, 24813, 61624, 21589, 44486, 66373, 70432), so test has 21 rows and dev 44. Dev and test scores from before the redraw are on different rows and are not comparable with later ones. Later the same day the owner adopted the primaries of `eval/labels.fable.json` (27 scored rows changed) and kept these acceptable lists.
+**How a worker waits out an outage.** A failed model call holds the record, and the whole record runs again, up to five rounds (`maxOutageRounds` in `internal/kafka/consumer.go`; a shortcut, not derived from a measured outage). One exception: the second extraction (multi mode, when a softer check fails) is the last call and only checks a result that already exists, so only it is tried again, `VERIFY_RETRY_MAX` times (default `RETRY_ATTEMPTS`, 3), with a first wait of up to `VERIFY_RETRY_BACKOFF` (default `BREAKER_COOLDOWN`, 15 s) doubling to `RETRY_MAX`. The first result is kept; if every try fails it goes to review with the reason `verify_error`. When the verifier is the main model and its breaker is open, the call is refused without reaching the model, so the record is held like any other refused call. Each hold round and each failed try logs a warning with the CVE. On the ops port, `triage_record_holds_total` counts hold rounds, and `triage_verify_failures_total{reason}` counts failed tries (`timeout`, `rate_limit`, `5xx`, `other`) and give-ups (`exhausted`). Why, and the worst-case wait: `docs/tradeoffs.md`, "A failed second extraction".
 
-**The labels as they are now.** The adoption was then undone on the 12 of those 27 rows that are among the rows below (4966, 34048, 0543, 21887, 21410, 145693, 59310, 15815, 71366, 43954, 15307, 42530): their primaries are the vendor-checked answers in the lines below again, yes stays accepted on 21887 and 21410, and on CVE-2022-0543 affected no and P4 are accepted again. The other 15 keep the model-made primaries. Every asset in both label files (`labels.json` and `labels.fable.json`, dev and test) is a name the scan really produces (`make inventory` writes them to `seed/inventory.json`): the 20 rows in each file that named a service the scan never produces (`billing-svc`, `web-app`, `data-api`, `cms-site`, `gogs-internal`) name the scanned package instead, for example `billing-svc/bom.cdx.json:org.apache.tomcat.embed:tomcat-embed-core@10.1.24` on 24813, 101296 and 101356, and `sample-repo/web/package-lock.json:axios@1.6.2` on 44486.
+**A model 500.** It alone does not say whether the server is down or the record crashed it (Ollama answers 500 for both). After a 5xx the worker sends a canary, a one-word prompt that skips the breaker (`internal/llm`, `Client.Hold`). No answer: the server is down and the record is held. An answer: the record gets one more try, and a second 5xx dead-letters it as the cause. `triage_model_canaries_total{answered}` counts canaries: `false` is an outage being waited out, `true` is a suspect record; `true` growing with the dead-letter count means records that crash the model. The rule assumes the server runs one request at a time (`OLLAMA_NUM_PARALLEL` unset, which Ollama 0.40.21 treats as 1). With more, a record that crashes the runner also fails the calls running beside it, and those innocent records are dead-lettered after their second try. `make replay-dlq` sends them back.
 
-- **CVE-2026-111357: unknown, P1** (yes accepted, P4 no longer). Volexity: "versions up to 22.8R2.4", so our 22.7.2 is not cleared. [Volexity](https://www.volexity.com/blog/2026/10/13/a-series-of-unauthenticated-events-chained-exploitation-of-ivanti-connect-secure-zero-days/)
-- **CVE-2023-34048: no, P4** (unknown, P1 still accepted). 8.0.3 is 8.0 Update 3 (8.0.3.00000-24022515), past U2. [Broadcom](https://techdocs.broadcom.com/us/en/vmware-cis/vsphere/vsphere/8-0/release-notes/vcenter-server-update-and-patch-release-notes/vsphere-vcenter-server-803-release-notes.html)
-- **CVE-2023-4966: no, P4** (unknown, P1 still accepted). Citrix writes release-build, so 14.1.25 is build 25, past 14.1-8.50. [NVD](https://nvd.nist.gov/vuln/detail/CVE-2025-5777)
-- **CVE-2021-26855, CVE-2023-22527: unchanged**, no, P4 with P1 accepted; the text has no version. [NVD](https://nvd.nist.gov/vuln/detail/CVE-2021-26855)
-- **CVE-2022-0543: not in inventory, P4** (P1 dropped). redis-cache is Redis from Redis; the flaw is only in Debian's packaging. [Debian](https://www.debian.org/security/2022/dsa-5081)
-- **CVE-2026-145693: unchanged**, P4 with P1 accepted. Microsoft lists only Subscription Edition; 2019 is out of support and not evaluated. [MSRC](https://msrc.microsoft.com/update-guide/vulnerability/CVE-2026-145693)
-- **Spelling: "not in inventory" is not accepted when only the name differs** (21410, 59310, 21887, 15815, 71366). On 21410 and 21887 the version then settles the label (next two lines); P4 is dropped on 59310. [NVD](https://nvd.nist.gov/vuln/detail/CVE-2024-21887)
-- **CVE-2024-21887: no, P4** (yes, unknown and P1 still accepted; the text says "22.x"). Ivanti's own range ends at 22.6R2 and the fixes shipped from 31 January 2024 (22.4R2.2, 22.5R1.1, 22.5R2.2); our 22.7.2 is above that range. [Ivanti](https://www.ivanti.com/blog/security-update-for-ivanti-connect-secure-and-ivanti-policy-secure-gateways)
-- **CVE-2024-21410: no, P4** (yes, unknown and P1 still accepted; the text has no version). Affected is CU14 before 15.2.1544.004, and 15.2.1544.4 is the first CU14 build, so every 15.2.1544 has the fix. The fix is Extended Protection on by default; an opt-out is not in the inventory. [Microsoft build numbers](https://learn.microsoft.com/en-us/exchange/new-features/build-numbers-and-release-dates), [MSRC](https://msrc.microsoft.com/update-guide/vulnerability/CVE-2024-21410)
-- **`eval/labels.fable.json` keeps its own answers** on those two rows, since it is labelled from the files alone; it now accepts no, P4 and none on both.
-- **CVE-2026-15815, CVE-2026-71366, CVE-2026-41840: aliases.** The publisher's product names for 15815 (Grafana OSS) and 71366 (Ansible Automation Platform 2.5) are in the `aliases` table of `seed/infrastructure.json`. The Spring alias for 41840 was tried and reverted (`docs/tradeoffs.md`), so 41840 stays a name-only match and goes to review. 71366 also drops no and P4 (Red Hat's default status is affected). [Red Hat](https://access.redhat.com/security/cve/CVE-2026-71366)
-- **CVE-2026-43954: unchanged**, P4 with P3 accepted. A local crash at CVSS 5.5; the rules give P4. [Red Hat](https://access.redhat.com/security/cve/CVE-2026-43954)
-- **CVE-2026-15307: unknown, P3** (no and P4 dropped, bump accepted). Django says 4.2.x "may also be affected". [Django](https://docs.djangoproject.com/en/dev/releases/security/)
-- **CVE-2026-126253: P2**, P1 accepted, P3 dropped. Whether OSPF runs is unknown; the fix is 7.4.13. [Fortinet](https://fortiguard.fortinet.com/psirt/FG-IR-26-267)
-- **CVE-2026-42530: no, P4 on nginx-edge** (unknown, P3 accepted). F5 lists only 1.31.0 to 1.31.2; Red Hat marks the RHEL 9 nginx 1.26 stream unaffected. [Red Hat](https://access.redhat.com/security/cve/CVE-2026-42530)
-- **CVE-2026-42055, CVE-2026-48142, CVE-2026-146813: remediation upgrade** (mitigate still accepted). The vendors name a fixed release as the fix: nginx "Not vulnerable: 1.31.2+, 1.30.3+" on both nginx rows; MISP's fix commit ships in 2.5.54 ("We strongly recommend that all users update"). [nginx](https://nginx.org/en/security_advisories.html), [MISP 2.5.54](https://github.com/MISP/MISP/releases/tag/v2.5.54)
-- **CVE-2026-119348: remediation upgrade_needs_code_changes** (was bump, checked 13 December 2026; `labels.fable.json` keeps bump as primary and accepts the new answer). Both fixes are past 14.1.0, and the Next.js 14-to-15 guide says "Previously synchronous Request-time APIs that rely on request information are now asynchronous"; the advisory is about App Router route handlers, whose params are among them. 119348 no longer keeps a model-made primary. [Next.js](https://nextjs.org/docs/app/guides/upgrading/version-15)
-- **CVE-2026-141399: bump, upgrade_needs_code_changes accepted** (both files, checked 13 December 2026). The fix 8.1.0 is past 8.0.0, whose notes say "BREADKING: css-what is now ESM-only" (sic). That breaks CommonJS callers; the inventory does not show who loads css-what or how, so it stays a bump. [css-what](https://github.com/fb55/css-what/releases/tag/v8.0.0)
+**Re-triage is manual.** `make reroute` and `make retriage-all` never run on a schedule or at start. Without them, a CVE is re-triaged only when it arrives again, and then once, at full model cost: after a prompt-version bump every stored CVE is triaged again on its next arrival. On the bundled CPU model that is minutes per CVE, so on a demo database expect the first arrivals after an upgrade to be slow, or run `make retriage-all` when the stack is otherwise idle. Both send stored CVEs to `cve.standard`, so live priority work is never queued behind them. A stored CVE no longer in `cve.raw`, or a row from before results kept their input, is not sent.
 
-## Failure drills
+**Old records are skipped.** A worker group that stays empty for `group_offset_retention_sec` (7 days by default) loses its offsets and re-reads its lane from the start. That replay is cheap. Before the pipeline runs, a worker skips every record older than the stored result for its CVE: it logs the skip at Debug and counts it in `triage_records_stale_total` (and as `skipped` in `triage_records_total`). A record equal to the stored one makes no model call unless its inputs or the prompts changed. CVSS and EPSS count only as their score band (`cve.ScoreBand`), so a score that drifts inside its band costs no model call. The results sink keeps its own version guard for races.
 
-`scripts/drills.sh` breaks one thing at a time on the running stack and prints what it expects next to what it saw. Each drill is `make drill-<name>`. The "observed" column is one run on 10 December 2026: the compose stack on colima, both workers pointed at Ollama on the host (`qwen3.5:4b`) through a TCP proxy so the model could be taken away. On the bundled CPU model the same drills pass or fail the same way but wait much longer.
+**The webhook URL is in the connect logs.** When a post to `ALERT_WEBHOOK_URL` fails, Connect 4.122.0's `http` processor logs the URL with its path; it redacts only the userinfo and the query. Here the logs stay on the same host as `.env`, which already holds the URL. Anyone who ships the container logs off the host must redact that path first, since a Slack-style webhook keeps its secret there.
+
+### Failure drills
+
+`scripts/drills.sh` breaks one thing at a time on the running stack and prints what it expects next to what it saw. Each drill is `make drill-<name>`. The "observed" column is one run on 10 December 2026: the compose stack on colima, both workers pointed at Ollama on the host (`qwen3.5:4b`, the default model then) through a TCP proxy so the model could be taken away. On the bundled CPU model the same drills pass or fail the same way but wait much longer.
 
 | Drill | Command | Expected | Observed |
 |---|---|---|---|
@@ -155,15 +193,49 @@ Seventeen rows in `eval/labels.json` were checked against vendor sources on 12 D
 | Postgres stopped for 30 s | `make drill-postgres-down` | API not ready, then ready; workers hold records; sink catches up; nothing lost | API `not-ready`, board 500; a record that arrived during the outage waited (lag 1) and was stored 12 s after the database returned; dead letters unchanged. Before the fix the same record was dead-lettered after three quick retries |
 | Redpanda restarted | `make drill-redpanda-restart` | Connect and workers reconnect with no manual step | A record written after the restart became a row; dead letters unchanged |
 | Poison records | `make drill-poison` | Malformed input and malformed result both land in `triage.dlq` with the reason; the good result after them is stored | Dead letters 8 to 10; `dlq-error=decode record: invalid character ...` with source topic, partition and offset; `dlq-error=... result does not match the triage schema`; the good row was stored |
-| Exploited flaw in a product we run | `make drill-p1-alert` | P1; one alert at the webhook; the same record again makes no model call; a changed record is re-triaged with no second alert; an older version never overwrites, and the skip is logged by `connect` | `P1 published`, upgrade 7.4.4 to 7.4.7, 1 alert. Repeat: model calls 120 to 120, skipped 0 to 1. Changed record: version 4 to 6, still 1 alert. A version 0 result reached `triage.results`; the row stayed at 6 (versions were `cve.raw` offsets then; they are now its append time in ms) |
-| CVE added to the KEV list after triage | `make drill-kev` | Re-triaged from its stored record (no NVD call), with `kev=true` and reason `kev_added` | `CVE-2026-104881`: `P4 review version=0 kev=false` to `P1 review version=7 kev=true`, reason `kev_added`, 1 alert, in 52 s. Measured when the record was fetched from NVD again and versions were offsets; not re-run since |
+| Exploited flaw in a product we run | `make drill-p1-alert` | P1; one alert at the webhook; the same record again makes no model call; a changed record is re-triaged with no second alert; an older version never overwrites, and the skip is logged | `P1 published`, upgrade 7.4.4 to 7.4.7, 1 alert. Repeat: model calls 120 to 120, skipped 0 to 1. Changed record: version 4 to 6, still 1 alert. A version 0 result reached `triage.results`; the row stayed at 6 (versions were `cve.raw` offsets then; they are now its append time in ms, and the worker now skips an older record before the model) |
+| CVE added to the KEV list after triage | `make drill-kev` | Re-triaged from its stored record (no NVD call) with reason `kev_added`; shows `kev=true` once that result is stored | `CVE-2026-104881`: `P4 review version=0 kev=false` to `P1 review version=7 kev=true`, reason `kev_added`, 1 alert, in 52 s. Measured when the record was fetched from NVD again and versions were offsets; not re-run since |
 | Internal address in a reference URL | `make drill-ssrf` | Refused at connect time and logged; the CVE is still triaged | `https://169.254.169.254/latest/meta-data/ -> destination not allowed`, same for `localhost` (`::1`); row `P3 published`, 0 pages read |
 | Standard lane | part of the happy path | `worker-standard` consumes `cve.standard` | It triaged all its records, e.g. `CVE-2026-125160 P4 published`, 4 model calls, 71 s |
 | Profiler | `PPROF_ENABLED=true`, then `make drill-pprof` | Profiles on the ops port inside the network only | Heap profile 10,418 bytes from `worker-priority:9100`; published API port answers 404 for `/debug/pprof/`; port 9100 unreachable from the host |
 
 The model drill stops the bundled Ollama by default, the workers' default endpoint (with the host opt-in, only a worker that fell back uses it). To take away another endpoint, pass the two commands: `MODEL_STOP="docker stop my-proxy" MODEL_START="docker start my-proxy" make drill-model-down`.
 
-## The repository check
+## How it works
+
+1. **Ingest.** Connect polls NVD for records modified since its cursor and writes them to `cve.raw`; it saves the cursor only after the write, so a crash polls the same window again. It also reads CISA's KEV list into `kev.events`.
+2. **Enrich and route.** Connect looks each record up in the `inventory_keys` table, asks EPSS when the lane still depends on it, and sends the record by fixed rules to `cve.priority`, `cve.standard` or `cve.ignored` (`connect/streams/enrich_route.yaml`). No model is involved, and an ignored record costs nothing more.
+3. **Triage.** One Go worker per lane runs the model steps: route (is this about something we run?), extract (affected and fixed versions, preconditions, each with a quote), check every quote against the sources, then decide a priority inside the rule bounds. Each result is `published` or sent to `review`.
+4. **Store and alert.** The results sink writes each result to Postgres. It keeps a result only if it is not older than the stored one. The alerts sink posts a record to the webhook each time a CVE becomes P1.
+5. **Re-triage.** When a CVE already triaged is added to KEV, `retriage` sends its stored record back to `cve.priority` (see [Operating it](#operating-it)).
+
+The sections below give the details of each step.
+
+### Hosted model, one call
+
+Off by default. `TRIAGE_MODE=single` replaces the route, extract and decide calls with one call that returns the class, the facts with their quotes, a priority and a rationale. It is meant for a model large enough to hold the whole task, which in practice means a hosted one. Any OpenAI-compatible endpoint works; there is no second client.
+
+```sh
+TRIAGE_MODE=single LLM_BASE_URL=https://<endpoint>/v1 LLM_API_KEY=<key> LLM_MODEL=<model> \
+  LLM_REASONING_EFFORT=omit LLM_MAX_CONCURRENCY=4 LLM_MIN_CONTEXT=0 make up-offline
+```
+
+- **No model is named here on purpose.** `LLM_MODEL` has no hosted default.
+- **Request differences are switches, not code:** `LLM_MIN_CONTEXT=0` turns off the start-up context check, which asks Ollama's own API and so fails on any other server; `LLM_MAX_TOKENS_FIELD=max_completion_tokens` and `LLM_OMIT_TEMPERATURE=true` for models that refuse `max_tokens` or a temperature; `LLM_REASONING_EFFORT=omit` sends no `reasoning_effort`. The key is sent as a bearer token and is replaced by `[redacted]` in the start-up log. A worker whose first call is refused with one of these faults exits at start and names them (see "At start" under [Operating it](#operating-it)).
+- **What the code checks after the call, in order** (each is recorded on the result as `guards`):
+  1. `input`: every source is cut to a fixed length and wrapped in markers it cannot close.
+  2. `schema`: one JSON object, a known class, a known priority, a rationale.
+  3. `evidence`: every version and quote must be in the source it names, and each fixed version and range bound must be in an accepted quote of either version field (the same check multi mode uses). A version the source states as an upper bound ("X and below", "X and earlier", "up to and including X") is kept as <= X, whichever bound the model put it in; "up to X (exclusive)" is kept as < X; a lone lower bound X that the same answer lists as a fixed version is kept as < X. A quote that holds only versions and the product name is refused, since it does not say what the versions are, and the answer goes to repair.
+  4. `inventory_match`: the publisher's products and the model's product against what we run. The model can add a match, never remove the publisher's. A vendor or product name in the inventory file's `aliases` table counts as the same vendor or product ("Grafana OSS" for Grafana), in the router's lookup keys as in the worker (`TestAliasKeysAgree`); any other vendor mismatch (Spring Framework filed under "Spring", Debian's redis) matches by product name only and goes to review. The publisher's version ranges for each matched asset are shown to the model next to the version we run, as untrusted data. Multi mode's decide prompt leaves them out: there they raised priorities (`docs/tradeoffs.md`).
+  5. `hard_bounds`: exploited and ours is P1; not ours is P4; otherwise a P1 needs a call path from our code (`yes` under Reachability), so advisory text alone tops out at P2; whatever the model said. A CVE whose affected packages are pinned only in template code (a manifest under a directory named `template`, `templates`, `example`, `examples`, `scaffold`, `scaffolds`, `sample` or `samples`, any case) is at most P2, and exactly P2 when exploited: the product does not run it, but users who copy it do. So is one held only as a dev dependency (npm `"dev": true`, Composer `packages-dev`, Pipfile `develop`, a Poetry group other than `main`): not in the runtime, but it runs in CI and the frontend build. One pinned only under a test folder (`tests`, `test`, `fixtures`, `__tests__` or `spec`, any case) is at most P3, and exactly P3 when exploited: it runs only in the test suite. Test fixtures (`testdata`) are not in the inventory at all. A CVE takes the most urgent class among its affected packages, and the rationale names the class and the manifests. Multi mode clamps its decide step to the same bounds.
+  6. `recompute_compare`: the priority is worked out again by rules from the checked facts. A model priority more than one level away goes to review at the rule priority.
+  7. `confidence`: named checks on the answer (quotes found, publisher's product, router class, advisory page read; see `internal/triage/confidence.go`). Any page counts, the vendor's or not: each source records why it is the vendor's own in `vendor_evidence`, and no check reads it yet. All pass: publish. Any fails: review, with the failed checks on the result as `failed_checks`. There is no second-opinion call in this mode.
+- **On a failed check:** the answer is sent back once with the reasons. If the second answer still has rejected fields but its product is backed by the sources, it is kept with those fields cleared (the `evidence` guard records `cleaned`), and the lost fields fail a check, so the result goes to review. If the second answer is not valid JSON or its product is rejected, nothing the model wrote is stored: the status is `extraction_failed` and the rules set the priority.
+- **Switching mode re-triages:** each mode has its own prompt version, so a result stored by one is not skipped as unchanged by the other.
+
+To score a hosted endpoint and price it, see [Evaluation](#evaluation).
+
+### The repository check
 
 "Do we run this?" is answered from what the code and the images hold, not from a hand-written list. One command runs every step:
 
@@ -192,7 +264,7 @@ The inventory step needs nothing but the files and also runs inside compose at e
 
 **What leaves the machine:** `scan vulns` sends the ecosystem, package name and version of each scanned package to `https://api.osv.dev`, and nothing else: no repository name, path or asset name. A name matched by the skip list (`-osv-skip`, below) is never sent. `OSV_OFFLINE=1` (or `-offline`) sends nothing; no report is written, so no package counts as checked. `scan reach` downloads modules from the Go module proxy and asks `vuln.go.dev`; govulncheck fetches that database's whole module index and the entries it needs by id, so it sends no module path, but the `go` command fetches every dependency through `GOPROXY`: set `GOPRIVATE` for private modules, as for any Go build. `scan image` runs with no network.
 
-### Where the inventory comes from
+#### Where the inventory comes from
 
 | What | Source | File |
 |---|---|---|
@@ -217,7 +289,7 @@ INVENTORY_PATH=/seed/inventory.json make up    # the file must sit under seed/, 
   - Not read: `replace` directives in `go.mod`, npm lockfile version 1, yarn berry (v2 and later) `yarn.lock`, git, path and `link:` entries in `yarn.lock` (each logged at WARN), the binary `bun.lockb` (Bun 1.1 and older; `bun install --save-text-lockfile` writes a `bun.lock`), `-r` includes and URL or VCS requirements in `requirements.txt`. Container images and other ecosystems need an SBOM.
 - **Sample:** `seed/sample-repo/` holds manifests chosen against the recorded CVEs, plus one small Go service with real code; its README lists what each should produce.
 
-### Container images
+#### Container images
 
 ```sh
 go run ./cmd/scan image -ref alpine:3.14.0 -out seed/images/alpine_3.14.0.cdx.json   # an image in the local daemon
@@ -230,7 +302,7 @@ go run ./cmd/scan image -ref ./saved.tar   -out seed/images/saved.cdx.json      
 - **Limits:** OSV is asked about Alpine (`Alpine:v3.14`), Debian (`Debian:12`) and Ubuntu (`Ubuntu:24.04:LTS`, or `Ubuntu:25.10` for an interim release) packages, under the source package name. Ubuntu Pro (ESM) fixes are not asked for, nor is an Ubuntu release that is not in YY.MM form (logged once per release). Other distributions are listed in the inventory but not checked. `scan image` itself runs the `docker` command, which is as powerful as the daemon: run it on a machine you would run `docker` on.
 - **Our own image** (`uc1-cvetriage:local`, distroless): 5 Debian packages (`base-files`, `ca-certificates`, `media-types`, `netbase`, `tzdata`) and the Go modules compiled into the binaries.
 
-### Known vulnerabilities (OSV)
+#### Known vulnerabilities (OSV)
 
 ```sh
 go run ./cmd/scan vulns -inventory seed/inventory.json -out seed/vulns.json
@@ -244,29 +316,28 @@ One `POST /v1/querybatch` per 100 package versions, then one `GET /v1/vulns/{id}
 - **In the worker (`VULNS_PATH`):** an entry applies only to the asset with the same repository or image, manifest, package and version. A CVE arriving from NVD is looked up by its id among the entries' CVE aliases, so it reaches a worker and is tied to the asset even when the record's product name matches nothing.
 - **Python reachability:** there is no call-path scanner for Python in this build. An OSV-confirmed Python or image asset shows `reachable: unknown` with the reason, and unknown changes nothing. A real answer would need a call-graph tool that understands dynamic imports, plus the vulnerable symbols per advisory, which OSV has for Go and only rarely for PyPI.
 
-### Names that are close but not equal
+#### Names that are close but not equal
 
 An advisory says "protobuf.js" or "Next.js"; the lockfile says `protobufjs` or `next`. Three steps settle such a pair, for the inventory match and, through it, for the fix diff.
 
 1. **Candidates, in code** (`internal/match/candidates.go`, repeated in the router). Both names are reduced to a stem: last path segment (dropping `@scope/`, `owner/`, a Maven group), letters and digits only, minus one listed prefix (`node`, `python`, `py`, `go`, `lib`) and one listed suffix (`js`, `s`) as long as four characters remain. Equal stems make a candidate. Names under four characters and common words (`server`, `client`, `config`, `core`, `utils`, ...) make none. A package spelled exactly like the product is not a candidate: it is a name match already, and is put to the model only when there is no vendor to compare. A product name that reaches no asset and no stem ("Apache Tomcat", "Spring Framework") also makes a candidate of each package whose first word is a word of it (`tomcat-embed-core`, `spring-core`), but only when the vendor the record names with that product owns the package: the normalised vendor, with the inventory's vendor aliases applied, equals one whole segment of the package's group or owner path (the part before the last `/` or `:`, registry host dropped, split at `/` and `.`). "Apache Software Foundation" owns `org.apache.tomcat.embed:tomcat-embed-core` through the alias `apache`; "Spring" owns `org.springframework:spring-core` through a separate owner alias table used only in this comparison (`springframework` to `spring`; the inventory's alias table would also rename the product "Spring Framework"); "Docker" does not own `com.github.docker-java:docker-java`. Each new owner alias needs a real measured miss. Unscoped npm packages and PyPI packages have no owner, so they never become first-word candidates: over the week of NVD changes measured (5 to 12 December 2026), every such hit (django, flask, express, next, mongoose, pydantic) named a different package, so nothing was lost. A vendor spelled as a GitHub organisation that differs from the group is a known loss: `micronaut-projects` does not own `io.micronaut.grpc:*` (CVE-2026-81191). A vendor can still own an unrelated group: "Google" owns `com.vaadin.external.google:android-json`, so Android CVEs ask the model about it. The router's `word` keys are `owner/first word`, one per vendor spelling that owns the package, so the router and the worker apply the same rule (`TestWordKeysAgree`).
 2. **Rules, in code, before any model call** (`internal/triage/link.go`, `linkNames`). A package OSV or govulncheck already tied to the CVE is not a candidate. A candidate in another ecosystem than every package a scan tied the CVE to is a `no` (`by: rule`): the advisory is about those. A candidate in the same ecosystem as a package OSV lists for the CVE is a `no` (`by: osv`): OSV was asked about it too. One package reached through two spellings of the product is asked once, under the extracted name.
-3. **Decision, by the model** (`SamePackages`, prompt version `link-v4`). The names left, at most 10 per CVE (the owner's cap), go in one call: for each, is this package, in this ecosystem, the software the advisory is about? Each answer is `yes`, `no` or `unclear`, with a quote, and the quote checks apply per name. The names whose first answer was unclear are asked once more, together, in one recheck with the first answer and the reasons attached (as in the extraction repair); `name_checks` keeps both reasons. Names past the cap are dropped unasked and counted on the result (`name_checks_dropped`, also in the worker's `triaged` log line); a close name dropped this way causes no review, while an exact-name package with no vendor stays a name-only match, which goes to review as before. Ecosystem and exact package name are given as facts; the advisory text is fenced as untrusted. A settled answer is kept in memory per (product, ecosystem, package), so a pair is asked once per worker; a kept answer is reused only while it fits the text in hand (a yes when the sources name the package, a no when they do not).
+3. **Decision, by the model** (`SamePackages`, prompt version `link-v5`). The names left, at most 10 per CVE (the owner's cap), go in one call: for each, is this package, in this ecosystem, the software the advisory is about? Each answer is `yes`, `no` or `unclear`, with a quote, and the quote checks apply per name. The names whose first answer was unclear are asked once more, together, in one recheck with the first answer and the reasons attached (as in the extraction repair); `name_checks` keeps both reasons. Names past the cap are dropped unasked and counted on the result (`name_checks_dropped`, also in the worker's `triaged` log line); a close name dropped this way causes no review, while an exact-name package with no vendor stays a name-only match, which goes to review as before. Ecosystem and exact package name are given as facts; the advisory text is fenced as untrusted. A settled answer is kept in memory per (product, ecosystem, package), so a pair is asked once per worker; a kept answer is reused only while it fits the text in hand (a yes when its quote passes the quote checks on this text, a no when the text does not name the package).
 
 What each answer does:
 
 | Answer | Effect |
 |---|---|
 | `yes`, with a quote that is in the sources and names the package as a package (package wording such as "package", "pip install" or "pkg:", or the name next to a version), not as a common word. For five PyPI packages whose module has another name (PyYAML `yaml`, Pillow `PIL`, opencv-python `cv2`, scikit-learn `sklearn`, beautifulsoup4 `bs4`) the module name also names the package, so "import yaml" can support PyYAML | the package is linked (`linked_by: model`). Whether its version is affected is still decided by comparison in code, and the priority bounds still apply |
-| `no` (model or rule) | not linked, or taken out if a name match had put it in; recorded under `name_checks`, and the CVE stays quiet (no review). One exception: an exact name with no vendor stays linked when the CVE is on KEV, because a wrong `no` would hide a P1; the result goes to review and the first reason names the model's `no` |
-| `unclear`, a failed call, an unreadable answer, no answer for the name, or a `yes` without such a quote, twice | listed as a **possible match**; the result goes to review and is never published as a match |
+| `no` from the model with a quote found in the sources, or from a rule | not linked, or taken out if a name match had put it in; recorded under `name_checks`, and the CVE stays quiet (no review). One exception: an exact name with no vendor stays linked when the CVE is on KEV, because a wrong `no` would hide a P1; the result goes to review and the first reason names the model's `no` |
+| `unclear`, an unreadable answer, no answer for the name, a `yes` without such a quote, or a model `no` without a quote in the sources, twice | listed as a **possible match**; the result goes to review and is never published as a match |
+| a failed call (endpoint down, timeout, error status) | no result: the worker holds the record and tries it again, as for a failed extraction |
 | a first `yes` whose quote names the package only as a word, and a recheck that gives such a quote | linked, marked `linked_by: model_recheck` on the asset and `by: model_recheck` on the name check, so the links this rule made can be pulled from the stored payload (`payload @> '{"match":{"assets":[{"linked_by":"model_recheck"}]}}'`). `eval pairs` and `eval score` count them |
 | a first `yes` whose quote names the package only as a word, and any other recheck answer | not linked and not dropped: the result goes to review with the reason "the package-context check rejected the model's yes; confirm it: model linked yaml (pypi) to PyYAML; check found 'yaml' only as a word; recheck said no". `eval pairs` and `eval score` count these reviews |
 
-OSV outranks the model both ways: a package OSV confirms for the CVE is linked without a question (`linked_by: osv`), and when OSV ties the CVE to another scanned package of the same ecosystem the look-alike is not linked. Every matched asset carries `linked_by`: `exact`, `name_only`, `model`, `model_recheck`, `osv` or `govulncheck`.
+OSV outranks the model both ways: a package OSV confirms for the CVE is linked without a question (`linked_by: osv`), and when OSV ties the CVE to another scanned package of the same ecosystem the look-alike is not linked. Every matched asset carries `linked_by`: `exact`, `name_only`, `model`, `model_recheck`, `osv` or `govulncheck`. How well the model decides these pairs is under [Evaluation](#evaluation).
 
-`go run ./cmd/eval pairs -model <name>` scores the decider on `eval/name_pairs.json` (13 pairs: 9 drafts written before any run and not reviewed, then a PyYAML row quoting the real CVE-2020-14343 advisory, added for the clean-recheck path, then three Maven rows for the first-word candidates, written before any model run on them, with no score recorded here yet: Apache Tomcat against `tomcat-embed-core` from the CVE-2026-101296 description, expected `unclear`, and two made-up Spring rows against `spring-core`, Spring Framework expected `yes` and Spring Security `unclear`). The scores below are on the 9 drafts. The bundled model got 8 of 9 with one wrong `yes` ("Requests" and `python-requests`); that is why a `yes` must quote text naming the package. With that guard: 9 of 9, no wrong `yes`. Nine pairs show the step is sane, not how good it is. On qwen3.5:4b (reasoning off), `link-v2` got 8 of 9 with no wrong `yes`; `link-v3` also 8 of 9 but with one wrong `yes` (PyYAML against `yaml`, quoting "untrusted YAML files"), at 10 calls for both, 3357 tokens in against 2976, and 19.7 model seconds against 13.1. Since a `yes` quote must name the package as a package (package wording, or the name with a version), `link-v3` gets 8 of 9 with no wrong `yes`: PyYAML's first `yes` is rejected and the recheck says `no` where `unclear` was expected, at 11 calls, 3760 tokens in and 18.5 model seconds. Since a rejected first `yes` goes to review unless the recheck gives a quote that passes, the same answers score 9 of 9 with no wrong `yes` and 1 review from a rejected first `yes` (PyYAML), at 11 calls, 3760 tokens in and 19.3 model seconds. With the 10th row (PyYAML against `PyYAML`, built for a word-only first `yes` and a recheck that can quote `pkg:pypi/pyyaml`) and a clean recheck `yes` linking as `model_recheck`: 10 of 10, no wrong `yes`, 1 review from a rejected first `yes` (PyYAML against `yaml`), 0 linked on recheck, at 12 calls, 4173 tokens in and 14.3 model seconds (13 December 2026). The live model answered the new row `yes` on the first call with a quote that passed, so it did not take the recheck path; only a fake-model test drives that path. The eval asks one name per call, so it cannot show the saving on a CVE with many close names (`docs/tradeoffs.md`, close names).
-
-### Is the fix a breaking change?
+#### Is the fix a breaking change?
 
 Every remediation with a version to move to carries a verdict, one per affected asset (`remediation.assets[]`) and one for the suggested step: `breaking: no | likely | yes | unknown`, `breaking_reasons`, `breaking_decided_by: rules | model`. **It informs the action only. It never changes a priority.**
 
@@ -305,11 +376,9 @@ When the advisory names no fix that orders against the version in use (the actio
 
 **What the verdict cannot know:** behaviour that changes with no API change; breakage in the fixed version's own dependencies; anything the release notes leave out; releases between the two versions (only the fixed version's page is read); packages whose notes are not GitHub releases. No code is compared: `scan` does not yet diff the exported API of the two versions (Go's `apidiff` could; see `docs/tradeoffs.md`). Runtime floors (npm `engines`, `requires-python`, the `go` directive) are not checked, because the lockfile records them for the installed version only.
 
-`go run ./cmd/eval breaking [-model <name>]` scores it on `eval/breaking_rows.json` (12 draft bumps of real packages with their recorded release notes).
-
 `RELEASE_NOTES_LIVE=1 go test ./internal/triage -run Live` runs the fetch path against github.com, unauthenticated, on five rows (at most 10 page requests). Measured on 12 December 2026: the release pages of jinja2 3.1.3, logrus 1.9.3 and flask 3.0.0 were read with their notes intact; a missing tag (jinja 9.9.9) gave two 404s and the rules' verdict; lodash 4.17.21, a tag with no release, came back as a 200 page and was given to the model until the tag-page check above was added. These are web pages, not the REST API: its 60-an-hour quota stayed at 60. No rate limit was hit; a 429 is handled like a 404, with no retry.
 
-### Reachability
+#### Reachability
 
 The inventory says "we pin this package". For Go code, `scan reach` says whether our code calls the vulnerable function.
 
@@ -342,18 +411,7 @@ Limits:
 - Static analysis misses calls made through reflection, and code that was not scanned.
 - `scan reach` writes one report for one repository; `scan all` (next section) merges the reports of several.
 
-## Schema migrations
-
-The schema is versioned with [goose](https://github.com/pressly/goose) (used as a Go library, so the version is pinned in `go.mod` and no extra image is pulled). The files are in `db/migrations`, are compiled into the image, and are applied by the one-shot `migrate` service on every start. Starting with nothing pending is a no-op.
-
-- **To change the schema:** add the next numbered file, for example `db/migrations/0002_add_index.sql`, with a `-- +goose Up` and a `-- +goose Down` part. Never edit a file that has been applied. Then `make up` (or `docker-compose build migrate && make migrate` on a running stack). `make migrate-status` shows what is applied.
-- **Roll back one step:** `docker-compose run --rm migrate down`. Rolling back the first migration drops every table and its data; that is what "down" means for the file that creates them.
-- **Who may change the schema:** only the `migrator` role, which owns it and is neither a superuser nor able to create roles. `connect_rw` can read and write rows; `worker_ro` and `api_ro` can only read. None of the three can create, alter or drop anything.
-- **Where roles and grants live:** roles and passwords are cluster-wide and secret, so `db/roles.sh` creates them from the environment on every start, as the superuser. Grants name tables, so they are in the migrations and change with the tables.
-- **A data volume from before migrations existed** is adopted on the next start: `db-roles` hands the existing tables to `migrator`, and the first migration, whose statements are all "if not exists", records version 1 and leaves the rows alone.
-- **Limit:** a migration runs while the old services are stopped, because compose starts them after it. Under an orchestrator that rolls services one at a time, each migration must also work with the previous version of the code.
-
-## Proposed fixes (optional, off by default)
+### Proposed fixes (optional, off by default)
 
 When a result's remediation is a non-breaking bump (same major version), the worker can show the one-line change it would make to a dependency file. It is a dry run: nothing is sent anywhere and the checkout is only read.
 
@@ -378,11 +436,11 @@ A proposal is made only when all of these hold:
 
 Lockfiles are out of scope, `go.sum` included (run `go mod tidy` after applying a `go.mod` diff); Renovate or Dependabot do that properly. A CVE triaged before the setting was switched on gets its diff the next time it is triaged, not at once: an unchanged record is skipped. For an asset that was not scanned, the package is looked up under the advisory's product name, `vendor/product` and `github.com/vendor/product`, so a package whose registry name differs from the advisory's (`protobuf.js` and `protobufjs`) gets a proposal only when the inventory was built by the scan.
 
-**Real pull requests** need two more settings, and both must be set: `FIX_REPO` and `GITHUB_TOKEN`. `FIX_REPO=owner/name` names one repository; with a graph, `FIX_REPO=payments=acme/payments,search=acme/search` maps scanned repository names to GitHub repositories, each listed once, and each one listed gets its own pull request for its own manifest (a scanned repository not listed gets the diff only). Use a fine-grained token limited to those repositories with "Contents: read and write" and "Pull requests: read and write". The worker then opens one pull request per CVE on branch `cve-fix/<cve_id>`; if that branch exists it opens nothing and links the branch's newest pull request instead, so a re-triage or a replay cannot open a second one and still carries the link. The change is recomputed from the default branch, not copied from the local checkout. A failed pull request is logged and the triage result is unaffected. This path is tested against a stand-in server only; it has never been run against GitHub.
+**Real pull requests** need two more settings, and both must be set: `FIX_REPO` and `GITHUB_TOKEN`. `FIX_REPO=owner/name` names one repository; with a graph, `FIX_REPO=payments=acme/payments,search=acme/search` maps scanned repository names to GitHub repositories, each listed once, and each one listed gets its own pull request for its own manifest (a scanned repository not listed gets the diff only). Use a fine-grained token limited to those repositories with "Contents: read and write" and "Pull requests: read and write". The worker then opens one pull request per CVE on branch `cve-fix/<cve_id>`, and only for a published result: one sent to review, or whose extraction failed, keeps its diff for a person. If a pull request was ever opened from that branch (open, merged, or closed by a person, even with the branch deleted) it opens nothing and links the newest one instead, so a re-triage or a replay cannot open a second one and still carries the link. The change is recomputed from the default branch, not copied from the local checkout. A failed pull request is logged and its reason shown on the CVE page, and the triage result is otherwise unaffected; a failure after the branch was created deletes that branch, so the next run tries again. This path is tested against a stand-in server only; it has never been run against GitHub.
 
 Compose passes both settings to the workers, so a `GITHUB_TOKEN` exported in your shell now reaches the worker containers; without `FIX_REPO` it is never used, and the worker never logs it.
 
-## Several repositories: the dependency graph
+### Several repositories: the dependency graph
 
 `scan all` scans every repository in a config file and joins the results into one graph: which repository pins which package, which package needs which, which image holds which, and which CVE affects which exact version.
 
@@ -419,7 +477,7 @@ What a run does, per source and at most `-jobs` (default 4) at once: inventory f
 - **Go dependency pairs.** `go.mod` does not say which module needs which, so each `go.mod` and its `go.sum`, copied alone to a temporary directory, are given to `go mod graph`. No code of the repository runs: there is no source file in that directory, and the command only reads module requirements. It runs with the same go environment as the call-path scan below, plus `GOFLAGS=-mod=mod`, within the run's `-timeout`. It needs the module proxy, or the modules already in the local cache. A `go.mod` whose graph cannot be had gets no pairs and a note on stderr; the source is not marked stale. `-offline` (or `OSV_OFFLINE=1`) skips this step as well as OSV and prints one line saying so; Go modules then get no `DEPENDS_ON` pairs.
 - **The call-path scan on code you have not read.** govulncheck makes the go command load and type-check the code; that is why `reach` is off by default for a `git` source. When you turn it on for one, the scan runs with `GOFLAGS=-mod=readonly`, `GOTOOLCHAIN=local` (a `toolchain` line cannot fetch another Go), `CGO_ENABLED=0` (no C compiler is started; calls made only from cgo files are not seen), `GOWORK=off`, `GOVCS=*:off` (no git for a module the proxy lacks), `GOAUTH=off`, `NETRC=/dev/null` and `GIT_TERMINAL_PROMPT=0` (no credentials), and your `GOPROXY` without `direct` (`https://proxy.golang.org` if nothing is left), so a module the proxies lack fails instead of go asking the host its path names, which a `go.mod` could aim anywhere. Such a module is then reported as not resolved. It still needs the network: the module proxy for the dependencies and vuln.go.dev. For code you do not trust at all, run `scan all` in a throwaway container.
 
-### The graph
+#### The graph
 
 Two Postgres tables, `nodes` and `edges` (migrations `0002_graph.sql` and `0004_graph_sources.sql`), loaded by the `graph-load` service at start. Every edge carries the source it came from; a load replaces, in one transaction per source, the rows of the sources in `scan.json`, then deletes the rows of every source `scan.json` does not list (it lists the whole config, see `-only`) and every node no edge uses any more. Each load bumps a counter (`load_version`), which the workers watch.
 
@@ -453,24 +511,28 @@ What changes in a result when a graph is loaded:
 - `match.blast_radius` lists every holder with its version, its own reachability verdict, the fixed version, owner, services and the path; the detail page shows the list.
 - `remediation.assets` carries a diff per repository (with `FIX_MANIFEST_DIR` pointing at the directory that holds one checkout per repository name).
 - Reachability uses the worst case: one repository that calls the vulnerable code (or could not be told) keeps the result out of the "not reachable" review, whatever the others say. The rationale names every holder.
-- The affected set is part of the input hash: a repository that starts or stops holding the package, a service that starts running it, or a scan going stale triggers a re-triage the next time the CVE arrives.
+- The affected set is part of the input hash: a repository that starts or stops holding the package, a service that starts running it, or a scan going stale triggers a re-triage the next time the CVE arrives (or at once with `make reroute`).
 
 Without `GRAPH_PATH` no graph is loaded (rows of an earlier load are kept; on a fresh database the graph is empty and results look as before); the single-repository commands (`scan inventory`, `reach`, `image`, `vulns`) are unchanged.
 
 Limits:
 
-- A repository is affected when its own manifest or image pins an affected version. `DEPENDS_ON` explains why a package is there; it is read for `package-lock.json`, `bun.lock`, `yarn.lock`, poetry, uv and Go modules only (`requirements.txt`, `composer.lock` and `Pipfile.lock` do not say which package needs which).
+- A repository is affected when its own manifest or image pins an affected version. `DEPENDS_ON` explains why a package is there; it is read for `package-lock.json`, `bun.lock`, `yarn.lock`, poetry, uv and Go modules only. `composer.lock` records it (each package lists its `require`) but has no reader for it yet; `requirements.txt` and `Pipfile.lock` do not say which package needs which.
 - A load deletes the rows of every source its `scan.json` does not list. Load a `scan.json` written by `scan all` from the current config, never one cut down by hand: a source missing from it loses its rows.
-- The workers read the three files at start and again after each graph load; a reload that fails keeps the files read before and logs why. They check the load counter once per poll batch, before the batch's records, one indexed single-row read, so there is no interval to tune: a load takes effect at the next batch, and every record of one batch runs against the same files. The in-memory answers to "same package?" and "breaking change?" are kept across a reload and reused, since neither depends on the graph. The two caches stay unbounded, as before: one entry per package pair asked, until the worker restarts. After a new `make repo-graph`, re-run `graph-load` with the same paths (`make up-offline` does); the workers need no restart.
+- The workers read the three files at start and again after each graph load. A reload that fails keeps the files read before, logs why and counts in `triage_inventory_reload_failures_total{step="build"}`; it is not retried until the next load. A load count that cannot be read logs a warning and counts under `step="check"`. `triage_inventory_loaded_timestamp_seconds` keeps the time of the files still served: a worker whose time is older than the last `graph-load` still serves the files from before it. The workers check the load counter once per poll batch, before the batch's records, one indexed single-row read, so there is no interval to tune: a load takes effect at the next batch, and every record of one batch runs against the same files. The in-memory answers to "same package?", "breaking change?" and the release-notes fix are kept across a reload and reused, since none depends on the graph. Each answer cache holds at most 1,024 entries; past that an arbitrary entry is dropped and its question is asked again. An answer is at most one model reply (`LLM_MAX_TOKENS`, 1,024 tokens at about 4 bytes each, so 4 KiB), so the three caches hold about 12 MiB when full, under 5% of a worker's 256 MiB memory limit. After a new `make repo-graph`, re-run `graph-load` with the same paths (`make up-offline` does); the workers need no restart.
 
-Capacity:
+### Schema migrations
 
-- The model runs once per routed CVE, not per repository. On the bundled CPU server at `LLM_MAX_CONCURRENCY=1` (its default), the two measured runs of the five demo CVEs took 141 and 283 s per CVE, wall clock, with both workers sharing the one server (see Speed, under Run it): 86,400 / 283 to 86,400 / 141 = 305 to 612 CVEs a day. Five CVEs a run is a small sample. Multi mode made 4.9 calls per CVE in the 12 December dev run (see Hosted model, one call); a faster endpoint moves the per-CVE time, not the shape of this sum.
-- Routed CVEs a day = ρ(R) x NVD records modified a day + KEV adds. ρ(R) is the share of NVD records that match the inventory of R repositories and so reach a lane (`enrich_route.yaml`); the rest are ignored by rule at no model cost. Counted on 12 December 2026: about 1,382 NVD records modified a day; KEV adds averaged 1.3 a day over the last 90 days. So capacity holds while ρ(R) stays under 305 / 1,382 = 22% (slow end) to 612 / 1,382 = 44% (fast end). ρ(R) is not measured here.
-- The number of repositories matters only through ρ: a repository that adds no new package names adds no model work. Past capacity, the lanes queue in Redpanda and nothing is lost; raise `LLM_MAX_CONCURRENCY` only when the endpoint serves calls in parallel.
-- KEV adds cost no NVD call when the CVE was triaged before: the stored record is re-triaged with `kev=true`. A KEV add with no stored record is fetched from NVD on a backoff (1, 2, 4, 8, 12 hours, then 1 hour again) for 14 days (into a 15th, as KEV dates are days): at most 64 calls for each such CVE in 14 days, 69 in 15, against 336 to 360 at one call an hour.
+The schema is versioned with [goose](https://github.com/pressly/goose) (used as a Go library, so the version is pinned in `go.mod` and no extra image is pulled). The files are in `db/migrations`, are compiled into the image, and are applied by the one-shot `migrate` service on every start. Starting with nothing pending is a no-op.
 
-## Services
+- **To change the schema:** add the next numbered file, for example `db/migrations/0002_add_index.sql`, with a `-- +goose Up` and a `-- +goose Down` part. Never edit a file that has been applied. Then `make up` (or `docker-compose build migrate && make migrate` on a running stack). `make migrate-status` shows what is applied.
+- **Roll back one step:** `docker-compose run --rm migrate down`. Rolling back the first migration drops every table and its data; that is what "down" means for the file that creates them.
+- **Who may change the schema:** only the `migrator` role, which owns it and is neither a superuser nor able to create roles. `connect_rw` can read and write rows; `worker_ro` and `api_ro` can only read. None of the three can create, alter or drop anything.
+- **Where roles and grants live:** roles and passwords are cluster-wide and secret, so `db/roles.sh` creates them from the environment on every start, as the superuser. Grants name tables, so they are in the migrations and change with the tables.
+- **A data volume from before migrations existed** is adopted on the next start: `db-roles` hands the existing tables to `migrator`, and the first migration, whose statements are all "if not exists", records version 1 and leaves the rows alone.
+- **Limit:** a migration runs while the old services are stopped, because compose starts them after it. Under an orchestrator that rolls services one at a time, each migration must also work with the previous version of the code.
+
+### Services
 
 | Service | Job | Reads | Writes |
 |---|---|---|---|
@@ -487,18 +549,96 @@ Capacity:
 | `api` | Board and JSON API, read-only | Postgres | |
 | `webhook` | Stand-in alert receiver | | its log |
 
-## Topics
+### Topics
 
 | Topic | Partitions | Kept | Holds |
 |---|---|---|---|
 | `cve.raw` | 12 | compacted | Latest NVD record per CVE. Stamped by the broker (LogAppendTime); that time is the version the results sink guards on |
-| `cve.priority`, `cve.standard` | 3 | 7 days | Work for the model. Three, because the model is the limit, not the broker |
-| `cve.ignored` | 12 | 30 days | Records the rules skipped, for audit |
+| `cve.priority`, `cve.standard` | 3 | forever (no time or size limit) | Work for the model. Three, because the model is the limit, not the broker. Never expired: a backlog that outgrew a fixed window would lose untriaged CVEs with no error |
+| `cve.ignored` | 12 | 30 days | Records the rules skipped, for audit, each with `ignored_reason`: `rejected`, `no_description`, `old`, `vendor_only_no_signal`, `no_product_data_no_signal`, `not_in_inventory`, or `epss_unavailable` when the EPSS lookup failed (see [Operating it](#operating-it)). A record enrichment could not process carries the error in its `enrich-error` header and, when it is JSON, `ignored_reason: processing_error` (counted in `enrich_record_errors` on Connect's `/metrics`) |
 | `kev.events` | 12 | compacted | CISA known-exploited entries |
 | `triage.results` | 12 | compacted | Latest result per CVE |
-| `triage.alerts` | 12 | 3 days | A record each time a CVE becomes P1 |
+| `triage.alerts` | 12 | 14 days | A record each time a CVE becomes P1 |
 | `triage.dlq` | 12 | 14 days | Records that failed, with the reason in headers. Results the sink refuses are also counted as `triage_results_dead_lettered` on Connect's `/metrics` |
 | `fix.proposals` | 3 | 14 days | Proposed version bumps; written only when `FIX_MANIFEST_DIR` is set |
+
+## Evaluation
+
+The labelled rows, how each label was decided and checked against vendor sources, and the dev/test split are in [`eval/README.md`](eval/README.md). The labels are a draft until their status says reviewed.
+
+Commands (run `make inventory` first; the labels name assets the scan produces):
+
+```sh
+go run ./cmd/eval score -mode multi -model <model>                     # the whole triage on the labelled rows
+go run ./cmd/eval score -mode single -model <model> -base-url https://<endpoint>/v1 -price-in <in> -price-out <out>
+go run ./cmd/eval pairs -model <model>                                 # the "same package?" decider, eval/name_pairs.json
+go run ./cmd/eval breaking [-model <model>]                            # the breaking-change verdict, eval/breaking_rows.json
+```
+
+Cost per CVE = (tokens in x price in + tokens out x price out) / 1,000,000, from the tokens the endpoint reports; prices are yours to supply, per million tokens. Not run against a hosted endpoint here: no key was available.
+
+What has been measured, each on the labels and prompts of its day, so the runs are not comparable with each other:
+
+- **Multi mode** on the labels and split of commit `961f186` (12 December 2026, `qwen3.5:4b`, reasoning off, prompts v5.1 + `link-v3` + `breaking-v2`, the 44 dev rows of the redrawn split): 4.9 calls and 20.7 s per CVE; 29 published and 15 sent to review; acceptable priority on 90% of all rows and 93% of the published ones (27 of 29), exact priority 54%, affected assets right 84%. These are draft labels, so this is a first reading, not a before and after. The labels and the prompts have changed since, so a re-run today gives different numbers.
+- **Single against multi**, with the local 4B model on the draft labels (43 dev rows, prompts v4; not re-run after the v5 wording change): single mode took 9.0 s and 1.4 calls per CVE against 12.0 s and 4.1 calls for multi, with the same extraction accuracy and a weaker priority (46% exact against 58%). Measured against an older inventory, older labels and the split of 10 December 2026. The tables are in `docs/tradeoffs.md`.
+- **The default model's text-only build** (`make model-text`, on the Mac, 13 December 2026, 44 dev rows): priority acceptable on 41 of 44 and exact on 31, as the published tag scored, at 24.4 s per CVE against 14.2 s, because without the draft model there is no speculative decoding.
+- **Same package?** `eval/name_pairs.json` has 13 pairs: 9 drafts written before any run and not reviewed, then a PyYAML row quoting the real CVE-2020-14343 advisory, added for the clean-recheck path, then three Maven rows for the first-word candidates, written before any model run on them, with no score recorded here yet: Apache Tomcat against `tomcat-embed-core` from the CVE-2026-101296 description, expected `unclear`, and two made-up Spring rows against `spring-core`, Spring Framework expected `yes` and Spring Security `unclear`. The bundled model got 8 of the 9 drafts with one wrong `yes` ("Requests" and `python-requests`); that is why a `yes` must quote text naming the package. With that guard: 9 of 9, no wrong `yes`. Nine pairs show the step is sane, not how good it is. The last run (13 December 2026, `qwen3.5:4b`, the 10 rows before the Maven ones): 10 of 10, no wrong `yes`, 1 review from a rejected first `yes` (PyYAML against `yaml`), 0 linked on recheck, at 12 calls, 4173 tokens in and 14.3 model seconds. The live model answered the PyYAML row `yes` on the first call with a quote that passed, so it did not take the recheck path; only a fake-model test drives that path. The eval asks one name per call, so it cannot show the saving on a CVE with many close names (`docs/tradeoffs.md`, close names). Earlier prompt versions and their scores are in `docs/tradeoffs.md`.
+- **Breaking change?** `eval/breaking_rows.json` holds 12 draft bumps of real packages with their recorded release notes. One label changed on 13 December 2026, after model runs had been seen: requests 2.31.0 to 2.32.0, whose notes drop CPython 3.7, went from `no` to `yes`, then to `likely`. `likely` is how the other two same-major bumps that raise a runtime floor are labelled: `golang.org/x/text` 0.4.0 (its `go` directive goes from 1.11 to 1.17) and pyyaml 5.4 (drops Python 3.5). Re-scored from the five saved runs of 12 and 13 December, with no new model call (right of 12, then wrong `no`, under `no` → `yes` → `likely`):
+
+| Run | Answer on the row | Right | Wrong `no` |
+|---|---|---|---|
+| `gemma4:e4b` | `no` | 10 → 9 → 9 | 1 → 2 → 2 |
+| `qwen3.5:9b` | `no` | 10 → 9 → 9 | 1 → 2 → 2 |
+| `qwen3.5:4b` | `likely` | 10 → 10 → 11 | 1 → 1 → 1 |
+| `gemma4:12b` | `likely` | 10 → 10 → 11 | 1 → 1 → 1 |
+| `nuextract3` | `likely` | 9 → 9 → 10 | 1 → 1 → 1 |
+
+The failure drills under [Operating it](#operating-it) test the pipeline's behaviour, not the model's answers.
+
+## Capacity and limits
+
+Every figure below starts from the two measured runs under Speed, in [Run it](#run-it): 141 and 283 s per CVE, wall clock, on the bundled CPU server at `LLM_MAX_CONCURRENCY=1`, both workers sharing the one server. Five CVEs a run is a small sample.
+
+- **One model slot** serves 86,400 / 283 = 305 to 86,400 / 141 = 612 CVEs a day. The model runs once per routed CVE, not per repository. Multi mode made 4.9 calls per CVE in the 12 December dev run (see [Evaluation](#evaluation)); a faster endpoint moves the per-CVE time, not the shape of this sum.
+- **Arrivals.** Routed CVEs a day = ρ(R) x NVD records modified a day + KEV adds. ρ(R) is the share of NVD records that match the inventory of R repositories and so reach a lane (`enrich_route.yaml`); the rest are ignored by rule at no model cost. Counted on 12 December 2026: about 1,382 NVD records modified a day; KEV adds averaged 1.3 a day over the last 90 days. So one slot keeps up while ρ(R) stays under 305 / 1,382 = 22% (slow end) to 612 / 1,382 = 44% (fast end). ρ(R) is not measured here.
+- **Repositories** matter only through ρ: a repository that adds no new package names adds no model work.
+- **Past capacity** the lanes queue in Redpanda and nothing is lost: the lanes are never expired. Raise `LLM_MAX_CONCURRENCY` only when the endpoint serves calls in parallel.
+- **When the lane-age alert fires.** Capacity is counted per day, so a record that has waited more than a day means the lane did not clear a day's arrivals in a day. When arrivals run a share s over capacity, the backlog grows by s × capacity a day, so the wait on day d is s × d days and the alert fires on day 1/s (day 2 at 50% over, day 10 at 10% over). A vendor's monthly batch of hundreds of CVEs can also trip it for a day or two and clear on its own.
+- **KEV adds.** A KEV add for a CVE triaged before costs no NVD call: the stored record is sent back, and a rerun that never lands stops after one round of 5 sends (see [Operating it](#operating-it)). A KEV add with no stored record is fetched from NVD on a backoff (1, 2, 4, 8, 12 hours, then 1 hour again) for `KEV_RECENT_DAYS` (14) days, which can run into a 15th as KEV dates are days: at most 64 calls for each such CVE in 14 days, 69 in 15, against 336 to 360 at one call an hour.
+- **The next 10x.** Take 3,050 routed CVEs a day: ten times what one slot serves at the slow end (305), since ρ(R) is not measured. That needs 3,050 × 283 / 86,400 = 10 slots at the slow end and 3,050 × 141 / 86,400 = 5 at the fast end. The model breaks first. The next limits, in order:
+  1. **Partitions.** Each lane has 3 partitions, and a worker keeps one record in flight per partition (`internal/kafka/consumer.go`, `processPartition`). The standard lane holds each model call while the priority lane has records left (`YIELD_TO_GROUP_ID` on `worker-standard`), so the two lanes keep about 3 model calls going, not 6. 3 slots serve 3 × 86,400 / 283 = 916 CVEs a day at the slow end (30% of 3,050) and 3 × 86,400 / 141 = 1,838 at the fast end (60%). So the partitions cap the work before even the 5 slots of the fast end are used.
+  2. **One worker per lane** (`docs/tradeoffs.md`, "One worker per lane") keeps a lane at those 3.
+  3. **The caches.** The "same package?", release-notes and "breaking change?" caches are capped at 1,024 entries each (about 12 MiB in all) but live in one process, so a second replica repeats their model calls.
+
+  What I'd change: more partitions on the lanes, at least one per slot, with `LLM_MAX_CONCURRENCY` raised to match an endpoint that serves calls in parallel; partition-revocation handling before any extra replica, as that tradeoffs entry says; then the caches moved to Postgres.
+
+### Not covered
+
+- The board and API have no login. Only the API is published, on 127.0.0.1.
+- The database passwords in `.env.example` are dev defaults: set the five `*_PASSWORD` values in `.env` before using a shared host.
+- Reachability covers Go only ([Reachability](#reachability)).
+- Lockfiles and names the scan misses are listed under "Known misses" in [Where the inventory comes from](#where-the-inventory-comes-from).
+- Real pull requests have been tested against a stand-in server only, never against GitHub.
+- The evaluation labels are a draft until their status says reviewed.
+
+## Developer workflow
+
+Needs Go on the host (the version in `go.mod`) and Docker for the Connect tests. `make test` and `make lint` build `seed/inventory.json` first, which Connect reads.
+
+| Command | What it does |
+|---|---|
+| `make test` | `make test-go`, then `make test-connect` |
+| `make test-go` | `go test -race -count=1 ./...`. Set `TEST_DSN` to a Postgres superuser DSN to include the store and sink SQL tests; they work in their own schema (`cvetriage_test`) and leave other tables alone |
+| `make test-connect` | The Connect unit tests under `connect/tests/`, in the pinned Connect image |
+| `make lint` | gofmt, `go vet`, golangci-lint v2.16.0 with its default linters and Connect lint of every pipeline and tool. `.golangci.yml` has no exclusions and no baseline, so every finding fails. The module has 0 findings today. Run `make tools` once if it is missing |
+| `make tools` | Builds the pinned golangci-lint (v2.16.0) into ./bin with go install, downloading it through the Go module proxy. make lint and the pre-commit hook use ./bin first, else golangci-lint on PATH |
+| `make hooks` | Opt-in pre-commit hook: gofmt and golangci-lint on the staged Go packages; links .git/hooks/pre-commit and leaves core.hooksPath alone, so the secrets hook still runs |
+
+CI (`.github/workflows/ci.yml`) runs `make lint`, `make test` (with the SQL tests against a Postgres 16 service container) and `govulncheck ./...` on every push and pull request. It installs the same golangci-lint, checked against its release checksum. It does not run the model or the evaluation.
+
+### End-to-end tests (`make e2e`)
+
+_(placeholder; filled in when the `make e2e` target lands)_
 
 ## Write-up
 
@@ -523,14 +663,15 @@ _(placeholder)_
 | `cmd/` | One folder per binary (`worker`, `api`, `migrate`, `eval`, `scan`). Each `main.go` only loads config and wires packages together. |
 | `internal/` | All Go packages. Each has a `doc.go` stating its single job. Types in `cve`; pure logic in `triage` and `match`; one adapter per external system in `llm`, `fetch`, `kafka`, `store`; the repository manifest reader in `scan`; shared plumbing in `config`, `ops`, `retry`; glue in `worker` and `api`. |
 | `internal/ops` | Health (`/healthz`: the process is alive), readiness (`/readyz`: its dependencies answer), metrics and (with `PPROF_ENABLED=true`) Go's profiler, all on the internal ops port only. Grab a CPU profile with `go tool pprof "http://127.0.0.1:<ops port>/debug/pprof/profile?seconds=20"`; `heap`, `goroutine`, `block` and `mutex` are under the same path. |
+| `internal/graph` | The dependency graph: `graph.go` builds nodes and edges from scan results, `store.go` loads them into Postgres and answers the three questions, `keys.go` builds Connect's lookup keys. |
 | `connect/` | Redpanda Connect configuration. `resources.yaml` holds shared caches and rate limits. |
 | `connect/streams/` | One file per pipeline: two ingest pipelines, enrich-and-route, re-triage and two sinks. Run together in streams mode. |
 | `connect/offline/` | Replacement ingest pipeline that replays the recorded NVD sample when NVD is unreachable. |
-| `connect/tools/` | One-shot Connect configs that are not streams: `replay_dlq.yaml`, behind `make replay-dlq`. |
-| `scripts/` | `drills.sh`, the failure drills; `lib.sh`, its helpers; `fixtures/`, two made-up CVE records the drills send. |
+| `connect/tools/` | One-shot Connect configs that are not streams: `replay_dlq.yaml`, behind `make replay-dlq`; `resend.yaml`, behind `make reroute` and `make retriage-all`. |
 | `connect/tests/` | Unit tests for the Bloblang mappings. |
+| `scripts/` | `drills.sh`, the failure drills; `lib.sh`, its helpers; `fixtures/`, two made-up CVE records the drills send; `preflight.sh`, the memory check before `make up`. |
 | `db/` | `migrations/`: the versioned Postgres schema (tables, history trigger, grants), applied by goose on every start. `roles.sh`: the four database roles and their passwords. |
-| `eval/` | The labelled evaluation set (`labels.json`, a draft until its status says reviewed) and a second, model-made set (`labels.fable.json`); `labels.json` takes its primaries on 15 rows and keeps the vendor-checked ones on the rows settled from vendor advisories (see Label decisions). Scored with `go run ./cmd/eval score`. |
-| `internal/graph` | The dependency graph: `graph.go` builds nodes and edges from scan results, `store.go` loads them into Postgres and answers the three questions, `keys.go` builds Connect's lookup keys. |
+| `eval/` | The labelled evaluation set (`labels.json`, a draft until its status says reviewed) and a second set (`labels.fable.json`), model-made on the 65 scored rows labelled before 13 December 2026 and carrying the same hand labels as `labels.json` on the 88 added that day; `labels.json` takes its primaries on 12 rows and keeps the vendor-checked ones on the rows settled from vendor advisories (see [`eval/README.md`](eval/README.md)). Scored with `go run ./cmd/eval score`. |
 | `seed/` | Data shipped with the repo: the software inventory, a recorded NVD sample for offline runs, the demo fixtures and `sample-repo/`, manifests for `scan inventory`. |
-| `.github/workflows/` | CI on every push (`ci.yml`): `make lint` (gofmt, `go vet`, Connect lint), `make test` (`go test -race` with the store and graph tests against a Postgres 16 service container, and the Connect unit tests) and `govulncheck ./...`. It does not run the model or the evaluation. |
+| `.githooks/` | `pre-commit`, linked by `make hooks`. |
+| `.github/workflows/` | CI (`ci.yml`); see [Developer workflow](#developer-workflow). |

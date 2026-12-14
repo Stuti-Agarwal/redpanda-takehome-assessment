@@ -83,11 +83,6 @@ func run(ctx context.Context, getenv func(string) string) error {
 		return err
 	}
 	defer db.Close()
-	client, err := kafka.NewClient(cfg.Kafka)
-	if err != nil {
-		return err
-	}
-	defer client.Close()
 
 	// One breaker guards the model endpoint. While it is open the consumer
 	// waits instead of failing records, so an outage grows consumer lag
@@ -201,7 +196,6 @@ func run(ctx context.Context, getenv func(string) string) error {
 		}}.For
 	}
 	consumer := &kafka.Consumer{
-		Client:   client,
 		Handle:   handler.Handle,
 		DLQTopic: cfg.Kafka.DLQTopic,
 		Retry:    retry.Policy{Attempts: cfg.Retry.Attempts, Base: cfg.Retry.Base, Max: cfg.Retry.Max},
@@ -245,6 +239,13 @@ func run(ctx context.Context, getenv func(string) string) error {
 		},
 		Log: log,
 	}
+	// Made after the consumer, whose Revoked it calls on a rebalance.
+	client, err := kafka.NewClient(cfg.Kafka, log, kgo.OnPartitionsRevoked(consumer.Revoked))
+	if err != nil {
+		return err
+	}
+	defer client.Close()
+	consumer.Client = client
 
 	ready := func(ctx context.Context) error {
 		return errors.Join(db.Ping(ctx), client.Ping(ctx), model.Ping(ctx))

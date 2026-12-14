@@ -577,3 +577,66 @@ func TestUnsendableDLQFailsTheRun(t *testing.T) {
 		t.Errorf("err %v, events %v", err, fake.events)
 	}
 }
+
+// revokeWhenStarted calls Revoked for partition 0 once its record is in the
+// handler, and returns the events seen when Revoked came back.
+func revokeWhenStarted(c *Consumer, fake *fakeClient, started <-chan struct{}) <-chan []string {
+	seen := make(chan []string, 1)
+	go func() {
+		<-started
+		c.Revoked(context.Background(), nil, map[string][]int32{"cve.priority": {0}})
+		fake.mu.Lock()
+		seen <- append([]string(nil), fake.events...)
+		fake.mu.Unlock()
+	}()
+	return seen
+}
+
+// A rebalance takes partition 0 while its record is in a long model call:
+// the call is cancelled and the record left uncommitted for the new owner,
+// while partition 1 carries on.
+func TestRevokeCancelsTheRecordInFlight(t *testing.T) {
+	started := make(chan struct{})
+	var once sync.Once
+	c, run := start(t, func(ctx context.Context, in *kgo.Record) ([]*kgo.Record, error) {
+		if in.Partition == 0 {
+			once.Do(func() { close(started) })
+			<-ctx.Done() // the model call runs until the partition is revoked
+			return nil, ctx.Err()
+		}
+		return result(ctx, in)
+	}, fetch(rec(0, 5), rec(1, 6)))
+	fake := c.Client.(*fakeClient)
+	seen := revokeWhenStarted(c, fake, started)
+	if _, err := run(); err != nil {
+		t.Fatal(err)
+	}
+	<-seen
+	if got := strings.Join(fake.events, ", "); got != "produce triage.results, commit 1/6" {
+		t.Errorf("events %q, want only partition 1's record produced and committed", got)
+	}
+}
+
+// A record whose call returns as the revoke arrives is finished, and
+// Revoked returns only after its commit, so the new owner starts after it.
+// The next record of the batch is left to the new owner.
+func TestRevokeWaitsForAHandledRecord(t *testing.T) {
+	started := make(chan struct{})
+	c, run := start(t, func(ctx context.Context, in *kgo.Record) ([]*kgo.Record, error) {
+		if in.Offset == 6 {
+			t.Error("the record after the revoke was started")
+			return nil, nil
+		}
+		close(started)
+		<-ctx.Done() // the answer arrives just as the revoke does
+		return result(ctx, in)
+	}, fetch(rec(0, 5), rec(0, 6)))
+	fake := c.Client.(*fakeClient)
+	seen := revokeWhenStarted(c, fake, started)
+	if _, err := run(); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(<-seen, ", "); got != "produce triage.results, commit 0/5" {
+		t.Errorf("when Revoked returned: %q, want the record produced and committed", got)
+	}
+}

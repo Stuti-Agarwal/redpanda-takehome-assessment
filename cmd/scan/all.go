@@ -267,12 +267,7 @@ func scanSource(ctx context.Context, s Source, o options) (graph.Snapshot, error
 		snap.Assets = append(snap.Assets, found...)
 	}
 	for _, file := range s.SBOMs {
-		b, err := os.ReadFile(file)
-		if err != nil {
-			return snap, err
-		}
-		name := filepath.Base(file)
-		found, err := scan.CycloneDX(b, strings.TrimSuffix(name, filepath.Ext(name)), name)
+		found, err := scan.CycloneDXFile(file)
 		if err != nil {
 			return snap, err
 		}

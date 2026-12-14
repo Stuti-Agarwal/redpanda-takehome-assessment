@@ -36,7 +36,7 @@ type Asset struct {
 
 const (
 	maxDepth = 8        // directories below the root
-	maxBytes = 32 << 20 // per manifest; a lockfile of a large app is a few MiB
+	maxBytes = 32 << 20 // per manifest; a lockfile of a large app is a few MiB. A syft image SBOM: ~5 KiB a package (this worker image, 10 Dec: 313 KiB, 60), so about 6000
 )
 
 // skipDirs holds no manifest a build installs from, whatever the ecosystem.

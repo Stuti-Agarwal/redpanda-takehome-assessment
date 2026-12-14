@@ -1,8 +1,9 @@
 # Consume `triage.alerts`: every result that became P1, whatever its status (published, review or extraction failed).
 # POST a short message (CVE, status, product, rationale, idempotency key) to ALERT_WEBHOOK_URL.
 # Separate from the results sink so a slow webhook never delays the database.
-# An outage (connection error, 5xx, 408, 429) is retried until the webhook answers; a request the webhook rejects
-# (any other 4xx) would get the same answer every time, so it goes to `triage.dlq` instead of blocking the partition.
+# An outage or a set-up fault (connection error, 5xx, any 4xx but the four below) is retried until the webhook
+# answers; a payload the webhook rejects (400, 413, 415, 422) would get the same answer every time, so it goes to
+# `triage.dlq` instead of blocking the partition, and counts in `triage_alerts_dead_lettered`.
 
 input:
   redpanda:
@@ -15,8 +16,8 @@ pipeline:
     # The idempotency key below needs both fields; a record without them is
     # dead-lettered rather than posted with a key that cannot dedupe it.
     - mapping: |
-        root = if this.cve_id.type() != "string" || this.version.type() != "number" {
-          throw("alert has no cve_id or version")
+        root = if this.cve_id.type() != "string" || this.triaged_at.type() != "string" {
+          throw("alert has no cve_id or triaged_at")
         } else { this }
 
     - switch:
@@ -36,11 +37,12 @@ pipeline:
                           this.status.or("unknown"), this.cve_id, this.extraction.vendor.or(""), this.extraction.product.or(""), this.decision.rationale.or("")
                         )
                         root.cve_id = this.cve_id
-                        # The worker writes an alert when a CVE becomes P1 at one
-                        # version (its cve.raw append time), so a resend of that
-                        # alert (worker replay, retry after a timeout, DLQ replay)
-                        # has the same pair and a new NVD change has a new version.
-                        root.idempotency_key = this.cve_id + "/" + this.version.string()
+                        # One key per triage: a resend of these bytes (retry after a
+                        # timeout, DLQ replay) has the same key, and a P1 that leaves
+                        # and comes back at the same version (retriage-all, KEV rerun)
+                        # is a new triage, so it alerts again. A worker crash before
+                        # its commit re-triages too: a duplicate, never a loss.
+                        root.idempotency_key = this.cve_id + "/" + this.triaged_at
                       processors:
                         # One attempt per pass: the retry above does every retry,
                         # so the status can decide whether to retry at all.
@@ -58,8 +60,10 @@ pipeline:
                             retries: 0
                         - catch:
                             - mapping: meta webhook_error = error()
-                      # 408 and 429 mean "try again later" (RFC 9110, RFC 6585);
-                      # any other 4xx is a request the webhook will never take.
+                      # Only these four say the payload itself is wrong (RFC 9110);
+                      # 401, 403, 404 and 410 are a revoked token or a moved webhook,
+                      # fixed outside the alert, so they back up in the topic like a
+                      # 5xx instead of sending every P1 to the DLQ.
                       # metadata() reads the branch result; @ would read the alert.
                       # The dead letter and the retried error name the status only:
                       # the error text holds the webhook URL, whose path is the
@@ -67,14 +71,14 @@ pipeline:
                       result_map: |
                         let failure = metadata("webhook_error")
                         let code = metadata("http_status_code").or(0).number()
-                        let rejected = $failure != null && $code >= 400 && $code < 500 && ![408, 429].contains($code)
+                        let rejected = $failure != null && [400, 413, 415, 422].contains($code)
                         meta webhook_rejected = if $rejected { "webhook rejected the alert with HTTP " + $code.string() }
                         root = if $failure != null && !$rejected {
                           throw(if $code > 0 { "webhook answered HTTP " + $code.string() } else { "webhook gave no HTTP answer" })
                         }
             # Out of the retry, a rejected alert becomes an error so the output
             # dead-letters it; dlq-topic lets `make replay-dlq` send it again
-            # once the webhook is fixed; the replay posts the same idempotency
+            # once the payload is fixed; the replay posts the same idempotency
             # key, so a receiver that dedupes on it shows the alert once.
             - mutation: |
                 meta "dlq-topic" = if @webhook_rejected != null { @kafka_topic }
@@ -99,6 +103,9 @@ output:
             - log:
                 level: WARN
                 message: 'alert for ${! meta("kafka_key") } dead-lettered: ${! meta("dlq-error") }'
+            - metric:
+                type: counter
+                name: triage_alerts_dead_lettered
       # Posted alerts are done.
       - output:
           drop: {}

@@ -86,9 +86,6 @@ func connectMetrics(t *testing.T) (names, lagTopics map[string]bool) {
 		}
 		walk(doc)
 	}
-	// shortcut: triage_alerts_dead_lettered is declared by the alerts sink's dead-letter case on the 4xx branch,
-	// which this tree does not have yet; drop this line once that branch is merged.
-	names["triage_alerts_dead_lettered"] = true
 	return names, lagTopics
 }
 

@@ -425,6 +425,11 @@ func TestDetailShowsSignals(t *testing.T) {
 	if _, body := get(t, s, "/cve/CVE-2026-10001"); !strings.Contains(body, `exploited</span></h1>`) || !strings.Contains(body, "On CISA's known-exploited list · CVSS 9.8 (3.1) · EPSS 0.42") || strings.Contains(body, "Rules bound") {
 		t.Errorf("signals missing or bounds shown for a model decision:\n%s", body)
 	}
+	res.Signals = cve.Signals{CVSSScore: 9.8}
+	s.detail.Payload, _ = json.Marshal(res)
+	if _, body := get(t, s, "/cve/CVE-2026-10001"); !strings.Contains(body, "CVSS 9.8 · EPSS none") {
+		t.Errorf("a score with no version must print no brackets:\n%s", body)
+	}
 	res.Signals, res.Decision.DecidedBy = cve.Signals{}, "rules"
 	s.detail.Payload, _ = json.Marshal(res)
 	if _, body := get(t, s, "/cve/CVE-2026-10001"); !strings.Contains(body, "CVSS not stated · EPSS none") || !strings.Contains(body, "otherwise a P1 needs a call path") {

@@ -1,6 +1,7 @@
 # On every push, and on every pull request into feature/merge-reach-confidence or main: gofmt, go vet, golangci-lint and Connect lint (make lint), the Go tests with the race detector against a real Postgres plus the Connect unit tests (make test), and govulncheck.
+# The merged-view job (not a required check) merges every open PR into feature/merge-reach-confidence onto it and runs the tests on the result: scripts/merged-view.sh, also `make merged-view`.
 # The Connect steps run the same pinned image as compose, through docker on the runner.
-# Actions are pinned to commit SHAs and golangci-lint to its release checksum; the job only reads the repository and uses no secrets.
+# Actions are pinned to commit SHAs and golangci-lint to its release checksum; the jobs only read the repository and use no secrets (merged-view reads the open PRs with the read-only GITHUB_TOKEN).
 
 name: ci
 
@@ -9,6 +10,8 @@ on:
   # Runs the check on the PR itself, so a red PR shows before it is merged.
   pull_request:
     branches: [feature/merge-reach-confidence, main]
+  # Runs the merged view on demand from the Actions tab.
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -16,7 +19,7 @@ permissions:
 jobs:
   check:
     runs-on: ubuntu-latest
-    services:
+    services: &postgres
       postgres:
         # Same major version as docker-compose.yml.
         image: postgres:16
@@ -32,14 +35,15 @@ jobs:
           --health-interval 5s
           --health-timeout 5s
           --health-retries 20
-    env:
+    env: &test-dsn
       # A superuser, as the store and graph tests need: they create their own schema and the service roles, then apply db/migrations themselves.
       TEST_DSN: postgres://postgres:ci-postgres@localhost:5432/triage?sslmode=disable
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      - &setup-go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
       # The SHA-256 is the linux-amd64 line of golangci-lint-2.16.0-checksums.txt on the v2.16.0 release. Keep VERSION equal to GOLANGCI_LINT_VERSION in the Makefile.
@@ -55,3 +59,27 @@ jobs:
       - run: make lint
       - run: make test
       - run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
+
+  # Every open PR into feature/merge-reach-confidence merged onto it in PR-number order, then gofmt, go vet, go test -race and the Connect tests on the result.
+  # A conflict fails it and names the PR pair and the files. Branch protection does not require it: it goes red for a conflict between two PRs, which neither PR alone can fix.
+  # The script checks out the base itself, in a worktree, so the script and this job come from the commit under test.
+  merged-view:
+    # On pull requests and by hand; a push already runs the check job.
+    if: github.event_name != 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      # gh pr list reads the open PRs.
+      pull-requests: read
+    services: *postgres
+    env: *test-dsn
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # Full history, so each PR merges against its real merge base.
+          fetch-depth: 0
+      - *setup-go
+      - run: make merged-view
+        env:
+          GH_TOKEN: ${{ github.token }}

@@ -17,7 +17,7 @@ SCAN = go run ./cmd/scan
 # The image `make repo-check` scans. It must already be in the local Docker daemon; nothing is pulled for you.
 IMAGE ?= alpine:3.14.0
 
-.PHONY: up up-offline down clean logs ps migrate migrate-status test test-go test-connect lint golangci-version tools hooks replay-dlq reroute retriage-all inventory repo-check repo-graph model-text
+.PHONY: up up-offline down clean logs ps migrate migrate-status test test-go test-connect merged-view lint golangci-version tools hooks replay-dlq reroute retriage-all inventory repo-check repo-graph model-text
 
 # Builds the image and starts everything. The first start downloads the model (about 6.6 GB).
 # It first stops if Docker has less memory than the services' caps add up to (scripts/preflight.sh).
@@ -82,6 +82,10 @@ test-go:
 # The directory form (as Redpanda's own taskfile uses) runs every YAML test under connect/tests, so a new one needs no entry here.
 test-connect: inventory
 	$(CONNECT) test /c/tests/...
+
+# Every open PR into feature/merge-reach-confidence merged onto it in a throwaway worktree, then gofmt, go vet and make test there (scripts/merged-view.sh; CI runs it too).
+merged-view:
+	scripts/merged-view.sh
 
 # The one place the golangci-lint version is set for local runs; ci.yml installs the same version by checksum.
 GOLANGCI_LINT_VERSION = 2.16.0

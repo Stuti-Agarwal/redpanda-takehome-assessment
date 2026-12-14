@@ -257,8 +257,12 @@ func TestRank(t *testing.T) {
 	}{
 		{"advisories.octopus.com", "Octopus Deploy", true},
 		{"access.redhat.com", "Red Hat", true},
-		{"incident.example.com", "Foo Inc", false}, // short words match too much
+		{"incident.example.com", "Foo Inc", false}, // a word in a subdomain
 		{"example.com", "", false},
+		{"192.0.2.1", "", false},            // no registered domain, no vendor
+		{"www.ibm.com", "IBM", true},        // a short whole name
+		{"support.hp.com", "HP Inc.", true}, // a short word
+		{"me.sap.com", "SAP_SE", true},      // "_" splits words
 		{"fortiguard.fortinet.com", "Fortinet, Inc.", true},
 		{"fortinet.attacker.example", "Fortinet", false},   // vendor name in a subdomain
 		{"redhat.atlassian.net", "Red Hat", false},         // a tenant on a shared host
@@ -276,7 +280,7 @@ func TestRank(t *testing.T) {
 		want         string
 	}{
 		{"chromereleases.googleblog.com", "Google", nil, cve.EvidenceDomainAlias},
-		{"support.hp.com", "HP Inc.", nil, cve.EvidenceDomainAlias},
+		{"support.hp.com", "HP Inc.", nil, cve.EvidenceDomain},
 		{"googleblog.attacker.example", "Google", nil, ""},                                  // alias only as the registered domain
 		{"support.broadcom.com", "Google", nil, ""},                                         // another vendor's alias
 		{"support.broadcom.com", "VMware", []string{"Vendor Advisory"}, cve.EvidenceNVDTag}, // the tag wins

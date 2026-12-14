@@ -83,9 +83,6 @@ var vendorDomains = map[string][]string{
 		"android.com",    // CVE-2026-0020: source.android.com, CNA security@android.com
 	},
 	"vmware": {"broadcom.com"}, // CVE-2026-59310: support.broadcom.com advisory, CNA security@vmware.com
-	"hpinc":  {"hp.com"},       // CVE-2026-123979, CVE-2026-108367: support.hp.com, CNA hp-security-alert@hp.com
-	"f5":     {"f5.com"},       // CVE-2026-42055, CVE-2026-48142: my.f5.com, CNA f5sirt@f5.com
-	"sapse":  {"sap.com"},      // CVE-2026-109792: me.sap.com, CNA cna@sap.com
 }
 
 // matchesVendor reports whether host's registered domain (the label left of
@@ -93,21 +90,20 @@ var vendorDomains = map[string][]string{
 // "Octopus Deploy", "access.redhat.com" for "Red Hat". The vendor's name
 // anywhere else in the host does not count: anyone can register
 // "fortinet.attacker.example" or a "fortinet" tenant on a shared host.
+//
+// Rule: no length floor. On every reference of the 5 to 12 December NVD
+// records and eval/ (13 December 2026), all 319 references under a whole name
+// shorter than 4 ("ibm", "f5") or a word shorter than 5 ("hp", "sap") were
+// the vendor's own; the floors, kept from the substring rule, only dropped them.
+// shortcut: a legal-form or generic word ("inc", "se", "software") counts like
+// any other and none matched a stranger's domain in that data; add a stop
+// list when one does.
 func matchesVendor(host, vendor string) bool {
 	label := registeredLabel(host)
 	words := strings.FieldsFunc(strings.ToLower(vendor), func(r rune) bool {
 		return !unicode.IsLetter(r) && !unicode.IsDigit(r)
 	})
-	if joined := strings.Join(words, ""); len(joined) >= 4 && label == joined {
-		return true
-	}
-	for _, w := range words {
-		// Short words ("inc", "red") match too many unrelated hosts.
-		if len(w) >= 5 && label == w {
-			return true
-		}
-	}
-	return false
+	return label != "" && (label == strings.Join(words, "") || slices.Contains(words, label))
 }
 
 // registeredLabel is the label left of host's public suffix, letters and

@@ -514,3 +514,41 @@ func TestScale(t *testing.T) {
 		return len(got), err
 	})
 }
+
+// A folder with poetry.lock and uv.lock: Scan keeps one asset per version
+// both pin, from poetry.lock, so uv.lock's pairs must still reach it.
+func TestBuildKeepsPairsOfAMergedLockfile(t *testing.T) {
+	root := t.TempDir()
+	for name, body := range map[string]string{
+		"poetry.lock": "[[package]]\nname = \"rich\"\nversion = \"13.0.0\"\n\n[package.dependencies]\npygments = \">=2\"\n\n" +
+			"[[package]]\nname = \"pygments\"\nversion = \"2.18.0\"\n",
+		"uv.lock": "version = 1\n[[package]]\nname = \"rich\"\nversion = \"13.0.0\"\ndependencies = [\n    { name = \"markdown-it-py\" },\n    { name = \"pygments\" },\n]\n\n" +
+			"[[package]]\nname = \"pygments\"\nversion = \"2.18.0\"\n\n" +
+			"[[package]]\nname = \"markdown-it-py\"\nversion = \"3.0.0\"\ndependencies = [{ name = \"mdurl\" }]\n\n" +
+			"[[package]]\nname = \"mdurl\"\nversion = \"0.1.2\"\n",
+	} {
+		if err := os.WriteFile(root+"/"+name, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	assets, deps, err := scan.ScanWithDeps(root, "r")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, edges := Build(Result{Sources: []Snapshot{{Name: "r", ScannedAt: at, Assets: assets, Deps: deps}}})
+	got := map[string]bool{}
+	for _, e := range edges {
+		if e.Kind == DependsOn {
+			got[e.Src+" > "+e.Dst] = true
+		}
+	}
+	for _, want := range []string{
+		"pkg:pypi/rich@13.0.0 > pkg:pypi/pygments@2.18.0",
+		"pkg:pypi/rich@13.0.0 > pkg:pypi/markdown-it-py@3.0.0", // rich's asset is poetry.lock's, the pair uv.lock's
+		"pkg:pypi/markdown-it-py@3.0.0 > pkg:pypi/mdurl@0.1.2",
+	} {
+		if !got[want] {
+			t.Errorf("no edge %s in %v", want, got)
+		}
+	}
+}

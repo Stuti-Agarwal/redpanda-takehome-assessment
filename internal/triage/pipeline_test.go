@@ -29,17 +29,20 @@ type fakeLLM struct {
 	errs    map[string]error
 	errsFor map[string]int // when set for a step, its error applies to the first n calls only
 	calls   map[string]int
-	users   []string // every user prompt, in order
+	users   []string            // every user prompt, in order
+	prompts map[string][]string // the user prompts of each step, in order
 }
 
 func (f *fakeLLM) Complete(_ context.Context, system, user string, _ []byte) (string, error) {
 	step := map[string]string{routeSystem: "route", extractSystem: "extract", extractVerifySystem: "verify", decideSystem: "decide", singleSystem: "single", linkSystem: "link", breakingSystem: "breaking", notesSystem: "notes", fixLineSystem: "fixline"}[system]
 	if f.calls == nil {
 		f.calls = map[string]int{}
+		f.prompts = map[string][]string{}
 	}
 	n := f.calls[step]
 	f.calls[step]++
 	f.users = append(f.users, user)
+	f.prompts[step] = append(f.prompts[step], user)
 	if err := f.errs[step]; err != nil && (f.errsFor[step] == 0 || n < f.errsFor[step]) {
 		return "", err
 	}

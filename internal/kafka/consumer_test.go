@@ -266,7 +266,7 @@ func TestOutageHoldsTheRecordInsteadOfDeadLettering(t *testing.T) {
 	isDown := func(_ context.Context, err error, _ int) (bool, error) { return errors.Is(err, down), err }
 
 	// The dependency comes back on the third round: the record is processed.
-	calls, gates := 0, 0
+	calls, gates, holds := 0, 0, 0
 	c, run := start(t, func(ctx context.Context, in *kgo.Record) ([]*kgo.Record, error) {
 		if calls++; calls <= 4 { // two rounds of two attempts
 			return nil, down
@@ -275,9 +275,10 @@ func TestOutageHoldsTheRecordInsteadOfDeadLettering(t *testing.T) {
 	}, fetch(rec(0, 5)))
 	c.Down = isDown
 	c.Gate = func(context.Context) error { gates++; return nil }
+	c.OnHold = func() { holds++ }
 	fake, err := run()
-	if err != nil || strings.Join(fake.events, ", ") != "produce triage.results, commit 0/5" || gates != 3 {
-		t.Errorf("err %v, events %v, gate waits %d", err, fake.events, gates)
+	if err != nil || strings.Join(fake.events, ", ") != "produce triage.results, commit 0/5" || gates != 3 || holds != 2 {
+		t.Errorf("err %v, events %v, gate waits %d, holds %d", err, fake.events, gates, holds)
 	}
 
 	// It never comes back: after maxOutageRounds the record is dead-lettered

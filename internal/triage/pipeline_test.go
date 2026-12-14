@@ -17,6 +17,7 @@ import (
 	"cvetriage/internal/match"
 	"cvetriage/internal/osv"
 	"cvetriage/internal/reach"
+	"cvetriage/internal/retry"
 )
 
 // fakeLLM answers by step, which it recognises from the system prompt. Each
@@ -24,6 +25,7 @@ import (
 type fakeLLM struct {
 	answers map[string][]string
 	errs    map[string]error
+	errsFor map[string]int // when set for a step, its error applies to the first n calls only
 	calls   map[string]int
 	users   []string // every user prompt, in order
 }
@@ -36,7 +38,7 @@ func (f *fakeLLM) Complete(_ context.Context, system, user string, _ []byte) (st
 	n := f.calls[step]
 	f.calls[step]++
 	f.users = append(f.users, user)
-	if err := f.errs[step]; err != nil {
+	if err := f.errs[step]; err != nil && (f.errsFor[step] == 0 || n < f.errsFor[step]) {
 		return "", err
 	}
 	list := f.answers[step]
@@ -141,6 +143,8 @@ type setup struct {
 	assets   []match.Asset // the inventory; nil means the one hand-written asset below
 	graph    Graph
 	mode     string
+	verify   retry.Policy // the verify retry; zero tries once
+	observe  func(Call)
 }
 
 func (s setup) pipeline(t *testing.T) *Pipeline {
@@ -166,6 +170,8 @@ func (s setup) pipeline(t *testing.T) *Pipeline {
 		ReleaseNotes: s.notes != nil,
 		MaxRepairs:   2,
 		Mode:         s.mode,
+		VerifyRetry:  s.verify,
+		Observe:      s.observe,
 		Model:        "test-model",
 		Now:          func() time.Time { return time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC) },
 	})
@@ -305,7 +311,7 @@ func TestVerify(t *testing.T) {
 		"second extraction agrees":    {&fakeLLM{answers: map[string][]string{"verify": {agree}}}, cve.StatusPublished, "", 1},
 		"second extraction disagrees": {&fakeLLM{answers: map[string][]string{"verify": {extractionJSON("Acme Server", 0.9)}}}, cve.StatusReview, "disagreed", 1},
 		"second extraction unusable":  {&fakeLLM{answers: map[string][]string{"verify": {"no idea"}}}, cve.StatusReview, "disagreed", 3},
-		"verify endpoint is down":     {&fakeLLM{errs: map[string]error{"verify": errors.New("connection refused")}}, cve.StatusReview, "did not run", 1},
+		"verify endpoint is down":     {&fakeLLM{errs: map[string]error{"verify": errors.New("connection refused")}}, cve.StatusReview, VerifyError, 1},
 	} {
 		res, skip, err := setup{llm: goodLLM(0.9, "P2"), verifier: c.verifier}.pipeline(t).Run(context.Background(), acme)
 		if err != nil || skip {
@@ -324,6 +330,70 @@ func TestVerify(t *testing.T) {
 		if !slices.Equal(res.FailedChecks, []string{reasonNoAdvisory}) {
 			t.Errorf("%s: failed checks %q", name, res.FailedChecks)
 		}
+	}
+}
+
+// Only the second extraction is tried again when its call fails: the first
+// result is kept and no other step runs twice. Past the cap, or after a 4xx
+// no retry fixes, the result goes to review with verify_error.
+func TestVerifyRetry(t *testing.T) {
+	down := errors.New("connection refused")
+	bad := retry.Permanent(errors.New("model call: status 400: prompt too long"))
+	const failed, exhausted = OutcomeVerifyFailed, OutcomeVerifyExhausted
+	for name, c := range map[string]struct {
+		err      error
+		fails    int // leading verify calls that fail
+		status   cve.Status
+		calls    int
+		outcomes []string
+	}{
+		"fails twice, then agrees": {down, 2, cve.StatusPublished, 3, []string{failed, failed}},
+		"fails past the cap":       {down, 5, cve.StatusReview, 3, []string{failed, failed, failed, exhausted}},
+		"a 4xx is not retried":     {bad, 5, cve.StatusReview, 1, []string{failed, exhausted}},
+	} {
+		llm := goodLLM(0.9, "P2")
+		verifier := &fakeLLM{answers: map[string][]string{"verify": {extractionJSON("Acme Server", 0.9, "5.3.50")}},
+			errs: map[string]error{"verify": c.err}, errsFor: map[string]int{"verify": c.fails}}
+		var seen []string
+		s := setup{llm: llm, verifier: verifier, verify: retry.Policy{Attempts: 3, Base: time.Millisecond, Max: time.Millisecond},
+			observe: func(call Call) {
+				if call.Step == "verify" {
+					seen = append(seen, call.Outcome)
+				}
+			}}
+		res := run(t, s, acme)
+		if res.Status != c.status || strings.HasPrefix(res.ReviewReason, VerifyError+":") != (c.status == cve.StatusReview) {
+			t.Errorf("%s: status %s, review reason %q", name, res.Status, res.ReviewReason)
+		}
+		if verifier.calls["verify"] != c.calls || llm.calls["route"] != 1 || llm.calls["extract"] != 1 || llm.calls["decide"] != 1 {
+			t.Errorf("%s: verify calls %d, want %d; other calls %v, want one each", name, verifier.calls["verify"], c.calls, llm.calls)
+		}
+		if res.Decision.Priority != cve.P2 || res.Extraction.Product != "Acme Server" {
+			t.Errorf("%s: the first result was lost: %+v", name, res.Decision)
+		}
+		if !slices.Equal(seen, c.outcomes) {
+			t.Errorf("%s: verify outcomes %v, want %v", name, seen, c.outcomes)
+		}
+	}
+}
+
+// A result that went to review because verify never ran is stored like any
+// other: when the input is replayed after the outage, the stored hash and
+// prompt version make the worker skip it, so the sink sees no second write.
+// (The sink keeps one row per CVE and adds history only when the priority or
+// status changes: TestSinkUpsertVersionGuard in internal/store.)
+func TestVerifyErrorReplayIsSkipped(t *testing.T) {
+	verifier := &fakeLLM{errs: map[string]error{"verify": errors.New("connection refused")}}
+	policy := retry.Policy{Attempts: 2, Base: time.Millisecond, Max: time.Millisecond}
+	res := run(t, setup{llm: goodLLM(0.9, "P2"), verifier: verifier, verify: policy}, acme)
+	if !strings.HasPrefix(res.ReviewReason, VerifyError+":") {
+		t.Fatalf("review reason %q, want %s", res.ReviewReason, VerifyError)
+	}
+	llm, healthy := goodLLM(0.9, "P2"), &fakeLLM{}
+	seen := fakeSeen{hash: res.InputHash, prompt: res.PromptVersion, priority: string(res.Decision.Priority)}
+	_, skip, err := setup{llm: llm, verifier: healthy, verify: policy, seen: seen}.pipeline(t).Run(context.Background(), acme)
+	if err != nil || !skip || llm.total()+healthy.total() != 0 {
+		t.Errorf("replay: skip=%v err=%v after %d model calls; want a skip with none", skip, err, llm.total()+healthy.total())
 	}
 }
 

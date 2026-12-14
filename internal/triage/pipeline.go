@@ -18,6 +18,7 @@ import (
 	"cvetriage/internal/match"
 	"cvetriage/internal/osv"
 	"cvetriage/internal/reach"
+	"cvetriage/internal/retry"
 )
 
 // Deps are the outside systems the pipeline talks to, as interfaces.
@@ -59,6 +60,10 @@ type Options struct {
 	// bounds. The rationale is then written from the facts by code. It is
 	// how a classifier or the rules alone can stand in for the model.
 	Decide func(ctx context.Context, factsJSON string, f Facts) (cve.Priority, error)
+	// VerifyRetry is how often the second extraction is tried when its call
+	// fails, and how long to wait between tries. Only that step runs again;
+	// the first result is kept. The zero value tries once.
+	VerifyRetry retry.Policy
 	// Observe, when set, is told about every model call and every rejected
 	// answer. Metrics and the benchmark both hang off this one hook, so
 	// this package needs no metrics library.
@@ -67,11 +72,17 @@ type Options struct {
 	Now func() time.Time
 }
 
+// VerifyError starts the review reason of a result whose second extraction
+// never ran.
+const VerifyError = "verify_error"
+
 // Outcomes reported through Options.Observe.
 const (
-	OutcomeCalled        = "called"         // a model call finished (see Err)
-	OutcomeInvalidJSON   = "invalid_json"   // the answer could not be parsed
-	OutcomeInvalidFields = "invalid_fields" // parsed, but failed validation
+	OutcomeCalled          = "called"           // a model call finished (see Err)
+	OutcomeInvalidJSON     = "invalid_json"     // the answer could not be parsed
+	OutcomeInvalidFields   = "invalid_fields"   // parsed, but failed validation
+	OutcomeVerifyFailed    = "verify_failed"    // a try of the second extraction failed (see Err)
+	OutcomeVerifyExhausted = "verify_exhausted" // verify gave up: the result goes to review
 )
 
 // Call describes one model call or one rejected answer.
@@ -83,6 +94,10 @@ type Call struct {
 	// Problems says why an answer was rejected, for the evaluation's
 	// failure report. It can quote the answer, so it is never stored.
 	Problems []string
+	// CVE and Attempt are set on the verify outcomes, so the warning names
+	// the record and the try.
+	CVE     string
+	Attempt int
 }
 
 // Pipeline triages one CVE at a time. It holds no per-record state, so one
@@ -269,15 +284,27 @@ func (p *Pipeline) Run(ctx context.Context, rec cve.Record) (res cve.Result, ski
 		res.Status = cve.StatusReview
 		res.ReviewReason = strings.Join(failed, "; ")
 	case action == Verify:
-		// A failed second opinion is no reason to lose the first: the
-		// result goes to review, unless the worker is shutting down.
-		agreed, err := p.verify(ctx, rec, sources, got.ext)
+		// A failed second opinion is no reason to lose the first: only this
+		// step is tried again (VerifyRetry), and if it never runs the result
+		// goes to review, unless the worker is shutting down. A 4xx the
+		// request itself causes (retry.Permanent) goes to review at once.
+		var agreed bool
+		tries := 0
+		err := retry.Do(ctx, p.o.VerifyRetry, func(ctx context.Context) error {
+			tries++
+			var err error
+			if agreed, err = p.verify(ctx, rec, sources, got.ext); err != nil && ctx.Err() == nil {
+				p.observe(Call{Step: "verify", Outcome: OutcomeVerifyFailed, Err: err, CVE: rec.ID, Attempt: tries})
+			}
+			return err
+		})
 		switch {
 		case err != nil && ctx.Err() != nil:
 			return cve.Result{}, false, err
 		case err != nil:
+			p.observe(Call{Step: "verify", Outcome: OutcomeVerifyExhausted, Err: err, CVE: rec.ID, Attempt: tries})
 			res.Status = cve.StatusReview
-			res.ReviewReason = "the second extraction did not run: " + truncate(err.Error(), 200)
+			res.ReviewReason = fmt.Sprintf("%s: the second extraction did not run in %d tries: %s", VerifyError, tries, truncate(err.Error(), 200))
 		case !agreed:
 			res.Status = cve.StatusReview
 			res.ReviewReason = "the second extraction disagreed with the first"

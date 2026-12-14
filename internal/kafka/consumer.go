@@ -61,7 +61,11 @@ type Consumer struct {
 	// Observe, when set, is told the outcome of each record and how long
 	// it took, so this package needs no metrics library.
 	Observe func(outcome string, took time.Duration)
-	Log     *slog.Logger
+	// OnHold, when set, is called once per hold round, with the warning
+	// that names the record and the round, so a held record shows in
+	// metrics before it finishes.
+	OnHold func()
+	Log    *slog.Logger
 }
 
 // Run processes records until ctx is cancelled (returns nil) or a broker
@@ -153,6 +157,9 @@ func (c *Consumer) processPartition(ctx context.Context, recs []*kgo.Record) err
 			c.Log.Warn("dependency down, holding record",
 				"topic", rec.Topic, "partition", rec.Partition, "offset", rec.Offset,
 				"key", string(rec.Key), "attempts", attempts, "round", round, "err", herr)
+			if c.OnHold != nil {
+				c.OnHold()
+			}
 		}
 		if ctx.Err() != nil {
 			// Shutting down mid-record: leave it uncommitted so it is

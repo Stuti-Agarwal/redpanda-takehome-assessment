@@ -2,8 +2,6 @@ package ops
 
 import (
 	"bytes"
-	"errors"
-	"io/fs"
 	"os"
 	"regexp"
 	"testing"
@@ -18,10 +16,6 @@ var (
 // an alert carries never lands on nothing.
 func TestAlertRunbookRowsExist(t *testing.T) {
 	rules, err := os.ReadFile("../../ops/alerts.yml")
-	if errors.Is(err, fs.ErrNotExist) {
-		// shortcut: ops/alerts.yml comes with the silent-failure-metrics branch; drop this skip once it is on the base.
-		t.Skip("no ops/alerts.yml in this tree")
-	}
 	if err != nil {
 		t.Fatal(err)
 	}

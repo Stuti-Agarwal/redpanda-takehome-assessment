@@ -57,6 +57,8 @@ tests:
       - content: '{"cve_id":"CVE-2026-10001","version":1e18,"decision":{"priority":"P2"},"status":"published","signals":{"kev":false},"input_hash":"h","prompt_version":"v5","triaged_at":"2026-12-12T10:00:00Z"}'
       - content: '{"cve_id":"CVE-2026-10001","version":9223372036854775808,"decision":{"priority":"P2"},"status":"published","signals":{"kev":false},"input_hash":"h","prompt_version":"v5","triaged_at":"2026-12-12T10:00:00Z"}'
       - content: '{"cve_id":"CVE-2026-10001","version":1765533600123,"decision":{"priority":"P2"},"status":"published","signals":{"kev":false},"input_hash":"h","prompt_version":"v5","triaged_at":"2026-12-12T10:00:00Z"}'
+        metadata:
+          sink_error: "pq: a header, not a database error (23514)"
     output_batches:
       - - bloblang: 'errored() && @written == null'
         - bloblang: 'errored() && @written == null'

@@ -349,7 +349,8 @@ func TestInventoryChangeRetriages(t *testing.T) {
 }
 
 // An EPSS outage alone does not re-triage: the stored result was decided
-// with EPSS, and one decided without it must not replace it. CVSS 6.9 with
+// with EPSS, and one decided without it must not replace it (unless another
+// model decided it, which is never reused). CVSS 6.9 with
 // EPSS 0.6 puts the scores in a higher band than CVSS alone.
 func TestEPSSOutageKeepsTheStoredResult(t *testing.T) {
 	scored := acme
@@ -361,6 +362,8 @@ func TestEPSSOutageKeepsTheStoredResult(t *testing.T) {
 	changed.Description += " More detail."
 	noEPSS := stored
 	noEPSS.hash = run(t, setup{llm: goodLLM(0.9, "P2")}, outage).InputHash
+	otherModel := stored
+	otherModel.model = "test-model-text"
 	for name, c := range map[string]struct {
 		seen fakeSeen
 		rec  cve.Record
@@ -369,6 +372,7 @@ func TestEPSSOutageKeepsTheStoredResult(t *testing.T) {
 		"only EPSS unavailable":           {stored, outage, true},
 		"EPSS unavailable, input changed": {stored, changed, false},
 		"stored without EPSS, EPSS back":  {noEPSS, scored, false},
+		"EPSS unavailable, another model": {otherModel, outage, false},
 	} {
 		llm := goodLLM(0.9, "P2")
 		_, skip, err := setup{llm: llm, seen: c.seen}.pipeline(t).Run(context.Background(), c.rec)

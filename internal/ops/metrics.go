@@ -1,5 +1,5 @@
 // Metrics struct and NewMetrics: Prometheus counters and histograms on an injected registry.
-// Covers records by outcome, LLM latency and errors, repair attempts, results by status, fetch failures, breaker state, canaries after a model 5xx.
+// Covers records by outcome, LLM latency and errors, repair attempts, results by status, fetch failures, breaker state, canaries after a model 5xx, calls held for the priority lane and failed lag checks.
 // Passed into adapters and glue; pure logic packages take none.
 
 package ops
@@ -12,7 +12,7 @@ type Metrics struct {
 	Records        *prometheus.CounterVec   // by outcome: ok, skipped, dlq
 	HandlerSeconds prometheus.Histogram     // whole-record processing time
 	LLMSeconds     *prometheus.HistogramVec // by step: route, extract, decide, verify; includes LLMWait
-	LLMWait        prometheus.Histogram     // time a call waited for a free slot (LLM_MAX_CONCURRENCY)
+	LLMWait        prometheus.Histogram     // time a call waited for a free slot (LLM_MAX_CONCURRENCY) and, in the standard lane, for the priority lane
 	LLMErrors      *prometheus.CounterVec   // by step
 	LLMTokens      *prometheus.CounterVec   // by direction: prompt, completion; what a hosted model bills
 	Repairs        prometheus.Counter       // extraction repair attempts
@@ -20,6 +20,8 @@ type Metrics struct {
 	FetchFailures  prometheus.Counter       // advisory fetches that failed
 	BreakerOpen    prometheus.Gauge         // 1 while the model is considered down
 	Canaries       *prometheus.CounterVec   // canaries sent after a model 5xx, by answered: true (the record is suspect), false (held)
+	Yielding       prometheus.Gauge         // model calls held while the priority lane has lag (YIELD_TO_GROUP_ID)
+	LagCheckErrors prometheus.Counter       // failed lag checks; each let its call through
 }
 
 // NewMetrics creates the metrics and registers them on reg.
@@ -37,7 +39,7 @@ func NewMetrics(reg prometheus.Registerer) *Metrics {
 		LLMSeconds: prometheus.NewHistogramVec(prometheus.HistogramOpts{
 			Name: "triage_llm_seconds", Help: "Model call latency by step, including the wait for a free slot.", Buckets: slow}, []string{"step"}),
 		LLMWait: prometheus.NewHistogram(prometheus.HistogramOpts{
-			Name: "triage_llm_wait_seconds", Help: "Time a model call waited for a free slot before it was sent.", Buckets: slow}),
+			Name: "triage_llm_wait_seconds", Help: "Time a model call waited before it was sent: for a free slot, and in a yielding lane for the priority lane (see triage_llm_yielding).", Buckets: slow}),
 		LLMErrors: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "triage_llm_errors_total", Help: "Failed model calls by step."}, []string{"step"}),
 		LLMTokens: prometheus.NewCounterVec(prometheus.CounterOpts{
@@ -52,8 +54,12 @@ func NewMetrics(reg prometheus.Registerer) *Metrics {
 			Name: "triage_breaker_open", Help: "1 while the model is considered down."}),
 		Canaries: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "triage_model_canaries_total", Help: "Canary calls sent after a model server error, by whether the server answered."}, []string{"answered"}),
+		Yielding: prometheus.NewGauge(prometheus.GaugeOpts{
+			Name: "triage_llm_yielding", Help: "Model calls held while the priority lane has lag."}),
+		LagCheckErrors: prometheus.NewCounter(prometheus.CounterOpts{
+			Name: "triage_lag_check_errors_total", Help: "Failed priority-lane lag checks; each let its model call through."}),
 	}
 	reg.MustRegister(m.Records, m.HandlerSeconds, m.LLMSeconds, m.LLMWait, m.LLMErrors, m.LLMTokens, m.Repairs,
-		m.Results, m.FetchFailures, m.BreakerOpen, m.Canaries)
+		m.Results, m.FetchFailures, m.BreakerOpen, m.Canaries, m.Yielding, m.LagCheckErrors)
 	return m
 }

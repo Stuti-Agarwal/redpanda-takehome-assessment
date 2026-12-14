@@ -24,6 +24,9 @@ type Kafka struct {
 	TLS          bool
 	SASLUser     string
 	SASLPassword string
+	// YieldToGroup, when set, is another lane's consumer group: this
+	// worker's model calls wait while that group has records left.
+	YieldToGroup string
 }
 
 // LLM points at one OpenAI-compatible endpoint.
@@ -114,6 +117,7 @@ func LoadWorker(getenv func(string) string) (Worker, error) {
 		Kafka: Kafka{
 			Brokers:      e.list("KAFKA_BROKERS", "redpanda:9092"),
 			Group:        e.str("GROUP_ID", "triage-priority"),
+			YieldToGroup: e.str("YIELD_TO_GROUP_ID", ""),
 			InputTopic:   e.str("LANE_TOPIC", "cve.priority"),
 			ResultsTopic: e.str("RESULTS_TOPIC", "triage.results"),
 			AlertsTopic:  e.str("ALERTS_TOPIC", "triage.alerts"),
@@ -213,6 +217,10 @@ func (w Worker) validate() []error {
 	}
 	if (w.Kafka.SASLUser == "") != (w.Kafka.SASLPassword == "") {
 		errs = append(errs, errors.New("KAFKA_SASL_USER and KAFKA_SASL_PASSWORD must be set together"))
+	}
+	// Its own in-flight record is lag, so a worker yielding to itself would wait forever.
+	if w.Kafka.YieldToGroup != "" && w.Kafka.YieldToGroup == w.Kafka.Group {
+		errs = append(errs, errors.New("YIELD_TO_GROUP_ID: must not be this worker's own GROUP_ID"))
 	}
 	for name, n := range map[string]int{
 		"RETRY_ATTEMPTS": w.Retry.Attempts, "BREAKER_FAILURES": w.BreakerFailures,

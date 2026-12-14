@@ -43,11 +43,13 @@ func TestWorkerReportsEveryError(t *testing.T) {
 		"KAFKA_BROKERS":   " , ",
 		"KAFKA_SASL_USER": "svc",
 		"RETRY_ATTEMPTS":  "0",
+		// The default GROUP_ID: a worker yielding to itself would never run.
+		"YIELD_TO_GROUP_ID": "triage-priority",
 	}))
 	if err == nil {
 		t.Fatal("no error")
 	}
-	for _, key := range []string{"DATABASE_URL", "LLM_TIMEOUT", "MAX_REPAIRS", "KAFKA_BROKERS", "KAFKA_SASL_USER", "RETRY_ATTEMPTS"} {
+	for _, key := range []string{"DATABASE_URL", "LLM_TIMEOUT", "MAX_REPAIRS", "KAFKA_BROKERS", "KAFKA_SASL_USER", "RETRY_ATTEMPTS", "YIELD_TO_GROUP_ID"} {
 		if !strings.Contains(err.Error(), key) {
 			t.Errorf("error does not mention %s:\n%v", key, err)
 		}

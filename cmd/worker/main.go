@@ -116,6 +116,35 @@ func run(ctx context.Context, getenv func(string) string) error {
 		// the main lane, and a failed verify sends the record to review.
 		verifier = llm.New(cfg.Verify, nil)
 	}
+	// Strict precedence at the model: with one call at a time on the server,
+	// the standard lane holds each call back while the priority lane has
+	// records left, so a KEV hit waits for at most the one call in flight.
+	if cfg.Kafka.YieldToGroup != "" {
+		// Resuming lags the priority lane's last commit by at most this,
+		// 1/40 of the fastest CPU call measured (40 s, README), and a held
+		// call costs the broker one lag lookup (four requests) per second.
+		const lagRecheck = time.Second
+		yield := kafka.Precedence{
+			Lag:   kafka.GroupLag(client, cfg.Kafka.YieldToGroup),
+			Every: lagRecheck,
+			OnError: func(err error) {
+				log.Warn("priority lane lag check failed, not waiting for it", "group", cfg.Kafka.YieldToGroup, "err", err)
+				metrics.LagCheckErrors.Inc()
+			},
+			OnHold: func(held bool) {
+				if held {
+					metrics.Yielding.Inc()
+				} else {
+					metrics.Yielding.Dec()
+				}
+			},
+		}.Wait
+		model.Yield = yield
+		// A verifier on the same server competes for the same call.
+		if verifier != model && cfg.Verify.BaseURL == cfg.LLM.BaseURL {
+			verifier.Yield = yield
+		}
+	}
 
 	fetcher := fetch.New(cfg.Fetch, log)
 	fetcher.OnFailure = metrics.FetchFailures.Inc

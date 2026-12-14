@@ -17,8 +17,8 @@ Notes for the write-up, not the write-up. Facts only. "Measured" means it was ru
 - **Alternative wins when:** labels change often or there are many of them; a new label is then a value, not a topic, an ACL and a consumer group.
 - **Why split the input:** lanes differ in who consumes them and how fast. The worker subscribes to priority and standard; nothing subscribes to ignored (it is an audit trail), so ignored records cost no consumer work at all. Lag is per topic, so "priority is behind" is one number.
 - **Why not split the output:** every result has the same schema and the same sink. Status and priority are columns.
-- **Each lane has its own worker:** `worker-priority` and `worker-standard` are two deployments of one binary with separate consumer groups, so a backlog in standard does not delay priority. With the bundled CPU model they still share one model server, which serves one call at a time.
-- **Where:** `connect/streams/enrich_route.yaml` (output `switch`), worker topics in `internal/config`.
+- **Each lane has its own worker:** `worker-priority` and `worker-standard` are two deployments of one binary with separate consumer groups, so a backlog in standard does not delay priority. With the bundled CPU model they still share one model server, which serves one call at a time, so the standard worker yields it: before each model call it reads the `triage-priority` group's lag (kadm) and waits while that lag is above 0 and the group has a member (`YIELD_TO_GROUP_ID`). A KEV hit then waits for at most the one standard call already running (40 to 165 s on CPU), not one per call of its own. The cost: the standard lane stops for as long as priority has work (`triage_llm_yielding`). A failed lag check lets the call through, with a WARN and `triage_lag_check_errors_total`. A stopped priority worker does not hold the standard lane.
+- **Where:** `connect/streams/enrich_route.yaml` (output `switch`), worker topics in `internal/config`, the yield in `internal/kafka/precedence.go` and `internal/llm/client.go` (`Yield`).
 
 ## 3. One model call or several steps
 

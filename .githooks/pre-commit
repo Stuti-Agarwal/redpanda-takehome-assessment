@@ -15,4 +15,5 @@ if [ -n "$bad" ]; then
 fi
 # seed/ and testdata/ hold separate example modules, which golangci-lint cannot load from this module.
 pkgs=$(echo "$files" | grep -v -E '^seed/|/testdata/' | while read -r f; do echo "./$(dirname "$f")"; done | sort -u)
-[ -z "$pkgs" ] || golangci-lint run $pkgs
+# Waits for a golangci-lint already running (an editor, make lint) instead of failing on its lock.
+[ -z "$pkgs" ] || golangci-lint run --allow-serial-runners $pkgs

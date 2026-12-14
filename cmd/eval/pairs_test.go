@@ -33,11 +33,11 @@ func TestScorePairs(t *testing.T) {
 	llm := answers{
 		`{"answers":[{"id":1,"same_package":"yes","quote":"The npm package next is affected"}]}`,                    // right
 		`{"answers":[{"id":1,"same_package":"yes","quote":"Some say the requests package is affected by it too"}]}`, // a wrong yes
-		`{"answers":[{"id":1,"same_package":"no","quote":""}]}`,                                                     // right
+		`{"answers":[{"id":1,"same_package":"no","quote":"The npm package next is affected"}]}`,                     // right
 		`{"answers":[{"id":1,"same_package":"yes","quote":"not in the text at all"}]}`,                              // counts as unclear: wrong, but not a wrong yes
 		`{"answers":[{"id":1,"same_package":"unclear","quote":""}]}`,                                                // the recheck stays unclear
 		`{"answers":[{"id":1,"same_package":"yes","quote":"It hits untrusted YAML files"}]}`,                        // yaml only as a word: rejected
-		`{"answers":[{"id":1,"same_package":"no","quote":""}]}`,                                                     // the recheck says no: still review, and right
+		`{"answers":[{"id":1,"same_package":"no","quote":"It hits untrusted YAML files"}]}`,                         // the recheck says no: still review, and right
 		`{"answers":[{"id":1,"same_package":"yes","quote":"It hits untrusted YAML files"}]}`,                        // yaml, the PyYAML module, only as a word: rejected
 		`{"answers":[{"id":1,"same_package":"yes","quote":"Fixed in pkg:pypi/pyyaml 5.4"}]}`,                        // a clean recheck yes: linked on recheck, right
 	}

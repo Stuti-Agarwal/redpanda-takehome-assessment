@@ -1,39 +1,27 @@
 package match
 
-import "testing"
+import (
+	"encoding/json"
+	"os"
+	"testing"
+)
 
+// The rows are shared with Connect's copy of the rule (enrich_route's stem
+// map, tested in connect/tests/enrich_route_test.yaml), so the two agree.
 func TestStem(t *testing.T) {
-	for name, want := range map[string]string{
-		// one row per rule
-		"protobuf.js":                "protobuf", // punctuation, suffix js
-		"protobufjs":                 "protobuf",
-		"Next.js":                    "next",
-		"next":                       "next",
-		"requests":                   "request", // suffix s
-		"node-fetch":                 "fetch",   // prefix node
-		"python-dateutil":            "dateutil",
-		"pyyaml":                     "yaml",
-		"go-redis":                   "redi", // prefix go, then suffix s: a stem is a key, not a name
-		"libxml2":                    "xml2",
-		"@angular/compiler":          "compiler", // scope dropped
-		"guzzlehttp/guzzle":          "guzzle",   // owner dropped
-		"org.apache.commons:commons": "",         // Maven group dropped; what is left is a common word
-		"Lodash_Template":            "lodashtemplate",
-		// at least four characters must remain after an affix
-		"vuejs": "vuej", // "vue" would be too short, so only the s goes
-		"pyjwt": "pyjwt",
-		"glass": "glas",
-		// no candidates from short names or common words
-		"vue":             "",
-		"S3":              "",
-		"server":          "",
-		"@babel/core":     "",
-		"utils":           "",
-		"clients":         "",
-		"golang.org/x/v2": "",
-	} {
-		if got := Stem(name); got != want {
-			t.Errorf("Stem(%q) = %q, want %q", name, got, want)
+	raw, err := os.ReadFile("../../connect/tests/stem_cases.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cases struct {
+		Affected []struct{ Product, Want string }
+	}
+	if err := json.Unmarshal(raw, &cases); err != nil || len(cases.Affected) == 0 {
+		t.Fatalf("stem_cases.json: %v", err)
+	}
+	for _, c := range cases.Affected {
+		if got := Stem(c.Product); got != c.Want {
+			t.Errorf("Stem(%q) = %q, want %q", c.Product, got, c.Want)
 		}
 	}
 }

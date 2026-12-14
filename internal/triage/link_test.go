@@ -50,8 +50,11 @@ func answers(list ...string) string { return `{"answers":[` + strings.Join(list,
 
 func yes(quote string) string { return answers(answer(1, "yes", quote)) }
 
+// quoteNo is in every advisoryFor text: a "no" must quote the sources too.
+const quoteNo = "allows remote code execution"
+
 var (
-	no      = answers(answer(1, "no", ""))
+	no      = answers(answer(1, "no", quoteNo))
 	unclear = answers(answer(1, "unclear", ""))
 )
 
@@ -182,7 +185,7 @@ func TestUnsettledNameGoesToReview(t *testing.T) {
 		"unclear":                   linkLLM("Next.js", unclear),
 		"quote not in the sources":  linkLLM("Next.js", yes("the next package on npm is the affected one")),
 		"quote without our package": linkLLM("Next.js", yes("Versions before 5.3.50 are affected")),
-		"quote too short":           linkLLM("Next.js", yes("next")),
+		"quote is only the name":    linkLLM("Next.js", yes("next")),
 		"not JSON":                  linkLLM("Next.js", "yes, same thing"),
 		"a value outside the list":  linkLLM("Next.js", answers(answer(1, "probably", quoteNext))),
 		"no answer for the name":    linkLLM("Next.js", answers(answer(2, "yes", quoteNext))),
@@ -323,6 +326,12 @@ func TestExactNameWithoutVendorIsAsked(t *testing.T) {
 		if len(res.Match.Assets) != 0 || res.Status == cve.StatusReview {
 			t.Errorf("%s rejected: assets %+v, status %s (%s)", name, res.Match.Assets, res.Status, res.ReviewReason)
 		}
+		// A "no" with no quote from the sources takes nothing out: the
+		// match stays and a person decides.
+		res = run(t, setup{llm: linkLLM("Next", answers(answer(1, "no", ""))), docs: advisory, assets: []match.Asset{asset}}, c.rec)
+		if len(res.Match.Assets) != 1 || res.Status != cve.StatusReview || !strings.Contains(res.ReviewReason, "possible match not confirmed: next") {
+			t.Errorf("%s, unquoted no: assets %+v, status %s (%s)", name, res.Match.Assets, res.Status, res.ReviewReason)
+		}
 	}
 }
 
@@ -426,6 +435,25 @@ func TestSamePairIsAskedOnce(t *testing.T) {
 	}
 }
 
+// A cached yes is reused only where its quote would pass the guards again:
+// a later advisory that names the package only as a word is asked anew.
+func TestCachedYesNeedsItsQuoteHere(t *testing.T) {
+	llm := linkLLM("Next.js", yes(quoteNext))
+	p := New(Deps{LLM: llm}, Options{})
+	for _, text := range []string{
+		advisoryFor("Next.js").Description,
+		"A flaw in Next.js lets the next request read another user's session.",
+	} {
+		checks := []cve.NameCheck{{Product: "Next.js", Ecosystem: "npm", Package: "next"}}
+		if err := p.SamePackages(context.Background(), checks, []Source{{Name: "advisory", Text: text}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if llm.calls["link"] < 2 {
+		t.Errorf("%d questions: the yes was reused where its quote is not in the text", llm.calls["link"])
+	}
+}
+
 func TestOSVOutranksTheModel(t *testing.T) {
 	next := pkg("npm", "next", "5.3.10")
 	entry := func(name string) *osv.Index {
@@ -460,7 +488,7 @@ func TestNamesPastTheCapAreDropped(t *testing.T) {
 	var list []string
 	for i := range maxNameChecks + 2 {
 		assets = append(assets, pkg(fmt.Sprintf("eco%d", i), "next", "5.3.10"))
-		list = append(list, answer(i+1, "no", ""))
+		list = append(list, answer(i+1, "no", quoteNo))
 	}
 	llm := linkLLM("Next.js", answers(list...))
 	res := run(t, setup{llm: llm, assets: assets}, advisoryFor("Next.js"))
@@ -480,8 +508,8 @@ func TestNamesAreAskedInOneCall(t *testing.T) {
 	}
 	llm := linkLLM("Next.js", "")
 	llm.answers["link"] = []string{
-		answers(answer(1, "yes", quoteNext), answer(2, "no", ""), answer(3, "unclear", ""), answer(4, "unclear", "")),
-		answers(answer(3, "no", ""), answer(4, "unclear", "")),
+		answers(answer(1, "yes", quoteNext), answer(2, "no", quoteNo), answer(3, "unclear", ""), answer(4, "unclear", "")),
+		answers(answer(3, "no", quoteNo), answer(4, "unclear", "")),
 	}
 	res := run(t, setup{llm: llm, docs: advisory, assets: assets}, advisoryFor("Next.js"))
 	if llm.calls["link"] != 2 || len(res.Match.NameChecks) != 4 {

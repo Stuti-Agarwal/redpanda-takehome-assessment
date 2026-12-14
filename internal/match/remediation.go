@@ -69,7 +69,7 @@ func smallestFixAbove(current string, fixed []string, sameMajor bool) (string, b
 		}
 		if best == "" {
 			best = f
-		} else if c, _ := Compare(f, best); c < 0 {
+		} else if FixBefore(f, best) {
 			best = f
 		}
 	}

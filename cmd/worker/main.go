@@ -189,6 +189,7 @@ func run(ctx context.Context, getenv func(string) string) error {
 		Topics:   worker.Topics{Results: cfg.Kafka.ResultsTopic, Alerts: cfg.Kafka.AlertsTopic, Fixes: cfg.Kafka.FixTopic},
 		Metrics:  metrics,
 		Log:      log,
+		Versions: db,
 	}
 	if cfg.FixDir != "" {
 		// Dry run unless FIX_REPO and GITHUB_TOKEN are both set: the diff is

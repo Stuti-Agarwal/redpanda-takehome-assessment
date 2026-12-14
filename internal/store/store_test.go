@@ -248,6 +248,12 @@ func TestReads(t *testing.T) {
 	if hash, prompt, priority, err := s.Prior(ctx, "CVE-2026-99999"); err != nil || hash+prompt+priority != "" {
 		t.Errorf("Prior of a missing CVE = %q %q %q, %v", hash, prompt, priority, err)
 	}
+	if v, err := s.Version(ctx, "CVE-2026-10002"); err != nil || v != 1 {
+		t.Errorf("Version = %d, %v; want 1", v, err)
+	}
+	if v, err := s.Version(ctx, "CVE-2026-99999"); err != nil || v != 0 {
+		t.Errorf("Version of a missing CVE = %d, %v; want 0", v, err)
+	}
 
 	if _, err := s.pool.Exec(ctx, `INSERT INTO kev (cve_id, entry) VALUES ('CVE-2026-10001', '{}')`); err != nil {
 		t.Fatal(err)

@@ -1,5 +1,5 @@
 // List, Get and History for the API, with parameterised SQL and a capped limit.
-// Listed implements triage.KEV; Prior implements triage.Seen.
+// Listed implements triage.KEV; Prior implements triage.Seen; Version is the worker's stale-record check.
 // Maps rows to small structs; no business rules.
 
 package store
@@ -155,4 +155,20 @@ func (s *Store) Prior(ctx context.Context, id string) (inputHash, promptVersion,
 		return "", "", "", fmt.Errorf("prior lookup %s: %w", id, err)
 	}
 	return inputHash, promptVersion, priority, nil
+}
+
+// Version returns the stored result's version for a CVE, or 0 when there is
+// none. Versions are never negative, so 0 is older than any record.
+func (s *Store) Version(ctx context.Context, id string) (int64, error) {
+	ctx, cancel := context.WithTimeout(ctx, queryTimeout)
+	defer cancel()
+	var v int64
+	err := s.pool.QueryRow(ctx, `SELECT version FROM triage WHERE cve_id = $1`, id).Scan(&v)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, fmt.Errorf("version lookup %s: %w", id, err)
+	}
+	return v, nil
 }

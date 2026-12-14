@@ -74,7 +74,7 @@ pipeline:
         - branch:
             processors:
               - http: *nvd_count # the same count call as step 2b
-            result_map: root.total = this.totalResults
+            result_map: root.total = this.totalResults.number() # not a number: the poll fails, the cursor stays
 
         # 4. Nothing new: move the cursor here (there is no output to wait
         #    for) and stop. A second too dense to narrow (step 2b) is logged.
@@ -93,35 +93,42 @@ pipeline:
                     level: WARN
                     message: "NVD stamped ${! this.new } records in the second after ${! this.cursor }, more than one page; this poll holds all ${! this.total } in memory"
 
-        # 5. One message per page, so a burst above the page size is fetched
-        #    completely.
+        # 5. Fetch the pages one after another into this one message. A window
+        #    split into one message per page would not fail as a whole: `try`
+        #    judges a batch by its first message, so a failed page 0 would
+        #    skip the guard below and `catch` would drop page 0 alone, letting
+        #    the other raw pages through to cve.raw. Here a failed page marks
+        #    the one message errored, the loop stops and `catch` drops it all.
+        #    The loop runs while fewer than `total` records are covered, so a
+        #    final partial page is fetched too.
         - mapping: |
             meta end = this.end
-            let size = ${NVD_PAGE_SIZE:2000}
-            # Page numbers, not range(0, total, size): range drops a final
-            # partial step, so the last page would never be fetched.
-            root = range(0, (this.total / $size).ceil()).map_each(p -> {"start": this.start, "end": this.end, "index": p * $size, "size": $size})
-        - unarchive:
-            format: json_array
-        - http:
-            url: ${NVD_URL:https://services.nvd.nist.gov/rest/json/cves/2.0}?lastModStartDate=${! this.start }&lastModEndDate=${! this.end }&resultsPerPage=${! this.size }&startIndex=${! this.index }
-            verb: GET
-            headers:
-              User-Agent: ${HTTP_USER_AGENT:cve-triage/0.1}
-            rate_limit: nvd
-            timeout: 60s
-            retries: 4
-            backoff_on: [429, 503]
+            root = this
+            root.pages = []
+        - while:
+            check: '!errored() && this.pages.length() * ${NVD_PAGE_SIZE:2000} < this.total'
+            processors:
+              - branch:
+                  request_map: 'root = {"start": this.start, "end": this.end, "index": this.pages.length() * ${NVD_PAGE_SIZE:2000}, "size": ${NVD_PAGE_SIZE:2000}}'
+                  processors:
+                    - http:
+                        url: ${NVD_URL:https://services.nvd.nist.gov/rest/json/cves/2.0}?lastModStartDate=${! this.start }&lastModEndDate=${! this.end }&resultsPerPage=${! this.size }&startIndex=${! this.index }
+                        verb: GET
+                        headers:
+                          User-Agent: ${HTTP_USER_AGENT:cve-triage/0.1}
+                        rate_limit: nvd
+                        timeout: 60s
+                        retries: 4
+                        backoff_on: [429, 503]
+                  result_map: root.pages = root.pages.append(this)
 
-        # 6. Join the pages back into one message. If any page failed, drop
-        #    the whole poll: a partial window must never advance the cursor.
-        - archive:
-            format: json_array
+        # 6. A page that answered without `vulnerabilities` also drops the
+        #    whole poll: a partial window must never advance the cursor.
         - mapping: |
-            root = if this.any(page -> !page.exists("vulnerabilities")) {
+            root = if this.pages.any(page -> !page.exists("vulnerabilities")) {
               throw("a page of the NVD window failed; the window will be retried")
             } else {
-              this.map_each(page -> page.vulnerabilities).flatten().map_each(v -> v.cve)
+              this.pages.map_each(page -> page.vulnerabilities).flatten().map_each(v -> v.cve)
             }
         # Only the final CVE carries the cursor, so it is written once.
         - mapping: |

@@ -433,11 +433,11 @@ func all(args []string) error {
 		if err != nil {
 			return err
 		}
-		if err := os.WriteFile(filepath.Join(*out, name), append(b, '\n'), 0o644); err != nil {
+		if err := replaceFile(filepath.Join(*out, name), append(b, '\n')); err != nil {
 			return err
 		}
 	}
-	if err := os.WriteFile(filepath.Join(*out, "inventory.json"), inventory, 0o644); err != nil {
+	if err := replaceFile(filepath.Join(*out, "inventory.json"), inventory); err != nil {
 		return err
 	}
 	fmt.Fprintf(os.Stderr, "scan: %d sources (%d stale), %d assets, %d findings, %d OSV entries written to %s\n",
@@ -446,4 +446,17 @@ func all(args []string) error {
 		return errors.New("every source failed")
 	}
 	return nil
+}
+
+// replaceFile writes path whole or not at all: a run killed mid-write
+// leaves the last scan.json, not a truncated one every later run fails to
+// read, and the worker never reads a half-written inventory.
+// shortcut: no fsync, so a power cut can still leave an empty file; sync
+// before the rename if the output must survive one.
+func replaceFile(path string, b []byte) error {
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, b, 0o644); err != nil {
+		return err
+	}
+	return os.Rename(tmp, path)
 }

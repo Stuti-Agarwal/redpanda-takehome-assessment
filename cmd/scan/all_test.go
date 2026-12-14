@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -350,5 +351,40 @@ func TestCarriedSnapshotsTakeOwnerAndServiceFromTheConfig(t *testing.T) {
 		if s.Owner != want.Owner || s.Service != want.Service {
 			t.Errorf("%s: owner %q service %q, config says %q %q", s.Name, s.Owner, s.Service, want.Owner, want.Service)
 		}
+	}
+}
+
+// Each file is replaced whole, never rewritten in place: a run killed
+// mid-write must not leave a truncated scan.json that every later run
+// fails to read, and a reader that opened a file before the write keeps
+// reading a whole file.
+func TestAllReplacesItsFilesWhole(t *testing.T) {
+	stubGo(t)
+	out := t.TempDir()
+	open := map[string]*os.File{}
+	for _, name := range []string{"scan.json", "reach.json", "inventory.json"} {
+		if err := os.WriteFile(filepath.Join(out, name), []byte("{}\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		f, err := os.Open(filepath.Join(out, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer f.Close()
+		open[name] = f
+	}
+	if err := all([]string{"-config", "../../seed/repos.json", "-out", out, "-offline"}); err != nil {
+		t.Fatal(err)
+	}
+	for name, f := range open {
+		if b, _ := io.ReadAll(f); string(b) != "{}\n" {
+			t.Errorf("%s was rewritten in place: an earlier reader now sees %d bytes of the new file", name, len(b))
+		}
+		if fi, err := os.Stat(filepath.Join(out, name)); err != nil || fi.Mode().Perm() != 0o644 {
+			t.Errorf("%s: %v %v", name, fi, err)
+		}
+	}
+	if left, _ := filepath.Glob(filepath.Join(out, "*.tmp")); len(left) > 0 {
+		t.Errorf("temporary files left behind: %v", left)
 	}
 }

@@ -16,6 +16,7 @@ import (
 	"strings"
 
 	"cvetriage/internal/match"
+	"cvetriage/internal/scan"
 )
 
 // Manifests are the files Find looks for, at the top of the repository.
@@ -149,7 +150,7 @@ func bumpLine(kind, line, pkg, from, to string) (next string, hit bool) {
 		// Only an exact pin is rewritten. Names compare as PEP 503 says:
 		// case-insensitive, with "-", "_" and "." equal.
 		m := regexp.MustCompile(`^(\s*)([A-Za-z0-9._-]+)(\s*==\s*)([^\s;#]+)(.*\n?)$`).FindStringSubmatch(line)
-		if m == nil || pep503(m[2]) != pep503(pkg) {
+		if m == nil || scan.PEP503(m[2]) != scan.PEP503(pkg) {
 			return "", false
 		}
 		if m[4] != from {
@@ -184,10 +185,6 @@ func segment(v string, i int) int {
 		return -1
 	}
 	return n
-}
-
-func pep503(name string) string {
-	return strings.ToLower(strings.NewReplacer("_", "-", ".", "-").Replace(name))
 }
 
 // unifiedDiff renders the change of lines[i] to next with three lines of

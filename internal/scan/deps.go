@@ -1,6 +1,6 @@
-// Dep and the readers of "depends on" pairs from lockfiles that record them: package-lock.json, poetry.lock, uv.lock.
+// Dep and the readers of "depends on" pairs from lockfiles that record them: package-lock.json, poetry.lock, uv.lock (here), bun.lock and yarn.lock (bunDeps, yarnDeps).
 // devOnly walks such pairs from a lockfile's dev and runtime roots, for the lockfiles that mark no package dev themselves (bun.lock, yarn.lock, uv.lock).
-// Names only: the graph resolves a name to the version the same lockfile pins.
+// Names only: the graph resolves a name to the version the same lockfile pins, or, where Scan merged that version into another lockfile of the folder, the version that file pins.
 // go.mod does not record them either; GoDeps (godeps.go) asks the go command. requirements.txt and Pipfile.lock list packages without saying which needs which; composer.lock does say it (each package's `require`) but has no reader here yet.
 
 package scan
@@ -25,6 +25,8 @@ var depParsers = map[string]func([]byte) []Dep{
 	"package-lock.json": npmDeps,
 	"poetry.lock":       tomlDeps,
 	"uv.lock":           tomlDeps,
+	"bun.lock":          bunDeps,
+	"yarn.lock":         yarnDeps,
 }
 
 // npmDeps reads each installed package's "dependencies".
@@ -70,7 +72,7 @@ func tomlDeps(b []byte) []Dep {
 		// A dependency written over several lines leaves fragments such as
 		// "{version"; only a package name is taken.
 		if name != "" && pep508Name.MatchString(to) {
-			out = append(out, Dep{From: pep503(name), To: pep503(to)})
+			out = append(out, Dep{From: PEP503(name), To: PEP503(to)})
 		}
 	}
 	for _, line := range strings.Split(string(b), "\n") {

@@ -300,6 +300,7 @@ func (p *Pipeline) extractionFailed(ctx context.Context, res *cve.Result, sc sca
 		facts.Class = classOf(res.Match.Assets)
 		labelLinks(&res.Match)
 		p.fixVerdicts(ctx, res)
+		markRepoOrg(res.Sources, res.Match.Assets)
 	}
 	res.Decision = cve.Decision{Priority: FallbackPriority(facts), DecidedBy: "rules", Rationale: rationale}
 	res.Match.BlastRadius = blastRadius(holders, res.Match.Assets)

@@ -384,3 +384,25 @@ func TestUpperBoundWrittenAsExclusiveIsMoved(t *testing.T) {
 		}
 	}
 }
+
+// A lone lower bound that the same answer lists as a fixed version is the
+// fix, read as the start of the range (the CVE-2026-104883 shape: "before
+// 5.3.50", fixed in 5.3.50). It becomes the exclusive upper bound. A lower
+// bound that is not a fixed version stays.
+func TestFixedVersionAsLowerBoundIsMoved(t *testing.T) {
+	sources := []Source{{Name: "nvd", Text: "Contao before 5.3.50 allows code execution. Fixed in 5.3.50. Contao 6.0.0 and later is affected."}}
+	for _, c := range []struct {
+		in, want cve.Range
+		quote    string
+	}{
+		{cve.Range{From: "5.3.50"}, cve.Range{ToExcl: "5.3.50"}, "Contao before 5.3.50 allows code execution"},
+		{cve.Range{From: "6.0.0"}, cve.Range{From: "6.0.0"}, "Contao 6.0.0 and later is affected"},
+	} {
+		e := cve.Extraction{Product: "Contao", AttackVector: "network", AffectedRanges: []cve.Range{c.in}, FixedVersions: []string{"5.3.50"},
+			Evidence: []cve.Evidence{{Field: "affected_ranges", Quote: c.quote, Source: "nvd"}, {Field: "fixed_versions", Quote: "Fixed in 5.3.50", Source: "nvd"}}}
+		clean, _, _, errs := ValidateExtraction(e, sources)
+		if len(errs) != 0 || len(clean.AffectedRanges) != 1 || clean.AffectedRanges[0] != c.want {
+			t.Errorf("%+v: ranges %+v, errs %v; want %+v", c.in, clean.AffectedRanges, errs, c.want)
+		}
+	}
+}

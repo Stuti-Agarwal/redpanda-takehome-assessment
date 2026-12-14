@@ -134,6 +134,11 @@ func ValidateExtraction(e cve.Extraction, sources []Source) (clean cve.Extractio
 				r = cve.Range{ToIncl: r.From}
 			case r.ToExcl == "" && r.ToIncl == "" && exclusive(r.From):
 				r = cve.Range{ToExcl: r.From}
+			case r.ToExcl == "" && r.ToIncl == "" && slices.ContainsFunc(e.FixedVersions, func(v string) bool { return blank(v) == r.From }):
+				// A version the answer calls fixed cannot open an affected
+				// range: "fixed in X" read as "from X" marks X and every
+				// later version affected.
+				r = cve.Range{ToExcl: r.From}
 			case r.ToExcl != "" && r.ToIncl == "" && stated(r.ToExcl):
 				// "X and below" written as "before X" leaves X itself out.
 				r.ToExcl, r.ToIncl = "", r.ToExcl

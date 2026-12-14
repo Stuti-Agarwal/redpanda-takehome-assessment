@@ -7,6 +7,7 @@ package triage
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -15,6 +16,7 @@ import (
 
 	"cvetriage/internal/cve"
 	"cvetriage/internal/graph"
+	"cvetriage/internal/llm"
 	"cvetriage/internal/match"
 	"cvetriage/internal/osv"
 	"cvetriage/internal/reach"
@@ -288,17 +290,30 @@ func (p *Pipeline) Run(ctx context.Context, rec cve.Record) (res cve.Result, ski
 		// step is tried again (VerifyRetry), and if it never runs the result
 		// goes to review, unless the worker is shutting down. A 4xx the
 		// request itself causes (retry.Permanent) goes to review at once.
+		// A verifier on the main model's breaker gets ErrOpen while it is
+		// open, and only the consumer's gate probes and closes it, so a
+		// retry here would be refused again: the record is held instead,
+		// like any other call the breaker refuses.
 		var agreed bool
+		var refused error
 		tries := 0
 		err := retry.Do(ctx, p.o.VerifyRetry, func(ctx context.Context) error {
 			tries++
 			var err error
-			if agreed, err = p.verify(ctx, rec, sources, got.ext); err != nil && ctx.Err() == nil {
+			agreed, err = p.verify(ctx, rec, sources, got.ext)
+			switch {
+			case errors.Is(err, llm.ErrOpen):
+				refused = err
+				return retry.Permanent(err)
+			case err != nil && ctx.Err() == nil:
 				p.observe(Call{Step: "verify", Outcome: OutcomeVerifyFailed, Err: err, CVE: rec.ID, Attempt: tries})
 			}
 			return err
 		})
 		switch {
+		case refused != nil:
+			// Not wrapped in Permanent: the consumer dead-letters those.
+			return cve.Result{}, false, refused
 		case err != nil && ctx.Err() != nil:
 			return cve.Result{}, false, err
 		case err != nil:

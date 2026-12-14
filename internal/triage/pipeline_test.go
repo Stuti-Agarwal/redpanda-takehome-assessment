@@ -8,12 +8,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"cvetriage/internal/cve"
+	llmpkg "cvetriage/internal/llm"
 	"cvetriage/internal/match"
 	"cvetriage/internal/osv"
 	"cvetriage/internal/reach"
@@ -379,6 +381,29 @@ func TestVerifyRetry(t *testing.T) {
 
 // A result that went to review because verify never ran is stored like any
 // other: when the input is replayed after the outage, the stored hash and
+// A verifier that shares the main model's breaker gets ErrOpen while the
+// breaker is open. Only the consumer's gate probes and closes it, so a
+// verify retry would be refused again: the record is held like any other
+// call refused by the breaker, with no second try and no verify_error.
+func TestVerifyBreakerOpenHoldsRecord(t *testing.T) {
+	llm := goodLLM(0.9, "P2")
+	verifier := &fakeLLM{errs: map[string]error{"verify": fmt.Errorf("model call: %w", llmpkg.ErrOpen)}}
+	var outcomes []string
+	s := setup{llm: llm, verifier: verifier, verify: retry.Policy{Attempts: 3, Base: time.Millisecond, Max: time.Millisecond},
+		observe: func(c Call) {
+			if c.Step == "verify" {
+				outcomes = append(outcomes, c.Outcome)
+			}
+		}}
+	_, _, err := s.pipeline(t).Run(context.Background(), acme)
+	if !errors.Is(err, llmpkg.ErrOpen) || retry.IsPermanent(err) {
+		t.Fatalf("err = %v, want ErrOpen, not permanent (a permanent error is dead-lettered)", err)
+	}
+	if verifier.calls["verify"] != 1 || len(outcomes) != 0 {
+		t.Errorf("verify calls %d, outcomes %v; want 1 call and no verify outcome", verifier.calls["verify"], outcomes)
+	}
+}
+
 // prompt version make the worker skip it, so the sink sees no second write.
 // (The sink keeps one row per CVE and adds history only when the priority or
 // status changes: TestSinkUpsertVersionGuard in internal/store.)

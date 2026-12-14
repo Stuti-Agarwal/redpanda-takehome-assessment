@@ -419,7 +419,7 @@ Limits:
 
 - A repository is affected when its own manifest or image pins an affected version. `DEPENDS_ON` explains why a package is there; it is read for `package-lock.json`, poetry, uv and Go modules only (`yarn.lock` records it but is not read for it; `requirements.txt`, `composer.lock` and `Pipfile.lock` do not say which package needs which).
 - A load deletes the rows of every source its `scan.json` does not list. Load a `scan.json` written by `scan all` from the current config, never one cut down by hand: a source missing from it loses its rows.
-- The workers read the three files at start and again after each graph load; a reload that fails keeps the files read before and logs why. They check the load counter once per poll batch, before the batch's records, one indexed single-row read, so there is no interval to tune: a load takes effect at the next batch, and every record of one batch runs against the same files. The in-memory answers to "same package?" and "breaking change?" are kept across a reload and reused, since neither depends on the graph. The two caches stay unbounded, as before: one entry per package pair asked, until the worker restarts. After a new `make repo-graph`, re-run `graph-load` with the same paths (`make up-offline` does); the workers need no restart.
+- The workers read the three files at start and again after each graph load; a reload that fails keeps the files read before, logs why and counts in `triage_inventory_reload_failures_total` (alert on any increase; it is not retried until the next load), and `triage_inventory_loaded_timestamp_seconds` keeps the time of the files still served. They check the load counter once per poll batch, before the batch's records, one indexed single-row read, so there is no interval to tune: a load takes effect at the next batch, and every record of one batch runs against the same files. The in-memory answers to "same package?" and "breaking change?" are kept across a reload and reused, since neither depends on the graph. The two caches stay unbounded, as before: one entry per package pair asked, until the worker restarts. After a new `make repo-graph`, re-run `graph-load` with the same paths (`make up-offline` does); the workers need no restart.
 
 Capacity:
 
@@ -451,7 +451,7 @@ Capacity:
 |---|---|---|---|
 | `cve.raw` | 12 | compacted | Latest NVD record per CVE. Stamped by the broker (LogAppendTime); that time is the version the results sink guards on |
 | `cve.priority`, `cve.standard` | 3 | 7 days | Work for the model. Three, because the model is the limit, not the broker |
-| `cve.ignored` | 12 | 30 days | Records the rules skipped, for audit |
+| `cve.ignored` | 12 | 30 days | Records the rules skipped, for audit; a record enrichment could not process carries the error in its `enrich-error` header (counted in `enrich_record_errors` on Connect's `/metrics`) |
 | `kev.events` | 12 | compacted | CISA known-exploited entries |
 | `triage.results` | 12 | compacted | Latest result per CVE |
 | `triage.alerts` | 12 | 3 days | A record each time a CVE becomes P1 |

@@ -9,6 +9,7 @@ Notes for the write-up, not the write-up. Facts only. "Measured" means it was ru
 - **Alternative wins when:** the write must be transactional with other state the service owns, or a reader needs to see the row the moment the worker finishes.
 - **Cost of the choice:** the table trails the topic. Two things read that table in the worker and inherit the lag: skip-if-unchanged and the "was it already P1" check. Both fail in the safe direction (an extra model call, a repeated alert).
 - **Where:** `connect/streams/sink_results.yaml` (version guard `WHERE triage.version <= EXCLUDED.version`; a write it skips is logged and counted, see "The version the sink guards on"), `internal/worker/handler.go` (`outputs`), `internal/store/queries.go` (`Prior`). The worker's database role is read-only (`worker_ro`, granted in `db/migrations/0001_init.sql`).
+- **Sources:** Redpanda Connect's `sql_raw` output, `internal/impl/sql/output_sql_raw.go` in the Connect source (main at `ad364c8`, read 13 December 2026); Connect error handling, https://docs.redpanda.com/redpanda-connect/configuration/error_handling (the URL Connect's own source links to).
 
 ## 2. One topic with a label, or a topic per label
 
@@ -19,6 +20,7 @@ Notes for the write-up, not the write-up. Facts only. "Measured" means it was ru
 - **Why not split the output:** every result has the same schema and the same sink. Status and priority are columns.
 - **Each lane has its own worker:** `worker-priority` and `worker-standard` are two deployments of one binary with separate consumer groups, so a backlog in standard does not delay priority. With the bundled CPU model they still share one model server, which serves one call at a time.
 - **Where:** `connect/streams/enrich_route.yaml` (output `switch`), worker topics in `internal/config`.
+- **Sources:** the `switch` output, `internal/impl/pure/output_switch.go` in the benthos source (v4.86.0, the engine under Connect), read 13 December 2026.
 
 ## 3. One model call or several steps
 
@@ -30,6 +32,7 @@ Notes for the write-up, not the write-up. Facts only. "Measured" means it was ru
 - **Multi wins when:** the model is small and the route step can stop early. After the one repair, a single answer whose product survived validation is kept with the rejected fields cleared (evidence guard `cleaned`), as multi mode does; only invalid JSON or a rejected product ends as `extraction_failed`. Before that change a failure in one field cost the whole answer, and a 4B model lost a quarter of the dev rows that way (table below).
 - **Measured (10 December 2026, draft labels, `qwen3.5:4b`, host Ollama):** on 43 dev rows single took 9.0 s and 1.4 calls per CVE, multi 12.0 s and 4.1 calls; extraction fields were level (in inventory 95% both, affected 83% against 88%); exact priority was 46% for single against 58% for multi. On 22 test rows: 10.3 s against 13.3 s, priority 50% against 63%. Not run against a hosted model: there is no key. Full tables under "Prompts, measured on the labelled set". On the dev/test split drawn on 10 December 2026, so not comparable with runs on the current split.
 - **Where:** `internal/triage/pipeline.go` (`Run`, `matchInventory`), `single.go` (`runSingle`, `ask`, `comparePriority`), `route.go`, `extract.go`, `decide.go`, `verify.go`.
+- **Sources:** the measurements in this file; Ollama serves one request per model at a time unless `OLLAMA_NUM_PARALLEL` is raised, https://docs.ollama.com/faq and https://www.glukhov.org/llm-performance/ollama/how-ollama-handles-parallel-requests/.
 
 ## 4. Worker on a topic, or a service called directly
 
@@ -39,6 +42,7 @@ Notes for the write-up, not the write-up. Facts only. "Measured" means it was ru
 - **Why not here:** a triage takes seconds to a minute and several calls. Inside a `branch` that time holds up the Connect pipeline, and retries, repair and confidence branching would have to be written in Bloblang. On a topic, a model outage becomes consumer lag: the breaker closes a gate, the consumer stops polling, nothing is failed or dead-lettered, and work resumes from the committed offset.
 - **Cost:** one more service to run, and results are asynchronous.
 - **Where:** `internal/kafka/consumer.go` (`Gate`, `Down`), `internal/llm/breaker.go`, `cmd/worker/main.go`.
+- **Sources:** the brief, "Put this logic in your service, not in a Connect `branch` processor"; the `branch` processor, `internal/impl/pure/processor_branch.go` in the benthos source (v4.86.0), which runs its child processors on a request built from the message and maps their result back into it, so the message waits for them.
 
 ## 5. Retry invalid output in the service, or dead-letter it
 
@@ -47,6 +51,7 @@ Notes for the write-up, not the write-up. Facts only. "Measured" means it was ru
 - **Alternative wins when:** invalid output is rare and a person or a bigger model handles the dead-letter topic. It keeps the hot path to one call.
 - **Why not here:** small local models fail validation often (see the numbers above). A dead-letter topic that takes a third of the traffic is a second pipeline. And a CVE that is exploited and in the inventory must produce a P1 even when extraction fails; a dead-lettered record produces nothing.
 - **Where:** `internal/triage/extract.go` (repair loop), `validate.go`, `decide.go` (`FallbackPriority`), `internal/kafka/consumer.go` and `dlq.go`.
+- **Sources:** Confluent, "Error handling patterns for Apache Kafka applications", https://www.confluent.io/blog/error-handling-patterns-in-kafka/ (dead-letter and retry patterns); Connect error handling, https://docs.redpanda.com/redpanda-connect/configuration/error_handling, and the `catch` processor and `fallback` and `retry` outputs in the benthos source (`internal/impl/pure/processor_catch.go`, `output_fallback.go`, `output_retry.go`, v4.86.0).
 
 ## 6. Cost control: filter in Connect, batch, or gate on confidence
 
@@ -58,6 +63,7 @@ Notes for the write-up, not the write-up. Facts only. "Measured" means it was ru
 - **Alternative, batching:** several CVEs per prompt. Wins with a hosted model billed per request or with a large context. Not used: one bad item spoils the whole answer, quote validation per item gets harder, and a 4096-token default context (Ollama) does not hold several advisories.
 - **Alternative, gate everything on confidence:** run a cheap model on all records and escalate. Wins when the feed cannot be filtered by rules. Here the inventory is a better filter than any model and costs nothing.
 - **Where:** `connect/streams/enrich_route.yaml`, `internal/triage/confidence.go` (`check`), `pipeline.go` (`Prior` check).
+- **Sources:** FIRST EPSS API, https://api.first.org/epss; CISA KEV data, https://github.com/cisagov/kev-data; Ollama's default context, https://docs.ollama.com/context-length.
 
 ## Confidence: named checks, not a score (11 December 2026)
 
@@ -94,7 +100,7 @@ Same 16 CVEs from the recorded sample, Ollama on the host (Apple silicon, not in
 
 ## Models looked at (10 December 2026)
 
-Searched the Ollama library and Hugging Face on 10 December 2026; every line is from a fetched page, not memory. No choice is made here. IBM models were left out on request. Machine: Apple M4 Pro, 24 GB; the compose Ollama runs CPU-only in a 10 GB VM.
+Searched the Ollama library and Hugging Face on 10 December 2026; every line is from a fetched page, not memory. No choice is made here. IBM models were left out on request. Machine: Apple M4 Pro, 24 GB; the compose Ollama ran CPU-only in a 10 GB VM (the README now asks for 11 GiB).
 
 | Model (tag run) | Base, publisher | Licence | Params | Quant, download | Why on the list | Source |
 |---|---|---|---|---|---|---|
@@ -261,7 +267,7 @@ Ten dev rows, one run each, multi mode, v4 prompts, thinking off, host Ollama, 4
 - The Q8 and the default quant of Qwen3.5-9B gave the same accuracy to within a row; Q8 took twice as long (44 s against 20 s). On this evidence the heavier quant buys nothing here.
 - `nemotron-3-nano:4b` and `gemma4:e2b` are ruled out again: 16% to 25% of first answers valid.
 - Carried forward to three dev repeats and one test run: `nuextract3` and `gemma4:12b`, beside the default. The 27B model was removed from disk after the screen. Results are under "Screen survivors, full runs".
-- **In the compose stack (CPU only, 10 GB VM): not measured for the new models.** Measured earlier for `qwen3.5:4b` on a 6-CPU VM: 40 to 165 s per call, 4 to 9 minutes per CVE (README). `nuextract3` is the same size and should be close (estimate). `gemma4:12b` held 16 GB on the host and its file is 7.7 GB, so it may not load in 10 GB and would be roughly three times slower per token if it did (estimate from parameter count). The 9B and 27B models are slower still or do not fit.
+- **In the compose stack (CPU only; a 10 GB VM then, 11 GiB now): not measured for the new models.** Measured on 10 December 2026 for `qwen3.5:4b`, the default model then, on a 6-CPU VM: 40 to 165 s per call, 4 to 9 minutes per CVE. The README's figures (141 and 283 s per CVE) are for the current default's text-only build. `nuextract3` is the same size and should be close (estimate). `gemma4:12b` held 16 GB on the host and its file is 7.7 GB, so it may not load in the bundled server's 7 GB limit and would be roughly three times slower per token if it did (estimate from parameter count). The 9B and 27B models are slower still or do not fit.
 
 ## Screen survivors, full runs (10 December 2026)
 
@@ -296,7 +302,7 @@ The dev and test figures in this table are on the dev/test split drawn on 10 Dec
 | Route | `qwen3.5:4b` | asset class right on 100% of dev rows | none seen |
 | Extract | `qwen3.5:4b`, v4 prompt | 11 to 13 s per CVE all steps, 4.4 to 9.5 GB; affected 88% / 90%, fixed 93% / 81% (dev / test) | half of first answers need a repair |
 | Extract | `nuextract3:Q4_K_M` | same time; affected 95%, fixed 100% on test | affected 83%, fixed 86% on dev; weak if also used to decide |
-| Extract | `gemma4:12b` | 81% to 100% of first answers valid, fewest repairs | 13 to 16 GB, 14 to 16 s, some non-JSON answers, unlikely to fit the 10 GB compose VM |
+| Extract | `gemma4:12b` | 81% to 100% of first answers valid, fewest repairs | 13 to 16 GB, 14 to 16 s, some non-JSON answers, unlikely to fit the bundled server's 7 GB limit |
 | Decide | generative, same model as extract | acceptable 95% to 97%, writes the rationale | exact 55% to 63%, 1.6 s |
 | Decide | rules only | free, no model, acceptable 90% to 97% | exact 48% to 68%, rationale is a template |
 | Decide | decision model (`d3:2b` smallest) | exact 69% dev, 72% to 81% test, 0.4 s | second model (+3.1 GB), Ollama-only endpoint, no hosted fallback, rationale from code, acceptable 90% on test, criteria written on dev |
@@ -380,7 +386,7 @@ Combined configurations that the numbers above describe, with what each would st
 
 ## The repository check: three rules awaiting the owner's decision
 
-Built as the most cautious version of each. Rule 1 is settled; the others are not.
+Built as the most cautious version of each. Rules 1 and 2 are settled; the others are not.
 
 **1. What "not reachable" does to priority.** Decided: nothing. A scan can be incomplete or out of date, and a remediation deadline can apply whatever the code calls, so when every asset that may be affected was scanned and none calls the vulnerable code, the result keeps its priority and goes to review with a remark that says so. A known-exploited CVE is P1 and published as before. Built first, then dropped: the ceiling one level lower.
 
@@ -391,7 +397,7 @@ Built as the most cautious version of each. Rule 1 is settled; the others are no
 | Lower the ceiling one level (built first) | the scan covers all deployed code and stays current | a stale or partial scan quietly delays a fix that has a deadline |
 | Send to review instead of lowering (chosen) | a person should confirm each "not reachable" | review queue grows with every dependency CVE |
 
-**2. Scanned packages with no vendor (rule "name-only match needs review").** npm and PyPI names carry no publisher, so a package called `server` or `config` matches any CVE whose product is that word. Built: such a match cannot publish on its own; it goes to review, and still alerts at P1.
+**2. Scanned packages with no vendor (rule "name-only match needs review").** npm and PyPI names carry no publisher, so a package called `server` or `config` matches any CVE whose product is that word. Built: such a match cannot publish on its own; it goes to review, and still alerts at P1. Decided: kept as shipped, because publishing on a name alone is the riskier mistake.
 
 | Alternative | Wins when | Cost |
 |---|---|---|
@@ -553,9 +559,11 @@ Found by the demo on Redpanda's repositories: Connect's `internal/rpcplugin/test
 7. **Re-triage of ignored KEV entries.** A recent KEV entry whose record is rejected or has no description gets no triage row and is refetched from NVD every KEV run until it is 14 days old.
 8. **Prompt size.** Ollama's default context without a GPU is 4096 tokens, and Ollama refuses a longer prompt with status 400, which dead-letters the record (3 of 5 on a host left at 4096). Compose sets `OLLAMA_CONTEXT_LENGTH=8192` for the bundled server, and on an Ollama endpoint the worker refuses to start when the server runs the model with less context than `LLM_MIN_CONTEXT` (compose: that same 8192). A server that is not Ollama is not checked (`LLM_MIN_CONTEXT=0`) and needs its own setting.
 
+Sources for this list: NVD's rate limits, https://nvd.nist.gov/developers/start-here; NIST on record CVE growth (April 2026), https://www.nist.gov/news-events/news/2026/04/nist-updates-nvd-operations-address-record-cve-growth; Ollama's context length, https://docs.ollama.com/context-length.
+
 ## Found by the failure drills (10 December 2026)
 
-Run on the compose stack with the workers pointed at the host's Ollama. The drill table is in the README.
+Run on the compose stack with the workers pointed at the host's Ollama. The drill table is in `docs/operations.md`, "Failure drills".
 
 - **A database outage dead-lettered healthy records.** The worker reads Postgres at the start of each record. With Postgres stopped, a new record failed three quick retries and went to `triage.dlq` (dead letters 6 to 8 in 20 s). The worker now waits for the database the way it waits for the model (`cmd/worker/main.go`, the consumer's `Gate` and `Down`).
 - **A 403 from the model endpoint dead-lettered every record.** A proxy that refused the request (Ollama rejects an unknown `Host` header with 403) was classed as a bad request: six records dead-lettered within seconds. 401 and 403 now count as the endpoint being down (`internal/llm/client.go`, `classify`).

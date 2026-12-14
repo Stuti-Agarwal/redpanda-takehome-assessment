@@ -18,6 +18,7 @@ import (
 	"cvetriage/internal/match"
 	"cvetriage/internal/osv"
 	"cvetriage/internal/reach"
+	"cvetriage/internal/retry"
 )
 
 // fakeLLM answers by step, which it recognises from the system prompt. Each
@@ -25,6 +26,7 @@ import (
 type fakeLLM struct {
 	answers map[string][]string
 	errs    map[string]error
+	errsFor map[string]int // when set for a step, its error applies to the first n calls only
 	calls   map[string]int
 	users   []string // every user prompt, in order
 }
@@ -37,7 +39,7 @@ func (f *fakeLLM) Complete(_ context.Context, system, user string, _ []byte) (st
 	n := f.calls[step]
 	f.calls[step]++
 	f.users = append(f.users, user)
-	if err := f.errs[step]; err != nil {
+	if err := f.errs[step]; err != nil && (f.errsFor[step] == 0 || n < f.errsFor[step]) {
 		return "", err
 	}
 	list := f.answers[step]
@@ -142,6 +144,8 @@ type setup struct {
 	assets   []match.Asset // the inventory; nil means the one hand-written asset below
 	graph    Graph
 	mode     string
+	verify   retry.Policy // the verify retry; zero tries once
+	observe  func(Call)
 }
 
 func (s setup) pipeline(t *testing.T) *Pipeline {
@@ -167,6 +171,8 @@ func (s setup) pipeline(t *testing.T) *Pipeline {
 		ReleaseNotes: s.notes != nil,
 		MaxRepairs:   2,
 		Mode:         s.mode,
+		VerifyRetry:  s.verify,
+		Observe:      s.observe,
 		Model:        "test-model",
 		Now:          func() time.Time { return time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC) },
 	})
@@ -345,7 +351,7 @@ func TestVerify(t *testing.T) {
 		"second extraction agrees":    {&fakeLLM{answers: map[string][]string{"verify": {agree}}}, cve.StatusPublished, "", 1},
 		"second extraction disagrees": {&fakeLLM{answers: map[string][]string{"verify": {extractionJSON("Acme Server", 0.9)}}}, cve.StatusReview, "disagreed", 1},
 		"second extraction unusable":  {&fakeLLM{answers: map[string][]string{"verify": {"no idea"}}}, cve.StatusReview, "disagreed", 3},
-		"verify endpoint is down":     {&fakeLLM{errs: map[string]error{"verify": errors.New("connection refused")}}, cve.StatusReview, "did not run", 1},
+		"verify endpoint is down":     {&fakeLLM{errs: map[string]error{"verify": errors.New("connection refused")}}, cve.StatusReview, VerifyError, 1},
 	} {
 		res, skip, err := setup{llm: goodLLM(0.9, "P2"), verifier: c.verifier}.pipeline(t).Run(context.Background(), acme)
 		if err != nil || skip {
@@ -364,6 +370,70 @@ func TestVerify(t *testing.T) {
 		if !slices.Equal(res.FailedChecks, []string{reasonNoAdvisory}) {
 			t.Errorf("%s: failed checks %q", name, res.FailedChecks)
 		}
+	}
+}
+
+// Only the second extraction is tried again when its call fails: the first
+// result is kept and no other step runs twice. Past the cap, or after a 4xx
+// no retry fixes, the result goes to review with verify_error.
+func TestVerifyRetry(t *testing.T) {
+	down := errors.New("connection refused")
+	bad := retry.Permanent(errors.New("model call: status 400: prompt too long"))
+	const failed, exhausted = OutcomeVerifyFailed, OutcomeVerifyExhausted
+	for name, c := range map[string]struct {
+		err      error
+		fails    int // leading verify calls that fail
+		status   cve.Status
+		calls    int
+		outcomes []string
+	}{
+		"fails twice, then agrees": {down, 2, cve.StatusPublished, 3, []string{failed, failed}},
+		"fails past the cap":       {down, 5, cve.StatusReview, 3, []string{failed, failed, failed, exhausted}},
+		"a 4xx is not retried":     {bad, 5, cve.StatusReview, 1, []string{failed, exhausted}},
+	} {
+		llm := goodLLM(0.9, "P2")
+		verifier := &fakeLLM{answers: map[string][]string{"verify": {extractionJSON("Acme Server", 0.9, "5.3.50")}},
+			errs: map[string]error{"verify": c.err}, errsFor: map[string]int{"verify": c.fails}}
+		var seen []string
+		s := setup{llm: llm, verifier: verifier, verify: retry.Policy{Attempts: 3, Base: time.Millisecond, Max: time.Millisecond},
+			observe: func(call Call) {
+				if call.Step == "verify" {
+					seen = append(seen, call.Outcome)
+				}
+			}}
+		res := run(t, s, acme)
+		if res.Status != c.status || strings.HasPrefix(res.ReviewReason, VerifyError+":") != (c.status == cve.StatusReview) {
+			t.Errorf("%s: status %s, review reason %q", name, res.Status, res.ReviewReason)
+		}
+		if verifier.calls["verify"] != c.calls || llm.calls["route"] != 1 || llm.calls["extract"] != 1 || llm.calls["decide"] != 1 {
+			t.Errorf("%s: verify calls %d, want %d; other calls %v, want one each", name, verifier.calls["verify"], c.calls, llm.calls)
+		}
+		if res.Decision.Priority != cve.P2 || res.Extraction.Product != "Acme Server" {
+			t.Errorf("%s: the first result was lost: %+v", name, res.Decision)
+		}
+		if !slices.Equal(seen, c.outcomes) {
+			t.Errorf("%s: verify outcomes %v, want %v", name, seen, c.outcomes)
+		}
+	}
+}
+
+// A result that went to review because verify never ran is stored like any
+// other: when the input is replayed after the outage, the stored hash and
+// prompt version make the worker skip it, so the sink sees no second write.
+// (The sink keeps one row per CVE and adds history only when the priority or
+// status changes: TestSinkUpsertVersionGuard in internal/store.)
+func TestVerifyErrorReplayIsSkipped(t *testing.T) {
+	verifier := &fakeLLM{errs: map[string]error{"verify": errors.New("connection refused")}}
+	policy := retry.Policy{Attempts: 2, Base: time.Millisecond, Max: time.Millisecond}
+	res := run(t, setup{llm: goodLLM(0.9, "P2"), verifier: verifier, verify: policy}, acme)
+	if !strings.HasPrefix(res.ReviewReason, VerifyError+":") {
+		t.Fatalf("review reason %q, want %s", res.ReviewReason, VerifyError)
+	}
+	llm, healthy := goodLLM(0.9, "P2"), &fakeLLM{}
+	seen := fakeSeen{hash: res.InputHash, prompt: res.PromptVersion, priority: string(res.Decision.Priority)}
+	_, skip, err := setup{llm: llm, verifier: healthy, verify: policy, seen: seen}.pipeline(t).Run(context.Background(), acme)
+	if err != nil || !skip || llm.total()+healthy.total() != 0 {
+		t.Errorf("replay: skip=%v err=%v after %d model calls; want a skip with none", skip, err, llm.total()+healthy.total())
 	}
 }
 
@@ -404,7 +474,6 @@ func TestHardRulesBoundTheModel(t *testing.T) {
 
 func TestDecideFallsBackToRules(t *testing.T) {
 	for name, llm := range map[string]*fakeLLM{
-		"model call fails":     {errs: map[string]error{"decide": errors.New("timeout")}},
 		"answer is not JSON":   {answers: map[string][]string{"decide": {"Patch it soon."}}},
 		"priority is not ours": {answers: map[string][]string{"decide": {`{"priority":"critical","rationale":"x","confidence":1}`}}},
 	} {
@@ -473,16 +542,115 @@ func TestExtractedNameDoesNotOverridePublisherMatch(t *testing.T) {
 	}
 }
 
+// openRange is a CVE whose text gives product a range with no upper bound,
+// so judgeHit asks the release notes of the asset's repository, which name
+// the fix in 5.3.8 (TestOpenEndedRange).
+func openRange(rec cve.Record, product string) (cve.Record, *fakeLLM, releasesPage) {
+	said := product + " 5.0.0 and later is affected"
+	rec.Description += " " + said + "."
+	ext := cve.Extraction{Product: product, AttackVector: "network", Confidence: 0.9, AffectedRanges: []cve.Range{{From: "5.0.0"}},
+		Evidence: []cve.Evidence{{Field: "affected_ranges", Quote: said, Source: "nvd"}}}
+	b, _ := json.Marshal(ext)
+	fixed := "Security fix for " + rec.ID + " in the parser"
+	l := &fakeLLM{answers: map[string][]string{"route": {routeVendor}, "extract": {string(b)}, "decide": {decideJSON("P3")},
+		"notes": {notesJSON("fixed", fixed, "5.3.8")}, "fixline": {`{"fixes_itself":"yes"}`}}}
+	return rec, l, releasesPage("Releases github-actions released this 02 Oct 10:12 v5.3.8 Bug fixes " + fixed + ". ")
+}
+
+var goMod = match.Asset{Name: "billing/go.mod:github.com/acme/server@5.3.10", Vendor: "Acme", Product: "Acme Server", Version: "5.3.10",
+	Ecosystem: "go", Package: "github.com/acme/server", Source: "go.mod", Repo: "billing"}
+
+// goNext is a close name of Next.js the model links on quoteGoNext, which
+// linkedAdvisory holds.
+var goNext = match.Asset{Name: "shop/go.mod:github.com/vercel/next@5.3.10", Product: "github.com/vercel/next", Version: "5.3.10",
+	Ecosystem: "go", Package: "github.com/vercel/next", Source: "go.mod", Repo: "shop"}
+
+const quoteGoNext = "The Go module github.com/vercel/next is affected"
+
+func linkedAdvisory() cve.Record {
+	rec := advisoryFor("Next.js")
+	rec.Description += " " + quoteGoNext + "."
+	return rec
+}
+
+// A failed call anywhere in the record is an error, so the worker holds it:
+// a result stored without that answer would be skipped on every replay. An
+// unusable answer is not: the record is stored with the rules' fallback.
 func TestDependencyFailureIsAnError(t *testing.T) {
 	down := errors.New("connection refused")
-	for name, s := range map[string]setup{
-		"kev lookup":   {llm: goodLLM(0.9, "P2"), kev: fakeKEV{err: down}},
-		"route call":   {llm: &fakeLLM{errs: map[string]error{"route": down}}},
-		"extract call": {llm: &fakeLLM{answers: map[string][]string{"route": {routeVendor}}, errs: map[string]error{"extract": down}}},
-	} {
-		if _, _, err := s.pipeline(t).Run(context.Background(), acme); !errors.Is(err, down) {
-			t.Errorf("%s: err = %v, want the dependency's error so the record is retried", name, err)
+	failing := func(l *fakeLLM, step string) *fakeLLM {
+		l.errs = map[string]error{step: down}
+		return l
+	}
+	jinja, ix := lib("pypi", "0.3.5", "0.4.0")
+	notExtracted := goodLLM(0.9, "P2")
+	notExtracted.answers["extract"] = []string{"Sorry, I could not find a product."}
+	unreadable := goodLLM(0.9, "P2")
+	unreadable.answers["decide"] = []string{"Patch it soon."}
+	// A failed release-notes call on an open range, reached from the name
+	// match (judge) and from a close name the model links (linkNames).
+	openFail := func(step string, rec cve.Record, product string, a match.Asset, link string) (setup, cve.Record) {
+		rec, l, page := openRange(rec, product)
+		if link != "" {
+			l.answers["link"] = []string{yes(link)}
 		}
+		return setup{llm: failing(l, step), assets: []match.Asset{a}, notes: page}, rec
+	}
+	notesDown, notesRec := openFail("notes", acme, "Acme Server", goMod, "")
+	lineDown, lineRec := openFail("fixline", acme, "Acme Server", goMod, "")
+	const named = "The Go module github.com/vercel/next is affected"
+	linked := advisoryFor("Next.js")
+	linked.Description += " " + named + "."
+	linkedDown, linkedRec := openFail("notes", linked, "Next.js", match.Asset{Name: "shop/go.mod:github.com/vercel/next@5.3.10",
+		Product: "github.com/vercel/next", Version: "5.3.10", Ecosystem: "go", Package: "github.com/vercel/next", Source: "go.mod", Repo: "shop"}, named)
+	for _, c := range []struct {
+		name string
+		s    setup
+		rec  cve.Record
+		want error
+	}{
+		{"kev lookup", setup{llm: goodLLM(0.9, "P2"), kev: fakeKEV{err: down}}, acme, down},
+		{"route call", setup{llm: &fakeLLM{errs: map[string]error{"route": down}}}, acme, down},
+		{"extract call", setup{llm: &fakeLLM{answers: map[string][]string{"route": {routeVendor}}, errs: map[string]error{"extract": down}}}, acme, down},
+		{"link call", setup{llm: failing(linkLLM("Next.js", ""), "link"), assets: []match.Asset{pkg("npm", "next", "5.3.10")}}, advisoryFor("Next.js"), down},
+		{"release-notes call", setup{llm: failing(goodLLM(0.9, "P2"), "breaking"), assets: []match.Asset{jinja}, vulns: ix, notes: recorded(t, "jinja2_3.1.3")}, other, down},
+		{"release-notes call after a failed extraction", setup{llm: failing(notExtracted, "breaking"), assets: []match.Asset{jinja}, vulns: ix, notes: recorded(t, "jinja2_3.1.3")}, other, down},
+		{"release-notes call on an open range", notesDown, notesRec, down},
+		{"release-notes line check on an open range", lineDown, lineRec, down},
+		{"release-notes call on a linked name's open range", linkedDown, linkedRec, down},
+		{"decide call", setup{llm: failing(goodLLM(0.9, "P2"), "decide")}, acme, down},
+		{"unreadable decide answer", setup{llm: unreadable}, acme, nil},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			res, _, err := c.s.pipeline(t).Run(context.Background(), c.rec)
+			if !errors.Is(err, c.want) {
+				t.Fatalf("err = %v, want %v", err, c.want)
+			}
+			if c.want == nil && res.Decision.DecidedBy != "rules" {
+				t.Errorf("decision %+v, want the rules' fallback", res.Decision)
+			}
+		})
+	}
+}
+
+// A failed release-notes call is not kept: once the model is back, the next
+// run asks again and finds the fix. The asset is a close name the model
+// links, so this also shows linkNames reaches the release notes.
+func TestFailedNotesCallIsNotCached(t *testing.T) {
+	rec, l, page := openRange(linkedAdvisory(), "Next.js")
+	l.answers["link"] = []string{yes(quoteGoNext)}
+	l.errs = map[string]error{"fixline": errors.New("connection refused")}
+	p := setup{llm: l, assets: []match.Asset{goNext}, notes: page}.pipeline(t)
+	if _, _, err := p.Run(context.Background(), rec); err == nil {
+		t.Fatal("Run with the line check down: no error")
+	}
+	l.errs = nil
+	res, _, err := p.Run(context.Background(), rec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a := res.Match.Assets; len(a) != 1 || a[0].LinkedBy != "model" || a[0].NotesFix != "5.3.8" || l.calls["notes"] != 2 || l.calls["fixline"] != 2 {
+		t.Errorf("assets %+v after %d notes and %d line-check calls; want the linked asset fixed in 5.3.8 after 2 of each", a, l.calls["notes"], l.calls["fixline"])
 	}
 }
 
@@ -993,8 +1161,6 @@ func TestOpenEndedRange(t *testing.T) {
 		}
 		return releasesPage(s)
 	}
-	goMod := match.Asset{Name: "billing/go.mod:github.com/acme/server@5.3.10", Vendor: "Acme", Product: "Acme Server", Version: "5.3.10",
-		Ecosystem: "go", Package: "github.com/acme/server", Source: "go.mod", Repo: "billing"}
 	for name, c := range map[string]struct {
 		asset    match.Asset
 		notes    Fetcher

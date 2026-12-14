@@ -1,6 +1,6 @@
 // Bounds: the hard rules as the most and least urgent priority allowed (KEV + in inventory is P1; not in inventory is P4; precondition not met is at most P3; without KEV, P1 needs a call path from our code; template code and dev dependencies at most P2, test folders at most P3). A scan's "not reachable" never lowers them; see notReached.
 // decide: the model proposes a priority and rationale; a proposal outside the bounds is clamped and decided by rules.
-// FallbackPriority decides from rules alone when the model call fails; the result records decided_by.
+// FallbackPriority decides from rules alone when the model's answer is unusable; the result records decided_by.
 
 package triage
 
@@ -182,9 +182,10 @@ type decideAnswer struct {
 }
 
 // decide asks the model for a priority and a rationale and clamps the
-// priority to the rule bounds. If the call fails or the answer is unusable,
-// the rules decide alone, so a result is always produced.
-func (p *Pipeline) decide(ctx context.Context, rec cve.Record, ext cve.Extraction, m cve.Match, rem *cve.Remediation, f Facts) cve.Decision {
+// priority to the rule bounds. If the answer is unusable, the rules decide
+// alone. A failed model call is returned as the error, with that same rules
+// decision, so the worker holds the record instead of storing it.
+func (p *Pipeline) decide(ctx context.Context, rec cve.Record, ext cve.Extraction, m cve.Match, rem *cve.Remediation, f Facts) (cve.Decision, error) {
 	fallback := cve.Decision{
 		Priority:  FallbackPriority(f),
 		Rationale: "Decided by rules: the model did not return a usable decision.",
@@ -196,34 +197,34 @@ func (p *Pipeline) decide(ctx context.Context, rec cve.Record, ext cve.Extractio
 		proposed, err := p.o.Decide(ctx, user, f)
 		p.observe(Call{Step: "decide", Outcome: OutcomeCalled, Duration: p.o.Now().Sub(start), Err: err})
 		if err != nil || proposed.Clamp(cve.P1, cve.P4) != proposed {
-			return fallback
+			return fallback, nil
 		}
-		return cve.Decision{Priority: proposed.Clamp(Bounds(f)), Rationale: factsRationale(m, rem, f), DecidedBy: "classifier"}
+		return cve.Decision{Priority: proposed.Clamp(Bounds(f)), Rationale: factsRationale(m, rem, f), DecidedBy: "classifier"}, nil
 	}
 	raw, err := p.call(ctx, p.d.LLM, "decide", system, user, schema)
 	if err != nil {
-		return fallback
+		return fallback, err
 	}
 	ans, err := ParseJSON[decideAnswer](raw)
 	if err != nil {
 		p.observe(Call{Step: "decide", Outcome: OutcomeInvalidJSON})
-		return fallback
+		return fallback, nil
 	}
 	proposed, err := cve.ParsePriority(ans.Priority)
 	if err != nil {
 		p.observe(Call{Step: "decide", Outcome: OutcomeInvalidFields})
-		return fallback
+		return fallback, nil
 	}
 	if bounded := proposed.Clamp(Bounds(f)); bounded != proposed {
 		// The model's rationale argues for a priority that is not the one
 		// published, so it is not shown (as in single mode).
-		return cve.Decision{Priority: bounded, DecidedBy: "rules", Rationale: rulesRationale(proposed, bounded)}
+		return cve.Decision{Priority: bounded, DecidedBy: "rules", Rationale: rulesRationale(proposed, bounded)}, nil
 	}
 	return cve.Decision{
 		Priority:  proposed,
 		Rationale: truncate(strings.TrimSpace(ans.Rationale), maxRationale),
 		DecidedBy: "model",
-	}
+	}, nil
 }
 
 // rulesRationale is the rationale of a decision the rules took over from
@@ -254,7 +255,7 @@ func factsRationale(m cve.Match, rem *cve.Remediation, f Facts) string {
 
 // Redecide runs only the decide step again on a stored result, so different
 // deciders can be compared on the same extraction. The evaluation uses it;
-// the worker does not.
+// the worker does not. On a failed call it returns the rules' decision.
 func (p *Pipeline) Redecide(ctx context.Context, rec cve.Record, res cve.Result) cve.Decision {
 	f := Facts{KEV: res.Signals.KEV, InInventory: res.Match.InInventory, EPSS: rec.Signals.EPSS, CVSS: rec.Signals.CVSSScore,
 		Affected: cve.Unknown, Precondition: cve.Unknown}
@@ -262,5 +263,6 @@ func (p *Pipeline) Redecide(ctx context.Context, rec cve.Record, res cve.Result)
 		f.Affected, f.Precondition, f.Reachable = res.Match.Affected, res.Match.PreconditionMet, res.Match.Reachable
 		f.Class = classOf(res.Match.Assets)
 	}
-	return p.decide(ctx, rec, res.Extraction, res.Match, res.Remediation, f)
+	d, _ := p.decide(ctx, rec, res.Extraction, res.Match, res.Remediation, f)
+	return d
 }

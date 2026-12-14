@@ -92,8 +92,8 @@ func TestFixLineCheck(t *testing.T) {
 		llm := &fakeLLM{answers: map[string][]string{"notes": {c.notes}, "fixline": {c.line}}, errs: map[string]error{"fixline": c.err}}
 		p := New(Deps{LLM: llm, Fetcher: page, Vulns: osv.NewIndex([]osv.Vuln{{Repo: "r", Source: "s", Package: "keycloak", CVEs: []string{c.cve}, Repository: repo}})},
 			Options{ReleaseNotes: true})
-		got, why := p.FixFromNotes(context.Background(), c.cve, cve.AssetHit{Package: "keycloak", Ecosystem: "maven", Repo: "r", Source: "s"})
-		if strings.Join(got, ",") != c.fixes || !strings.Contains(why, c.why) || (c.why == "") != (why == "") || llm.calls["fixline"] != 1 {
+		got, why, err := p.FixFromNotes(context.Background(), c.cve, cve.AssetHit{Package: "keycloak", Ecosystem: "maven", Repo: "r", Source: "s"})
+		if (err != nil) != (c.err != nil) || strings.Join(got, ",") != c.fixes || !strings.Contains(why, c.why) || (c.why == "") != (why == "") || llm.calls["fixline"] != 1 {
 			t.Errorf("%s: got %q, %q after %d line checks; want %q, %q", name, got, why, llm.calls["fixline"], c.fixes, c.why)
 		}
 		prompt := llm.users[len(llm.users)-1]

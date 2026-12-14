@@ -49,6 +49,9 @@ x-worker-env: &worker-env
   LLM_MAX_CONCURRENCY: ${LLM_MAX_CONCURRENCY:-1}
   # The server queue is 2 deep (two workers x 1) and the slowest CPU call measured was 165 s: 2 x 165 s.
   LLM_TIMEOUT: ${LLM_TIMEOUT:-330s}
+  # Empty: the worker derives them from RETRY_ATTEMPTS and BREAKER_COOLDOWN (internal/config, LoadWorker).
+  VERIFY_RETRY_MAX: ${VERIFY_RETRY_MAX:-}
+  VERIFY_RETRY_BACKOFF: ${VERIFY_RETRY_BACKOFF:-}
   # Two pages must fit the 8192-token context: (8192 - 1024 answer - 886 rest of prompt - 1041 repair) / 2 pages x 2.79 chars/token (densest page measured) = 7311, rounded down.
   FETCH_MAX_CHARS: ${FETCH_MAX_CHARS:-7300}
   LOG_LEVEL: ${LOG_LEVEL:-info}

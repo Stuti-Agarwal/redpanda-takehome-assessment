@@ -81,6 +81,7 @@ type Worker struct {
 	MinContext    int
 	Fetch         Fetch
 	Retry         Retry
+	VerifyRetry   Retry  // tries of a failed second extraction before review
 	Mode          string // "multi" (route, extract, decide) or "single" (one call)
 	DSN           string
 	InventoryPath string
@@ -193,6 +194,16 @@ func LoadWorker(getenv func(string) string) (Worker, error) {
 		FixRepo:           e.str("FIX_REPO", ""),
 		GitHubToken:       e.str("GITHUB_TOKEN", ""),
 	}
+	// The verify retry defaults come from settings the worker already has:
+	// as many tries as any record gets per round (RETRY_ATTEMPTS), and a
+	// first delay of one breaker cooldown (BREAKER_COOLDOWN), the time the
+	// worker already gives a failed model before asking it again. Each delay
+	// doubles up to RETRY_MAX, with full jitter as every retry here.
+	w.VerifyRetry = Retry{
+		Attempts: e.integer("VERIFY_RETRY_MAX", w.Retry.Attempts),
+		Base:     e.duration("VERIFY_RETRY_BACKOFF", w.BreakerCooldown),
+		Max:      w.Retry.Max,
+	}
 	// "omit" sends no reasoning_effort at all: an unset variable means the
 	// default, so leaving it out needs a word of its own.
 	if w.LLM.ReasoningEffort == "omit" {
@@ -231,7 +242,7 @@ func (w Worker) validate() []error {
 		errs = append(errs, errors.New("KAFKA_SASL_USER and KAFKA_SASL_PASSWORD must be set together"))
 	}
 	for name, n := range map[string]int{
-		"RETRY_ATTEMPTS": w.Retry.Attempts, "BREAKER_FAILURES": w.BreakerFailures,
+		"RETRY_ATTEMPTS": w.Retry.Attempts, "BREAKER_FAILURES": w.BreakerFailures, "VERIFY_RETRY_MAX": w.VerifyRetry.Attempts,
 		"FETCH_MAX_REFS": w.Fetch.MaxRefs, "FETCH_MAX_CHARS": w.Fetch.MaxChars, "LLM_MAX_TOKENS": w.LLM.MaxTokens,
 		"LLM_MAX_CONCURRENCY": w.LLM.MaxConcurrency,
 	} {

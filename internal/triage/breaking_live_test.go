@@ -58,7 +58,7 @@ func TestBreakingLiveReleasePages(t *testing.T) {
 			llm := &fakeLLM{answers: map[string][]string{"breaking": {`{"breaking":"unclear","quotes":[],"must_change":""}`}}}
 			p := New(Deps{LLM: llm, Fetcher: f, Vulns: osv.NewIndex([]osv.Vuln{{Repo: "eval", Source: "eval", Package: row.Package, CVEs: []string{"CVE-0000-0000"}, Repository: row.Repository}})},
 				Options{ReleaseNotes: true})
-			got := p.Breaking(context.Background(), "CVE-0000-0000", cve.AssetHit{Package: row.Package, Ecosystem: row.Ecosystem, Version: row.From, Repo: "eval", Source: "eval"}, to)
+			got, _ := p.Breaking(context.Background(), "CVE-0000-0000", cve.AssetHit{Package: row.Package, Ecosystem: row.Ecosystem, Version: row.From, Repo: "eval", Source: "eval"}, to)
 			t.Logf("%s %s to %s: %s, %v", row.Package, row.From, to, got.Breaking, got.BreakingReasons)
 			if (llm.calls["breaking"] == 1) != c.read {
 				t.Errorf("%s %s: model asked %d times, want a page read: %v", row.Package, to, llm.calls["breaking"], c.read)

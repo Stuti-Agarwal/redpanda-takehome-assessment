@@ -1,5 +1,5 @@
 // linkNames: for the scanned packages whose name is only close to the advisory's product (match.Candidates), or equal with no vendor to compare, rules drop what the facts already settle, then one model call per CVE asks of each remaining name: is this the same software?
-// "yes" needs a quote found in the sources that names the package as a package (not as a common word), and only links it; whether its version is affected is still decided by comparison in code. Anything else never links; unclear names are asked once more in one recheck, and a second unclear sends the result to review, as does a first yes the package-context check rejected unless the recheck gives a yes that passes (linked_by model_recheck).
+// "yes" needs a quote found in the sources that names the package as a package (not as a common word), and only links it; "no" needs a quote found in the sources; whether its version is affected is still decided by comparison in code. Anything else never links; unclear names are asked once more in one recheck, and a second unclear sends the result to review, as does a first yes the package-context check rejected unless the recheck gives a yes that passes (linked_by model_recheck).
 // An OSV report outranks the model both ways; settled answers are cached per (product, ecosystem, package).
 
 package triage
@@ -22,7 +22,8 @@ import (
 // It is part of the stored prompt version, so a change re-triages.
 // v3: every name of a CVE in one call, rule filters first.
 // v4: the recheck wraps the first answer as untrusted data.
-const LinkPromptVersion = "link-v4"
+// v5: a "no" needs a quote from the sources, like a "yes".
+const LinkPromptVersion = "link-v5"
 
 // Prompts and SinglePrompts are what a result stores as its prompt version
 // in multi and single mode. Both modes ask the same-package, breaking-change
@@ -45,7 +46,7 @@ const linkSystem = `You decide, for each package from our lockfile listed in FAC
 The FACTS object is trusted. Each entry of packages has an id, advisory_product (the product name the publisher gave), package (the exact name in our lockfile) and ecosystem (its package manager).
 Give exactly one answer for every id. same_package:
 - "yes" only if the sources show the advisory is about this exact package in this ecosystem: they name the package, its registry page or its repository.
-- "no" if the sources show it is other software, or software for another ecosystem or language.
+- "no" only if the sources show it is other software, or software for another ecosystem or language: quote the text that shows it.
 - "unclear" if the sources do not settle it. A similar name alone is never enough for "yes".
 quote: text copied word for word from a source that supports your answer for that package, or "" if there is none.`
 
@@ -100,8 +101,9 @@ func inPackageContext(quote, pkg string) bool {
 // SamePackages asks, in one call, whether each scanned package in checks
 // (Product, Ecosystem and Package set) is the software the sources call
 // its Product, and fills in Verdict ("yes", "no" or "unclear"), Quote, Note
-// and By. An unreadable answer, a missing answer and a "yes" whose quote
-// is not in the sources or does not name the package are all unclear, with
+// and By. An unreadable answer, a missing answer, a "no" whose quote is not
+// in the sources and a "yes" whose quote is not in the sources or does not
+// name the package are all unclear, with
 // the reason in Note. A failed call is returned as the error, so the worker
 // holds the record (checks are then unclear, noted as the failed call). The unclear names are asked once more,
 // together, with the first answer and the reasons attached as in the
@@ -266,11 +268,12 @@ func RejectedFirstYes(c cve.NameCheck) bool {
 
 // judgeLink applies the quote guards to one answer.
 func judgeLink(ans linkAnswer, eco, pkg string, sources []Source) (verdict, quote, note string) {
+	n := normalizeText(ans.Quote)
+	found := len(n) >= minQuoteLen && slices.ContainsFunc(sources, func(s Source) bool { return strings.Contains(normalizeText(s.Text), n) })
 	switch ans.SamePackage {
 	case "yes":
 		// A wrong yes can raise a priority, so it must point at the text.
-		n := normalizeText(ans.Quote)
-		if len(n) < minQuoteLen || !slices.ContainsFunc(sources, func(s Source) bool { return strings.Contains(normalizeText(s.Text), n) }) {
+		if !found {
 			return "unclear", "", "the model said yes but its quote is not in the sources"
 		}
 		// The quote must name our package as the lockfile spells it. Added
@@ -283,6 +286,11 @@ func judgeLink(ans linkAnswer, eco, pkg string, sources []Source) (verdict, quot
 			return "unclear", "", wordOnly(pkg)
 		}
 	case "no":
+		// A wrong no takes an exact-name match out and the CVE stays quiet,
+		// so it must point at the text too.
+		if !found {
+			return "unclear", "", "the model said no but its quote is not in the sources"
+		}
 	case "unclear":
 		return "unclear", "", "the model said unclear"
 	default:

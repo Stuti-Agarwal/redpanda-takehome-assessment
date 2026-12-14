@@ -45,7 +45,44 @@ type Deps struct {
 }
 
 // Cache holds the same-package, breaking-change and release-notes fix answers.
-type Cache struct{ links, breaks, notes sync.Map }
+type Cache struct{ links, breaks, notes memo }
+
+// maxMemo caps each answer cache. An answer is at most one model reply,
+// LLM_MAX_TOKENS (1,024) tokens at about 4 bytes each, so 4 KiB, and the
+// three full caches hold about 12 MiB, under 3% of the worker's GOMEMLIMIT
+// (460 MiB).
+// shortcut: past the cap an arbitrary answer is dropped and its question is
+// asked again; move the caches to Postgres before a second replica.
+const maxMemo = 1024
+
+// memo is a map safe for concurrent use that drops an arbitrary entry when a
+// new key would pass maxMemo. A dropped answer only costs a model call.
+type memo struct {
+	mu sync.Mutex
+	m  map[string]any
+}
+
+func (c *memo) Load(key string) (any, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	v, ok := c.m[key]
+	return v, ok
+}
+
+func (c *memo) Store(key string, v any) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.m == nil {
+		c.m = map[string]any{}
+	}
+	if _, ok := c.m[key]; !ok && len(c.m) >= maxMemo {
+		for k := range c.m { // map order is unspecified: an arbitrary entry goes
+			delete(c.m, k)
+			break
+		}
+	}
+	c.m[key] = v
+}
 
 // Options are the tunable parts of the pipeline.
 type Options struct {
@@ -109,11 +146,11 @@ type Pipeline struct {
 	d Deps
 	o Options
 	// links caches same-package answers; see SamePackages.
-	links *sync.Map
+	links *memo
 	// breaks caches breaking-change answers; see Breaking.
-	breaks *sync.Map
+	breaks *memo
 	// notes caches release-notes fix answers; see FixFromNotes.
-	notes *sync.Map
+	notes *memo
 }
 
 // New returns a Pipeline.

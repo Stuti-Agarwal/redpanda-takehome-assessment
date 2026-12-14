@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -1398,5 +1399,28 @@ func TestMarkRepoOrg(t *testing.T) {
 	}
 	if want := []string{cve.EvidenceRepoOrg, "", "", cve.EvidenceNVDTag, "", "", ""}; !slices.Equal(got, want) {
 		t.Errorf("evidence %q, want %q", got, want)
+	}
+}
+
+// An answer cache never holds more than maxMemo answers, however many
+// distinct questions a long-running worker is asked, and a stored answer
+// for a key already held replaces it without dropping another.
+func TestMemoIsBounded(t *testing.T) {
+	var c memo
+	for i := range 2 * maxMemo {
+		c.Store(strconv.Itoa(i), i)
+	}
+	if n := len(c.m); n != maxMemo {
+		t.Fatalf("memo holds %d answers, want %d", n, maxMemo)
+	}
+	if _, ok := c.Load(strconv.Itoa(2*maxMemo - 1)); !ok {
+		t.Error("the newest answer was dropped")
+	}
+	for k := range c.m {
+		c.Store(k, "again")
+		break
+	}
+	if n := len(c.m); n != maxMemo {
+		t.Errorf("replacing a held key changed the size to %d", n)
 	}
 }

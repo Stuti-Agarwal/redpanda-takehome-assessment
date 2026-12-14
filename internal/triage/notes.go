@@ -175,7 +175,6 @@ func (p *Pipeline) FixFromNotes(ctx context.Context, cveID string, a cve.AssetHi
 	}
 	// A page that names the CVE in no release is not kept: it may predate
 	// the fixing release, and within FETCH_CACHE_TTL it is not refetched.
-	// shortcut: kept in this process and never emptied, like the breaking answers.
 	if len(r.fixes) > 0 {
 		p.notes.Store(key, r)
 	}

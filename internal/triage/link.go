@@ -200,7 +200,6 @@ func (p *Pipeline) SamePackages(ctx context.Context, checks []cve.NameCheck, sou
 	}
 	for _, i := range ask {
 		if c := checks[i]; c.Verdict != "unclear" {
-			// shortcut: the cache lives in this process and is never emptied; move it to Postgres when the workers restart often or the pairs run past tens of thousands.
 			p.links.Store(linkKey(c), c)
 		}
 	}

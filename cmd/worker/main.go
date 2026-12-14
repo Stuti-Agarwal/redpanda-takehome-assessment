@@ -248,9 +248,9 @@ func run(ctx context.Context, getenv func(string) string) error {
 	}
 	g, ctx := errgroup.WithContext(ctx)
 	g.Go(func() error { return consumer.Run(ctx) })
-	g.Go(func() error { handler.LogSummary(ctx); return nil })
 	g.Go(func() error {
 		return ops.ListenAndServe(ctx, cfg.OpsAddr, ops.Handler(prometheus.DefaultGatherer, ready, cfg.Pprof))
 	})
+	g.Go(func() error { handler.LogSummary(ctx); return nil })
 	return g.Wait()
 }

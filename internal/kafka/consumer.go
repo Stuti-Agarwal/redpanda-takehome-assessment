@@ -54,13 +54,6 @@ type Consumer struct {
 	// far. The returned error, err with Down's reason, is what is logged and
 	// put on a dead-letter record.
 	Down func(ctx context.Context, err error, attempts int) (bool, error)
-	// BeforeBatch, when set, is called once per poll, before any of its
-	// records is handled and after every record of the poll before has
-	// finished, so whatever it changes holds for one whole batch.
-	BeforeBatch func(ctx context.Context)
-	// Observe, when set, is told the outcome of each record and how long
-	// it took, so this package needs no metrics library.
-	Observe func(outcome string, took time.Duration)
 	// Oldest, when set, is told the timestamp of the oldest record that
 	// was fetched and is not finished yet, or the zero time when none is,
 	// each time that changes. Its age is how long the lane has been behind.
@@ -68,40 +61,16 @@ type Consumer struct {
 	// until the next poll, so the age can read low by up to one batch; good
 	// enough against a threshold of a day, use the group lag if it is not.
 	Oldest func(ts time.Time)
-	Log    *slog.Logger
-
-	mu    sync.Mutex                   // guards heads
-	heads map[topicPartition]time.Time // timestamp of the record each partition is on
-}
-
-type topicPartition struct {
-	topic     string
-	partition int32
-}
-
-// head records ts as the timestamp of the record p is on; the zero time
-// means p has none. It reports the oldest head to Oldest.
-func (c *Consumer) head(p topicPartition, ts time.Time) {
-	if c.Oldest == nil {
-		return
-	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.heads == nil {
-		c.heads = map[topicPartition]time.Time{}
-	}
-	if ts.IsZero() {
-		delete(c.heads, p)
-	} else {
-		c.heads[p] = ts
-	}
-	var oldest time.Time
-	for _, t := range c.heads {
-		if oldest.IsZero() || t.Before(oldest) {
-			oldest = t
-		}
-	}
-	c.Oldest(oldest)
+	mu     sync.Mutex                   // guards heads
+	heads  map[topicPartition]time.Time // timestamp of the record each partition is on
+	// BeforeBatch, when set, is called once per poll, before any of its
+	// records is handled and after every record of the poll before has
+	// finished, so whatever it changes holds for one whole batch.
+	BeforeBatch func(ctx context.Context)
+	// Observe, when set, is told the outcome of each record and how long
+	// it took, so this package needs no metrics library.
+	Observe func(outcome string, took time.Duration)
+	Log     *slog.Logger
 }
 
 // Run processes records until ctx is cancelled (returns nil) or a broker
@@ -250,4 +219,34 @@ func (c *Consumer) processPartition(ctx context.Context, recs []*kgo.Record) err
 		}
 	}
 	return nil
+}
+
+type topicPartition struct {
+	topic     string
+	partition int32
+}
+
+// head records ts as the timestamp of the record p is on; the zero time
+// means p has none. It reports the oldest head to Oldest.
+func (c *Consumer) head(p topicPartition, ts time.Time) {
+	if c.Oldest == nil {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.heads == nil {
+		c.heads = map[topicPartition]time.Time{}
+	}
+	if ts.IsZero() {
+		delete(c.heads, p)
+	} else {
+		c.heads[p] = ts
+	}
+	var oldest time.Time
+	for _, t := range c.heads {
+		if oldest.IsZero() || t.Before(oldest) {
+			oldest = t
+		}
+	}
+	c.Oldest(oldest)
 }

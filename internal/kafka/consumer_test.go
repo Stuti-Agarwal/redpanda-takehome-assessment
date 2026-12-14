@@ -449,6 +449,56 @@ func TestFailedAlertIsSentOnReplay(t *testing.T) {
 	}
 }
 
+// Oldest reports the oldest record in hand across partitions, moves on as
+// records finish, and reports the zero time once none is left.
+func TestOldestIsTheOldestUnfinishedRecord(t *testing.T) {
+	base := time.Unix(1_765_000_000, 0)
+	at := func(r *kgo.Record, sec int) *kgo.Record {
+		r.Timestamp = base.Add(time.Duration(sec) * time.Second)
+		return r
+	}
+	var (
+		mu         sync.Mutex
+		oldest     time.Time
+		seen       = map[int64]time.Time{}
+		in, looked sync.WaitGroup
+	)
+	in.Add(2)
+	looked.Add(2)
+	handle := func(ctx context.Context, r *kgo.Record) ([]*kgo.Record, error) {
+		look := func() {
+			mu.Lock()
+			seen[r.Offset] = oldest
+			mu.Unlock()
+		}
+		if r.Offset == 6 {
+			look()
+			return result(ctx, r)
+		}
+		// The first poll's two records wait for each other before they look
+		// and again after, so both partitions are in hand when they look.
+		in.Done()
+		in.Wait()
+		look()
+		looked.Done()
+		looked.Wait()
+		return result(ctx, r)
+	}
+	c, run := start(t, handle, fetch(at(rec(0, 5), 2), at(rec(1, 9), 1)), fetch(at(rec(0, 6), 3)))
+	c.Oldest = func(ts time.Time) {
+		mu.Lock()
+		oldest = ts
+		mu.Unlock()
+	}
+	if _, err := run(); err != nil {
+		t.Fatal(err)
+	}
+	want := map[int64]time.Time{5: base.Add(time.Second), 9: base.Add(time.Second), 6: base.Add(3 * time.Second)}
+	if fmt.Sprint(seen) != fmt.Sprint(want) || !oldest.IsZero() {
+		t.Errorf("oldest while handling: %v, want %v; after the run: %v, want zero", seen, want, oldest)
+	}
+}
+
 // BeforeBatch runs once per poll, before that poll's records and after
 // every record of the poll before has finished.
 func TestBeforeBatchRunsOncePerPoll(t *testing.T) {
@@ -471,47 +521,5 @@ func TestBeforeBatchRunsOncePerPoll(t *testing.T) {
 	// Three records of two events each between the two batches.
 	if fmt.Sprint(at) != "[0 7]" || len(fake.events) != 10 {
 		t.Errorf("events: %v", fake.events)
-	}
-}
-
-// Oldest reports the oldest record in hand across partitions, moves on as
-// records finish, and reports the zero time once none is left.
-func TestOldestIsTheOldestUnfinishedRecord(t *testing.T) {
-	base := time.Unix(1_765_000_000, 0)
-	at := func(r *kgo.Record, sec int) *kgo.Record {
-		r.Timestamp = base.Add(time.Duration(sec) * time.Second)
-		return r
-	}
-	var (
-		mu     sync.Mutex
-		oldest time.Time
-		seen   = map[int64]time.Time{}
-		both   sync.WaitGroup
-	)
-	both.Add(2)
-	handle := func(ctx context.Context, in *kgo.Record) ([]*kgo.Record, error) {
-		if in.Offset != 6 {
-			// The first poll's two records wait for each other, so both
-			// partitions are in hand when they look.
-			both.Done()
-			both.Wait()
-		}
-		mu.Lock()
-		seen[in.Offset] = oldest
-		mu.Unlock()
-		return result(ctx, in)
-	}
-	c, run := start(t, handle, fetch(at(rec(0, 5), 2), at(rec(1, 9), 1)), fetch(at(rec(0, 6), 3)))
-	c.Oldest = func(ts time.Time) {
-		mu.Lock()
-		oldest = ts
-		mu.Unlock()
-	}
-	if _, err := run(); err != nil {
-		t.Fatal(err)
-	}
-	want := map[int64]time.Time{5: base.Add(time.Second), 9: base.Add(time.Second), 6: base.Add(3 * time.Second)}
-	if fmt.Sprint(seen) != fmt.Sprint(want) || !oldest.IsZero() {
-		t.Errorf("oldest while handling: %v, want %v; after the run: %v, want zero", seen, want, oldest)
 	}
 }

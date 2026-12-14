@@ -1280,3 +1280,16 @@ func TestExtractKeepsTheMostBackedAttempt(t *testing.T) {
 		t.Errorf("kept claimed %d backed %d, fixed %v; want the attempt that backs 2", got.claimed, got.backed, got.ext.FixedVersions)
 	}
 }
+
+// The publisher's product list stops at the first 10 entries; it used to
+// skip only the 11th and list every one after it.
+func TestPublisherProductsStopsAtTen(t *testing.T) {
+	var rec cve.Record
+	for i := range 12 {
+		rec.Affected = append(rec.Affected, cve.Affected{Vendor: "acme", Product: fmt.Sprintf("p%d", i)})
+	}
+	got := publisherProducts(rec)
+	if n := strings.Count(got, "\n") + 1; n != 10 || strings.Contains(got, "p11") {
+		t.Errorf("listed %d products:\n%s\nwant p0 to p9", n, got)
+	}
+}

@@ -641,7 +641,12 @@ func (p *Pipeline) lookupHits(rec cve.Record) []cve.AssetHit {
 func publisherProducts(rec cve.Record) string {
 	var b strings.Builder
 	for i, a := range rec.Affected {
-		if i == 10 || a.Product == "" || a.Product == "n/a" {
+		// shortcut: only the first 10 entries are listed, to keep a long
+		// affected list from crowding the advisory text; measure before raising it.
+		if i == 10 {
+			break
+		}
+		if a.Product == "" || a.Product == "n/a" {
 			continue
 		}
 		fmt.Fprintf(&b, "vendor: %s; product: %s\n", a.Vendor, a.Product)

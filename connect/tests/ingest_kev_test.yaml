@@ -1,0 +1,13 @@
+# Connect unit test for the failure path of ingest_kev: a failed fetch must write nothing, so no
+# errored record reaches the kev table or kev.events. The http call is mocked to fail.
+# Run with `connect test` (see `make test-connect`); no network is used.
+
+tests:
+  - name: a failed KEV fetch produces no output
+    target_processors: '../streams/ingest_kev.yaml#/pipeline/processors'
+    mocks:
+      /pipeline/processors/0/try/0:
+        mapping: 'root = throw("connection refused")'
+    input_batch:
+      - content: '{}'
+    output_batches: []

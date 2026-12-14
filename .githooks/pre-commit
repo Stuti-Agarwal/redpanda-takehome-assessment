@@ -4,6 +4,8 @@
 # shortcut: it checks the files on disk, not the staged copy, so a partly staged file is checked whole; check a copy of the index if partial staging becomes common.
 set -eu
 cd "$(git rev-parse --show-toplevel)"
+# The copy make tools builds, if any, before one on PATH, as in the Makefile.
+PATH="$PWD/bin:$PATH"
 files=$(git diff --cached --name-only --diff-filter=ACMR -- '*.go')
 [ -n "$files" ] || exit 0
 make -s golangci-version

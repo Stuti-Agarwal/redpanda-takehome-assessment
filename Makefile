@@ -1,4 +1,4 @@
-# Short aliases: up, up-offline, down, logs and ps for the compose stack; inventory and repo-check for the repository scan; test (Go and Connect unit tests) and lint (gofmt, go vet, golangci-lint, connect lint).
+# Short aliases: up, up-offline, down, logs and ps for the compose stack; inventory and repo-check for the repository scan; test (Go and Connect unit tests) and lint (gofmt, go vet, golangci-lint, connect lint); tools builds the pinned golangci-lint into ./bin.
 # Every target is a thin wrapper over one command so the README can show either form.
 # No build logic lives here that CI does not also run.
 
@@ -16,7 +16,7 @@ SCAN = go run ./cmd/scan
 # The image `make repo-check` scans. It must already be in the local Docker daemon; nothing is pulled for you.
 IMAGE ?= alpine:3.14.0
 
-.PHONY: up up-offline down clean logs ps migrate migrate-status test test-go test-connect lint golangci-version hooks replay-dlq inventory repo-check repo-graph model-text
+.PHONY: up up-offline down clean logs ps migrate migrate-status test test-go test-connect lint golangci-version tools hooks replay-dlq inventory repo-check repo-graph model-text
 
 # Builds the image and starts everything. The first start downloads the model (about 6.6 GB).
 # It first stops if Docker has less memory than the services' caps add up to (scripts/preflight.sh).
@@ -84,13 +84,20 @@ test-connect: inventory
 
 # The one place the golangci-lint version is set for local runs; ci.yml installs the same version by checksum.
 GOLANGCI_LINT_VERSION = 2.16.0
+# The copy make tools builds in ./bin (gitignored), if there is one, else the one on PATH.
+GOLANGCI_LINT = $(or $(wildcard $(CURDIR)/bin/golangci-lint),golangci-lint)
+# Downloads golangci-lint through the Go module proxy and builds it into ./bin; nothing is installed outside the repository.
+tools:
+	GOBIN=$(CURDIR)/bin go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v$(GOLANGCI_LINT_VERSION)
+
+# A release binary prints "has version 2.16.0", a go install build "has version v2.16.0".
 golangci-version:
-	@golangci-lint version 2>/dev/null | grep -q "has version $(GOLANGCI_LINT_VERSION) " || { echo "make lint needs golangci-lint v$(GOLANGCI_LINT_VERSION) on PATH (the version CI pins); install it with: go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v$(GOLANGCI_LINT_VERSION)"; exit 1; }
+	@$(GOLANGCI_LINT) version 2>/dev/null | grep -qE "has version v?$(GOLANGCI_LINT_VERSION) " || { echo "make lint needs golangci-lint v$(GOLANGCI_LINT_VERSION), the version CI pins. Run make tools to build it into ./bin (go install, which downloads it through the Go module proxy)."; exit 1; }
 
 lint: inventory golangci-version
 	@test -z "$$(gofmt -l .)" || (gofmt -l . && exit 1)
 	go vet ./...
-	golangci-lint run ./...
+	$(GOLANGCI_LINT) run ./...
 	$(CONNECT) lint --deprecated -r /c/resources.yaml '/c/streams/*.yaml' /c/offline/ingest_nvd.yaml /c/tools/replay_dlq.yaml
 
 # Builds the text-only model in the host Ollama (no download beyond the published tag): the same weights without the

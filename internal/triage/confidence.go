@@ -184,3 +184,26 @@ func openEndedAssets(m cve.Match) string {
 	}
 	return strings.Join(out, ", ")
 }
+
+// markRepoOrg sets repo_org evidence on each github.com/<org>/ page with no
+// other evidence whose org is, exactly, the owner in a matched asset's Go
+// module path (github.com/<owner>/<repo>). Only Go modules name their
+// repository: npm, PyPI, Composer and Maven names do not, and the inventory
+// and SBOMs carry no SCM URL, so their pages never get this evidence.
+func markRepoOrg(docs []cve.Document, assets []cve.AssetHit) {
+	owners := map[string]bool{}
+	for _, a := range assets {
+		if rest, ok := strings.CutPrefix(a.Package, "github.com/"); ok {
+			if owner, _, ok := strings.Cut(rest, "/"); ok && owner != "" {
+				owners[strings.ToLower(owner)] = true
+			}
+		}
+	}
+	for i, d := range docs {
+		rest, ok := strings.CutPrefix(d.URL, "https://github.com/")
+		org, _, _ := strings.Cut(rest, "/")
+		if ok && d.VendorEvidence == "" && owners[strings.ToLower(org)] {
+			docs[i].VendorEvidence = cve.EvidenceRepoOrg
+		}
+	}
+}

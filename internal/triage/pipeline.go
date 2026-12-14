@@ -242,6 +242,7 @@ func (p *Pipeline) Run(ctx context.Context, rec cve.Record) (res cve.Result, ski
 	if err != nil {
 		return cve.Result{}, false, err
 	}
+	markRepoOrg(res.Sources, res.Match.Assets)
 
 	// Step 5: decide inside the rule bounds.
 	res.Decision = p.decide(ctx, rec, got.ext, res.Match, res.Remediation, facts)

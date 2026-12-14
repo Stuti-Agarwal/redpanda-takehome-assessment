@@ -74,7 +74,7 @@ func (f *Fetcher) Advisories(ctx context.Context, refs []cve.Reference, vendor s
 			}
 			continue
 		}
-		doc.VendorDomain = c.vendor
+		doc.VendorEvidence = c.evidence
 		docs = append(docs, doc)
 	}
 	return docs

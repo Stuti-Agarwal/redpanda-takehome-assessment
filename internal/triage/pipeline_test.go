@@ -86,7 +86,7 @@ var acme = cve.Record{
 }
 
 // advisory is a page read for acme; with it every check can pass.
-var advisory = fakeFetcher{{URL: "https://acme.example/adv", Text: quoteAffected + ". " + quoteFixed + ".", VendorDomain: true}}
+var advisory = fakeFetcher{{URL: "https://acme.example/adv", Text: quoteAffected + ". " + quoteFixed + ".", VendorEvidence: cve.EvidenceDomain}}
 
 // other is a CVE in a product the inventory does not hold.
 var other = cve.Record{
@@ -1028,5 +1028,26 @@ func TestTemplateCodeIsCappedBelowProductCode(t *testing.T) {
 				t.Errorf("%s %s: %+v, want %s decided by rules with %q", mode, c.asset.Source, res.Decision, c.want, c.note)
 			}
 		}
+	}
+}
+
+func TestMarkRepoOrg(t *testing.T) {
+	docs := []cve.Document{
+		{URL: "https://github.com/qax-os/excelize/commit/abc"},
+		{URL: "https://github.com/qax-os-fork/excelize/pull/1"}, // org only starts with the owner
+		{URL: "https://github.com/other/excelize/issues/2"},
+		{URL: "https://github.com/qax-os/excelize/security/advisories/x", VendorEvidence: cve.EvidenceNVDTag},
+		{URL: "https://qax-os.example/github.com/qax-os/"},
+	}
+	markRepoOrg(docs, []cve.AssetHit{
+		{Name: "excelize", Package: "github.com/Qax-OS/excelize/v2"},
+		{Name: "left-pad", Package: "left-pad"}, // npm: no repository owner
+	})
+	var got []string
+	for _, d := range docs {
+		got = append(got, d.VendorEvidence)
+	}
+	if want := []string{cve.EvidenceRepoOrg, "", "", cve.EvidenceNVDTag, ""}; !slices.Equal(got, want) {
+		t.Errorf("evidence %q, want %q", got, want)
 	}
 }

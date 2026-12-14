@@ -220,7 +220,7 @@ func TestAdvisoriesSkipsFailures(t *testing.T) {
 	}
 	docs := f.Advisories(context.Background(), refs, "Example")
 	// MaxRefs is 2: the broken page and /a are tried, /a is returned.
-	if len(docs) != 1 || docs[0].URL != "https://example.com/a" || !docs[0].VendorDomain || failures != 1 {
+	if len(docs) != 1 || docs[0].URL != "https://example.com/a" || docs[0].VendorEvidence != cve.EvidenceDomain || failures != 1 {
 		t.Errorf("docs %+v, failures %d", docs, failures)
 	}
 }
@@ -239,14 +239,14 @@ func TestRank(t *testing.T) {
 	}
 	var got []string
 	for _, c := range rank(refs, "Acme") {
-		got = append(got, fmt.Sprintf("%s vendor=%v", c.url, c.vendor))
+		got = append(got, fmt.Sprintf("%s evidence=%s", c.url, c.evidence))
 	}
 	want := []string{
-		"https://nvd.example/detail vendor=false",
-		"https://support.acme.example/kb/1 vendor=true",
-		"https://github.com/acme/server/commit/abc vendor=false",
-		"https://lists.example.org/2 vendor=false",
-		"https://blog.example.org/post vendor=false",
+		"https://nvd.example/detail evidence=nvd_tag",
+		"https://support.acme.example/kb/1 evidence=domain",
+		"https://github.com/acme/server/commit/abc evidence=",
+		"https://lists.example.org/2 evidence=",
+		"https://blog.example.org/post evidence=",
 	}
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Errorf("rank order:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
@@ -268,6 +268,22 @@ func TestRank(t *testing.T) {
 	} {
 		if got := matchesVendor(c.host, c.vendor); got != c.want {
 			t.Errorf("matchesVendor(%q, %q) = %v", c.host, c.vendor, got)
+		}
+	}
+	for _, c := range []struct {
+		host, vendor string
+		tags         []string
+		want         string
+	}{
+		{"chromereleases.googleblog.com", "Google", nil, cve.EvidenceDomainAlias},
+		{"support.hp.com", "HP Inc.", nil, cve.EvidenceDomainAlias},
+		{"googleblog.attacker.example", "Google", nil, ""},                                  // alias only as the registered domain
+		{"support.broadcom.com", "Google", nil, ""},                                         // another vendor's alias
+		{"support.broadcom.com", "VMware", []string{"Vendor Advisory"}, cve.EvidenceNVDTag}, // the tag wins
+		{"www.vmware.com", "VMware", nil, cve.EvidenceDomain},
+	} {
+		if got := vendorEvidence(c.host, c.tags, c.vendor); got != c.want {
+			t.Errorf("vendorEvidence(%q, %v, %q) = %q, want %q", c.host, c.tags, c.vendor, got, c.want)
 		}
 	}
 }

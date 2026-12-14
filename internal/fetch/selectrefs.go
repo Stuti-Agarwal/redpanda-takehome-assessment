@@ -1,10 +1,11 @@
 // rank: order a CVE's reference URLs by how useful they are to fetch.
-// Prefers pages on the vendor's own registered domain and links tagged as advisories, then GitHub advisories and commits.
+// Prefers the vendor's own pages (NVD's "Vendor Advisory" tag, the vendor's registered domain or a listed alias), then GitHub advisories and commits.
 // Skips denied hosts (aggregators, social links) via an explicit denylist.
 
 package fetch
 
 import (
+	"slices"
 	"sort"
 	"strings"
 	"unicode"
@@ -21,11 +22,12 @@ var denied = []string{
 	"youtube.com", "reddit.com", "t.me", "medium.com",
 }
 
-// candidate is a reference URL with its usefulness score.
+// candidate is a reference URL with its usefulness score and its vendor
+// evidence (see vendorEvidence).
 type candidate struct {
-	url    string
-	vendor bool
-	score  int
+	url      string
+	evidence string
+	score    int
 }
 
 // rank returns the usable references, most useful first.
@@ -38,9 +40,9 @@ func rank(refs []cve.Reference, vendor string) []candidate {
 			continue
 		}
 		seen[ref.URL] = true
-		c := candidate{url: ref.URL, vendor: matchesVendor(u.Hostname(), vendor), score: 1}
+		c := candidate{url: ref.URL, evidence: vendorEvidence(u.Hostname(), ref.Tags, vendor), score: 1}
 		switch {
-		case c.vendor, hasTag(ref.Tags, "Vendor Advisory"):
+		case c.evidence != "":
 			c.score = 3
 		case u.Hostname() == "github.com" && (strings.Contains(u.Path, "/security/advisories/") || strings.Contains(u.Path, "/commit/")),
 			hasTag(ref.Tags, "Patch"), hasTag(ref.Tags, "Release Notes"):
@@ -51,6 +53,39 @@ func rank(refs []cve.Reference, vendor string) []candidate {
 	// Stable: equal scores keep the order the publisher listed them in.
 	sort.SliceStable(cs, func(i, j int) bool { return cs[i].score > cs[j].score })
 	return cs
+}
+
+// vendorEvidence names what makes a reference the vendor's own page, the
+// first that applies of: NVD's "Vendor Advisory" tag, a domain the vendor
+// owns under another name, the vendor's registered domain. "" when none
+// does. triage adds repo_org, which needs the matched packages.
+func vendorEvidence(host string, tags []string, vendor string) string {
+	switch {
+	case hasTag(tags, "Vendor Advisory"):
+		return cve.EvidenceNVDTag
+	case slices.Contains(vendorDomains[alnum(vendor)], registeredDomain(host)):
+		return cve.EvidenceDomainAlias
+	case matchesVendor(host, vendor):
+		return cve.EvidenceDomain
+	}
+	return ""
+}
+
+// vendorDomains lists registered domains a vendor owns under another name,
+// keyed by the vendor as alnum spells the record's vendor. Each entry needs
+// a real measured miss: a CVE whose publisher's own page the name rule did
+// not recognise, published by the vendor's own CNA (its address in the
+// record's sourceIdentifier). Measured 13 December 2026 on the NVD records
+// of 5 to 12 December and on eval/.
+var vendorDomains = map[string][]string{
+	"google": {
+		"googleblog.com", // CVE-2025-10585: chromereleases.googleblog.com, CNA chrome-cve-admin@google.com
+		"android.com",    // CVE-2026-0020: source.android.com, CNA security@android.com
+	},
+	"vmware": {"broadcom.com"}, // CVE-2026-59310: support.broadcom.com advisory, CNA security@vmware.com
+	"hpinc":  {"hp.com"},       // CVE-2026-123979, CVE-2026-108367: support.hp.com, CNA hp-security-alert@hp.com
+	"f5":     {"f5.com"},       // CVE-2026-42055, CVE-2026-48142: my.f5.com, CNA f5sirt@f5.com
+	"sapse":  {"sap.com"},      // CVE-2026-109792: me.sap.com, CNA cna@sap.com
 }
 
 // matchesVendor reports whether host's registered domain (the label left of
@@ -75,16 +110,22 @@ func matchesVendor(host, vendor string) bool {
 	return false
 }
 
-// registeredLabel is the label left of host's public suffix (ICANN and
-// private sections), letters and digits only: "redhat" for
-// "access.redhat.com", "x" for "x.readthedocs.io". "" when host has none.
+// registeredLabel is the label left of host's public suffix, letters and
+// digits only: "redhat" for "access.redhat.com", "x" for "x.readthedocs.io".
 func registeredLabel(host string) string {
+	label, _, _ := strings.Cut(registeredDomain(host), ".")
+	return alnum(label)
+}
+
+// registeredDomain is host's public suffix plus one label (ICANN and
+// private sections): "redhat.com" for "access.redhat.com". "" when host has
+// none.
+func registeredDomain(host string) string {
 	domain, err := publicsuffix.EffectiveTLDPlusOne(strings.ToLower(strings.TrimSuffix(host, ".")))
 	if err != nil {
 		return ""
 	}
-	label, _, _ := strings.Cut(domain, ".")
-	return alnum(label)
+	return domain
 }
 
 func isDenied(host string) bool {

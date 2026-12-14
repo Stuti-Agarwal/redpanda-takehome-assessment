@@ -58,6 +58,35 @@ func TestWorkerReportsEveryError(t *testing.T) {
 	}
 }
 
+// Values that parse but break the worker: a panic in the retry jitter, no
+// timeout, no page ever readable, a first wait above the cap, a mistyped level.
+func TestWorkerRejectsOutOfRange(t *testing.T) {
+	for _, row := range []struct{ key, val, want string }{
+		{"RETRY_BASE", "-1s", "RETRY_BASE"},
+		{"RETRY_BASE", "1m", "RETRY_MAX"},
+		{"RETRY_MAX", "0", "RETRY_MAX"},
+		{"LLM_TIMEOUT", "0", "LLM_TIMEOUT"},
+		{"FETCH_TIMEOUT", "0", "FETCH_TIMEOUT"},
+		{"FETCH_CACHE_TTL", "-1h", "FETCH_CACHE_TTL"},
+		{"FETCH_MAX_BYTES", "0", "FETCH_MAX_BYTES"},
+		{"BREAKER_COOLDOWN", "0", "BREAKER_COOLDOWN"},
+		{"VERIFY_RETRY_BACKOFF", "-1s", "VERIFY_RETRY_BACKOFF"},
+		{"VERIFY_RETRY_BACKOFF", "1m", "VERIFY_RETRY_BACKOFF"},
+		{"LOG_LEVEL", "warning", "LOG_LEVEL"},
+	} {
+		_, err := LoadWorker(fromMap(map[string]string{"DATABASE_URL": "postgres://u:p@db/x", row.key: row.val}))
+		if err == nil || !strings.Contains(err.Error(), row.want) {
+			t.Errorf("%s=%s: error %v does not name %s", row.key, row.val, err, row.want)
+		}
+	}
+	if _, err := LoadWorker(fromMap(map[string]string{"DATABASE_URL": "postgres://u:p@db/x", "LOG_LEVEL": "warn"})); err != nil {
+		t.Errorf("LOG_LEVEL=warn: %v", err)
+	}
+	if _, err := LoadAPI(fromMap(map[string]string{"DATABASE_URL": "postgres://u:p@db/x", "LOG_LEVEL": "warning"})); err == nil || !strings.Contains(err.Error(), "LOG_LEVEL") {
+		t.Errorf("API LOG_LEVEL=warning: %v", err)
+	}
+}
+
 func TestAPIConfig(t *testing.T) {
 	if _, err := LoadAPI(fromMap(nil)); err == nil || !strings.Contains(err.Error(), "DATABASE_URL") {
 		t.Errorf("missing DATABASE_URL: %v", err)

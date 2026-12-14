@@ -1,5 +1,5 @@
 // Tests for ParseRecord validation and enum parsing with messy casing and whitespace.
-// InputHash is stable across field order and changes when a relevant field changes.
+// InputHash is stable across field order and changes when a relevant field or the score band changes.
 // Clamp table: every priority against every floor and ceiling.
 
 package cve
@@ -66,10 +66,25 @@ func TestInputHash(t *testing.T) {
 	h := base.InputHash(false)
 
 	same := base
-	same.References = []Reference{base.References[1], base.References[0]}      // order only
-	same.LastModified, same.Version, same.Signals.EPSS = "2026-12-01", 99, 0.9 // not decision inputs
+	same.References = []Reference{base.References[1], base.References[0]} // order only
+	same.LastModified, same.Version = "2026-12-01", 99                    // not decision inputs
+	same.Signals.CVSSScore, same.Signals.EPSS = 6.9, 0.09                 // still the lowest score band
 	if same.InputHash(false) != h {
 		t.Error("hash changed for reference order or fields that do not affect the decision")
+	}
+
+	// NVD adds CVSS 9.8 to a CVE first seen with none: the fallback moves
+	// from P4 to P2, so the stored result must not count as current.
+	scored := base
+	scored.Signals.CVSSScore = 9.8
+	if scored.InputHash(false) == h {
+		t.Error("hash did not change when CVSS moved the record to a higher score band")
+	}
+	// EPSS drift inside one band does not re-run the model.
+	drift := scored
+	drift.Signals.EPSS = 0.3
+	if drift.InputHash(false) != scored.InputHash(false) {
+		t.Error("hash changed for EPSS drift inside a score band")
 	}
 
 	changed := map[string]Record{}

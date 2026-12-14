@@ -5,8 +5,13 @@
 package scan
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -15,11 +20,38 @@ import (
 //	"@babel/code-frame@^7.0.0", "@babel/code-frame@^7.27.1":
 //	  version "7.27.1"
 //	  resolved "https://registry.npmjs.org/..."
+//	  dependencies:
+//	    js-tokens "^4.0.0"
 //
 // Two blocks for one name are two installed versions; both are listed.
 // A block whose spec or resolved is not a registry (git, a URL, a path,
 // file:, link:, workspace:) is skipped: it has no registry version to match.
+// The lockfile does not say which packages are dev; yarnDev does, from
+// package.json.
 func parseYarnLock(b []byte) ([]Asset, error) {
+	blocks, err := readYarnLock(b)
+	if err != nil {
+		return nil, err
+	}
+	var out []Asset
+	for _, k := range blocks {
+		if k.registry {
+			vendor, product := npmName(k.name)
+			out = append(out, asset("npm", vendor, product, k.name, k.version))
+		}
+	}
+	return out, nil
+}
+
+// yarnBlock is one lockfile block.
+type yarnBlock struct {
+	specs         []string // every "name@range" in the header: all resolved to this block
+	name, version string
+	registry      bool     // from a registry, so listed as an asset
+	deps          []string // "name@range" of its dependencies and optionalDependencies
+}
+
+func readYarnLock(b []byte) ([]yarnBlock, error) {
 	text := string(b)
 	if !strings.Contains(text, "# yarn lockfile v1") {
 		if strings.Contains(text, "__metadata:") {
@@ -28,25 +60,26 @@ func parseYarnLock(b []byte) ([]Asset, error) {
 		return nil, errors.New("no \"# yarn lockfile v1\" line")
 	}
 	var (
-		out                     []Asset
-		header, name, version   string
+		out                     []yarnBlock
+		header                  string
+		cur                     yarnBlock
 		registry, resolvedLocal bool
+		inDeps                  bool
 	)
 	flush := func() error {
 		if header == "" {
 			return nil
 		}
-		defer func() { header, version, resolvedLocal = "", "", false }()
+		defer func() { header, cur, resolvedLocal = "", yarnBlock{}, false }()
+		cur.registry = registry && !resolvedLocal
 		switch {
-		case !registry || resolvedLocal:
-			return nil
-		case name == "":
+		case !cur.registry:
+		case cur.name == "":
 			return fmt.Errorf("%.60q names no package", header)
-		case version == "":
+		case cur.version == "":
 			return fmt.Errorf("%.60q has no version", header)
 		}
-		vendor, product := npmName(name)
-		out = append(out, asset("npm", vendor, product, name, version))
+		out = append(out, cur)
 		return nil
 	}
 	for _, line := range strings.Split(text, "\n") {
@@ -58,23 +91,99 @@ func parseYarnLock(b []byte) ([]Asset, error) {
 				return nil, err
 			}
 			header = line
+			for _, spec := range strings.Split(strings.TrimSuffix(line, ":"), ",") {
+				cur.specs = append(cur.specs, strings.Trim(strings.TrimSpace(spec), `"`))
+			}
 			// Every spec in a header resolved to the same package; the first names it.
-			first, _, _ := strings.Cut(strings.TrimSuffix(line, ":"), ",")
-			name, registry = yarnSpec(strings.Trim(strings.TrimSpace(first), `"`))
+			cur.name, registry = yarnSpec(cur.specs[0])
 		case header == "":
 			return nil, fmt.Errorf("indented line before any package: %.60q", line)
-		// Two spaces: the block's own keys. Its dependencies sit at four.
+		// Four spaces: an entry of the section above. Two: the block's own keys.
+		case strings.HasPrefix(line, "    "):
+			if inDeps {
+				cur.deps = append(cur.deps, yarnDepSpec(strings.TrimSpace(line)))
+			}
 		case strings.HasPrefix(line, "  version "):
-			version = strings.Trim(strings.TrimPrefix(line, "  version "), `"`)
+			cur.version = strings.Trim(strings.TrimPrefix(line, "  version "), `"`)
 		case strings.HasPrefix(line, "  resolved "):
 			r := strings.Trim(strings.TrimPrefix(line, "  resolved "), `"`)
 			resolvedLocal = !strings.HasPrefix(r, "https://") && !strings.HasPrefix(r, "http://")
+		}
+		if !strings.HasPrefix(line, "    ") {
+			inDeps = line == "  dependencies:" || line == "  optionalDependencies:"
 		}
 	}
 	if err := flush(); err != nil {
 		return nil, err
 	}
 	return out, nil
+}
+
+// yarnDepSpec turns a dependency line, `"@babel/types" "^7.0.0"` or
+// `js-tokens "^4.0.0"`, into the "name@range" a block header lists.
+func yarnDepSpec(line string) string {
+	name, rng := "", ""
+	if rest, ok := strings.CutPrefix(line, `"`); ok {
+		name, rng, _ = strings.Cut(rest, `"`)
+	} else {
+		name, rng, _ = strings.Cut(line, " ")
+	}
+	return name + "@" + strings.Trim(strings.TrimSpace(rng), `"`)
+}
+
+// yarnDev returns, by "name@version", whether only devDependencies lead to
+// every block of that version. manifests are the package.json beside the
+// lockfile and those of its workspaces. A spec the headers do not list (a
+// hand-edited lockfile) resolves to every block of that name, which can only
+// make a package product.
+func yarnDev(blocks []yarnBlock, manifests [][]byte) map[string]bool {
+	bySpec, byName := map[string][]string{}, map[string][]string{}
+	for i, k := range blocks {
+		id := strconv.Itoa(i)
+		for _, s := range k.specs {
+			bySpec[s] = append(bySpec[s], id)
+			name, _ := yarnSpec(s)
+			byName[name] = append(byName[name], id)
+		}
+	}
+	resolve := func(spec string) []string {
+		if ids, ok := bySpec[spec]; ok {
+			return ids
+		}
+		name, _ := yarnSpec(spec)
+		return byName[name]
+	}
+	edges := map[string][]string{}
+	for i, k := range blocks {
+		for _, d := range k.deps {
+			edges[strconv.Itoa(i)] = append(edges[strconv.Itoa(i)], resolve(d)...)
+		}
+	}
+	var runtime, dev []string
+	for _, m := range manifests {
+		var p struct {
+			Dependencies, DevDependencies, OptionalDependencies, PeerDependencies map[string]string
+		}
+		if json.Unmarshal(m, &p) != nil {
+			continue
+		}
+		for _, d := range []map[string]string{p.Dependencies, p.OptionalDependencies, p.PeerDependencies} {
+			for name, rng := range d {
+				runtime = append(runtime, resolve(name+"@"+rng)...)
+			}
+		}
+		for name, rng := range p.DevDependencies {
+			dev = append(dev, resolve(name+"@"+rng)...)
+		}
+	}
+	devIDs := devOnly(edges, runtime, dev)
+	out := map[string]bool{}
+	for i, k := range blocks {
+		v := k.name + "@" + k.version
+		d, seen := out[v]
+		out[v] = devIDs[strconv.Itoa(i)] && (d || !seen)
+	}
+	return out
 }
 
 // yarnSpec splits "name@range" into the registry name it installs and
@@ -94,4 +203,51 @@ func yarnSpec(spec string) (name string, registry bool) {
 		rng = real // "x@npm:^1" is x itself
 	}
 	return name, !strings.ContainsAny(rng, ":/#")
+}
+
+// yarnManifests reads the package.json beside a yarn.lock in dir and, for a
+// workspace root, those of its workspaces; nil when dir has none. Only
+// regular files under dir are read, never through a link: a manifest is
+// text anyone with commit access can write.
+// shortcut: workspace globs go to filepath.Glob, so "**" matches one directory level and "!" exclusions are ignored; expand them if a repository nests workspaces deeper.
+func yarnManifests(dir string) [][]byte {
+	read := func(p string) []byte {
+		if real, err := filepath.EvalSymlinks(p); err != nil || real != p {
+			return nil
+		}
+		if fi, err := os.Lstat(p); err != nil || !fi.Mode().IsRegular() {
+			return nil
+		}
+		b, _ := readBounded(p)
+		return b
+	}
+	root := read(filepath.Join(dir, "package.json"))
+	if root == nil {
+		return nil
+	}
+	out := [][]byte{root}
+	var p struct {
+		Workspaces json.RawMessage `json:"workspaces"` // ["packages/*"] or {"packages": ["packages/*"]}
+	}
+	_ = json.Unmarshal(root, &p)
+	var globs []string
+	if json.Unmarshal(p.Workspaces, &globs) != nil {
+		var w struct {
+			Packages []string `json:"packages"`
+		}
+		_ = json.Unmarshal(p.Workspaces, &w)
+		globs = w.Packages
+	}
+	for _, g := range globs {
+		if filepath.IsAbs(g) || strings.HasPrefix(g, "!") || slices.Contains(strings.Split(g, "/"), "..") {
+			continue
+		}
+		matches, _ := filepath.Glob(filepath.Join(dir, g, "package.json"))
+		for _, m := range matches {
+			if b := read(m); b != nil {
+				out = append(out, b)
+			}
+		}
+	}
+	return out
 }

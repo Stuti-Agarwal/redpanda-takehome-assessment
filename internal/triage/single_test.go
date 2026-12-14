@@ -13,6 +13,7 @@ import (
 
 	"cvetriage/internal/cve"
 	"cvetriage/internal/match"
+	"cvetriage/internal/reach"
 )
 
 // singleJSON is a complete single-call answer for the Acme CVE.
@@ -324,5 +325,21 @@ func TestSingleUsesTheScanAndTheGraph(t *testing.T) {
 	if res.Status != cve.StatusExtractionFailed || !res.Match.InInventory || res.Match.Assets[0].Name != scanned.Name ||
 		res.Remediation == nil || res.Remediation.To != "5.3.50" {
 		t.Errorf("failed answer: status %s, match %+v, remediation %+v", res.Status, res.Match, res.Remediation)
+	}
+}
+
+// The one prompt shows the model the call path, the P1 signal it cannot read
+// in the sources; without a scan finding the field is absent.
+func TestSinglePromptShowsTheCallPath(t *testing.T) {
+	for _, c := range []struct {
+		reach *reach.Index
+		want  bool
+	}{{nil, false}, {finding(acme.ID, "billing", cve.Yes), true}} {
+		llm, s := single(singleJSON("Acme Server", "P1", 0.9))
+		s.docs, s.reach, s.assets = advisory, c.reach, []match.Asset{scanned}
+		run(t, s, acme)
+		if got := strings.Contains(llm.users[0], `"code_scan_found_a_call_path": true`); got != c.want {
+			t.Errorf("reachable finding %v: call path in prompt %v", c.want, got)
+		}
 	}
 }

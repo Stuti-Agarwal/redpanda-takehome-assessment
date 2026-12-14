@@ -29,7 +29,7 @@ type fakeLLM struct {
 }
 
 func (f *fakeLLM) Complete(_ context.Context, system, user string, _ []byte) (string, error) {
-	step := map[string]string{routeSystem: "route", extractSystem: "extract", extractVerifySystem: "verify", decideSystem: "decide", singleSystem: "single", linkSystem: "link", breakingSystem: "breaking"}[system]
+	step := map[string]string{routeSystem: "route", extractSystem: "extract", extractVerifySystem: "verify", decideSystem: "decide", singleSystem: "single", linkSystem: "link", breakingSystem: "breaking", notesSystem: "notes", fixLineSystem: "fixline"}[system]
 	if f.calls == nil {
 		f.calls = map[string]int{}
 	}
@@ -464,6 +464,14 @@ func TestMergeKeepsPublisherAssets(t *testing.T) {
 	if got := merge(cleared, cve.Match{}); len(got.Assets) != 1 || got.Affected != cve.No {
 		t.Errorf("merging nothing changed the match: %+v", got)
 	}
+	// The link step merges each copy of a package: a dev copy merged first
+	// must not hide the product copy, or the CVE would be capped as dev.
+	dev := cve.AssetHit{Name: "vite", Version: "5.0.0", Repo: "console", Source: "frontend/package-lock.json", Dev: true, Affected: cve.Yes}
+	prod := cve.AssetHit{Name: "vite", Version: "5.0.0", Repo: "console", Source: "package-lock.json", Affected: cve.Yes}
+	both := merge(merge(cve.Match{}, cve.Match{Assets: []cve.AssetHit{dev}}), cve.Match{Assets: []cve.AssetHit{prod}})
+	if len(both.Assets) != 2 || classOf(both.Assets) != Product {
+		t.Errorf("merge of two copies: %+v, class %q, want both kept and product", both.Assets, classOf(both.Assets))
+	}
 }
 
 // A code scan that found no call path never lowers the priority: the result
@@ -895,20 +903,130 @@ func TestFixFromPublisherRange(t *testing.T) {
 	}
 }
 
-// A known-exploited package pinned only in template code is capped at P2 in
-// both modes, and the result says why.
+// The text says nothing about versions; the publisher's range ends below the
+// version we run, so the asset is not affected. Before, a publisher range
+// could only confirm an asset.
+func TestPublisherRangeCanClear(t *testing.T) {
+	rec := acme
+	rec.Description = "A flaw in Acme Server allows remote code execution."
+	rec.Affected = []cve.Affected{{Vendor: "Acme", Product: "Acme Server", Ranges: []cve.Range{{From: "5.0.0", ToExcl: "5.3.5"}}}}
+	b, _ := json.Marshal(cve.Extraction{Product: "Acme Server", AttackVector: "network", Mitigation: "disable the plugin"})
+	llm := &fakeLLM{answers: map[string][]string{"route": {routeVendor}, "extract": {string(b)}, "decide": {decideJSON("P3")}}}
+	if res := run(t, setup{llm: llm}, rec); res.Match.Affected != cve.No || res.Remediation != nil {
+		t.Errorf("affected %s, remediation %+v; want no and none", res.Match.Affected, res.Remediation)
+	}
+}
+
+// releasesPage serves a GitHub releases page for a "/releases" URL and
+// nothing else.
+type releasesPage string
+
+func (r releasesPage) Advisories(_ context.Context, refs []cve.Reference, _ string) []cve.Document {
+	if len(refs) == 1 && strings.HasSuffix(refs[0].URL, "/releases") && r != "" {
+		return []cve.Document{{URL: refs[0].URL, Text: string(r)}}
+	}
+	return nil
+}
+
+// notesJSON is a release-notes answer: each release fixed, with one quote.
+func notesJSON(verdict, quote string, releases ...string) string {
+	ans := notesAnswer{Verdict: verdict}
+	for _, r := range releases {
+		ans.Fixes = append(ans.Fixes, notesFix{Release: r, Quote: quote})
+	}
+	b, _ := json.Marshal(ans)
+	return string(b)
+}
+
+// "5.0.0 and later" has no upper bound. The release notes, read by the
+// model, may name the fixes that close it, one per release line; the asset
+// is judged against the fix on its own line. Otherwise the result goes to
+// review with the reason why.
+func TestOpenEndedRange(t *testing.T) {
+	const said = "Acme Server 5.0.0 and later is affected"
+	const fixed = "Security fix for CVE-2026-10001 in the parser"
+	const yes = `{"fixes_itself":"yes"}`
+	page := func(tags ...string) releasesPage {
+		s := "Releases · acme/server github-actions released this 11 Oct 00:56 v5.4.0 Features Faster parsing. "
+		for _, tag := range tags {
+			s += "github-actions released this 02 Oct 10:12 v" + tag + " Bug fixes " + fixed + ". "
+		}
+		return releasesPage(s)
+	}
+	goMod := match.Asset{Name: "billing/go.mod:github.com/acme/server@5.3.10", Vendor: "Acme", Product: "Acme Server", Version: "5.3.10",
+		Ecosystem: "go", Package: "github.com/acme/server", Source: "go.mod", Repo: "billing"}
+	for name, c := range map[string]struct {
+		asset    match.Asset
+		notes    Fetcher
+		answer   string // the model's; "" means it must not be asked
+		line     string // the line check's answer
+		want     cve.Tri
+		notesFix string // the fix stored on the asset
+		why      string // in the review reason; "" means no review
+	}{
+		"no repository known":       {handWritten, page("5.3.12"), "", yes, cve.Yes, "", "no GitHub repository"},
+		"the page does not name it": {goMod, page("5.3.12")[:60], "", yes, cve.Yes, "", "no release on the first releases page"},
+		"fixed in 5.3.12":           {goMod, page("5.3.12"), notesJSON("fixed", fixed, "v5.3.12"), yes, cve.Yes, "5.3.12", ""},
+		"fixed in 5.3.8":            {goMod, page("5.3.8"), notesJSON("fixed", fixed, "5.3.8"), yes, cve.No, "5.3.8", ""},
+		"a backport to 5.2.9 only":  {goMod, page("5.2.9"), notesJSON("fixed", fixed, "5.2.9"), yes, cve.Yes, "", "none on the line of 5.3.10"},
+		"backport on the asset's line, newer line fixed too -> not affected": {goMod, page("5.4.1", "5.3.8"),
+			notesJSON("fixed", fixed, "5.4.1", "5.3.8"), yes, cve.No, "5.3.8", ""},
+		"the asset's line has no fix -> affected": {goMod, page("5.4.1", "5.2.9"),
+			notesJSON("fixed", fixed, "5.4.1", "5.2.9"), yes, cve.Yes, "5.4.1", ""},
+		"only a newer line fixed -> affected": {goMod, page("5.4.1"), notesJSON("fixed", fixed, "5.4.1"), yes, cve.Yes, "5.4.1", ""},
+		"quote not on the page":               {goMod, page("5.3.8"), notesJSON("fixed", "Fixed CVE-2026-10001 in all versions", "5.3.8"), yes, cve.Yes, "", "quote is not in that release"},
+		"unclear":                             {goMod, page("5.3.8"), notesJSON("unclear", ""), yes, cve.Yes, "", "could not tell"},
+		"the line check says no":              {goMod, page("5.3.8"), notesJSON("fixed", fixed, "5.3.8"), `{"fixes_itself":"no"}`, cve.Yes, "", "second reading"},
+	} {
+		rec := acme
+		rec.Description = said + "."
+		ext := cve.Extraction{Vendor: "Acme", Product: "Acme Server", AttackVector: "network", AffectedRanges: []cve.Range{{From: "5.0.0"}},
+			Evidence: []cve.Evidence{{Field: "affected_ranges", Quote: said, Source: "nvd"}}}
+		b, _ := json.Marshal(ext)
+		llm := &fakeLLM{answers: map[string][]string{"route": {routeVendor}, "extract": {string(b)}, "decide": {decideJSON("P3")}, "notes": {c.answer}, "fixline": {c.line}}}
+		res := run(t, setup{llm: llm, assets: []match.Asset{c.asset}, notes: c.notes}, rec)
+		review := strings.Contains(res.ReviewReason, "no upper bound")
+		if res.Match.Affected != c.want || review != (c.why != "") || !strings.Contains(res.ReviewReason, c.why) || res.Match.Assets[0].NotesFix != c.notesFix {
+			t.Errorf("%s: affected %s, fix %q, review reason %q; want %s, %q, %q", name, res.Match.Affected, res.Match.Assets[0].NotesFix, res.ReviewReason, c.want, c.notesFix, c.why)
+		}
+		if res.Match.Affected == cve.No && res.Match.PreconditionMet != cve.No {
+			t.Errorf("%s: precondition %s counted for an asset that is not affected", name, res.Match.PreconditionMet)
+		}
+		if asked := llm.calls["notes"]; asked != map[bool]int{true: 0, false: 1}[c.answer == ""] {
+			t.Errorf("%s: %d release-notes calls", name, asked)
+		}
+	}
+}
+
+// A known-exploited package pinned only in template code or as a dev
+// dependency is capped at P2, and in a test folder at P3, in both modes, and
+// the result says which class applied and where.
 func TestTemplateCodeIsCappedBelowProductCode(t *testing.T) {
 	inTemplate := scanned
 	inTemplate.Name, inTemplate.Source, inTemplate.Ecosystem = "connect/internal/agent/template/uv.lock:acme-server@5.3.10", "internal/agent/template/uv.lock", "pypi"
-	for _, mode := range []string{ModeMulti, ModeSingle} {
-		s := setup{llm: goodLLM(0.9, "P1"), kev: fakeKEV{listed: true}, assets: []match.Asset{inTemplate}, mode: mode}
-		if mode == ModeSingle {
-			_, s = single(singleJSON("Acme Server", "P1", 0.9))
-			s.kev, s.assets = fakeKEV{listed: true}, []match.Asset{inTemplate}
-		}
-		res := run(t, s, acme)
-		if res.Decision.Priority != cve.P2 || res.Decision.DecidedBy != "rules" || !strings.Contains(res.Decision.Rationale, "internal/agent/template/uv.lock") {
-			t.Errorf("%s: %+v, want P2 decided by rules naming the template path", mode, res.Decision)
+	devDep := scanned
+	devDep.Name, devDep.Source, devDep.Ecosystem, devDep.Dev = "console/frontend/package-lock.json:acme-server@5.3.10", "frontend/package-lock.json", "npm", true
+	inTests := scanned
+	inTests.Name, inTests.Source = "billing/tests/e2e/go.mod:acme.example/server@5.3.10", "tests/e2e/go.mod"
+	for _, c := range []struct {
+		asset match.Asset
+		want  cve.Priority
+		note  string
+	}{
+		{inTemplate, cve.P2, "Pinned only in template code (billing/internal/agent/template/uv.lock)"},
+		{devDep, cve.P2, "Dev dependency (billing/frontend/package-lock.json): not in the runtime, runs in CI and the frontend build"},
+		{inTests, cve.P3, "Test folder (billing/tests/e2e/go.mod): runs only in the test suite, so the rules allow at most P3."},
+	} {
+		for _, mode := range []string{ModeMulti, ModeSingle} {
+			s := setup{llm: goodLLM(0.9, "P1"), kev: fakeKEV{listed: true}, assets: []match.Asset{c.asset}, mode: mode}
+			if mode == ModeSingle {
+				_, s = single(singleJSON("Acme Server", "P1", 0.9))
+				s.kev, s.assets = fakeKEV{listed: true}, []match.Asset{c.asset}
+			}
+			res := run(t, s, acme)
+			if res.Decision.Priority != c.want || res.Decision.DecidedBy != "rules" || !strings.Contains(res.Decision.Rationale, c.note) {
+				t.Errorf("%s %s: %+v, want %s decided by rules with %q", mode, c.asset.Source, res.Decision, c.want, c.note)
+			}
 		}
 	}
 }

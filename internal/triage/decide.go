@@ -1,4 +1,4 @@
-// Bounds: the hard rules as the most and least urgent priority allowed (KEV + in inventory is P1; not in inventory is P4; precondition not met is at most P3; without KEV, P1 needs a call path from our code; pinned only in template code, P2 is the most urgent). A scan's "not reachable" never lowers them; see notReached.
+// Bounds: the hard rules as the most and least urgent priority allowed (KEV + in inventory is P1; not in inventory is P4; precondition not met is at most P3; without KEV, P1 needs a call path from our code; template code and dev dependencies at most P2, test folders at most P3). A scan's "not reachable" never lowers them; see notReached.
 // decide: the model proposes a priority and rationale; a proposal outside the bounds is clamped and decided by rules.
 // FallbackPriority decides from rules alone when the model call fails; the result records decided_by.
 
@@ -25,11 +25,11 @@ type Facts struct {
 	// a P1 signal (Bounds); "no" never lowers the bounds, it sends the
 	// result to review (notReached).
 	Reachable cve.Tri
-	// TemplateOnly: every asset that may be affected is pinned in template
-	// code (templatePath), which the product does not run. See Bounds.
-	TemplateOnly bool
-	EPSS         float64
-	CVSS         float64
+	// Class is the kind of code holding the affected packages, the most
+	// urgent when there are several (classOf). It caps Bounds.
+	Class Class
+	EPSS  float64
+	CVSS  float64
 }
 
 // maxRationale bounds model-written text that is stored and shown on the page.
@@ -39,34 +39,48 @@ const maxRationale = 500
 // The model chooses inside this range and can never move outside it,
 // whatever it reads in an advisory.
 func Bounds(f Facts) (highest, lowest cve.Priority) {
-	// Both P1 signals, KEV and a call path, are about code we run. Template
-	// code is run by users who copy it, so it gets the highest priority left
-	// without one: below product code (P1), above test fixtures (not in the
-	// inventory, P4).
-	ceiling := cve.P1
-	if f.TemplateOnly {
-		ceiling = cve.P2
-	}
+	ceiling := ceilings[f.Class]
 	switch {
 	case !f.InInventory, f.Affected == cve.No:
 		// Not ours, or we already run a fixed version: nothing to do.
 		return cve.P4, cve.P4
 	case f.KEV:
-		// Exploited in the wild and we hold it: the top priority its path allows.
+		// Exploited in the wild and we hold it: the top priority its class allows.
 		return ceiling, ceiling
 	}
 	// A P1 needs a rule signal: KEV (above) or a call path to the flaw.
 	// Advisory text alone, read by the model, cannot make one.
 	highest = cve.P2
 	if f.Reachable == cve.Yes {
-		highest = ceiling
+		highest = cve.P1
 	}
 	if f.Precondition == cve.No {
 		// We run it, but not in the configuration the attack needs.
 		highest = cve.P3
 	}
-	return highest, cve.P4
+	// The class caps what the signals allow ("P1" sorts before "P4").
+	return max(highest, ceiling), cve.P4
 }
+
+// Class is the kind of code an asset sits in, by how directly the product
+// runs it. The zero value is product code.
+type Class string
+
+const (
+	Product  Class = ""
+	Template Class = "template" // under a template directory (templateDirs)
+	Dev      Class = "dev"      // a dev dependency in its manifest (match.Asset.Dev)
+	Test     Class = "test"     // under a test folder (testDirs)
+)
+
+// ceilings are the most urgent priority each class allows. Both P1 signals,
+// KEV and a call path, are about code the product runs, so only product
+// code reaches P1. Template code (users copy it) and dev dependencies (the
+// frontend build and CI, where the deploy tokens are) still reach users or
+// the release, so they get the highest level left without a P1 signal, P2,
+// where advisory text alone tops out. Test-folder code runs only in the test
+// suite: the next level down, P3, above P4 for what we do not hold.
+var ceilings = map[Class]cve.Priority{Product: cve.P1, Template: cve.P2, Dev: cve.P2, Test: cve.P3}
 
 // templateDirs name directories of code a project hands to its users to copy,
 // not code it runs: Connect keeps its agent starter project in
@@ -78,46 +92,81 @@ var templateDirs = map[string]bool{
 	"scaffold": true, "scaffolds": true, "sample": true, "samples": true,
 }
 
-// templatePath reports whether a manifest path (relative to its repository)
-// has a template directory in it. Test fixtures never get here: the scan
-// leaves testdata out of the inventory.
-func templatePath(source string) bool {
-	dirs := strings.Split(source, "/")
-	return slices.ContainsFunc(dirs[:len(dirs)-1], func(d string) bool { return templateDirs[strings.ToLower(d)] })
+// testDirs name folders whose code runs only in the test suite: tests,
+// fixtures, __tests__ and spec, plus test, the singular that mocha and
+// Maven use by default. Exact names only: internal/testing is product code.
+// testdata never gets here: the scan leaves it out of the inventory.
+var testDirs = map[string]bool{"tests": true, "test": true, "fixtures": true, "__tests__": true, "spec": true}
+
+// inDirs reports whether a manifest path (relative to its repository) has a
+// directory named in dirs, any case. An image's source is a name, not a path.
+func inDirs(source string, dirs map[string]bool) bool {
+	if strings.HasPrefix(source, "image:") {
+		return false
+	}
+	parts := strings.Split(source, "/")
+	return slices.ContainsFunc(parts[:len(parts)-1], func(d string) bool { return dirs[strings.ToLower(d)] })
 }
 
-// templateOnly reports whether every asset the CVE may affect is pinned in
-// template code, and there is at least one. An asset with no source was
-// declared, not scanned, and counts as product code.
-func templateOnly(assets []cve.AssetHit) bool {
-	found := false
+// assetClass is the class of one asset: a test folder in its manifest path,
+// then a template directory, then the manifest's dev flag. An asset with no
+// source was declared, not scanned, and is product code unless marked dev.
+func assetClass(a cve.AssetHit) Class {
+	switch {
+	case inDirs(a.Source, testDirs):
+		return Test
+	case inDirs(a.Source, templateDirs):
+		return Template
+	case a.Dev:
+		return Dev
+	}
+	return Product
+}
+
+// classOf is the class of the most urgent asset the CVE may affect: product,
+// then template and dev, then test. Product when none may be affected.
+func classOf(assets []cve.AssetHit) Class {
+	class, found := Product, false
 	for _, a := range assets {
 		if a.Affected == cve.No {
 			continue
 		}
-		if !templatePath(a.Source) {
-			return false
+		if c := assetClass(a); !found || ceilings[c] < ceilings[class] {
+			class = c
 		}
 		found = true
 	}
-	return found
+	return class
 }
 
-// templateNote says why the priority was capped, for the rationale, or ""
-// when the cap does not apply.
-func templateNote(f Facts, m cve.Match) string {
-	if !f.TemplateOnly || !f.InInventory || f.Affected == cve.No {
+// classNotes say why a class is capped; %s is the manifests, then the cap.
+var classNotes = map[Class]string{
+	Template: "Pinned only in template code (%s): the product does not run it, users who copy it do, so the rules allow at most %s.",
+	Dev:      "Dev dependency (%s): not in the runtime, runs in CI and the frontend build, so the rules allow at most %s.",
+	Test:     "Test folder (%s): runs only in the test suite, so the rules allow at most %s.",
+}
+
+// classNote says why the priority was capped, for the rationale, naming the
+// manifests of every affected asset at the CVE's level, or "" when no cap
+// applies.
+func classNote(f Facts, m cve.Match) string {
+	if f.Class == Product || !f.InInventory || f.Affected == cve.No {
 		return ""
 	}
-	var sources []string
+	sources := map[Class][]string{}
 	for _, a := range m.Assets {
-		if a.Affected != cve.No {
-			sources = append(sources, a.Repo+"/"+a.Source)
+		if c := assetClass(a); a.Affected != cve.No && ceilings[c] == ceilings[f.Class] {
+			sources[c] = append(sources[c], a.Repo+"/"+a.Source)
 		}
 	}
-	slices.Sort(sources)
-	return " Pinned only in template code (" + strings.Join(slices.Compact(sources), ", ") +
-		"): the product does not run it, users who copy it do, so the rules allow at most P2."
+	var note string
+	for _, c := range []Class{Template, Dev, Test} {
+		if s := sources[c]; len(s) > 0 {
+			slices.Sort(s)
+			note += " " + fmt.Sprintf(classNotes[c], strings.Join(slices.Compact(s), ", "), ceilings[c])
+		}
+	}
+	return note
 }
 
 // FallbackPriority decides without a model, from severity and exploitation
@@ -218,7 +267,7 @@ func (p *Pipeline) Redecide(ctx context.Context, rec cve.Record, res cve.Result)
 		Affected: cve.Unknown, Precondition: cve.Unknown}
 	if f.InInventory {
 		f.Affected, f.Precondition, f.Reachable = res.Match.Affected, res.Match.PreconditionMet, res.Match.Reachable
-		f.TemplateOnly = templateOnly(res.Match.Assets)
+		f.Class = classOf(res.Match.Assets)
 	}
 	return p.decide(ctx, rec, res.Extraction, res.Match, res.Remediation, f)
 }

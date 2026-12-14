@@ -167,7 +167,9 @@ type AssetHit struct {
 	ConfirmedBy string `json:"confirmed_by,omitempty"`
 	// LinkedBy says what tied the asset to the CVE: "exact" (vendor and
 	// product names), "name_only" (a package name with no vendor to compare),
-	// "model" (a close name the model confirmed), "osv" or "govulncheck".
+	// "model" (a close name the model confirmed), "model_recheck" (confirmed
+	// on the recheck after the first yes named the package only as a word),
+	// "osv" or "govulncheck".
 	LinkedBy string `json:"linked_by,omitempty"`
 	// Ecosystem is the package manager of a scanned asset; Fixed is the
 	// fixed version a scanner named for this asset.
@@ -177,6 +179,18 @@ type AssetHit struct {
 	// vendor named with it differs from the inventory's. Such a result is
 	// sent to review; its priority is not changed.
 	MatchedBy string `json:"matched_by,omitempty"`
+	// OpenEnded says why the asset is affected only through a range with no
+	// upper bound that release notes did not close; "" when a range closes
+	// it. Such a result is sent to review. Not stored: the review reason
+	// names the assets and the why.
+	OpenEnded string `json:"-"`
+	// NotesFix is the release whose notes fix the CVE on this asset's line,
+	// or the nearest release above it when its line has none: the fix that
+	// closed a range with no upper bound for this asset.
+	NotesFix string `json:"notes_fix,omitempty"`
+	// Dev: the manifest lists the package for development only (see
+	// match.Asset.Dev).
+	Dev bool `json:"dev,omitempty"`
 }
 
 // NameCheck is one question "is this scanned package the advisory's
@@ -186,7 +200,7 @@ type NameCheck struct {
 	Ecosystem string `json:"ecosystem"`
 	Package   string `json:"package"`
 	Verdict   string `json:"verdict"` // yes, no or unclear; unclear needs a person, as does a model no kept for a KEV CVE
-	By        string `json:"by"`      // model, osv, or rule (a scan ties the CVE to another ecosystem)
+	By        string `json:"by"`      // model, model_recheck (a yes on the recheck after a word-only first yes), osv, or rule (a scan ties the CVE to another ecosystem)
 	Quote     string `json:"quote,omitempty"`
 	Note      string `json:"note,omitempty"`
 }

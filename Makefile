@@ -96,8 +96,11 @@ model-text:
 	LLM_MODEL=gemma4:e4b-it-q4_K_M-text sh scripts/model-pull.sh
 
 # Copies every record in triage.dlq back to the topic it came from. Run it once the cause is fixed.
+# REPLAY_START_MS is the next whole second: `date +%s` has no milliseconds on macOS, and rounding down would make a
+# dead letter written earlier in the same second look like one from this run and stop the replay on it. A record that
+# fails again before that second ends is copied again; the repeat ends with the second.
 replay-dlq:
-	$(COMPOSE) run --rm --no-deps -e REPLAY_START_MS=$$(date +%s)000 $(if $(REPLAY_IDLE_TIMEOUT),-e REPLAY_IDLE_TIMEOUT=$(REPLAY_IDLE_TIMEOUT)) --entrypoint /redpanda-connect connect run /connect/tools/replay_dlq.yaml
+	$(COMPOSE) run --rm --no-deps -e REPLAY_START_MS=$$(($$(date +%s) + 1))000 $(if $(REPLAY_IDLE_TIMEOUT),-e REPLAY_IDLE_TIMEOUT=$(REPLAY_IDLE_TIMEOUT)) --entrypoint /redpanda-connect connect run /connect/tools/replay_dlq.yaml
 
 # After an inventory change (a new scan loaded, an asset added or upgraded): sends every stored CVE back as it was triaged, and every
 # other CVE in cve.raw back through enrich_route. The worker re-runs the model only where the inventory matches changed; see connect/tools/resend.yaml.

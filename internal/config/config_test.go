@@ -163,6 +163,25 @@ func TestHostedModelSettings(t *testing.T) {
 	}
 }
 
+// The verifier copies the LLM_* settings, so a bad one is reported once, and
+// VERIFY_* still sets its own endpoint, model and key.
+func TestVerifySharesLLMSettings(t *testing.T) {
+	_, err := LoadWorker(fromMap(map[string]string{"DATABASE_URL": "postgres://u:p@db/x", "LLM_TIMEOUT": "30"}))
+	if err == nil || strings.Count(err.Error(), "LLM_TIMEOUT") != 1 || !strings.Contains(err.Error(), "e.g. 30s") {
+		t.Errorf("want one LLM_TIMEOUT error with an example unit, got:\n%v", err)
+	}
+	w, err := LoadWorker(fromMap(map[string]string{"DATABASE_URL": "postgres://u:p@db/x", "LLM_TIMEOUT": "45s",
+		"LLM_API_KEY": "main", "VERIFY_BASE_URL": "http://verify/v1", "VERIFY_MODEL": "checker", "VERIFY_API_KEY": "second"}))
+	if err != nil || w.Verify.Timeout != 45*time.Second || w.Verify.MaxTokens != w.LLM.MaxTokens ||
+		w.Verify.BaseURL != "http://verify/v1" || w.Verify.Model != "checker" || w.Verify.APIKey != "second" {
+		t.Errorf("verify: %+v, %v", w.Verify, err)
+	}
+	// Unset VERIFY_* stays empty: the worker reads an empty model as "verify with the main model".
+	if w, _ = LoadWorker(fromMap(map[string]string{"DATABASE_URL": "postgres://u:p@db/x", "LLM_API_KEY": "main"})); w.Verify.Model != "" || w.Verify.BaseURL != "" || w.Verify.APIKey != "" {
+		t.Errorf("unset verify overrides: %+v", w.Verify)
+	}
+}
+
 // The verify retry follows RETRY_ATTEMPTS and BREAKER_COOLDOWN unless set.
 func TestVerifyRetryFollowsRetryAndBreaker(t *testing.T) {
 	w, err := LoadWorker(fromMap(map[string]string{"DATABASE_URL": "postgres://u:p@db/x",

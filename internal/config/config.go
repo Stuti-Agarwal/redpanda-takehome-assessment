@@ -139,17 +139,6 @@ func LoadWorker(getenv func(string) string) (Worker, error) {
 			MaxTokensField:  e.str("LLM_MAX_TOKENS_FIELD", "max_tokens"),
 			OmitTemperature: e.boolean("LLM_OMIT_TEMPERATURE", false),
 		},
-		Verify: LLM{
-			BaseURL:         e.str("VERIFY_BASE_URL", ""),
-			Model:           e.str("VERIFY_MODEL", ""),
-			APIKey:          e.str("VERIFY_API_KEY", ""),
-			Timeout:         e.duration("LLM_TIMEOUT", 330*time.Second),
-			MaxTokens:       e.integer("LLM_MAX_TOKENS", 1024),
-			ReasoningEffort: e.str("LLM_REASONING_EFFORT", "none"),
-			MaxConcurrency:  e.integer("LLM_MAX_CONCURRENCY", 1),
-			MaxTokensField:  e.str("LLM_MAX_TOKENS_FIELD", "max_tokens"),
-			OmitTemperature: e.boolean("LLM_OMIT_TEMPERATURE", false),
-		},
 		Fetch: Fetch{
 			Timeout:   e.duration("FETCH_TIMEOUT", 10*time.Second),
 			MaxBytes:  int64(e.integer("FETCH_MAX_BYTES", 2<<20)),
@@ -194,11 +183,10 @@ func LoadWorker(getenv func(string) string) (Worker, error) {
 	if w.LLM.ReasoningEffort == "omit" {
 		w.LLM.ReasoningEffort = ""
 	}
-	if w.Verify.ReasoningEffort == "omit" {
-		w.Verify.ReasoningEffort = ""
-	}
-	// The verifier talks to the same kind of endpoint as the main model.
-	w.Verify.MaxTokensField, w.Verify.OmitTemperature = w.LLM.MaxTokensField, w.LLM.OmitTemperature
+	// The verifier shares every LLM_* setting, so each is read and reported once;
+	// only its endpoint, model and key come from VERIFY_*.
+	w.Verify = w.LLM
+	w.Verify.BaseURL, w.Verify.Model, w.Verify.APIKey = e.str("VERIFY_BASE_URL", ""), e.str("VERIFY_MODEL", ""), e.str("VERIFY_API_KEY", "")
 	e.errs = append(e.errs, w.validate()...)
 	return w, errors.Join(e.errs...)
 }
@@ -354,7 +342,13 @@ func (e *env) integer(key string, def int) int {
 }
 
 func (e *env) duration(key string, def time.Duration) time.Duration {
-	return parse(e, key, def, time.ParseDuration)
+	return parse(e, key, def, func(s string) (time.Duration, error) {
+		d, err := time.ParseDuration(s)
+		if err != nil {
+			err = fmt.Errorf("%w (a number with a unit, e.g. 30s or 5m)", err)
+		}
+		return d, err
+	})
 }
 
 func (e *env) level(key string, def slog.Level) slog.Level {

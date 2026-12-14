@@ -42,11 +42,12 @@ func Handler(reg prometheus.Gatherer, ready func(context.Context) error, profile
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)
 	})
+	// Under Probe's 4 s, so a slow dependency reaches the healthcheck as a
+	// 503 that names it, not as a client timeout that names nothing. The
+	// 1 s left covers a loopback round trip.
+	const readyTimeout = 3 * time.Second
 	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, r *http.Request) {
-		// Under Probe's 4 s, so a slow dependency reaches the healthcheck
-		// as a 503 that names it, not as a client timeout that names
-		// nothing. The 1 s left covers a loopback round trip.
-		ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
+		ctx, cancel := context.WithTimeout(r.Context(), readyTimeout)
 		defer cancel()
 		if err := ready(ctx); err != nil {
 			// The reason goes to the caller, who is an operator on the
@@ -64,13 +65,27 @@ func Handler(reg prometheus.Gatherer, ready func(context.Context) error, profile
 // requests a few seconds to finish. It is used for both the ops port and the
 // public API so every server gets the same timeouts and shutdown.
 func ListenAndServe(ctx context.Context, addr string, h http.Handler) error {
+	const (
+		// shortcut: every route is a GET with no body, and these three are
+		// not measured; revisit if a route ever takes a body.
+		readHeaderTimeout = 5 * time.Second
+		readTimeout       = 10 * time.Second
+		idleTimeout       = 60 * time.Second
+		// Above the API's requestTimeout (10 s), so http.TimeoutHandler's
+		// error reaches the client before the write deadline cuts it.
+		// shortcut: 30 s above that bound is not measured.
+		writeTimeout = 30 * time.Second
+		// Docker's default stop grace period (docker-compose.yml sets no
+		// stop_grace_period): a longer wait would be cut by SIGKILL.
+		shutdownTimeout = 10 * time.Second
+	)
 	srv := &http.Server{
 		Addr:              addr,
 		Handler:           h,
-		ReadHeaderTimeout: 5 * time.Second,
-		ReadTimeout:       10 * time.Second,
-		WriteTimeout:      30 * time.Second,
-		IdleTimeout:       60 * time.Second,
+		ReadHeaderTimeout: readHeaderTimeout,
+		ReadTimeout:       readTimeout,
+		WriteTimeout:      writeTimeout,
+		IdleTimeout:       idleTimeout,
 	}
 	errc := make(chan error, 1)
 	go func() { errc <- srv.ListenAndServe() }()
@@ -79,7 +94,7 @@ func ListenAndServe(ctx context.Context, addr string, h http.Handler) error {
 		return err
 	case <-ctx.Done():
 	}
-	shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), shutdownTimeout)
 	defer cancel()
 	if err := srv.Shutdown(shutdownCtx); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		return err
@@ -93,7 +108,8 @@ func ListenAndServe(ctx context.Context, addr string, h http.Handler) error {
 func Probe(opsAddr, path string) error {
 	// Under the compose healthcheck's 5 s timeout, so the probe reports its
 	// own error before Docker kills it.
-	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+	const probeTimeout = 4 * time.Second
+	ctx, cancel := context.WithTimeout(context.Background(), probeTimeout)
 	defer cancel()
 	return Get(ctx, opsAddr, path)
 }

@@ -115,7 +115,10 @@ func load(args []string) error {
 			return err
 		}
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	// Covers every source and the lookup keys. shortcut: not measured, revisit if
+	// a large inventory's load times out.
+	const loadTimeout = 5 * time.Minute
+	ctx, cancel := context.WithTimeout(context.Background(), loadTimeout)
 	defer cancel()
 	store, err := graph.Open(ctx, os.Getenv("GRAPH_DSN"))
 	if err != nil {
@@ -141,7 +144,10 @@ func query(args []string) error {
 	if os.Getenv("GRAPH_DSN") == "" {
 		return errors.New("query: the GRAPH_DSN environment variable is required")
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	// shortcut: not measured; each walk inside it is also bounded by the
+	// graph store's own query timeout. Revisit if a query run by hand times out.
+	const queryTimeout = time.Minute
+	ctx, cancel := context.WithTimeout(context.Background(), queryTimeout)
 	defer cancel()
 	store, err := graph.Open(ctx, os.Getenv("GRAPH_DSN"))
 	if err != nil {

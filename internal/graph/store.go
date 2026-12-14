@@ -21,6 +21,9 @@ import (
 // than this many hops away is not listed.
 const MaxDepth = 12
 
+// queryTimeout bounds one graph query, so a database that stops answering
+// cannot hold a worker's partition forever. shortcut: not measured, revisit
+// if blast-radius walks time out on a healthy database.
 const queryTimeout = 10 * time.Second
 
 // Store reads and writes the nodes and edges tables.

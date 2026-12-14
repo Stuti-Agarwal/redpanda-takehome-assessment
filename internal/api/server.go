@@ -23,7 +23,10 @@ type Reader interface {
 	History(ctx context.Context, id string) ([]store.Change, error)
 }
 
-// requestTimeout bounds one request, database time included.
+// requestTimeout bounds one request, database time included. It stays under
+// ops.ListenAndServe's 30 s write timeout, so the timeout's error reaches
+// the client. shortcut: not measured, revisit if pages time out on a
+// healthy database.
 const requestTimeout = 10 * time.Second
 
 //go:embed web

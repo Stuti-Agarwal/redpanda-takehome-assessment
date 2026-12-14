@@ -20,8 +20,10 @@ type Store struct {
 // New opens a connection pool and checks the database answers.
 func New(ctx context.Context, dsn string) (*Store, error) {
 	// Bounded, so a database that accepts connections but never answers
-	// fails startup instead of hanging it.
-	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	// fails startup instead of hanging it. shortcut: not measured; revisit
+	// if startup fails against a slow but working database.
+	const openTimeout = 10 * time.Second
+	ctx, cancel := context.WithTimeout(ctx, openTimeout)
 	defer cancel()
 	pool, err := pgxpool.New(ctx, dsn)
 	if err != nil {

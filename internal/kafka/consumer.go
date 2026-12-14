@@ -94,10 +94,11 @@ func (c *Consumer) Run(ctx context.Context) error {
 			// the short early backoffs, and delays a recovered fetch by at
 			// most 1 s. shortcut: 1 s is not measured, revisit if fetch
 			// errors still flood the log.
+			const fetchErrorPause = time.Second
 			select {
 			case <-ctx.Done():
 				return nil
-			case <-time.After(time.Second):
+			case <-time.After(fetchErrorPause):
 			}
 		}
 
@@ -211,7 +212,8 @@ func (c *Consumer) processPartition(ctx context.Context, recs []*kgo.Record) err
 		// 10 s is franz-go's per-request deadline (kgo RequestTimeoutOverhead
 		// default): one commit attempt, not kgo's 30 s of retries, because
 		// a lost commit costs only a replay.
-		commitCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+		const commitTimeout = 10 * time.Second
+		commitCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), commitTimeout)
 		err := c.Client.CommitRecords(commitCtx, rec)
 		cancel()
 		if err != nil {

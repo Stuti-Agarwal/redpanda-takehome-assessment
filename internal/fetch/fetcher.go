@@ -33,7 +33,17 @@ type Fetcher struct {
 
 // New returns a Fetcher.
 func New(cfg config.Fetch, log *slog.Logger) *Fetcher {
-	dialer := &net.Dialer{Timeout: 5 * time.Second, Control: safeControl}
+	const (
+		// cfg.Timeout bounds the whole request; these only fail a dead host
+		// sooner. shortcut: not measured, revisit if slow but working
+		// advisory hosts start failing at connect or handshake.
+		dialTimeout = 5 * time.Second
+		tlsTimeout  = 5 * time.Second
+		// shortcut: not measured; idle connections only save a handshake
+		// when several references of one CVE share a host.
+		idleTimeout = 30 * time.Second
+	)
+	dialer := &net.Dialer{Timeout: dialTimeout, Control: safeControl}
 	return &Fetcher{
 		cfg:   cfg,
 		cache: newCache(cfg.CacheTTL),
@@ -47,11 +57,11 @@ func New(cfg config.Fetch, log *slog.Logger) *Fetcher {
 				// proxy's address and hide the real destination from the
 				// dial-time check.
 				Proxy:                  nil,
-				TLSHandshakeTimeout:    5 * time.Second,
+				TLSHandshakeTimeout:    tlsTimeout,
 				ResponseHeaderTimeout:  cfg.Timeout,
 				MaxResponseHeaderBytes: 64 << 10,
 				MaxIdleConns:           16,
-				IdleConnTimeout:        30 * time.Second,
+				IdleConnTimeout:        idleTimeout,
 			},
 		},
 	}

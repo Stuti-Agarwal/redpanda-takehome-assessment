@@ -183,7 +183,8 @@ func run(ctx context.Context, getenv func(string) string) error {
 		// database too slow for those queries also counts as down: held, not
 		// dead-lettered. shortcut: 2 s within that bound is not measured,
 		// revisit if a healthy ping ever comes near it.
-		ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+		const dbPingTimeout = 2 * time.Second
+		ctx, cancel := context.WithTimeout(ctx, dbPingTimeout)
 		defer cancel()
 		return db.Ping(ctx) == nil
 	}
@@ -195,11 +196,15 @@ func run(ctx context.Context, getenv func(string) string) error {
 		Log:      log,
 	}
 	if cfg.FixDir != "" {
+		// One GitHub API call; fix.Fixer bounds a whole pull request (up to
+		// seven calls) separately. shortcut: not measured, revisit if
+		// GitHub calls time out while GitHub is up.
+		const githubCallTimeout = 15 * time.Second
 		// Dry run unless FIX_REPO and GITHUB_TOKEN are both set: the diff is
 		// attached to the result and nothing is sent anywhere.
 		handler.Fix = fix.Fixer{Dir: cfg.FixDir, Log: log, GitHub: fix.GitHub{
 			API: "https://api.github.com", Repo: cfg.FixRepo, Token: cfg.GitHubToken,
-			Client: &http.Client{Timeout: 15 * time.Second},
+			Client: &http.Client{Timeout: githubCallTimeout},
 		}}.For
 	}
 	consumer := &kafka.Consumer{
@@ -221,10 +226,11 @@ func run(ctx context.Context, getenv func(string) string) error {
 				// worker sends one ping per lane partition (3, dev/topics.sh)
 				// per wait. shortcut: 2 s is not measured, revisit if the
 				// drills show resuming lags a database restart.
+				const dbRecheckWait = 2 * time.Second
 				select {
 				case <-ctx.Done():
 					return ctx.Err()
-				case <-time.After(2 * time.Second):
+				case <-time.After(dbRecheckWait):
 				}
 			}
 			return nil

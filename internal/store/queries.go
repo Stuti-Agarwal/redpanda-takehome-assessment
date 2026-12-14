@@ -125,7 +125,9 @@ func (s *Store) History(ctx context.Context, id string) ([]Change, error) {
 
 // queryTimeout bounds the lookups the worker makes. Its context has no
 // deadline of its own, so without this a database that stops answering
-// would hold a partition forever.
+// would hold a partition forever. The worker's database ping stays under it
+// (cmd/worker, dbUp). shortcut: not measured, revisit if a lookup on a
+// healthy database comes near it.
 const queryTimeout = 5 * time.Second
 
 // Listed reports whether a CVE is on CISA's Known Exploited Vulnerabilities

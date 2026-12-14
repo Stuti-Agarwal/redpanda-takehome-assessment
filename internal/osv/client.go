@@ -30,6 +30,16 @@ const (
 	maxPages    = 20      // per query; OSV pages at about 1,000 advisories
 )
 
+// Defaults for the zero-value Client. shortcut: not measured against OSV,
+// revisit if scans fail on OSV slowness rather than outages. With four
+// tries the backoff caps are 1, 2 and 4 s, so retryMax never binds.
+const (
+	httpTimeout   = 30 * time.Second // one request
+	retryAttempts = 4
+	retryBase     = time.Second
+	retryMax      = 10 * time.Second
+)
+
 // Package is one exact package version, in OSV's own terms.
 type Package struct {
 	Ecosystem string // "PyPI", "npm", "Go", "Maven", "Alpine:v3.14", ...
@@ -79,10 +89,10 @@ type Client struct {
 // exact version. OSV decides; nothing here compares versions.
 func (c Client) Check(ctx context.Context, pkgs []Package) (map[Package][]Advisory, error) {
 	if c.HTTP == nil {
-		c.HTTP = &http.Client{Timeout: 30 * time.Second}
+		c.HTTP = &http.Client{Timeout: httpTimeout}
 	}
 	if c.Retry.Attempts == 0 {
-		c.Retry = retry.Policy{Attempts: 4, Base: time.Second, Max: 10 * time.Second}
+		c.Retry = retry.Policy{Attempts: retryAttempts, Base: retryBase, Max: retryMax}
 	}
 	if c.base == "" {
 		c.base = Host

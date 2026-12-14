@@ -101,7 +101,11 @@ func (f Fixer) For(ctx context.Context, res cve.Result) *cve.Fix {
 			}
 			return ""
 		}
-		ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+		// One pull request: up to seven GitHub calls (GitHub.OpenPR).
+		// shortcut: not measured, revisit if pull requests time out while
+		// GitHub is up.
+		const openPRTimeout = 30 * time.Second
+		ctx, cancel := context.WithTimeout(ctx, openPRTimeout)
 		defer cancel()
 		url, err := gh.OpenPR(ctx, res.CVEID, p)
 		if err != nil {

@@ -136,8 +136,10 @@ var scanModule = func(ctx context.Context, dir string, env []string) ([]reach.Fi
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	// On timeout only `go` is killed; without this, Run would wait for the
-	// scanner it started to close the output pipe.
-	cmd.WaitDelay = 5 * time.Second
+	// scanner it started to close the output pipe. shortcut: not measured,
+	// revisit if killed scans still leave their pipe open past it.
+	const pipeWait = 5 * time.Second
+	cmd.WaitDelay = pipeWait
 	if err := cmd.Run(); err != nil {
 		last := strings.TrimSpace(stderr.String())
 		if i := strings.LastIndex(last, "\n"); i >= 0 {

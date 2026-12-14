@@ -1,4 +1,4 @@
-// vulns: what is sent to OSV and the report's order, against recorded responses with no network. reach: a repository where nothing could be scanned is an error, a linked root is followed, and the untrusted go environment starts no git. image: the scanner's command line.
+// vulns: what is sent to OSV and the report's order, against recorded responses with no network. reach: a repository where nothing could be scanned is an error, a linked root is followed, and the real go command with the untrusted environment starts no git and fetches no toolchain. image: the scanner's command line.
 // The OSV responses are the ones in internal/osv/testdata, recorded from api.osv.dev on 10 December 2026.
 
 package main
@@ -9,9 +9,9 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -180,12 +180,50 @@ func TestReachFollowsALinkedRoot(t *testing.T) {
 	}
 }
 
-// govulncheck on a clone and go mod graph share one environment. A module
-// the proxy does not serve must not make either start git or send a credential.
-func TestUntrustedGoStartsNoVCSAndSendsNoCredential(t *testing.T) {
-	for _, v := range []string{"GOVCS=*:off", "GOAUTH=off", "NETRC=/dev/null", "GIT_TERMINAL_PROMPT=0", "GOTOOLCHAIN=local"} {
-		if !slices.Contains(untrusted, v) {
-			t.Errorf("untrusted lacks %s", v)
+// The real go command, run by goModGraph with the untrusted environment on a
+// go.mod nobody here wrote: a module the proxy does not serve starts no git,
+// and a newer go line fetches no toolchain. The proxy is a local server that
+// serves nothing and git is a stand-in that records being started, so no
+// network is needed. It checks what go does, not what the list holds.
+func TestUntrustedGoStartsNoGitAndFetchesNoToolchain(t *testing.T) {
+	var mu sync.Mutex
+	var asked []string
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		asked = append(asked, r.URL.Path)
+		mu.Unlock()
+		http.NotFound(w, r)
+	}))
+	defer proxy.Close()
+	bin, started := t.TempDir(), filepath.Join(t.TempDir(), "git-started")
+	if err := os.WriteFile(filepath.Join(bin, "git"), []byte("#!/bin/sh\ntouch '"+started+"'\nexit 1\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("GOPROXY", proxy.URL+",direct") // a 404 sends go on to direct, as from proxy.golang.org
+	t.Setenv("GOSUMDB", "off")
+	t.Setenv("GOMODCACHE", t.TempDir())
+	t.Setenv("GOTOOLCHAIN", "auto") // go's default: untrusted must override it
+	t.Setenv("GOVCS", "")           // go's default: git allowed for public modules
+	for name, gomod := range map[string]string{
+		// github.com paths map to git with no lookup, so no DNS is needed.
+		"missing module": "module example.com/m\n\ngo 1.21\n\nrequire github.com/nobody/absent v1.0.0\n",
+		"newer go line":  "module example.com/m\n\ngo 1.999\n",
+	} {
+		dir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte(gomod), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := goModGraph(t.Context(), dir); err == nil {
+			t.Errorf("%s: go mod graph succeeded", name)
+		}
+	}
+	if _, err := os.Stat(started); err == nil {
+		t.Error("go started git for a module the proxy does not serve")
+	}
+	for _, p := range asked {
+		if strings.Contains(p, "golang.org/toolchain") {
+			t.Errorf("go asked the proxy for a toolchain: %s", p)
 		}
 	}
 }

@@ -71,7 +71,12 @@ func runReach(args []string) error {
 // left out, so no C compiler is started (and calls made only from such files
 // are not seen). The module proxy and vuln.go.dev are still contacted: a first
 // scan cannot run with the network off, because the dependencies are not on
-// disk yet.
+// disk yet. TestUntrustedGoStartsNoGitAndFetchesNoToolchain runs go with this.
+// shortcut: for a module the proxy lacks whose path has no VCS suffix and no
+// known host (github.com and the like), go still asks the host the path names
+// over HTTPS (?go-get=1), with no credential, so a go.mod can make the scan
+// contact a host of its choosing; dropping "direct" from GOPROXY closes it,
+// upgrade when that trade is decided.
 var untrusted = []string{"GOTOOLCHAIN=local", "GOWORK=off", "GOVCS=*:off", "GOAUTH=off", "NETRC=/dev/null",
 	"GIT_TERMINAL_PROMPT=0", "CGO_ENABLED=0"}
 

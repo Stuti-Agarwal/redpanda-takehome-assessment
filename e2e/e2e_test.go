@@ -413,6 +413,7 @@ func e3(t *testing.T, s *stack, rep *report) {
 	// make replay-dlq sets REPLAY_START_MS from `date +%s`, whole seconds, and stops at the first record stamped at or
 	// after it, so one produced in the same second would stop the run. The colima VM clock that stamps the record runs
 	// 10-20 ms ahead of the host (measured), under a second, so starting in the second after next is always past it.
+	// shortcut: whole-second start from this base's Makefile; drop once #28's millisecond start is on the base.
 	time.Sleep(time.Until(time.Now().Truncate(time.Second).Add(2 * time.Second)))
 	dlq3 := s.count("triage.dlq")
 	out, err = s.run("", nil, "make", "replay-dlq")

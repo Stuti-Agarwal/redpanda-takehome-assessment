@@ -36,6 +36,10 @@ pipeline:
         - switch:
             - check: '@route == "rerun"'
               processors:
+                # The stored EPSS score is sent as it was, not fetched again:
+                # with KEV set the rules fix the priority whatever EPSS says
+                # (Bounds in internal/triage/decide.go), so a fresh score would
+                # change only the signal stored and shown to the model.
                 - mapping: |
                     root = this.input.parse_json()
                     root.reason = "kev_added"

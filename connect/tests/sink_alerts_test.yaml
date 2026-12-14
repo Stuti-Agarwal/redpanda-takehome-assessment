@@ -1,0 +1,97 @@
+# Connect unit tests for sink_alerts. The webhook call (the `http` processor) is mocked: the mock sets
+# `http_status_code` and fails the way the http processor does (its error text starts with the URL).
+# Cases: a 4xx rejection leaves the retry on the first answer, errored with the status but not the URL, and
+# marked for replay to triage.alerts; 503 and 429 are retried until the webhook answers and are not dead-lettered
+# (the 503 mock only answers 200 to the expected body, with its CVE/version idempotency key); a record without a
+# version is errored before any post; a retried failure (a 503, or no HTTP answer) carries the status but not the URL.
+# Run with `connect test` (see `make test-connect`); no network is used.
+
+tests:
+  - name: a 401 is not retried and is dead-lettered with the status, replayable to triage.alerts
+    target_processors: '../streams/sink_alerts.yaml#/pipeline/processors'
+    mocks:
+      /pipeline/processors/1/switch/0/processors/0/retry/processors/0/branch/processors/0:
+        switch:
+          - check: count("posts_401") > 1
+            processors:
+              - mapping: root = throw("posted twice")
+          - processors:
+              - mutation: meta http_status_code = 401
+              - mapping: 'root = throw("https://hooks.example/services/T0/SECRET: HTTP request returned unexpected response code (401): 401 Unauthorized")'
+    input_batch:
+      - metadata: {kafka_topic: triage.alerts, kafka_key: CVE-2026-10001}
+        content: '{"cve_id":"CVE-2026-10001","version":1765533600123}'
+    output_batches:
+      - - bloblang: |
+            errored() && @retry_count == 0 && meta("dlq-topic") == "triage.alerts" && this.cve_id == "CVE-2026-10001" &&
+            error().contains("webhook rejected the alert with HTTP 401") && !error().contains("SECRET") && !error().contains("posted twice")
+
+  - name: a 503 is retried until the webhook answers and is not dead-lettered
+    target_processors: '../streams/sink_alerts.yaml#/pipeline/processors'
+    mocks:
+      /pipeline/processors/1/switch/0/processors/0/retry/processors/0/branch/processors/0:
+        switch:
+          - check: count("posts_503") <= 2
+            processors:
+              - mutation: meta http_status_code = 503
+              - mapping: root = throw("HTTP request returned unexpected response code (503)")
+          # The webhook takes only the expected body; anything else is a 400, which would dead-letter it.
+          - check: |
+              this == {"text": "P1 CVE-2026-10002: Fortinet FortiOS. exploited", "cve_id": "CVE-2026-10002", "idempotency_key": "CVE-2026-10002/1765533600124"}
+            processors:
+              - mapping: root = "ok"
+          - processors:
+              - mutation: meta http_status_code = 400
+              - mapping: root = throw("HTTP request returned unexpected response code (400)")
+    input_batch:
+      - metadata: {kafka_topic: triage.alerts}
+        content: '{"cve_id":"CVE-2026-10002","version":1765533600124,"extraction":{"vendor":"Fortinet","product":"FortiOS"},"decision":{"rationale":"exploited"}}'
+    output_batches:
+      - - bloblang: '!errored() && @retry_count == 2 && meta("dlq-topic") == null && this.cve_id == "CVE-2026-10002"'
+
+  - name: a 429 is retried until the webhook answers and is not dead-lettered
+    target_processors: '../streams/sink_alerts.yaml#/pipeline/processors'
+    mocks:
+      /pipeline/processors/1/switch/0/processors/0/retry/processors/0/branch/processors/0:
+        switch:
+          - check: count("posts_429") <= 2
+            processors:
+              - mutation: meta http_status_code = 429
+              - mapping: root = throw("HTTP request returned unexpected response code (429)")
+          - processors:
+              - mapping: root = "ok"
+    input_batch:
+      - metadata: {kafka_topic: triage.alerts}
+        content: '{"cve_id":"CVE-2026-10003","version":1765533600125}'
+    output_batches:
+      - - bloblang: '!errored() && @retry_count == 2 && meta("dlq-topic") == null'
+
+  - name: a record without a version is errored and never posted
+    target_processors: '../streams/sink_alerts.yaml#/pipeline/processors'
+    mocks:
+      /pipeline/processors/1/switch/0/processors/0/retry/processors/0/branch/processors/0:
+        mapping: root = throw("posted")
+    input_batch:
+      - metadata: {kafka_topic: triage.alerts}
+        content: '{"cve_id":"CVE-2026-10004"}'
+    output_batches:
+      - - bloblang: 'errored() && error().contains("alert has no cve_id or version") && meta("dlq-topic") == null'
+
+  # Only the branch, so the error the retry would log can be read: it names the status, never the URL.
+  - name: a retried failure carries the status but not the webhook URL
+    target_processors: '../streams/sink_alerts.yaml#/pipeline/processors/1/switch/0/processors/0/retry/processors'
+    mocks:
+      /pipeline/processors/1/switch/0/processors/0/retry/processors/0/branch/processors/0:
+        switch:
+          - check: this.cve_id == "CVE-2026-10005"
+            processors:
+              - mutation: meta http_status_code = 503
+              - mapping: 'root = throw("https://hooks.example/services/T0/SECRET: HTTP request returned unexpected response code (503)")'
+          - processors:
+              - mapping: 'root = throw("https://hooks.example/services/T0/SECRET: Post \"https://hooks.example/services/T0/SECRET\": dial tcp: connection refused")'
+    input_batch:
+      - content: '{"cve_id":"CVE-2026-10005","version":1765533600126}'
+      - content: '{"cve_id":"CVE-2026-10006","version":1765533600127}'
+    output_batches:
+      - - bloblang: 'errored() && error().contains("webhook answered HTTP 503") && !error().contains("SECRET")'
+        - bloblang: 'errored() && error().contains("webhook gave no HTTP answer") && !error().contains("SECRET")'

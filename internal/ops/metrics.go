@@ -10,6 +10,7 @@ import "github.com/prometheus/client_golang/prometheus"
 // package that observes an event records it directly.
 type Metrics struct {
 	Records        *prometheus.CounterVec   // by outcome: ok, skipped, dlq
+	StaleSkips     prometheus.Counter       // records older than the stored result, skipped before the model (also in Records as skipped)
 	HandlerSeconds prometheus.Histogram     // whole-record processing time
 	LLMSeconds     *prometheus.HistogramVec // by step: route, extract, decide, verify; includes LLMWait
 	LLMWait        prometheus.Histogram     // time a call waited for a free slot (LLM_MAX_CONCURRENCY) and, in the standard lane, for the priority lane
@@ -44,6 +45,8 @@ func NewMetrics(reg prometheus.Registerer) *Metrics {
 	m := &Metrics{
 		Records: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "triage_records_total", Help: "Input records by outcome."}, []string{"outcome"}),
+		StaleSkips: prometheus.NewCounter(prometheus.CounterOpts{
+			Name: "triage_records_stale_total", Help: "Records older than the stored result, skipped before the model; also counted as skipped in triage_records_total."}),
 		HandlerSeconds: prometheus.NewHistogram(prometheus.HistogramOpts{
 			Name: "triage_handler_seconds", Help: "Time to process one record.", Buckets: slow}),
 		LLMSeconds: prometheus.NewHistogramVec(prometheus.HistogramOpts{
@@ -81,6 +84,7 @@ func NewMetrics(reg prometheus.Registerer) *Metrics {
 		LaneOldest: prometheus.NewGaugeVec(prometheus.GaugeOpts{
 			Name: "triage_lane_oldest_record_timestamp_seconds", Help: "Unix time the oldest record the worker fetched from its lane and has not finished was written to the lane; 0 when none is waiting. Alert on its age."}, []string{"lane"}),
 	}
+	reg.MustRegister(m.StaleSkips)
 	reg.MustRegister(m.Records, m.HandlerSeconds, m.LLMSeconds, m.LLMWait, m.LLMErrors, m.LLMTokens, m.Repairs,
 		m.Results, m.SourceEvidence, m.FetchFailures, m.BreakerOpen, m.Canaries, m.VerifyFailures, m.Holds, m.Yielding, m.LagCheckErrors,
 		m.ReloadFailures, m.InventoryAt, m.LaneOldest)

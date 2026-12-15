@@ -43,7 +43,7 @@ type Facts struct {
 const maxRationale = 500
 
 // Bounds returns the most urgent and least urgent priority the rules allow.
-// README "How the priority is set" and internal/api/web/detail.html state these bounds in words; change all three together.
+// README "Design decisions" and internal/api/web/detail.html state these bounds in words; change all three together.
 // The model chooses inside this range and can never move outside it,
 // whatever it reads in an advisory.
 func Bounds(f Facts) (highest, lowest cve.Priority) {

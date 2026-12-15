@@ -45,6 +45,8 @@ x-worker-env: &worker-env
   LLM_MAX_TOKENS_FIELD: ${LLM_MAX_TOKENS_FIELD:-max_tokens}
   LLM_OMIT_TEMPERATURE: ${LLM_OMIT_TEMPERATURE:-false}
   TRIAGE_MODE: ${TRIAGE_MODE:-multi}
+  # Extraction answers that fail their checks are sent back this many times (internal/triage/extract.go).
+  MAX_REPAIRS: ${MAX_REPAIRS:-2}
   # Ollama 0.40.21 runs 1 request at a time (OLLAMA_NUM_PARALLEL unset: auto picks 1, bundled and host); two workers x 1 already fill it.
   LLM_MAX_CONCURRENCY: ${LLM_MAX_CONCURRENCY:-1}
   # The server queue is 2 deep (two workers x 1) and the slowest CPU call measured was 165 s: 2 x 165 s.
@@ -343,7 +345,7 @@ services:
       <<: *worker-env
       LANE_TOPIC: cve.standard
       GROUP_ID: triage-standard
-      # Strict precedence: each model call waits while triage-priority has records left (docs/tradeoffs.md).
+      # Strict precedence: each model call waits while triage-priority has records left.
       YIELD_TO_GROUP_ID: triage-priority
 
   api:

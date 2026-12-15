@@ -1,0 +1,7 @@
+# A Prometheus beside the stack with the shipped rules (README, Operating it). ConnectDown selects Connect by this job
+# name and target: rename either here, rename it in ops/alerts.yml.
+rule_files: [/etc/prometheus/alerts.yml]
+scrape_configs:
+  - job_name: triage
+    static_configs:
+      - targets: ["worker-priority:9100", "worker-standard:9100", "connect:4195"]

@@ -19,7 +19,7 @@ rate_limit_resources:
       count: 5
       interval: 30s
   # 600 a minute, under FIRST's published 1,000 a minute for unauthenticated callers (api.first.org).
-  # shortcut: the headroom is not measured and caps enrichment at 10 CVEs a second (docs/tradeoffs.md), revisit when a catch-up backlog matters: batch ids into one request.
+  # shortcut: the headroom is not measured and caps enrichment at 10 CVEs a second, revisit when a catch-up backlog matters: batch ids into one request.
   - label: epss
     local:
       count: 10

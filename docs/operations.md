@@ -75,7 +75,7 @@ Read the causes with `docker-compose exec redpanda rpk topic consume triage.dlq 
 
 ## Prometheus, as an override
 
-No Prometheus ships; this recipe runs one beside the stack with the shipped rules. It is not run here yet (an alert seen firing: pending). CI evaluates two rules, with promtool's unit tests on made-up series (`ops/alerts_test.yml`): `TriageLaneBacklog` (an empty lane at 0 does not fire, a record older than 86,400 s does) and `ConnectDown` (fires with no `up` series for Connect, not with `up` at 1). The other rules were evaluated by hand once against scraped values, not by Prometheus. Put two files beside `docker-compose.yml`:
+No Prometheus ships; this recipe runs one beside the stack with the shipped rules. No live Prometheus has evaluated the rules yet. `make e2e` checks that its drills move the metrics the rules read: `triage_breaker_open` reads 1 while the model is down, and the dead-letter counters rise in the poison drill. CI evaluates two rules, with promtool's unit tests on made-up series (`ops/alerts_test.yml`): `TriageLaneBacklog` (an empty lane at 0 does not fire, a record older than 86,400 s does) and `ConnectDown` (fires with no `up` series for Connect, not with `up` at 1). The other rules were evaluated by hand once against scraped values, not by Prometheus. Put two files beside `docker-compose.yml`:
 
 ```yaml
 # ops/prometheus.yml

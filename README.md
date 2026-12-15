@@ -11,13 +11,14 @@ Needs Docker with 11 GiB of memory for its VM, `docker-compose` (or `docker comp
 ```sh
 colima start --memory 11            # or Resources > Memory in Docker Desktop
 git clone https://github.com/Stuti-Agarwal/redpanda-takehome-assessment.git && cd redpanda-takehome-assessment
-make up-offline                     # replays 11 recorded CVEs, one per routing path (seed/README.md)
+make try                            # replays 11 recorded CVEs, one per routing path (seed/README.md), and checks the result
 # then open http://127.0.0.1:8080/
 ```
 
 - The first start downloads the model once (about 6.6 GB: about 9 minutes at 12 MB/s); later starts reuse the `ollama-models` volume. `docker-compose logs -f model-pull` shows the download.
 - On the bundled CPU model, the default, the first P1 card (`CVE-2025-59718`, FortiOS, exploited, a version we run) appeared 14 min 33 s after `up`, and the first row of any priority at 6 min 35 s (measured 14 December 2026, colima with 6 CPUs and 11 GiB, model already on disk). With the host's Ollama on a Mac GPU (below) the first P1 came 172 s after `up`.
 - Click the card: the detail page shows each evidence quote with its source, and the rule that made it P1: exploited and ours.
+- `make try` is `make up-offline` plus a check: it prints a progress line each minute, then the table, and ends with `ok` once every CVE the lanes sent to a worker has a row, nothing was dead-lettered and `CVE-2025-59718` is P1. Ctrl-C stops the waiting, not the stack; `make drill-demo` runs the check again on a running stack.
 - Six of the eleven CVEs are ignored by rule and never reach the board. `make drill-status` shows the lane backlog while you wait.
 - `make up` polls the live NVD API instead, starting two hours back, with no API key. `make down` stops; `make clean` also deletes the data and the model.
 
@@ -212,7 +213,7 @@ A platform security team gets 100s of new CVEs a day; this helps teams sort thro
 | `eval/` | The labelled evaluation set and its notes ([`eval/README.md`](eval/README.md)). |
 | `seed/` | The sample inventory, the recorded NVD sample, demo fixtures and `sample-repo/`. |
 | `ops/` | `alerts.yml` and its promtool tests; `prometheus.yml` and `prometheus.compose.yml` for the opt-in Prometheus; `RUNBOOK.md` (dead letters, schema changes, your own Prometheus, API reference, drill recipes). |
-| `scripts/` | `drills.sh` (failure drills), `preflight.sh` (the memory check), `model-pull.sh`. |
+| `scripts/` | `try.sh` (`make try`: the offline demo and a check that it worked), `drills.sh` (failure drills and the demo check), `preflight.sh` (the memory check), `model-pull.sh`. |
 | `e2e/` | End-to-end tests behind `make e2e`. |
 | `dev/` | `topics.sh` (topic setup) and the webhook stand-in. |
 | `.githooks/`, `.github/workflows/` | The opt-in pre-commit hook (`make hooks`); CI. |

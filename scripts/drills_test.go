@@ -17,6 +17,9 @@ const fakeCompose = `#!/bin/sh
 echo "$@" >> "$DIR/calls"
 next() { n=$(($(cat "$DIR/$1" 2>/dev/null || echo 0) + 1)); echo $n > "$DIR/$1"; echo $n; }
 case "$*" in
+*"rpk topic describe triage.dlq"*) [ -n "${DLQ:-}" ] && printf "P HW\n0 %s\n" "$DLQ" ;;
+*"rpk topic describe"*) [ -n "${HW:-}" ] && printf "P HW\n0 %s\n" "$HW" ;;
+*"CVE-2025-59718"*) echo "${PRIORITY:-P1}" ;;
 *"rpk topic produce"*) cat > /dev/null ;;
 *"rpk group describe"*) echo "TOTAL-LAG 0" ;;
 *"rpk topic consume triage.results"*) echo '{"cve_id":"CVE-2026-990101","version":0}' ;;
@@ -120,5 +123,24 @@ func TestSSRFFailsWhenOneIsNotRefused(t *testing.T) {
 	_, out, err := runDrill(t, "ssrf", "WORKER_LOG="+timedOutMetadata+"\n"+refusedLocalhost)
 	if err == nil || !strings.Contains(out, "FAIL: https://169.254.169.254/latest/meta-data/ was not refused") {
 		t.Errorf("drill passed a fetch that was not refused (err %v): %s", err, out)
+	}
+}
+
+// The demo check waits for the lanes, then passes only when the FortiOS CVE is P1 and nothing was dead-lettered.
+func TestDemoPassesOnlyWithP1AndNoDeadLetters(t *testing.T) {
+	for name, c := range map[string]struct {
+		env  []string
+		pass bool
+	}{
+		"finished stack": {[]string{"HW=11"}, true},
+		"a dead letter":  {[]string{"HW=11", "DLQ=1"}, false},
+		"FortiOS at P2":  {[]string{"HW=11", "PRIORITY=P2"}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, out, err := runDrill(t, "demo", c.env...)
+			if passed := err == nil && strings.Contains(out, "ok: every lane CVE has a row"); passed != c.pass {
+				t.Errorf("passed %v, want %v; out:\n%s", passed, c.pass, out)
+			}
+		})
 	}
 }

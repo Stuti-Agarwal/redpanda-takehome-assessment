@@ -22,6 +22,7 @@ skipped() { metric "$1" 'triage_records_total{outcome="skipped"}'; }
 missing() { keys cve.priority > /tmp/uc1.want; keys cve.standard >> /tmp/uc1.want
             pg "select cve_id from triage" | sort > /tmp/uc1.have
             sort -u /tmp/uc1.want | comm -23 - /tmp/uc1.have | tr '\n' ' '; }
+lanes()   { echo $(($(count cve.priority) + $(count cve.standard) + $(count cve.ignored))); }
 drained() { [ "$(lag triage-priority)" = 0 ] && [ "$(lag triage-standard)" = 0 ] && [ "$(lag sink-results)" = 0 ]; }
 state()   { echo "results=$(count triage.results) rows=$(pg 'select count(*) from triage') dlq=$(count triage.dlq) lag=$(lag triage-priority)/$(lag triage-standard)"; }
 # KEV reruns not landed yet: the CVE is on the KEV list, but its stored result still says signals.kev false.
@@ -192,7 +193,22 @@ pprof)
   echo "ops port from the host: $(curl -s -m 3 -o /dev/null "http://127.0.0.1:9100/metrics" && echo reachable || echo unreachable)"
   ;;
 
+demo)
+  echo "expect: every CVE the lanes send to a worker gets a row, no dead letters, and CVE-2025-59718 (FortiOS, exploited, a version we run) is P1"
+  # No time limit: on the bundled CPU model the first P1 took about 15 minutes (README, Quickstart). One progress line a
+  # minute; Ctrl-C stops the waiting, not the stack. Checks that fail while containers start count as "not done yet".
+  until [ "$(count cve.raw)" -gt 0 ] && [ "$(lanes)" -ge "$(count cve.raw)" ] && [ -z "$(missing)" ] && drained; do
+    [ "$(count triage.dlq 2>/dev/null || echo 0)" = 0 ] || { echo "FAIL: dead letters on triage.dlq; see ops/RUNBOOK.md"; exit 1; }
+    state 2>/dev/null || echo "waiting for the stack to start (docker-compose logs -f model-pull shows the model download)"
+    sleep "${POLL:-60}"
+  done
+  [ "$(count triage.dlq)" = 0 ] || { echo "FAIL: dead letters on triage.dlq; see ops/RUNBOOK.md"; exit 1; }
+  pg "select priority, status, cve_id from triage order by priority, cve_id"
+  [ "$(pg "select priority from triage where cve_id = 'CVE-2025-59718'")" = P1 ] || { echo "FAIL: CVE-2025-59718 is not P1"; exit 1; }
+  echo "ok: every lane CVE has a row and CVE-2025-59718 is P1. Open http://127.0.0.1:${API_PORT:-8080}/ and click its card."
+  ;;
+
 *)
-  echo "usage: $0 status|worker-kill|connect-kill|postgres-down|redpanda-restart|model-down|poison|p1-alert|kev|ssrf|pprof"; exit 2
+  echo "usage: $0 demo|status|worker-kill|connect-kill|postgres-down|redpanda-restart|model-down|poison|p1-alert|kev|ssrf|pprof"; exit 2
   ;;
 esac

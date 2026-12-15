@@ -15,7 +15,7 @@ make up-offline                     # replays 11 recorded CVEs, one per routing 
 # then open http://127.0.0.1:8080/
 ```
 
-- The first start downloads the model once (about 6.6 GB). `docker-compose logs -f model-pull` shows the download.
+- The first start downloads the model once (about 6.6 GB: about 9 minutes at 12 MB/s); later starts reuse the `ollama-models` volume. `docker-compose logs -f model-pull` shows the download.
 - On the bundled CPU model, the default, the first P1 card (`CVE-2025-59718`, FortiOS, exploited, a version we run) appeared 14 min 33 s after `up`, and the first row of any priority at 6 min 35 s (measured 14 December 2026, colima with 6 CPUs and 11 GiB, model already on disk). With the host's Ollama on a Mac GPU (below) the first P1 came 172 s after `up`.
 - Click the card: the detail page shows each evidence quote with its source, and the rule that made it P1: exploited and ours.
 - Six of the eleven CVEs are ignored by rule and never reach the board. `make drill-status` shows the lane backlog while you wait.
@@ -89,7 +89,7 @@ Each rule's `runbook` names its row here.
 | Dead letters | `TriageDeadLetters`, `ResultsDeadLettered` | Read `triage.dlq` (command below), fix by its `dlq-error` header, then `make replay-dlq` |
 | Connect down | `ConnectDown` | `docker-compose logs connect`, then `docker-compose up -d connect`. Consumer groups and the NVD cursor resume; nothing is lost |
 | P1 alert rejected | `P1AlertRejected` | Fix the payload or receiver, `docker-compose up -d connect`, then `make replay-dlq` within the 14 days `triage.dlq` keeps |
-| P1 alerts held | `P1AlertsHeld` | Fix the URL or receiver; held alerts post by themselves once it answers |
+| P1 alerts held | `P1AlertsHeld` | Fix the URL or receiver; held alerts post by themselves once it answers. `docker-compose logs webhook` shows what the stand-in received |
 | Stuck KEV rerun | `KEVRerunStopped`, `KEVRerunCountFailing` | `make drill-status` lists them. Fix the cause, then `make retriage-all` |
 | Stale inventory | `TriageInventoryReloadFailed` | The worker log says why the reload failed. Fix the files, then re-run `graph-load` |
 | NVD outage | `NVDPollFailing` | Nothing is lost: each poll retries the same window. If it persists, check `NVD_URL` from the Connect container |
@@ -106,6 +106,8 @@ Each rule's `runbook` names its row here.
 | `docker-compose exec redpanda rpk topic consume triage.dlq -o :end -f '%k%h{ %k=%v}\n'` | Read the dead letters and their causes |
 | `make replay-dlq` / `make reroute` / `make retriage-all` | Replay dead letters; re-route stored CVEs after an inventory change; re-triage after a prompt change. None runs on a schedule |
 | `make drill-<name>` | Break one thing and print expected against seen (`scripts/drills.sh`): `status`, `worker-kill`, `connect-kill`, `postgres-down`, `redpanda-restart`, `model-down`, `poison`, `p1-alert`, `kev`, `ssrf`, `pprof`. On the host's Ollama, pass `MODEL_STOP=… MODEL_START=…` to `model-down` |
+
+Dead letters by cause, schema changes and rollback, your own Prometheus, the API reference and drill recipes: [ops/RUNBOOK.md](ops/RUNBOOK.md).
 
 ### Developer workflow
 
@@ -132,7 +134,7 @@ One-shot services prepare a start: `topic-init`, `db-roles`, `migrate` (the sche
 
 ## Evals
 
-`eval/labels.json` holds the labelled rows; how each label was decided and checked against vendor sources, and the dev/test split, are in [`eval/README.md`](eval/README.md). The owner reviewed the labels on 14 December 2026. Run `make inventory` first, then:
+`eval/labels.json` holds the labelled rows; how each label was decided and checked against vendor sources, and the dev/test split, are in [`eval/README.md`](eval/README.md). The owner reviewed the labels on 14 December 2026. A priority is acceptable when it is the row's labelled `priority` or one in its `acceptable.priority` list, such as the safe hard-rule answer (P1) where the description has no version that clears a known-exploited CVE. Run `make inventory` first, then:
 
 ```sh
 go run ./cmd/eval score -mode multi -model <model>                     # the whole triage on the labelled rows
@@ -158,6 +160,8 @@ go run ./cmd/eval breaking [-model <model>]                            # the bre
 
 Limits: each figure is a single run, on 102 dev rows, with labels from one reviewer. No hosted endpoint was scored: no key was available. The failure drills test the pipeline's behaviour, not the model's answers.
 
+The 51 held-out test rows are not scored while prompts still change; they are scored once, when the prompts are frozen.
+
 ## Tradeoffs
 
 _These three sections are written by the author._
@@ -174,19 +178,19 @@ _(placeholder)_
 
 ## Design decisions
 
-- **Rules bound the model.** Exploited and ours is P1, even when the versions say we run a fixed one, and then a person checks it; not ours, or fixed and not exploited, is P4. Otherwise a P1 needs a call path from our code, so advisory text alone tops out at P2. Inside those bounds the model picks; when it fails, severity and EPSS pick.
+- **Rules bound the model.** Exploited and ours is P1, even when the versions say we run a fixed one, and then a person checks it; not ours, or fixed and not exploited, is P4. Otherwise a P1 needs a call path from our code, so advisory text alone tops out at P2; ours but not in the configuration the attack needs is at most P3; template and dev-only code is at most P2 and test-only code at most P3. Inside those bounds the model picks; when it fails, severity and EPSS pick.
 - **Several small model calls, each checked.** Route, extract, decide, with every quote checked against its source. With the local 4B model, one call per CVE was faster but gave a weaker priority (46% exact against 58%, an earlier run on older labels); `TRIAGE_MODE=single` is there for a model large enough to hold the whole task.
 - **Named checks, not a confidence score.** A result is `published` when every check passes and goes to `review` when one fails or a rule asks a person to confirm. The card says which.
 - **Connect does ingest, routing and sinks.** Routing is fixed rules, so an ignored CVE costs no model call. The Go worker does only what needs the model.
 - **One topic per lane** (`cve.priority`, `cve.standard`, `cve.ignored`), each with its own worker and consumer group. The standard worker holds each model call while the priority lane has records left.
-- **Retry once, then dead-letter.** An unusable model answer is retried once, then stored as `extraction_failed` with the rule-based priority. A record the model or the database refuses goes to `triage.dlq` with its cause, for `make replay-dlq` after the fix. A model outage holds records in their lane instead.
+- **Repair, then rules, then dead-letter.** An extraction that fails its checks is sent back with the reasons up to `MAX_REPAIRS` times (default 2; one repair in `TRIAGE_MODE=single`), then stored as `extraction_failed` with the rule-based priority. An unreadable route answer leaves the asset class unknown and triage goes on; an unreadable decide answer leaves the rule-based priority. A record the model or the database refuses goes to `triage.dlq` with its cause, for `make replay-dlq` after the fix. A model outage holds records in their lane instead.
 - **Postgres sink with a version guard.** A result is kept only if it is not older than the stored one, so replays and reruns cannot overwrite newer work.
 - **Local model by default.** Graders run it with no API keys; a hosted endpoint is one `.env` away.
 
 **Limits**
 
 - **The model is the bottleneck.** One bundled CPU model slot took 141 to 283 s per CVE, so it serves 305 to 612 CVEs a day. Past that the lanes queue in Redpanda and nothing is lost; the lane-age alert fires when a record has waited more than a day.
-- **Then the partitions.** Each lane has 3 partitions and one worker, so the two lanes keep about 3 model calls going. More partitions and a parallel endpoint come first; then the caches move to Postgres.
+- **Then the partitions.** Bundled Ollama serves one call at a time, so both lanes together make one model call at a time. On an endpoint that serves calls in parallel, each lane's worker runs up to `LLM_MAX_CONCURRENCY` calls (default 1), at most 3, one per partition of its lane. More partitions and a parallel endpoint come first; then the caches move to Postgres.
 - Reachability covers Go only. Real pull requests were tested against a stand-in server only.
 - The board and API have no login; the API is published on 127.0.0.1 only. Set the five `*_PASSWORD` values in `.env` before using a shared host.
 - A failed webhook post logs `ALERT_WEBHOOK_URL` with its path: restrict who reads the connect logs.
@@ -197,12 +201,12 @@ _(placeholder)_
 | Folder | What it contains |
 |---|---|
 | `cmd/` | One folder per binary (`worker`, `api`, `migrate`, `eval`, `scan`). Each `main.go` only loads config and wires packages together. |
-| `internal/` | All Go packages, each with a `doc.go` stating its job. Types in `cve`; pure logic in `triage` and `match`; adapters in `llm`, `fetch`, `kafka`, `store`; the manifest reader in `scan`; the dependency graph in `graph`; health, readiness, metrics and pprof in `ops`; glue in `worker` and `api`. |
+| `internal/` | All Go packages, each with a `doc.go` stating its job. Types in `cve`; pure logic in `triage` and `match`; adapters in `llm`, `fetch`, `kafka`, `store`; the manifest reader in `scan`; the dependency graph in `graph`; health, readiness, metrics and pprof in `ops`; glue in `worker` and `api`. A record's path is Connect → `kafka` → `worker` → `triage` → `llm` → the Connect sink. Off by default: `fix` (dry-run fix diffs; `FIX_MANIFEST_DIR`), `reach` (call paths; `REACH_PATH` from `make repo-check`), `osv` (OSV matches; `VULNS_PATH` from `make repo-check`); `graph` always builds the routing keys, and its multi-repository graph needs `GRAPH_PATH` from `make repo-graph`. |
 | `connect/` | Redpanda Connect: `resources.yaml` (shared caches and rate limits), `streams/` (one file per pipeline), `offline/` (replays the recorded NVD sample), `tools/` (`replay_dlq.yaml` behind `make replay-dlq`, `resend.yaml` behind `make reroute` and `make retriage-all`), `tests/` (Bloblang unit tests). |
 | `db/` | `migrations/`: the Postgres schema, applied by goose on every start. `roles.sh`: the database roles. |
 | `eval/` | The labelled evaluation set and its notes ([`eval/README.md`](eval/README.md)). |
 | `seed/` | The sample inventory, the recorded NVD sample, demo fixtures and `sample-repo/`. |
-| `ops/` | `alerts.yml` and its promtool tests; `prometheus.yml` and `prometheus.compose.yml` for the opt-in Prometheus. |
+| `ops/` | `alerts.yml` and its promtool tests; `prometheus.yml` and `prometheus.compose.yml` for the opt-in Prometheus; `RUNBOOK.md` (dead letters, schema changes, your own Prometheus, API reference, drill recipes). |
 | `scripts/` | `drills.sh` (failure drills), `preflight.sh` (the memory check), `model-pull.sh`. |
 | `e2e/` | End-to-end tests behind `make e2e`. |
 | `dev/` | `topics.sh` (topic setup) and the webhook stand-in. |

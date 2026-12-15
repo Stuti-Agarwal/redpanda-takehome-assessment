@@ -154,7 +154,8 @@ go run ./cmd/eval breaking [-model <model>]                            # the bre
 | Published / review / extraction failed | 73 (acceptable 82%) / 28 / 1 |
 | Labelled P1 that came out P1 | 7 of 8 (the eighth, CVE-2026-110264, came out P2, which the labels accept) |
 | Labelled P4 that came out P1 | 5: 2 accepted by the labels; 3 not, all 3 sent to a person in review |
-| Cost | 4.4 calls and 24.2 s per CVE |
+| Cost | 4.4 calls and 16.5 to 24.2 s per CVE |
+| Repeatability | 4 runs (14 and 15 December 2026, same settings): every measure above came out the same each time; only the time per CVE moved |
 
 **Earlier run for comparison** (same day, draft labels, older prompts): acceptable priority 84%, exact 55%, fixed versions 57%, 26 sent to review. The labels and prompts both changed, so the difference is not the review alone.
 

@@ -10,12 +10,15 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
 
+	"cvetriage/internal/config"
 	"cvetriage/internal/cve"
 	llmpkg "cvetriage/internal/llm"
 	"cvetriage/internal/match"
@@ -644,6 +647,68 @@ func TestExtractionFailure(t *testing.T) {
 	}
 	if llm.calls["decide"] != 0 {
 		t.Error("no decide call is made without an extraction")
+	}
+}
+
+// A prompt over the model's context fails the same way on every try. Seen
+// live on CVE-2026-52910 (Ollama, 8,192 tokens), it dead-lettered the record.
+// Here it is still too long without the advisory pages, so it is a normal
+// result decided by the rules, with the reason kept.
+func TestPromptOverContextIsExtractionFailed(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, `{"error":{"message":"the prompt is longer than the context length","type":"invalid_request_error"}}`, http.StatusBadRequest)
+	}))
+	defer srv.Close()
+	p := setup{kev: fakeKEV{listed: true}, docs: advisory}.pipeline(t)
+	p.d.LLM = llmpkg.New(config.LLM{BaseURL: srv.URL, Model: "m", Timeout: time.Second}, nil)
+	res, _, err := p.Run(context.Background(), acme)
+	if err != nil {
+		t.Fatalf("Run: %v (retry.IsPermanent %v: dead-lettered)", err, retry.IsPermanent(err))
+	}
+	if res.Status != cve.StatusExtractionFailed || res.Decision.DecidedBy != "rules" || res.Decision.Priority != cve.P1 {
+		t.Errorf("status %s, decision %+v; want extraction_failed, P1 by rules", res.Status, res.Decision)
+	}
+	if !strings.Contains(res.Decision.Rationale, "context length") {
+		t.Errorf("rationale %q does not name the context length", res.Decision.Rationale)
+	}
+}
+
+// overflowLLM refuses, as a server does past its context, any prompt that
+// holds marker; others go to the fakeLLM.
+type overflowLLM struct {
+	*fakeLLM
+	marker  string
+	refused int
+}
+
+func (o *overflowLLM) Complete(ctx context.Context, system, user string, schema []byte) (string, error) {
+	if strings.Contains(user, o.marker) {
+		o.refused++
+		return "", retry.Permanent(fmt.Errorf("%w: model call: status 400", llmpkg.ErrContextLength))
+	}
+	return o.fakeLLM.Complete(ctx, system, user, schema)
+}
+
+// A prompt over the context only because of the advisory pages is triaged
+// again from the NVD record alone and gets a model answer.
+func TestPromptOverContextRetriesWithoutPages(t *testing.T) {
+	for _, mode := range []string{ModeMulti, ModeSingle} {
+		llm := goodLLM(0.9, "P2")
+		llm.answers["single"] = []string{singleJSON("Acme Server", "P2", 0.9)}
+		page := fakeFetcher{{URL: "https://acme.example/adv", Text: "LONG-ADVISORY-PAGE", VendorEvidence: cve.EvidenceDomain}}
+		o := &overflowLLM{fakeLLM: llm, marker: "LONG-ADVISORY-PAGE"}
+		p := setup{docs: page, mode: mode}.pipeline(t)
+		p.d.LLM, p.d.Verifier = o, o
+		res, _, err := p.Run(context.Background(), acme)
+		if err != nil {
+			t.Fatalf("%s: Run: %v", mode, err)
+		}
+		if o.refused != 1 || res.Decision.DecidedBy != "model" || res.Status == cve.StatusExtractionFailed || len(res.Sources) != 0 {
+			t.Errorf("%s: refused %d, status %s, decision %+v, sources %d; want one refusal, then a model answer without pages", mode, o.refused, res.Status, res.Decision, len(res.Sources))
+		}
+		if !strings.Contains(res.Decision.Rationale, "advisory pages were left out") {
+			t.Errorf("%s: rationale %q does not say the pages were left out", mode, res.Decision.Rationale)
+		}
 	}
 }
 

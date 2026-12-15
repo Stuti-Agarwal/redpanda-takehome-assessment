@@ -46,7 +46,7 @@ Notes for the write-up, not the write-up. Facts only. "Measured" means it was ru
 
 ## 5. Retry invalid output in the service, or dead-letter it
 
-- **Chosen:** both, split by cause. Invalid model output is repaired in the service (the failed checks are sent back, at most `MaxRepairs` times) and, if still unusable, becomes a normal result with status `extraction_failed` and a rule-based priority. A failed dependency is retried with backoff. Only a record that cannot be parsed, or one that keeps failing while its dependencies are up, goes to `triage.dlq`.
+- **Chosen:** both, split by cause. Invalid model output is repaired in the service (the failed checks are sent back, at most `MaxRepairs` times) and, if still unusable, becomes a normal result with status `extraction_failed` and a rule-based priority. A failed dependency is retried with backoff. A prompt the model server refuses as longer than its context is the record's own and fails the same way on every try: it is triaged once more without the advisory pages, and if still too long becomes `extraction_failed`. Only a record that cannot be parsed, or one that keeps failing while its dependencies are up, goes to `triage.dlq`.
 - **Alternative:** dead-letter on the first invalid answer and reprocess later.
 - **Alternative wins when:** invalid output is rare and a person or a bigger model handles the dead-letter topic. It keeps the hot path to one call.
 - **Why not here:** small local models fail validation often (see the numbers above). A dead-letter topic that takes a third of the traffic is a second pipeline. And a CVE that is exploited and in the inventory must produce a P1 even when extraction fails; a dead-lettered record produces nothing.

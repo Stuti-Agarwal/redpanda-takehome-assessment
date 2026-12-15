@@ -200,6 +200,11 @@ func (p *Pipeline) keepsEPSS(rec cve.Record, kev bool, priorEPSS float64, priorH
 // would be skipped as already triaged on every replay. Bad model output is
 // never an error: it produces a result with status extraction_failed or
 // review.
+//
+// A prompt longer than the model's context is the record's own and fails the
+// same way on every try, so it is not returned as an error: the record is
+// triaged again without the advisory pages, and if that is still too long
+// the rules decide (extraction_failed).
 func (p *Pipeline) Run(ctx context.Context, rec cve.Record) (res cve.Result, skip bool, err error) {
 	// One record is handled by one goroutine, so the tally needs no lock.
 	cost := &tally{}
@@ -207,6 +212,18 @@ func (p *Pipeline) Run(ctx context.Context, rec cve.Record) (res cve.Result, ski
 	defer func() {
 		res.ModelCalls, res.ModelSeconds = cost.calls, cost.took.Seconds()
 	}()
+	res, skip, err = p.run(ctx, rec, true)
+	if errors.Is(err, llm.ErrContextLength) {
+		if res, skip, err = p.run(ctx, rec, false); err == nil && !skip {
+			res.Decision.Rationale += " The advisory pages were left out: with them the prompt was longer than the model's context."
+		}
+	}
+	return res, skip, err
+}
+
+// run is Run with or without the advisory pages. With pages, a prompt over
+// the model's context is returned as llm.ErrContextLength for Run to retry.
+func (p *Pipeline) run(ctx context.Context, rec cve.Record, pages bool) (res cve.Result, skip bool, err error) {
 	// The KEV table is read here, at decision time. The flag on the record
 	// was stamped earlier and can predate a KEV addition.
 	kev, err := p.d.KEV.Listed(ctx, rec.ID)
@@ -248,7 +265,12 @@ func (p *Pipeline) Run(ctx context.Context, rec cve.Record) (res cve.Result, ski
 	}
 
 	// Enrich: the advisory text is what the feed does not include.
-	docs := p.d.Fetcher.Advisories(ctx, rec.References, FirstVendor(rec))
+	var docs []cve.Document
+	if pages {
+		docs = p.d.Fetcher.Advisories(ctx, rec.References, FirstVendor(rec))
+	}
+	// Without pages, or with none to drop, a prompt over the context is final.
+	final := len(docs) == 0
 	// Cleaned like a fetched advisory; the length cap is the text's own, so
 	// nothing is cut.
 	sources := []Source{{Name: "nvd", Text: fetch.Sanitize(rec.Description, len(rec.Description))}}
@@ -291,15 +313,23 @@ func (p *Pipeline) Run(ctx context.Context, rec cve.Record) (res cve.Result, ski
 	})
 
 	if p.o.Mode == ModeSingle {
-		return p.runSingle(ctx, rec, sources, known || candidate, facts, res, sc, holders)
+		got, skip, err := p.runSingle(ctx, rec, sources, known || candidate, facts, res, sc, holders)
+		if errors.Is(err, llm.ErrContextLength) && final {
+			res.AssetClass = cve.ClassUnknown
+			return p.promptTooLong(ctx, res, sc, holders, facts, err)
+		}
+		return got, skip, err
 	}
 
 	// Step 1: route.
 	class, answered, err := p.route(ctx, rec, sources)
+	res.AssetClass = class
+	if errors.Is(err, llm.ErrContextLength) && final {
+		return p.promptTooLong(ctx, res, sc, holders, facts, err)
+	}
 	if err != nil {
 		return cve.Result{}, false, err
 	}
-	res.AssetClass = class
 	if answered && stopEarly(class, known || candidate, kev) {
 		res.Status = cve.StatusLowValue
 		res.Decision = cve.Decision{Priority: cve.P4, DecidedBy: "rules",
@@ -309,6 +339,9 @@ func (p *Pipeline) Run(ctx context.Context, rec cve.Record) (res cve.Result, ski
 
 	// Step 2: extract, with repair.
 	got, err := p.extract(ctx, p.d.LLM, rec, sources, false)
+	if errors.Is(err, llm.ErrContextLength) && final {
+		return p.promptTooLong(ctx, res, sc, holders, facts, err)
+	}
 	if err != nil {
 		return cve.Result{}, false, err
 	}
@@ -421,6 +454,17 @@ func (p *Pipeline) extractionFailed(ctx context.Context, res *cve.Result, sc sca
 	res.Match.BlastRadius = blastRadius(holders, res.Match.Assets)
 	res.Decision.Rationale += holdersNote(res.Match.BlastRadius) + classNote(facts, res.Match)
 	return nil
+}
+
+// promptTooLong stores a record whose prompt the model server refused as
+// longer than its context. Sent again it fails the same way, and dead-lettered
+// it would drop out of triage, so the rules decide and the reason is kept.
+func (p *Pipeline) promptTooLong(ctx context.Context, res cve.Result, sc scanResult, holders []graph.Affected, facts Facts, err error) (cve.Result, bool, error) {
+	why := "The prompt was longer than the model's context length (" + truncate(err.Error(), 300) + "); decided by rules and needs a human look."
+	if err := p.extractionFailed(ctx, &res, sc, holders, facts, why); err != nil {
+		return cve.Result{}, false, err
+	}
+	return res, false, nil
 }
 
 // matchInventory fills in res.Match and res.Remediation from a validated

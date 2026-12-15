@@ -277,10 +277,19 @@ func classify(status int, body []byte) error {
 	err := fmt.Errorf("model call: status %d: %s", status, msg)
 	switch status {
 	case http.StatusBadRequest, http.StatusRequestEntityTooLarge, http.StatusUnprocessableEntity:
+		// Ollama: "the prompt is longer than the context length"; OpenAI: "maximum context length".
+		if strings.Contains(string(body), "context length") {
+			err = fmt.Errorf("%w: %w", ErrContextLength, err)
+		}
 		return retry.Permanent(err)
 	}
 	return unavailable{err, status}
 }
+
+// ErrContextLength marks a refused prompt longer than the model's context.
+// Sent again it fails the same way, so the pipeline stores it as
+// extraction_failed instead of returning the error.
+var ErrContextLength = errors.New("prompt longer than the model's context")
 
 // unavailable marks an error that is about the model server, not the request.
 type unavailable struct {

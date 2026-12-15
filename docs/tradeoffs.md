@@ -583,7 +583,7 @@ Run on the compose stack with the workers pointed at the host's Ollama. The dril
 
 ## Not verified
 
-- **Label quality.** No CVE has a human-checked answer. The drills check that results flow and survive failures, not that P2 versus P3 is right.
+- **Label quality.** One person checked the labels: seventeen rows against vendor sources on 12 December 2026 (`eval/README.md`) and the whole set on 14 December 2026; no second reviewer has. The drills check that results flow and survive failures, not that P2 versus P3 is right.
 - **The drills on the bundled CPU model.** They ran against the host's Ollama (4,096-token context, the host default), reached through a TCP proxy. The bundled path was started and timed in the Docker phase, not drilled.
 - **A crash in the middle of the write to `cve.raw`.** The drill covered "written, cursor not saved" (deterministic, by stopping Postgres first) and "killed after both". A kill between two records of one window was not hit.
 - **Redpanda down for a long time.** It was restarted (seconds), not held down.

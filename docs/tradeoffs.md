@@ -97,7 +97,7 @@ Same 16 CVEs from the recorded sample, Ollama on the host (Apple silicon, not in
 | `gemma4:e2b` | 86 | 69% | 31% | 40 | 1.9 | 4.2 | 4 published, 5 review, 7 extraction failed |
 
 - With thinking left on, nemotron returned empty content and qwen returned no valid JSON at all.
-- Not measured: whether the published answers are correct. The labelled set for that, `eval/labels.json` (20 CVEs then, 153 scored rows since 13 December 2026), exists as a draft awaiting the owner's review; no score against it is reported here. "Published" here means "passed every check", not "right".
+- Not measured: whether the published answers are correct. The labelled set for that, `eval/labels.json` (20 CVEs then, 153 scored rows since 13 December 2026), was reviewed by its owner on 14 December 2026; no score against it is reported in this table. "Published" here means "passed every check", not "right".
 - The stricter evidence check added in phase 5 was not re-benchmarked.
 
 ## Models looked at (10 December 2026)
@@ -121,7 +121,7 @@ Decision models (answer a fixed question with a label, no text generated; Ollama
 
 ## Prompts, measured on the labelled set (10 December 2026)
 
-**The labels are a draft** (65 scored rows, one author, not reviewed), so every accuracy below is a first reading. `qwen3.5:4b`, thinking off, temperature 0, host Ollama (not Docker), default 4,096-token context, one record at a time, no advisory pages fetched. Dev is 43 rows, test 22: one row is 2.3 points on dev and 4.5 on test. Two baseline runs of the same code on dev differed by up to one row per field and three points of priority, so a change of one or two rows is noise. On the dev/test split drawn on 10 December 2026, so not comparable with runs on the current split.
+**The labels were a draft then** (65 scored rows, one author, not reviewed), so every accuracy below is a first reading. `qwen3.5:4b`, thinking off, temperature 0, host Ollama (not Docker), default 4,096-token context, one record at a time, no advisory pages fetched. Dev is 43 rows, test 22: one row is 2.3 points on dev and 4.5 on test. Two baseline runs of the same code on dev differed by up to one row per field and three points of priority, so a change of one or two rows is noise. On the dev/test split drawn on 10 December 2026, so not comparable with runs on the current split.
 
 Before is prompt v3 as merged. After is v4 (`single-v2`) plus the single-call keep-cleaned change.
 
@@ -320,7 +320,7 @@ Combined configurations that the numbers above describe, with what each would st
 
 ## Tuning a small decision model: not done, and why
 
-- **Not done.** The only labels are the 153 scored draft rows in `eval/labels.json` (88 of them hand-labelled from advisories on 13 December 2026), not reviewed; since 12 December 2026 the primaries of 12 rows are the model-made ones of `eval/labels.fable.json`, and the rows settled from vendor advisories keep the vendor-checked ones; in both label files every asset is a package name the scan produces, not a service name. Tuning on them would teach a model one unreviewed opinion, and using them for both tuning and testing would make the test meaningless.
+- **Not done.** The only labels are the 153 scored rows in `eval/labels.json` (88 of them hand-labelled from advisories on 13 December 2026), reviewed by their owner on 14 December 2026; since 12 December 2026 the primaries of 12 rows are the model-made ones of `eval/labels.fable.json`, and the rows settled from vendor advisories keep the vendor-checked ones; in both label files every asset is a package name the scan produces, not a service name. Tuning on them would teach a model one person's opinion, and using them for both tuning and testing would make the test meaningless.
 - **What it would need.** (1) Reviewed labels: a few hundred decisions at least, spread over the four priorities, each with the facts the decider saw. The natural source is the board's review queue: every time a person confirms or changes a priority, store the facts JSON sent to the decide step, the model's proposal, the person's priority and who decided. Today the result row keeps the extraction and the final decision but not the reviewer's correction as a separate field. (2) A held-out test set that is never tuned on: the 51 test rows here once reviewed, plus newer CVEs. (3) A base model with open weights: Qwen3.5-4B (Apache-2.0) is the base of both the default model and `pplx-decider-flash`.
 - **Method the tooling supports.** Ollama's documentation describes no way to tune a System One decision model; it documents importing a GGUF or Safetensors model with a Modelfile. So the route is a LoRA fine-tune of the base generative model to answer with one of P1 to P4, exported to GGUF and imported. Unsloth documents LoRA training on Apple silicon and GGUF export; it is a Python tool (3.11 to 3.13), so it would live outside this repository as a training job, not in the deliverable.
 - **Bar to clear.** On the held-out test set, exact priority agreement clearly above both the generative decide call and the rules alone, with no drop in "acceptable" answers, at the same or lower latency. With 51 test rows one row is 2.0 points (100 / 51), so "clearly" needs a larger test set first.

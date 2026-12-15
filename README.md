@@ -138,7 +138,7 @@ These exist for one reason: reachability is what lets a CVE become P1 without be
 
 ## Evaluation
 
-The labelled rows, how each label was decided and checked against vendor sources, and the dev/test split are in [`eval/README.md`](eval/README.md). The labels are a draft until their status says reviewed.
+The labelled rows, how each label was decided and checked against vendor sources, and the dev/test split are in [`eval/README.md`](eval/README.md). Their owner reviewed the labels on 14 December 2026 and the status now says reviewed; the figures below were measured before that, on the same labels while they were still marked draft.
 
 Commands and the cost formula: [Running the evaluation](docs/operations.md#running-the-evaluation).
 

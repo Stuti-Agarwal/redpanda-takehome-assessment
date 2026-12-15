@@ -239,7 +239,7 @@ func TestComposePassesVerifySettings(t *testing.T) {
 
 // Pages that do not fit the server's context are refused at start: the
 // shipped compose defaults fit, 12,000-character pages (the dead-lettered
-// demo run, docs/tradeoffs.md) do not, and LLM_MIN_CONTEXT=0 skips the check.
+// demo run, design notes linked from the README) do not, and LLM_MIN_CONTEXT=0 skips the check.
 func TestPagesMustFitTheContext(t *testing.T) {
 	compose, err := os.ReadFile("../../docker-compose.yml")
 	if err != nil {

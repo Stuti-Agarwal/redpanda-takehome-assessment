@@ -210,7 +210,7 @@ func e1(t *testing.T, s *stack, px *modelProxy, llmURL string, rep *report) {
 // e1b: KEV precedence. While the standard worker has work, a KEV record for
 // a product we run arrives; the standard worker yields before its next model
 // call (triage_llm_yielding), so the KEV row lands before the standard
-// backlog is done (docs/tradeoffs.md).
+// backlog is done (design notes, linked from the README).
 func e1b(t *testing.T, s *stack, px *modelProxy, rep *report) {
 	waitFor(t, perCVE, "both lanes to be empty", func() bool { return s.lag("triage-priority") == 0 && s.lag("triage-standard") == 0 })
 	// Three, so standard work is still queued when the KEV record arrives:

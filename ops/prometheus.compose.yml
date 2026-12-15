@@ -1,0 +1,9 @@
+# Opt-in: docker-compose -f docker-compose.yml -f ops/prometheus.compose.yml up -d prometheus
+# Paths are relative to docker-compose.yml, the first file. The image is the one CI checks the rules with.
+services:
+  prometheus:
+    image: prom/prometheus:v3.17.0@sha256:a6f2ddb4d32d78318cb4b13444db5bc15121785be19b74599ae1067a9a20761c
+    volumes:
+      - ./ops/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./ops/alerts.yml:/etc/prometheus/alerts.yml:ro
+    ports: ["127.0.0.1:9090:9090"]

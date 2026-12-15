@@ -96,8 +96,7 @@ groups:
         # Connect that is down or not scraped leaves them all silent, P1AlertsHeld
         # included. up is the series Prometheus writes per target; absent covers
         # a scrape config that lost the target. job and instance are the scrape
-        # recipe's (docs/operations.md, "Prometheus, as an override"): rename
-        # either there, rename it here.
+        # config's (ops/prometheus.yml): rename either there, rename it here.
         expr: up{job="triage", instance="connect:4195"} == 0 or absent(up{job="triage", instance="connect:4195"})
         # As TriageWorkerDown: two of Prometheus's default 1m scrape intervals,
         # so one missed scrape alone does not page. Scrape faster, shorten it.

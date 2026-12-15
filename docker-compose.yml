@@ -343,7 +343,7 @@ services:
       <<: *worker-env
       LANE_TOPIC: cve.standard
       GROUP_ID: triage-standard
-      # Strict precedence: each model call waits while triage-priority has records left (design notes, linked from the README).
+      # Strict precedence: each model call waits while triage-priority has records left.
       YIELD_TO_GROUP_ID: triage-priority
 
   api:

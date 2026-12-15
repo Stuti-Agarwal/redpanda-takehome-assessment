@@ -32,7 +32,7 @@ groups:
       - alert: TriageLaneBacklog
         # 86400 s is one day: capacity is counted per day, so a record that has
         # waited a day means the lane did not clear a day's arrivals in a day
-        # (README "Capacity and limits", "When the lane-age alert fires").
+        # (README "Design decisions", Limits).
         # The value is 0 when nothing waits, hence the second clause.
         expr: time() - triage_lane_oldest_record_timestamp_seconds > 86400 and triage_lane_oldest_record_timestamp_seconds > 0
         # The threshold is itself a duration.

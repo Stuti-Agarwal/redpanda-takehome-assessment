@@ -76,7 +76,7 @@ Priority, decided last and only from the facts you extracted, the DEPLOYMENT blo
 
 // publisherRangesRule explains the publisher version ranges block in the
 // one prompt. The decide prompt (multi mode) has no such block: there it
-// moved nine dev priorities upward (design notes, linked from the README).
+// moved nine dev priorities upward.
 const publisherRangesRule = `The block labelled "publisher version ranges", when present, lists for each asset we run its version next to the version ranges the CVE's publisher marks as affected. ` +
 	`Publishers fill these loosely: use them to judge whether the version we run is affected, never as a source to quote or copy versions from.`
 

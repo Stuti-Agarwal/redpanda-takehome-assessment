@@ -97,7 +97,7 @@ model-down)
   # A worker on another endpoint (the host's Ollama) never loses its model to the default stop: say so now, not after WAIT.
   # shortcut: an older start line from a restarted worker also counts, re-create the worker to clear it.
   if [ -z "${MODEL_STOP:-}" ] && $COMPOSE logs --no-log-prefix worker-priority worker-standard 2>/dev/null | grep 'model endpoint chosen' | grep -qv '"url":"http://ollama:11434'; then
-    echo "FAIL: a worker's model endpoint is not the bundled ollama:11434, the only model this drill stops by default; set MODEL_STOP and MODEL_START (README, Failure drills), or, if the workers moved to the bundled model since, re-create them (docker-compose up -d --force-recreate worker-priority worker-standard) and re-run"
+    echo "FAIL: a worker's model endpoint is not the bundled ollama:11434, the only model this drill stops by default; set MODEL_STOP and MODEL_START (README, Operating it), or, if the workers moved to the bundled model since, re-create them (docker-compose up -d --force-recreate worker-priority worker-standard) and re-run"
     exit 1
   fi
   echo "expect: the breaker opens; records wait in the lane; the dead-letter count does not move; work resumes by itself when the model is back"

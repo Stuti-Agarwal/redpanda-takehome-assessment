@@ -33,8 +33,7 @@ type client interface {
 }
 
 // maxPollRecords caps the records one poll hands out. It sets how long a graph
-// load waits for the batch (minutes, accepted; design notes, linked from the
-// README) and how many records of a revoked partition still run after a rebalance. It does not
+// load waits for the batch (minutes, accepted) and how many records of a revoked partition still run after a rebalance. It does not
 // bound read-ahead (franz-go buffers whole fetches) or replay after a crash
 // (offsets are committed per record).
 // shortcut: 24 is not measured, revisit if a graph load must apply sooner

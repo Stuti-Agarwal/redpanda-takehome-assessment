@@ -42,7 +42,7 @@ import (
 // Deadlines, each from a measured or configured value:
 var (
 	// perCVE: the slowest triage measured, 141 to 283 s per CVE on the
-	// bundled CPU model (README, Run it). The host's -text model took 24.4 s
+	// bundled CPU model (README, Quickstart). The host's -text model took 24.4 s
 	// (Makefile, model-text), so the default is loose there. Anything else that
 	// handles one record (a sink write, a replay, a drill step) is faster than one triage.
 	perCVE = time.Duration(atoi(setting("E2E_SECONDS_PER_CVE", "283"))) * time.Second
@@ -210,7 +210,7 @@ func e1(t *testing.T, s *stack, px *modelProxy, llmURL string, rep *report) {
 // e1b: KEV precedence. While the standard worker has work, a KEV record for
 // a product we run arrives; the standard worker yields before its next model
 // call (triage_llm_yielding), so the KEV row lands before the standard
-// backlog is done (design notes, linked from the README).
+// backlog is done.
 func e1b(t *testing.T, s *stack, px *modelProxy, rep *report) {
 	waitFor(t, perCVE, "both lanes to be empty", func() bool { return s.lag("triage-priority") == 0 && s.lag("triage-standard") == 0 })
 	// Three, so standard work is still queued when the KEV record arrives:
@@ -588,8 +588,7 @@ func classOf(assets []cve.AssetHit) triage.Class {
 	return class
 }
 
-// causeClass maps a dlq-error to the numbered cause list in the README,
-// "Operating it": 1 decode, 2 model refuses the record, 3 model down,
+// causeClass maps a dlq-error to its cause class: 1 decode, 2 model refuses the record, 3 model down,
 // 4 schema or table refusal, 5 webhook; 0 for none of them.
 func causeClass(e string) int {
 	switch {

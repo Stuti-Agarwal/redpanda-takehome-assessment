@@ -1,3 +1,371 @@
-# Services: redpanda (dev-container), console, topic-init, postgres:16, ollama + model-pull init, connect (streams mode), worker-priority, worker-standard, api, webhook-stub.
-# Healthchecks and depends_on ordering so a clean `docker compose up` needs no manual steps; only api and console publish ports, on 127.0.0.1.
-# Go services run non-root with a read-only root filesystem and dropped capabilities; all settings come from env with defaults.
+# The whole system: redpanda, topic-init, postgres, db-roles + migrate, inventory, ollama + model-pull, connect (streams mode), worker-priority, worker-standard, api and a webhook stand-in.
+# Healthchecks and depends_on conditions order the start, so `docker-compose up -d` needs no manual step and no .env; only the API is published, on 127.0.0.1.
+# Every setting has a default here and is listed in .env.example. The passwords below are development defaults for a local, loopback-only database.
+
+name: uc1
+
+x-go-service: &go-service
+  image: uc1-cvetriage:local
+  # Built locally by migrate (the one service with `build`), never pulled.
+  pull_policy: never
+  restart: unless-stopped
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  mem_limit: 256m
+
+x-worker-env: &worker-env
+  KAFKA_BROKERS: redpanda:9092
+  # worker_ro can only read the two tables the worker looks things up in.
+  DATABASE_URL: postgres://worker_ro:${WORKER_DB_PASSWORD:-dev-worker}@postgres:5432/triage?sslmode=disable
+  INVENTORY_PATH: ${INVENTORY_PATH:-/gen/inventory.json}
+  # All optional and off when empty: reports from `scan reach` and `scan vulns`, and a
+  # checkout to propose one-line fix diffs against (see `make repo-check`).
+  REACH_PATH: ${REACH_PATH:-}
+  VULNS_PATH: ${VULNS_PATH:-}
+  FIX_MANIFEST_DIR: ${FIX_MANIFEST_DIR:-}
+  # On unless set to false: read the fixed version's release page on github.com.
+  RELEASE_NOTES_FETCH: ${RELEASE_NOTES_FETCH:-true}
+  # Real pull requests need both of these and FIX_MANIFEST_DIR; either one alone does nothing.
+  FIX_REPO: ${FIX_REPO:-}
+  GITHUB_TOKEN: ${GITHUB_TOKEN:-}
+  # The bundled Ollama with the text-only build that fits its memory limit. The host's Ollama (the GPU on a Mac) is an
+  # opt-in (README, "Which model server"): set LLM_BASE_URL and LLM_MODEL to it, and the two fallback settings to these
+  # defaults; each worker then uses the host if it lists LLM_MODEL at start (cmd/worker/endpoint.go), else the fallback.
+  LLM_BASE_URL: ${LLM_BASE_URL:-http://ollama:11434/v1}
+  LLM_MODEL: ${LLM_MODEL:-gemma4:e4b-it-q4_K_M-text}
+  LLM_FALLBACK_URL: ${LLM_FALLBACK_URL:-}
+  LLM_FALLBACK_MODEL: ${LLM_FALLBACK_MODEL:-}
+  # The prompts are sized for the bundled Ollama's context (FETCH_MAX_CHARS): the worker refuses to start on an Ollama
+  # that runs its model with less (#19's host run at Ollama's 4096 default dead-lettered 3 of 5). 0 turns the check off,
+  # for an endpoint that is not Ollama.
+  LLM_MIN_CONTEXT: ${LLM_MIN_CONTEXT:-${OLLAMA_CONTEXT_LENGTH:-8192}}
+  LLM_API_KEY: ${LLM_API_KEY:-}
+  LLM_REASONING_EFFORT: ${LLM_REASONING_EFFORT:-none}
+  LLM_MAX_TOKENS_FIELD: ${LLM_MAX_TOKENS_FIELD:-max_tokens}
+  LLM_OMIT_TEMPERATURE: ${LLM_OMIT_TEMPERATURE:-false}
+  TRIAGE_MODE: ${TRIAGE_MODE:-multi}
+  # Ollama 0.40.21 runs 1 request at a time (OLLAMA_NUM_PARALLEL unset: auto picks 1, bundled and host); two workers x 1 already fill it.
+  LLM_MAX_CONCURRENCY: ${LLM_MAX_CONCURRENCY:-1}
+  # The server queue is 2 deep (two workers x 1) and the slowest CPU call measured was 165 s: 2 x 165 s.
+  LLM_TIMEOUT: ${LLM_TIMEOUT:-330s}
+  # The second extraction's model: empty runs it on LLM_MODEL and the other two must stay empty. An empty URL means
+  # LLM_BASE_URL, whose LLM_API_KEY is then used if VERIFY_API_KEY is empty (cmd/worker/main.go, verifierFor).
+  VERIFY_MODEL: ${VERIFY_MODEL:-}
+  VERIFY_BASE_URL: ${VERIFY_BASE_URL:-}
+  VERIFY_API_KEY: ${VERIFY_API_KEY:-}
+  # Empty: the worker derives them from RETRY_ATTEMPTS and BREAKER_COOLDOWN (internal/config, LoadWorker).
+  VERIFY_RETRY_MAX: ${VERIFY_RETRY_MAX:-}
+  VERIFY_RETRY_BACKOFF: ${VERIFY_RETRY_BACKOFF:-}
+  # Two pages must fit the 8192-token context: (8192 - 1024 answer - 886 rest of prompt - 1041 repair) / 2 pages x 2.79 chars/token (densest page measured) = 7311, rounded down. The worker refuses to start when the sum exceeds LLM_MIN_CONTEXT (internal/config).
+  FETCH_MAX_CHARS: ${FETCH_MAX_CHARS:-7300}
+  LOG_LEVEL: ${LOG_LEVEL:-info}
+  PPROF_ENABLED: ${PPROF_ENABLED:-false}
+
+x-worker: &worker
+  <<: *go-service
+  entrypoint: ["/usr/local/bin/worker"]
+  depends_on:
+    topic-init: { condition: service_completed_successfully }
+    migrate: { condition: service_completed_successfully }
+    model-pull: { condition: service_completed_successfully }
+    inventory: { condition: service_completed_successfully }
+    # The graph the worker asks for each CVE's blast radius.
+    graph-load: { condition: service_completed_successfully }
+  # Liveness only: a worker that is holding records through a model or
+  # database outage is doing its job and must not be marked unhealthy.
+  # Dependency state is on /readyz (ops port) and in the breaker metric.
+  healthcheck:
+    test: ["CMD", "/usr/local/bin/worker", "healthcheck", "/healthz"]
+    interval: 10s
+    timeout: 5s
+    retries: 6
+    start_period: 20s
+  # The generated inventory, and the same seed folder Connect reads, so a
+  # file written by `scan` on the host reaches both without a rebuild.
+  volumes:
+    - ./seed:/seed:ro
+    - generated:/gen:ro
+
+services:
+  redpanda:
+    image: docker.redpanda.com/redpandadata/redpanda:v26.3.2
+    command:
+      - redpanda
+      - start
+      - --mode=dev-container
+      - --smp=1
+      - --memory=1G
+      - --kafka-addr=0.0.0.0:9092
+      - --advertise-kafka-addr=redpanda:9092
+    volumes:
+      - redpanda-data:/var/lib/redpanda/data
+    mem_limit: 1500m
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "rpk", "cluster", "health", "--exit-when-healthy"]
+      interval: 5s
+      timeout: 10s
+      retries: 20
+
+  # Creates every topic with its partition count and cleanup policy, then exits.
+  topic-init:
+    image: docker.redpanda.com/redpandadata/redpanda:v26.3.2
+    depends_on:
+      redpanda: { condition: service_healthy }
+    entrypoint: ["/bin/sh", "/topics.sh"]
+    environment:
+      REDPANDA_BROKERS: redpanda:9092
+    volumes:
+      - ./dev/topics.sh:/topics.sh:ro
+
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_DB: triage
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-dev-postgres}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    mem_limit: 512m
+    restart: unless-stopped
+    healthcheck:
+      # Over TCP: the temporary server Postgres runs while it initialises
+      # an empty volume listens on the socket only.
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres", "-d", "triage"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  # Creates the four database roles and sets their passwords, then exits.
+  # The only thing that connects as the superuser; it runs on every start,
+  # so it also works on a volume from before the roles existed.
+  db-roles:
+    image: postgres:16
+    depends_on:
+      postgres: { condition: service_healthy }
+    entrypoint: ["/bin/sh", "/roles.sh"]
+    environment:
+      PGHOST: postgres
+      PGDATABASE: triage
+      PGUSER: postgres
+      PGPASSWORD: ${POSTGRES_PASSWORD:-dev-postgres}
+      MIGRATE_DB_PASSWORD: ${MIGRATE_DB_PASSWORD:-dev-migrate}
+      CONNECT_DB_PASSWORD: ${CONNECT_DB_PASSWORD:-dev-connect}
+      WORKER_DB_PASSWORD: ${WORKER_DB_PASSWORD:-dev-worker}
+      API_DB_PASSWORD: ${API_DB_PASSWORD:-dev-api}
+    volumes:
+      - ./db/roles.sh:/roles.sh:ro
+
+  # Applies the pending files in db/migrations with goose, then exits; a
+  # no-op when the schema is current. Connect, the workers and the API wait
+  # for it, so none of them ever sees a half-built or older schema.
+  migrate:
+    <<: *go-service
+    # The one service that builds the image all Go services share: every other
+    # one depends on migrate, so starting any of them alone builds it first.
+    # With `build` on each, compose builds the same tag several times at once
+    # and can fail with "image already exists".
+    build: .
+    restart: "no"
+    entrypoint: ["/usr/local/bin/migrate"]
+    command: ["up"]
+    depends_on:
+      db-roles: { condition: service_completed_successfully }
+    environment:
+      # migrator owns the schema; no service role can change it.
+      MIGRATE_DSN: postgres://migrator:${MIGRATE_DB_PASSWORD:-dev-migrate}@postgres:5432/triage?sslmode=disable
+
+  # Builds the inventory, then exits: packages from the sample repository's
+  # lockfiles and its SBOM, plus the declared infrastructure. Runs on every
+  # start, so the inventory always matches the manifests. It is the one
+  # service that runs as root, because a new volume belongs to root; it has
+  # no capabilities and no network.
+  inventory:
+    <<: *go-service
+    restart: "no"
+    user: "0:0"
+    network_mode: none
+    entrypoint: ["/usr/local/bin/scan"]
+    command: ["inventory", "-repo", "/seed/sample-repo", "-sbom", "/seed/sample-repo/billing/bom.cdx.json", "-merge", "/seed/infrastructure.json", "-out", "/gen/inventory.json"]
+    # Only so that `up inventory` alone builds the image: inventory never reads the database.
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+    volumes:
+      - ./seed:/seed:ro
+      - generated:/gen
+
+  # Loads what the scans found into Postgres, then exits: the lookup keys
+  # Connect routes by (always), and the multi-repository graph when
+  # GRAPH_PATH names a scan.json written by `make repo-graph`. One
+  # transaction, so readers see the old data or the new, never a mix.
+  graph-load:
+    <<: *go-service
+    restart: "no"
+    entrypoint: ["/usr/local/bin/scan"]
+    command: ["load", "-inventory", "${INVENTORY_PATH:-/gen/inventory.json}", "-reach", "${REACH_PATH:-}", "-vulns", "${VULNS_PATH:-}", "-graph", "${GRAPH_PATH:-}"]
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      inventory: { condition: service_completed_successfully }
+    environment:
+      # connect_rw is the role that writes data; it cannot change the schema.
+      GRAPH_DSN: postgres://connect_rw:${CONNECT_DB_PASSWORD:-dev-connect}@postgres:5432/triage?sslmode=disable
+    volumes:
+      - ./seed:/seed:ro
+      - generated:/gen:ro
+
+  ollama:
+    image: ollama/ollama:0.40.21
+    environment:
+      # The default context (4k without a GPU) refuses a long advisory prompt
+      # with status 400. Prompts of about 3,900 tokens were seen on the sample, plus
+      # up to 1,024 for the answer.
+      OLLAMA_CONTEXT_LENGTH: ${OLLAMA_CONTEXT_LENGTH:-8192}
+      OLLAMA_KEEP_ALIVE: 30m
+    volumes:
+      - ollama-models:/root/.ollama
+    # gemma4:e4b-it-q4_K_M as published does not load under this limit on CPU: Ollama turns off mmap there and loads the
+    # model (5.6 GiB of buffers), its image/audio projector (0.9 GiB) and draft model, and the cgroup killed every load
+    # (13 December 2026, colima, 6 CPUs, 8k context).
+    # gemma4:e4b-it-q4_K_M-text, the default LLM_MODEL (built by model-pull from the same download, without the projector and
+    # draft model) loads at 6.3 GB. On the five demo CVEs the cgroup still killed llama-server twice while it answered; the
+    # workers' retries covered both, so nothing was dead-lettered, at 141 s per CVE (wall clock, both workers sharing the one server).
+    # Measured again on 14 December 2026: it loads at 6.5 GiB and, while answering, reaches the cap (cgroup memory.peak
+    # 7,516,196,864 B); the cgroup killed llama-server once before the first P1, the worker retried, nothing was dead-lettered.
+    # So the kills are expected at this cap, not chance; raising it needs more than the 11 GiB the README asks colima for.
+    mem_limit: 7g
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  # Downloads the model once (about 6.6 GB) into the ollama-models volume, then exits; later starts find it and download
+  # nothing. It stocks the model this server serves: LLM_MODEL by default, or with the host opt-in LLM_FALLBACK_MODEL even
+  # when the host serves LLM_MODEL now, since a worker that starts or restarts after the host goes away falls back to this
+  # one unchecked (scripts/model-pull.sh). Not re-run when a worker restarts.
+  model-pull:
+    image: ollama/ollama:0.40.21
+    depends_on:
+      ollama: { condition: service_healthy }
+    environment:
+      OLLAMA_HOST: http://ollama:11434
+      LLM_BASE_URL: ${LLM_BASE_URL:-http://ollama:11434/v1}
+      LLM_MODEL: ${LLM_MODEL:-gemma4:e4b-it-q4_K_M-text}
+      LLM_FALLBACK_URL: ${LLM_FALLBACK_URL:-}
+      LLM_FALLBACK_MODEL: ${LLM_FALLBACK_MODEL:-}
+      VERIFY_MODEL: ${VERIFY_MODEL:-}
+      VERIFY_BASE_URL: ${VERIFY_BASE_URL:-}
+    volumes:
+      # Read-only: a -text build reads the downloaded model file the server names; the server does the writing.
+      - ollama-models:/root/.ollama:ro
+      - ./scripts/model-pull.sh:/model-pull.sh:ro
+    entrypoint: ["/bin/sh", "/model-pull.sh"]
+
+  # Stand-in for a chat or pager webhook: prints each alert it receives.
+  # Used when ALERT_WEBHOOK_URL is not set; see `docker-compose logs webhook`.
+  webhook:
+    image: docker.redpanda.com/redpandadata/connect:4.122.0
+    command: ["run", "/stub.yaml"]
+    volumes:
+      - ./dev/webhook_stub.yaml:/stub.yaml:ro
+    mem_limit: 128m
+    restart: unless-stopped
+
+  connect:
+    image: docker.redpanda.com/redpandadata/connect:4.122.0
+    depends_on:
+      topic-init: { condition: service_completed_successfully }
+      migrate: { condition: service_completed_successfully }
+      # enrich_route looks every record up in the keys this loads.
+      graph-load: { condition: service_completed_successfully }
+    # Streams mode runs every file in one directory. The directory is built
+    # at start so NVD_OFFLINE=1 can put the recorded sample in place of the
+    # live NVD poll without a second compose file.
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        set -e
+        mkdir -p /tmp/streams
+        cp /connect/streams/*.yaml /tmp/streams/
+        # Offline also turns off the catch-up for recent known-exploited
+        # CVEs we never triaged: it would fetch a dozen or more from NVD.
+        # -1, not 0: retriage keeps date_added >= today - days, so 0 still
+        # matches an entry CISA added today.
+        if [ "$$NVD_OFFLINE" = "1" ]; then cp /connect/offline/ingest_nvd.yaml /tmp/streams/ingest_nvd.yaml; export KEV_RECENT_DAYS=-1; fi
+        exec /redpanda-connect streams -r /connect/resources.yaml /tmp/streams
+    environment:
+      REDPANDA_BROKERS: redpanda:9092
+      CONNECT_DSN: postgres://connect_rw:${CONNECT_DB_PASSWORD:-dev-connect}@postgres:5432/triage?sslmode=disable
+      ALERT_WEBHOOK_URL: ${ALERT_WEBHOOK_URL:-http://webhook:8080/}
+      NVD_OFFLINE: ${NVD_OFFLINE:-0}
+      NVD_PAGE_SIZE: ${NVD_PAGE_SIZE:-2000}
+      NVD_POLL_OVERLAP_SECONDS: ${NVD_POLL_OVERLAP_SECONDS:-300}
+      # Routing thresholds (enrich_route.yaml steps 3 and 5; retriage.yaml).
+      # rule: a record NVD first published more than 30 days ago is old news unless it is exploited or names a product we run.
+      MAX_AGE_DAYS: ${MAX_AGE_DAYS:-30}
+      # rule: a KEV add with no stored record is chased from NVD for two weeks (at most 64 calls per CVE, retriage.yaml).
+      KEV_RECENT_DAYS: ${KEV_RECENT_DAYS:-14}
+      # 7.0 is where CVSS v3.1's qualitative scale starts High (FIRST, CVSS v3.1 specification, Qualitative Severity Rating Scale); rule: a vendor-only or product-less record needs High or Critical to reach the model.
+      CVSS_STANDARD: ${CVSS_STANDARD:-7.0}
+      # rule: a 10% EPSS probability of exploitation in the next 30 days (FIRST's definition of the score) is enough to jump the queue.
+      EPSS_PRIORITY: ${EPSS_PRIORITY:-0.1}
+      NVD_SAMPLE_PATH: ${NVD_SAMPLE_PATH:-/seed/nvd_demo.json}
+      # 90% of mem_limit 512m, Connect's own rule for its benchmark runs
+      # (connect/benchmarking/aws/runner/scenario.go:116-120): 0.9 x 512 = 460.8,
+      # rounded down. The Go heap then collects before the cgroup kills the process.
+      GOMEMLIMIT: 460MiB
+    volumes:
+      - ./connect:/connect:ro
+      - ./seed:/seed:ro
+      - generated:/gen:ro
+    mem_limit: 512m
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:4195/ready"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+
+  worker-priority:
+    <<: *worker
+    environment:
+      <<: *worker-env
+      LANE_TOPIC: cve.priority
+      GROUP_ID: triage-priority
+
+  worker-standard:
+    <<: *worker
+    environment:
+      <<: *worker-env
+      LANE_TOPIC: cve.standard
+      GROUP_ID: triage-standard
+      # Strict precedence: each model call waits while triage-priority has records left (docs/tradeoffs.md).
+      YIELD_TO_GROUP_ID: triage-priority
+
+  api:
+    <<: *go-service
+    entrypoint: ["/usr/local/bin/api"]
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+    environment:
+      # api_ro can only read the triage tables.
+      DATABASE_URL: postgres://api_ro:${API_DB_PASSWORD:-dev-api}@postgres:5432/triage?sslmode=disable
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      PPROF_ENABLED: ${PPROF_ENABLED:-false}
+    ports:
+      - "127.0.0.1:${API_PORT:-8080}:8080"
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/api", "healthcheck"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+
+volumes:
+  generated:
+  redpanda-data:
+  postgres-data:
+  ollama-models:

@@ -1,4 +1,4 @@
-# Every 2 minutes: read the cursor, build a lastModified window (capped at 24 h), ask NVD for the result count, then fetch each page under the rate limit.
+# Every 2 minutes: read the cursor, build a lastModified window (capped at 24 h), narrow it to one page of new records, ask NVD for the result count, then fetch each page under the rate limit.
 # Explode `vulnerabilities` into one message per CVE, keyed by CVE ID.
 # Output is sequential: write to `cve.raw` first, then save the cursor, so a crash replays the window instead of skipping it.
 
@@ -13,7 +13,7 @@ pipeline:
     # nothing, the cursor stays where it was, and the next poll retries the
     # same window.
     - try:
-        # 1. Read the cursor. The row always exists (db/schema.sql seeds it),
+        # 1. Read the cursor. The row always exists (the first migration seeds it),
         #    so any error here is a real database failure and must fail the
         #    poll. Treating it as "first run" would restart from a default
         #    and silently skip everything between the cursor and that point.
@@ -25,29 +25,65 @@ pipeline:
                   key: nvd_last_mod
             result_map: root.start = content().string()
 
-        # 2. Window = [cursor, now], capped at 24 h so a long outage is
-        #    caught up in bounded steps (NVD allows at most 120 days).
+        # 2. Window = [cursor minus the overlap, now], capped at 24 h so a long
+        #    outage is caught up in bounded steps (NVD allows at most 120 days).
+        #    The window starts a few minutes before the cursor: NVD can show a
+        #    record a little after the lastModified time it stamps on it, and
+        #    the overlap reads such a record on the next poll. Re-reading the
+        #    others is harmless: the worker skips a CVE whose input is unchanged.
+        #    shortcut: the 300 s default is not derived; NVD's lag between the
+        #    lastModified it stamps and the record showing up was never
+        #    measured. For each CVE first seen with a lastModified before the
+        #    cursor, log the cursor minus that lastModified, and set the
+        #    overlap above the largest seen.
         - mapping: |
-            let start_ts = this.start.ts_parse("2006-01-02T15:04:05Z").ts_unix()
-            root.start = this.start
+            let start_ts = this.start.ts_parse("2006-01-02T15:04:05Z").ts_unix() - ${NVD_POLL_OVERLAP_SECONDS:300}
+            root.cursor = this.start
+            root.start = $start_ts.ts_format("2006-01-02T15:04:05Z", "UTC")
             root.end = [now().ts_unix(), $start_ts + 86400].min().ts_format("2006-01-02T15:04:05Z", "UTC")
+
+        # 2b. Every page of a window is held in memory until the whole window
+        #     is written, so narrow the window to one page of new records:
+        #     count [cursor, end] and, while it holds more than a page, halve
+        #     end toward the cursor and count again. Only the new part is
+        #     counted, so a dense overlap cannot pin the cursor in place. A
+        #     poll then holds one page of new records plus the overlap.
+        #     It stops at 1 s, the cursor's resolution, so it always ends; a
+        #     single second holding more than a page is fetched whole and
+        #     logged in step 4.
+        - while:
+            at_least_once: true
+            check: '!errored() && this.new > ${NVD_PAGE_SIZE:2000} && this.end.ts_parse("2006-01-02T15:04:05Z").ts_unix() - this.cursor.ts_parse("2006-01-02T15:04:05Z").ts_unix() > 1'
+            processors:
+              - mapping: |
+                  let c = this.cursor.ts_parse("2006-01-02T15:04:05Z").ts_unix()
+                  root = this
+                  root.end = if this.exists("new") {
+                    ($c + ((this.end.ts_parse("2006-01-02T15:04:05Z").ts_unix() - $c) / 2).floor()).ts_format("2006-01-02T15:04:05Z", "UTC")
+                  } else { this.end }
+              - branch:
+                  request_map: 'root = {"start": this.cursor, "end": this.end}'
+                  processors:
+                    - http: &nvd_count
+                        url: ${NVD_URL:https://services.nvd.nist.gov/rest/json/cves/2.0}?lastModStartDate=${! this.start }&lastModEndDate=${! this.end }&resultsPerPage=1
+                        verb: GET
+                        headers:
+                          User-Agent: ${HTTP_USER_AGENT:cve-triage/0.1}
+                        rate_limit: nvd
+                        # rule: a one-row count answer that takes 30 s means NVD is struggling; a failed poll keeps the cursor and the next retries.
+                        timeout: 30s
+                        retries: 4
+                        backoff_on: [429, 503]
+                  result_map: root.new = this.totalResults.number()
 
         # 3. Ask how many results the window holds.
         - branch:
             processors:
-              - http:
-                  url: ${NVD_URL:https://services.nvd.nist.gov/rest/json/cves/2.0}?lastModStartDate=${! this.start }&lastModEndDate=${! this.end }&resultsPerPage=1
-                  verb: GET
-                  headers:
-                    User-Agent: ${HTTP_USER_AGENT:cve-triage/0.1}
-                  rate_limit: nvd
-                  timeout: 30s
-                  retries: 4
-                  backoff_on: [429, 503]
-            result_map: root.total = this.totalResults
+              - http: *nvd_count # the same count call as step 2b
+            result_map: root.total = this.totalResults.number() # not a number: the poll fails, the cursor stays
 
         # 4. Nothing new: move the cursor here (there is no output to wait
-        #    for) and stop.
+        #    for) and stop. A second too dense to narrow (step 2b) is logged.
         - switch:
             - check: this.total == 0
               processors:
@@ -57,34 +93,67 @@ pipeline:
                     key: nvd_last_mod
                     value: ${! this.end }
                 - mapping: root = deleted()
+            - check: this.new > ${NVD_PAGE_SIZE:2000}
+              processors:
+                - log:
+                    level: WARN
+                    message: "NVD stamped ${! this.new } records in the second after ${! this.cursor }, more than one page; this poll holds all ${! this.total } in memory"
 
-        # 5. One message per page, so a burst above the page size is fetched
-        #    completely.
+        # 5. Fetch the pages one after another into this one message. A window
+        #    split into one message per page would not fail as a whole: `try`
+        #    judges a batch by its first message, so a failed page 0 would
+        #    skip the guard below and `catch` would drop page 0 alone, letting
+        #    the other raw pages through to cve.raw. Here a failed page marks
+        #    the one message errored, the loop stops and `catch` drops it all.
+        #    Every page after the first starts one record early, on the last
+        #    record of the page before, so step 6 can see the window shift
+        #    between pages: n pages cover 1 + n * (NVD_PAGE_SIZE - 1) records.
+        #    The loop runs while fewer than `total` records are covered, so a
+        #    final partial page is fetched too.
         - mapping: |
             meta end = this.end
-            let size = ${NVD_PAGE_SIZE:2000}
-            root = range(0, this.total, $size).map_each(i -> {"start": this.start, "end": this.end, "index": i, "size": $size})
-        - unarchive:
-            format: json_array
-        - http:
-            url: ${NVD_URL:https://services.nvd.nist.gov/rest/json/cves/2.0}?lastModStartDate=${! this.start }&lastModEndDate=${! this.end }&resultsPerPage=${! this.size }&startIndex=${! this.index }
-            verb: GET
-            headers:
-              User-Agent: ${HTTP_USER_AGENT:cve-triage/0.1}
-            rate_limit: nvd
-            timeout: 60s
-            retries: 4
-            backoff_on: [429, 503]
+            root = if ${NVD_PAGE_SIZE:2000} < 2 { throw("NVD_PAGE_SIZE must be at least 2: each later page re-reads one record") } else { this }
+            root.pages = []
+        - while:
+            check: '!errored() && (this.pages.length() == 0 || 1 + this.pages.length() * (${NVD_PAGE_SIZE:2000} - 1) < this.total)'
+            processors:
+              - branch:
+                  request_map: 'root = {"start": this.start, "end": this.end, "index": this.pages.length() * (${NVD_PAGE_SIZE:2000} - 1), "size": ${NVD_PAGE_SIZE:2000}}'
+                  processors:
+                    - http:
+                        url: ${NVD_URL:https://services.nvd.nist.gov/rest/json/cves/2.0}?lastModStartDate=${! this.start }&lastModEndDate=${! this.end }&resultsPerPage=${! this.size }&startIndex=${! this.index }
+                        verb: GET
+                        headers:
+                          User-Agent: ${HTTP_USER_AGENT:cve-triage/0.1}
+                        rate_limit: nvd
+                        # rule: twice the count call's 30 s, for a full NVD_PAGE_SIZE page; a failed page fails the window, which the next poll retries.
+                        timeout: 60s
+                        retries: 4
+                        backoff_on: [429, 503]
+                  result_map: root.pages = root.pages.append(this)
 
-        # 6. Join the pages back into one message. If any page failed, drop
-        #    the whole poll: a partial window must never advance the cursor.
-        - archive:
-            format: json_array
+        # 6. A page that answered without `vulnerabilities` also drops the
+        #    whole poll: a partial window must never advance the cursor.
+        #    So does a window that changed between pages: a record modified
+        #    mid-poll leaves the window and shifts every later index down by
+        #    one, so the first record of the next page was never fetched. NVD
+        #    reports that as a different totalResults on a later page, or a
+        #    first page holding more records than the loop above read. A
+        #    record leaving and another arriving keep the totals equal, so a
+        #    later page whose first CVE is not the last of the page before
+        #    fails the poll too. That overlap record is then dropped, so each
+        #    CVE is written once.
         - mapping: |
-            root = if this.any(page -> !page.exists("vulnerabilities")) {
+            let pages = this.pages
+            let first = $pages.index(0).totalResults
+            root = if $pages.any(page -> !page.exists("vulnerabilities")) {
               throw("a page of the NVD window failed; the window will be retried")
+            } else if $pages.any(page -> page.totalResults != $first) || $first > 1 + $pages.length() * (${NVD_PAGE_SIZE:2000} - 1) {
+              throw("NVD totalResults changed during the poll (first page %v, per page %v); the window will be retried".format($first, $pages.map_each(p -> p.totalResults.string()).join(",")))
+            } else if $pages.enumerated().any(e -> e.index > 0 && e.value.vulnerabilities.index(0).cve.id != $pages.index(e.index - 1).vulnerabilities.index(-1).cve.id) {
+              throw("the NVD window shifted between pages; the window will be retried")
             } else {
-              this.map_each(page -> page.vulnerabilities).flatten().map_each(v -> v.cve)
+              $pages.enumerated().map_each(e -> if e.index == 0 { e.value.vulnerabilities } else { e.value.vulnerabilities.slice(1) }).flatten().map_each(v -> v.cve)
             }
         # Only the final CVE carries the cursor, so it is written once.
         - mapping: |
@@ -95,8 +164,15 @@ pipeline:
         - mapping: |
             meta cursor = this.cursor
             root = this.cve
-    - mapping: |
-        root = if errored() { deleted() }
+    # Counted, so a run of failed polls can be alerted on.
+    - catch:
+        - log:
+            level: WARN
+            message: "NVD poll failed, the window will be retried: ${! error() }"
+        - metric:
+            type: counter
+            name: nvd_poll_failures
+        - mapping: root = deleted()
 
 output:
   broker:

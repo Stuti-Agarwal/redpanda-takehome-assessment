@@ -1,5 +1,5 @@
-# Consume `cve.raw`; project each record to the fields the worker needs and stamp its offset as the version.
-# Add signals: KEV hint, EPSS score, one CVSS score chosen by rule, and whether the vendor or product is in our inventory.
+# Consume `cve.raw`; project each record to the fields the worker needs and stamp its cve.raw timestamp as the version.
+# Add signals: KEV hint, one CVSS score chosen by rule, whether the vendor or product is in our inventory (one keyed query, see step 2), and the EPSS score when the lane depends on it.
 # `switch` output by fixed rules to `cve.priority`, `cve.standard` or `cve.ignored`; thresholds come from env. No model is involved.
 
 input:
@@ -12,8 +12,19 @@ pipeline:
   processors:
     # 1. Project. Every field is built explicitly, so nothing the worker does
     #    not use is carried along and a missing field becomes a default
-    #    rather than an error.
+    #    rather than an error. A NUL in any projected string is dropped:
+    #    Postgres jsonb refuses one, so sink_results would dead-letter the
+    #    result. Every writer of cve.raw (ingest_nvd, its offline
+    #    replay, the KEV refetch in retriage) passes through here.
     - mapping: |
+        map strip_nul {
+          root = match {
+            this.type() == "string" => this.replace_all("\x00", "")
+            this.type() == "object" => this.map_each(kv -> kv.value.apply("strip_nul"))
+            this.type() == "array" => this.map_each(v -> v.apply("strip_nul"))
+            _ => this
+          }
+        }
         let m = this.metrics.or({})
         # Prefer CVSS 4.0, then 3.1, then 3.0; inside a version prefer the
         # Primary source. The first entry of this list is the chosen score.
@@ -32,25 +43,153 @@ pipeline:
             "from": v.version.or(""),
             "to_excl": v.lessThan.or(""),
             "to_incl": v.lessThanOrEqual.or("")
+          }),
+          # The worker reads a lone version as a start, not an exact version,
+          # when the default is affected, and a version in an unaffected
+          # range as not affected (the Linux CNA lists fixes this way).
+          "default_status": d.defaultStatus.or(""),
+          "unaffected": d.versions.or([]).filter(v -> v.status.or("") == "unaffected").map_each(v -> {
+            "from": v.version.or(""),
+            "to_excl": v.lessThan.or(""),
+            "to_incl": v.lessThanOrEqual.or("")
           })
         })
         root.reason = this.reason.or("")
-        # The offset in cve.raw only ever grows for one CVE (same key, same
-        # partition), which makes it a safe version for the sink's guard.
-        root.version = @kafka_offset
+        # The version the sink guards on: the time Redpanda appended the record
+        # to cve.raw, in milliseconds (the topic uses LogAppendTime, so one
+        # clock orders every producer). Unlike the offset it keeps growing
+        # when the topic is deleted and created again; a record written to
+        # cve.raw again is newer even when the NVD record is unchanged. The
+        # KEV re-triage of a stored row skips cve.raw and keeps its stored
+        # version, which the sink's <= guard still writes.
+        root.version = @kafka_timestamp_ms
         # NVD copies CISA's KEV date onto the record. It is a routing hint;
         # the worker checks the kev table before applying the P1 rule.
         root.signals.kev = this.exists("cisaExploitAdd")
         root.signals.epss = 0
         root.signals.cvss_version = if $scores.length() > 0 { $scores.index(0).cvssData.version.or("") } else { "" }
         root.signals.cvss_score = if $scores.length() > 0 { $scores.index(0).cvssData.baseScore.or(0) } else { 0 }
+        root = root.apply("strip_nul")
 
-    # 2. EPSS: probability of exploitation in the next 30 days. The API
-    #    returns numbers as strings, hence .number().
+    # 2. Inventory pre-filter: is the vendor or the product one we run?
+    #    One indexed query against inventory_keys, the table `scan load`
+    #    fills from the same inventory and scan reports the worker loads.
+    #    The cost per record does not grow with the inventory. (Before, the
+    #    whole inventory file was read and walked for every record.)
+    #    A database that is down, or keys that were never loaded, make the
+    #    record wait and retry: answering "not ours" would drop it.
+    - branch:
+        request_map: |
+          # stem: the form two spellings of one package share (protobuf.js and
+          # protobufjs, Next.js and next); "" for a short name or a common
+          # word. The same patterns and words as Stem in
+          # internal/match/candidates.go; change them together.
+          map stem {
+            let s = this.re_replace_all("^.*[/:]", "").lowercase().re_replace_all("[^\\p{L}\\p{Nd}]", "")
+            let t = $s.re_replace_all("^(node|python|py|go|lib)(.{4,})$", "$2").re_replace_all("^(.{4,}?)(js|s)$", "$1")
+            let common = ["server", "client", "config", "core", "utils", "util", "common", "tools", "tool", "base", "main", "test", "http", "json", "data", "text", "plugin", "api", "app", "cli", "sdk", "lib"]
+            root = if $s.length() < 4 || $common.contains($s) || $common.contains($t) { "" } else { $t }
+          }
+          # Names are cleaned as clean in internal/match/inventory.go cleans
+          # them: lower case, every letter and digit kept, not only ASCII ones
+          # (CNAs write "Wärtsilä"), so graph.Keys can emit the worker's spellings.
+          root.vendors = this.affected.map_each(a -> a.vendor.lowercase().re_replace_all("[^\\p{L}\\p{Nd}]", "")).filter(v -> v != "").unique()
+          root.products = this.affected.map_each(a -> a.product.lowercase().re_replace_all("[^\\p{L}\\p{Nd}]", "")).unique()
+          # A scanned package with a close name is a candidate: the worker
+          # asks the model whether it is the same software.
+          root.stems = this.affected.map_each(a -> a.product.apply("stem")).filter(s -> s != "").unique()
+          # A scanned package whose first word is a word of the product
+          # (spring-core for Spring Framework) is a candidate too, when the
+          # vendor named with the product owns the package: equals a whole
+          # segment of its group or owner path. The "word" keys are
+          # owner/first word, one per vendor spelling that owns the package,
+          # aliases included (match.Inventory.Owners), so the vendor here is
+          # only normalised. Unscoped npm and PyPI packages have no owner.
+          root.words = this.affected.map_each(a -> a.product.lowercase().re_find_all("[\\p{L}\\p{Nd}]+").map_each(w -> a.vendor.lowercase().re_replace_all("[^\\p{L}\\p{Nd}]", "") + "/" + w)).flatten().unique()
+          # A hand-written product whose leading words are the whole product
+          # name, under the same vendor (vCenter for VMware vCenter Server,
+          # see match.Inventory.Lookup); the "prefix" keys are vendor/words.
+          root.prefixes = this.affected.map_each(a -> a.vendor.lowercase().re_replace_all("[^\\p{L}\\p{Nd}]", "") + "/" + a.product.lowercase().re_replace_all("[^\\p{L}\\p{Nd}]", "")).unique()
+          # A scan (`scan reach`, `scan vulns`) that tied this CVE to a
+          # package version we hold counts as a product we run, whatever
+          # name the record gives it.
+          root.cve = this.id
+        processors:
+          - retry:
+              backoff:
+                initial_interval: 1s
+                # rule: retried until `scan load` has run (no elapsed cap); a record moves within 45 s of the load (30 s plus the backoff's 50% jitter).
+                max_interval: 30s
+                max_elapsed_time: 0s
+              processors:
+                - sql_raw:
+                    driver: postgres
+                    dsn: ${CONNECT_DSN}
+                    query: |
+                      SELECT
+                        EXISTS (SELECT 1 FROM inventory_keys WHERE kind = 'meta' AND key = 'loaded') AS loaded,
+                        EXISTS (SELECT 1 FROM inventory_keys k JOIN jsonb_array_elements_text($1::jsonb) v ON k.key = v WHERE k.kind = 'vendor') AS vendor_hit,
+                        EXISTS (SELECT 1 FROM inventory_keys k JOIN jsonb_array_elements_text($2::jsonb) v ON k.key = v WHERE k.kind = 'product')
+                          OR EXISTS (SELECT 1 FROM inventory_keys k JOIN jsonb_array_elements_text($3::jsonb) v ON k.key = v WHERE k.kind = 'stem')
+                          OR EXISTS (SELECT 1 FROM inventory_keys WHERE kind = 'cve' AND key = $4)
+                          OR EXISTS (SELECT 1 FROM inventory_keys k JOIN jsonb_array_elements_text($5::jsonb) v ON k.key = v WHERE k.kind = 'word')
+                          OR EXISTS (SELECT 1 FROM inventory_keys k JOIN jsonb_array_elements_text($6::jsonb) v ON k.key = v WHERE k.kind = 'prefix') AS product_hit
+                    args_mapping: 'root = [this.vendors.format_json().string(), this.products.format_json().string(), this.stems.format_json().string(), this.cve, this.words.format_json().string(), this.prefixes.format_json().string()]'
+                - mapping: |
+                    root = if this.index(0).loaded { this.index(0) } else { throw("inventory keys are not loaded yet (scan load has not run)") }
+        result_map: |
+          root.signals.vendor_hit = this.vendor_hit
+          root.signals.product_hit = this.product_hit
+
+    # 3. The lanes that need no EPSS score.
+    - mapping: |
+        root = this
+        let vendor_hit = this.signals.vendor_hit
+        let product_hit = this.signals.product_hit
+        # Written with any(): all() is false for an empty list, which would
+        # count a record with no product entries as having product data.
+        let no_product_data = !this.affected.any(a -> a.product != "" && a.product != "n/a")
+
+        # NVD re-touches thousands of old CVEs in bulk. A record published
+        # long ago is only worth a model call if it is known to be exploited
+        # or names a product we run (and then only in the standard lane).
+        let age_days = (now().ts_unix() - this.published.ts_parse("2006-01-02T15:04:05.000").ts_unix().catch(now().ts_unix())) / 86400
+        let stale = $age_days > ${MAX_AGE_DAYS:30} && !this.signals.kev
+
+        meta no_product_data = $no_product_data
+        # Empty means "not decided yet": the EPSS score is needed.
+        let lane = match {
+          this.vuln_status == "Rejected" => "ignored",
+          this.description == "" => "ignored",
+          $stale && this.reason == "" && !$product_hit => "ignored",
+          # Old, but it names a product we run: never dropped silently, and
+          # not urgent enough to jump the queue.
+          $stale && this.reason == "" => "standard",
+          $product_hit => "priority",
+          # Exploited in the wild, and it may be ours: the vendor is one we
+          # buy from, or the publisher did not say which product it is. KEV
+          # alone is not enough; most KEV entries are for products we do
+          # not run.
+          this.signals.kev && ($vendor_hit || $no_product_data) => "priority",
+          _ => ""
+        }
+        meta lane = $lane
+        # Why a record is not triaged, kept on it in cve.ignored so it can be
+        # found and replayed. Step 5 names the reasons for the lanes it decides.
+        root.ignored_reason = match {
+          $lane != "ignored" => deleted(),
+          this.vuln_status == "Rejected" => "rejected",
+          this.description == "" => "no_description",
+          _ => "old"
+        }
+
+    # 4. EPSS: probability of exploitation in the next 30 days, asked for
+    #    only when the lane still depends on it. The API returns numbers as
+    #    strings, hence .number().
     #    shortcut: one request per CVE; batch IDs into one request when volume grows.
     - branch:
         request_map: |
-          root = if this.vuln_status == "Rejected" { deleted() } else { "" }
+          root = if @lane != "" { deleted() } else { "" }
         processors:
           - http:
               url: ${EPSS_URL:https://api.first.org/data/v1/epss}?cve=${! meta("kafka_key") }
@@ -58,47 +197,82 @@ pipeline:
               headers:
                 User-Agent: ${HTTP_USER_AGENT:cve-triage/0.1}
               rate_limit: epss
+              # rule: EPSS is optional (a failure scores 0, below), so it gets little time: 4 tries x 15 s is 1 min, plus backoff.
               timeout: 15s
               retries: 3
               backoff_on: [429, 503]
+          # EPSS being down must not stop triage: record the failure, carry
+          # on with a score of 0 and flag the record, so step 5 does not
+          # read the 0 as a real score. Caught here, inside the branch, so
+          # only an EPSS failure is reported as one.
+          - catch:
+              - log:
+                  level: WARN
+                  message: "EPSS lookup failed for ${! meta(\"kafka_key\") }: ${! error() }"
+              - metric:
+                  type: counter
+                  name: enrich_epss_failures
+              - mapping: |
+                  meta epss_failed = true
+                  root = {}
         result_map: |
+          meta epss_failed = metadata("epss_failed")
           root.signals.epss = this.data.index(0).epss.number().catch(0)
-    # EPSS being down must not stop triage: record the failure and carry on
-    # with a score of 0. KEV and the inventory still route the record.
+
+    # 5. The remaining lanes.
+    - mapping: |
+        root = this
+        let epss_failed = @epss_failed == true
+        let lane = match {
+          @lane != "" => @lane,
+          # EPSS is down and the record may be ours: triage it rather than
+          # read the missing score as 0. Records ours by no signal stay
+          # ignored, labelled, for a replay once EPSS is back: sending them
+          # all would put the whole feed on one model slot for the outage.
+          $epss_failed && (this.signals.vendor_hit || @no_product_data) => "standard",
+          this.signals.epss >= ${EPSS_PRIORITY:0.1} => "priority",
+          # Not a product we list. A vendor we buy from is a weak link (one
+          # vendor's monthly batch is hundreds of CVEs), and with no product
+          # data only the advisory can say what is affected: both need a
+          # severe score to earn a model call. Exploited or likely-exploited
+          # ones were already sent to priority above.
+          (this.signals.vendor_hit || @no_product_data) && this.signals.cvss_score >= ${CVSS_STANDARD:7.0} => "standard",
+          # A record sent back for re-triage always reaches the worker, so
+          # it gets a triage row and is not sent back again every hour.
+          this.reason != "" => "standard",
+          _ => "ignored"
+        }
+        # Let through while EPSS was down: the 0 is not a score, and the worker
+        # must not read it as one (cve.Signals.EPSSUnavailable).
+        root.signals.epss_unavailable = if $epss_failed && $lane == "standard" { true } else { deleted() }
+        # Why the record was not triaged (see step 3), for the records this
+        # step decided.
+        if @lane == "" && $lane == "ignored" {
+          root.ignored_reason = match {
+            $epss_failed => "epss_unavailable",
+            this.signals.vendor_hit => "vendor_only_no_signal",
+            @no_product_data => "no_product_data_no_signal",
+            _ => "not_in_inventory"
+          }
+        }
+        meta lane = $lane
+
+    # 6. A record a step above could not process (a malformed NVD record)
+    #    still goes to the lane its metadata names, else to cve.ignored,
+    #    which keeps the error in the enrich-error header and, when the
+    #    body is a JSON object, says ignored_reason: processing_error. A
+    #    body that is not JSON is kept as it came.
     - catch:
         - log:
             level: WARN
-            message: "EPSS lookup failed for ${! meta(\"kafka_key\") }: ${! error() }"
-        - mapping: root = this
-
-    # 3. Inventory pre-filter and lane. The inventory file is the same one
-    #    the worker loads, so there is one source of truth.
-    - mapping: |
-        root = this
-        let inv = file("${INVENTORY_PATH:/seed/sbom.json}").parse_json()
-        let vendors = $inv.assets.map_each(a -> a.vendor.or("").lowercase().re_replace_all("[^a-z0-9]", "")).filter(v -> v != "")
-        let products = $inv.assets.map_each(a -> a.product.lowercase().re_replace_all("[^a-z0-9]", ""))
-        let vendor_hit = this.affected.any(a -> $vendors.contains(a.vendor.lowercase().re_replace_all("[^a-z0-9]", "")))
-        let product_hit = this.affected.any(a -> $products.contains(a.product.lowercase().re_replace_all("[^a-z0-9]", "")))
-        let no_product_data = this.affected.all(a -> a.product == "" || a.product == "n/a")
-
-        # NVD re-touches thousands of old CVEs in bulk. A record published
-        # long ago is only worth a model call if it is known to be exploited.
-        let age_days = (now().ts_unix() - this.published.ts_parse("2006-01-02T15:04:05.000").ts_unix().catch(now().ts_unix())) / 86400
-        let stale = $age_days > ${MAX_AGE_DAYS:30} && !this.signals.kev
-
-        root.signals.vendor_hit = $vendor_hit
-        root.signals.product_hit = $product_hit
-        meta lane = match {
-          this.vuln_status == "Rejected" => "ignored",
-          this.description == "" => "ignored",
-          $stale && this.reason == "" => "ignored",
-          this.signals.kev || this.signals.epss >= ${EPSS_PRIORITY:0.1} || $product_hit => "priority",
-          # No product data at all: only the advisory can say what is
-          # affected, so severe ones still get a (lower-lane) look.
-          $vendor_hit || ($no_product_data && this.signals.cvss_score >= ${CVSS_STANDARD:7.0}) => "standard",
-          _ => "ignored"
-        }
+            message: "could not enrich ${! meta(\"kafka_key\") }: ${! error() }"
+        - metric:
+            type: counter
+            name: enrich_record_errors
+        - mapping: |
+            meta "enrich-error" = error()
+            let ignored = !["priority", "standard"].contains(@lane.or(""))
+            root = if $ignored && this.catch(null).type() == "object" { this.merge({"ignored_reason": "processing_error"}) } else { content() }
 
 output:
   switch:
@@ -115,10 +289,12 @@ output:
             seed_brokers: ["${REDPANDA_BROKERS:redpanda:9092}"]
             topic: cve.standard
             key: ${! this.id }
-      # Everything else, including records a mapping could not process, is
-      # kept for audit rather than dropped.
+      # Everything else, including records a step could not process (step
+      # 6), is kept for audit rather than dropped.
       - output:
           redpanda:
             seed_brokers: ["${REDPANDA_BROKERS:redpanda:9092}"]
             topic: cve.ignored
             key: ${! meta("kafka_key") }
+            metadata:
+              include_patterns: ["^enrich-error$"]

@@ -1,10 +1,15 @@
 // Remediate: plain-code fix suggestion from the current version and the fixed versions.
-// Cases: non-breaking bump (same major), breaking bump, vendor upgrade, mitigate, or nil.
+// Cases: bump to the lowest fix in the same major, else to the lowest fix of all, vendor upgrade, upgrade to an uncomparable fix, mitigate, or nil.
 // smallestFixAbove picks the lowest fixed version above the current one.
+// FixFromRanges finds the first fixed version on the asset's branch in the publisher's ranges, for when the text names none.
 
 package match
 
-import "cvetriage/internal/cve"
+import (
+	"slices"
+
+	"cvetriage/internal/cve"
+)
 
 // Remediate suggests a fix for the first asset that may be affected. It
 // returns nil when nothing we run is affected.
@@ -25,15 +30,24 @@ func Remediate(m cve.Match, ext cve.Extraction, class cve.AssetClass) *cve.Remed
 
 	if class == cve.ClassOSSPackage {
 		if to, ok := smallestFixAbove(current, ext.FixedVersions, true); ok {
-			return &cve.Remediation{Action: cve.ActionBump, From: current, To: to, Breaking: false}
+			return &cve.Remediation{Action: cve.ActionBump, From: current, To: to}
 		}
 		if to, ok := smallestFixAbove(current, ext.FixedVersions, false); ok {
-			return &cve.Remediation{Action: cve.ActionBump, From: current, To: to, Breaking: true}
+			return &cve.Remediation{Action: cve.ActionBump, From: current, To: to}
 		}
 	} else if to, ok := smallestFixAbove(current, ext.FixedVersions, false); ok {
 		// Servers and appliances are upgraded by an operator, never bumped
 		// automatically, so "breaking" does not apply.
 		return &cve.Remediation{Action: cve.ActionUpgrade, From: current, To: to}
+	}
+	// A fix exists but its version cannot be ordered against ours (a date,
+	// a build tag, a qualifier): name it rather than hide it behind
+	// "mitigate". Whether it is a breaking change is not known.
+	if len(ext.FixedVersions) > 0 && !slices.ContainsFunc(ext.FixedVersions, func(f string) bool {
+		_, ok := Compare(f, current)
+		return ok
+	}) {
+		return &cve.Remediation{Action: cve.ActionUpgrade, From: current, To: ext.FixedVersions[0], Workaround: ext.Mitigation}
 	}
 	return &cve.Remediation{Action: cve.ActionMitigate, From: current, Workaround: ext.Mitigation}
 }
@@ -55,9 +69,40 @@ func smallestFixAbove(current string, fixed []string, sameMajor bool) (string, b
 		}
 		if best == "" {
 			best = f
-		} else if c, _ := Compare(f, best); c < 0 {
+		} else if FixBefore(f, best) {
 			best = f
 		}
 	}
 	return best, best != ""
+}
+
+// FixFromRanges returns the first fixed version on current's branch from the
+// publisher's affected ranges: the exclusive upper bound of the range that
+// holds current, provided it lies outside every affected range. "" when no
+// range holding current has an exclusive bound, or any needed comparison
+// fails. The nearest bound above current is not enough: nginx 1.26.2 sits in
+// {1.13.10, <1.31.2}, and the nearer bound 1.30.3 of {1.30.0, <1.30.3} is
+// still affected.
+func FixFromRanges(current string, ranges []cve.Range) string {
+	// A range with no upper bound that a closed one ends above marks where a
+	// branch starts (Atlassian lists one per release), as in Affected. Ranges
+	// that run backwards are a build-number scheme: no target from them.
+	kept := setAside(prepare(ranges), nil)
+	to := ""
+	for _, r := range kept {
+		if in, known := InRange(current, r); in && known && !open(r.ToExcl) {
+			if c, ok := Compare(r.ToExcl, to); to == "" || ok && c > 0 {
+				to = r.ToExcl
+			}
+		}
+	}
+	if to == "" {
+		return ""
+	}
+	for _, r := range kept {
+		if in, known := InRange(to, r); in || !known {
+			return ""
+		}
+	}
+	return to
 }

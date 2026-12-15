@@ -1,0 +1,61 @@
+# One-shot tool, not a stream: copies every record in `triage.dlq` back to the topic it came from (header `dlq-topic`), then exits.
+# It copies the records dead-lettered before it started (REPLAY_START_MS, set by `make replay-dlq`): a record that fails
+# again during the run comes back with a newer timestamp and stops the run, so a failure that is not fixed cannot loop.
+# Run it with `make replay-dlq` after the cause of the failures is fixed; its consumer group remembers what was already replayed.
+# A record with no `dlq-topic` header (a sink dead letter written before the sink set one) is skipped with a log line.
+
+input:
+  read_until:
+    # Stop once no record has arrived for this long. The timer also runs
+    # while the consumer joins its group, and the member of the previous
+    # replay (killed, or finished: it is still listed after the run ends)
+    # can hold that join for the input's rebalance_timeout (45s default),
+    # so the default sits above it. Measured: after a killed run 5s exited
+    # with none of 3 records replayed and 1m replayed them; right after a
+    # finished run 10s replayed none of 3 and 1m replayed all 3.
+    idle_timeout: ${REPLAY_IDLE_TIMEOUT:1m}
+    # Stop at the first record dead-lettered after the run started. The
+    # records behind it are not read, so the group does not commit past them
+    # and the next run picks them up. Dropping it instead would commit it.
+    # shortcut: the check sees only the first record of each fetched batch
+    # and delivers the batch it stops on, so a record dead-lettered during
+    # the run is copied again when it shares a fetch with the stopping record
+    # or with an older one; the run still ends at the first fetch that starts
+    # with one. Stop at the end offsets read at start if that ever matters.
+    # The start time is read in the Connect container and timestamps are the
+    # producers' clocks, so this assumes the producers share its Docker host.
+    check: '@replay_in_run'
+    input:
+      redpanda:
+        seed_brokers: ["${REDPANDA_BROKERS:redpanda:9092}"]
+        topics: [triage.dlq]
+        consumer_group: replay-dlq
+      processors:
+        - mutation: meta replay_in_run = @kafka_timestamp_ms.number() >= ${REPLAY_START_MS}
+
+pipeline:
+  processors:
+    - switch:
+        - check: '@benthos_read_until == "final"'
+          processors:
+            - log:
+                level: WARN
+                message: "stopping: ${! meta(\"kafka_key\") } was dead-lettered during this run; it and the records fetched with it are replayed once more, the rest waits for the next run"
+    - switch:
+        - check: meta("dlq-topic").or("") == ""
+          processors:
+            - log:
+                level: WARN
+                message: "not replayed, no source topic: ${! meta(\"kafka_key\") }"
+            - mapping: root = deleted()
+    - log:
+        message: "replaying ${! meta(\"kafka_key\") } to ${! meta(\"dlq-topic\") } (was: ${! meta(\"dlq-error\") })"
+
+output:
+  redpanda:
+    seed_brokers: ["${REDPANDA_BROKERS:redpanda:9092}"]
+    topic: ${! meta("dlq-topic") }
+    key: ${! meta("kafka_key") }
+    # The dlq-* headers describe the old failure; they must not travel with the retry.
+    metadata:
+      include_patterns: []

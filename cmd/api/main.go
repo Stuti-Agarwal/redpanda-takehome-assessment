@@ -21,8 +21,30 @@ import (
 )
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "healthcheck" {
+		// OPS_ADDR is read directly: the probe must work even when the
+		// rest of the configuration is what is broken.
+		addr := os.Getenv("OPS_ADDR")
+		if addr == "" {
+			addr = ":9100"
+		}
+		// `healthcheck /healthz` asks only "is the process alive"; the default
+		// also asks whether its dependencies answer.
+		path := "/readyz"
+		if len(os.Args) > 2 {
+			path = os.Args[2]
+		}
+		if err := ops.Probe(addr, path); err != nil {
+			fmt.Fprintln(os.Stderr, "api:", err)
+			os.Exit(1)
+		}
+		return
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
+	// Once shutdown has begun, give signals back their default action so a
+	// second Ctrl-C or SIGTERM ends a shutdown that is taking too long.
+	go func() { <-ctx.Done(); stop() }()
 	if err := run(ctx, os.Getenv); err != nil {
 		fmt.Fprintln(os.Stderr, "api:", err)
 		os.Exit(1)
@@ -49,8 +71,16 @@ func run(ctx context.Context, getenv func(string) string) error {
 	// a separate port that is never published outside the cluster.
 	g, ctx := errgroup.WithContext(ctx)
 	g.Go(func() error { return ops.ListenAndServe(ctx, cfg.Addr, api.New(db, log)) })
+	// Ready means "can serve a request": the database answers and the public
+	// listener itself responds, so a wedged API port fails the probe too.
+	ready := func(ctx context.Context) error {
+		if err := db.Ping(ctx); err != nil {
+			return fmt.Errorf("database: %w", err)
+		}
+		return ops.Get(ctx, cfg.Addr, "/static/style.css")
+	}
 	g.Go(func() error {
-		return ops.ListenAndServe(ctx, cfg.OpsAddr, ops.Handler(prometheus.DefaultGatherer, db.Ping))
+		return ops.ListenAndServe(ctx, cfg.OpsAddr, ops.Handler(prometheus.DefaultGatherer, ready, cfg.Pprof))
 	})
 	return g.Wait()
 }

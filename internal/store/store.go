@@ -7,6 +7,7 @@ package store
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -18,6 +19,12 @@ type Store struct {
 
 // New opens a connection pool and checks the database answers.
 func New(ctx context.Context, dsn string) (*Store, error) {
+	// Bounded, so a database that accepts connections but never answers
+	// fails startup instead of hanging it. shortcut: not measured; revisit
+	// if startup fails against a slow but working database.
+	const openTimeout = 10 * time.Second
+	ctx, cancel := context.WithTimeout(ctx, openTimeout)
+	defer cancel()
 	pool, err := pgxpool.New(ctx, dsn)
 	if err != nil {
 		// pgx can echo parts of the DSN; the caller logs only this message.
@@ -30,8 +37,16 @@ func New(ctx context.Context, dsn string) (*Store, error) {
 	return &Store{pool: pool}, nil
 }
 
+// Pool is the connection pool, for packages with queries of their own (the graph).
+func (s *Store) Pool() *pgxpool.Pool { return s.pool }
+
 // Close releases every connection.
 func (s *Store) Close() { s.pool.Close() }
 
-// Ping reports whether the database answers; used by readiness checks.
-func (s *Store) Ping(ctx context.Context) error { return s.pool.Ping(ctx) }
+// Ping reports whether the database answers within queryTimeout; used by
+// readiness checks and the worker's hold.
+func (s *Store) Ping(ctx context.Context) error {
+	ctx, cancel := context.WithTimeout(ctx, queryTimeout)
+	defer cancel()
+	return s.pool.Ping(ctx)
+}

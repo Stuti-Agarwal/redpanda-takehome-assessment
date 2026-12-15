@@ -1,0 +1,32 @@
+{
+ "id": "GHSA-vc5p-v9hr-52mj",
+ "summary": "Apache Log4j does not verify the TLS hostname in its Socket Appender",
+ "aliases": [
+  "CVE-2025-68161"
+ ],
+ "modified": "2026-09-10T03:50:32.126499218Z",
+ "published": "2025-12-18T21:31:44Z",
+ "affected": [
+  {
+   "package": {
+    "name": "org.apache.logging.log4j:log4j-core",
+    "ecosystem": "Maven",
+    "purl": "pkg:maven/org.apache.logging.log4j/log4j-core"
+   },
+   "ranges": [
+    {
+     "type": "ECOSYSTEM",
+     "events": [
+      {
+       "introduced": "2.0-beta9"
+      },
+      {
+       "fixed": "2.25.3"
+      }
+     ]
+    }
+   ]
+  }
+ ],
+ "schema_version": "1.9.0"
+}

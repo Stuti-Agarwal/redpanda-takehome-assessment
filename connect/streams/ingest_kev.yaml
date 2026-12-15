@@ -1,6 +1,7 @@
 # Every hour: GET the CISA KEV snapshot and explode it into one message per entry.
-# Project to cve_id, date_added, due_date and ransomware use.
+# Project to cve_id, date_added, due_date and ransomware use; drop (WARN, `kev_invalid_ids`) an entry whose cveID is not a CVE id.
 # Upsert every entry into the `kev` table, then write it to compacted `kev.events`; no dedupe, so a missed run heals on the next.
+# Each run also sets the gauge kev_withdrawn: kev rows the snapshot no longer lists (WARN names them; alerts KEVWithdrawn, KEVWithdrawnCountFailing).
 
 input:
   generate:
@@ -15,9 +16,48 @@ pipeline:
             verb: GET
             headers:
               User-Agent: ${HTTP_USER_AGENT:cve-triage/0.1}
+            # rule: one whole-catalogue download an hour; 5 tries x 60 s plus at most 4 x 300 s of 429/503 backoff (Connect's max_retry_backoff) is 25 min, inside KEV_POLL_INTERVAL (1h).
             timeout: 60s
             retries: 4
             backoff_on: [429, 503]
+        # Ingest only adds, so an entry CISA takes off the list stays in kev:
+        # its CVE keeps the KEV flag, and P1 where KEV gave it. Count (and name)
+        # the kev rows this snapshot no longer carries; the empty result_map
+        # leaves the snapshot as it is.
+        - branch:
+            request_map: root = this.vulnerabilities.map_each(v -> v.cveID)
+            processors:
+              - try:
+                  # EXCEPT, not NOT IN: a null cveID in the snapshot would
+                  # make NOT IN match nothing.
+                  - sql_raw:
+                      driver: postgres
+                      dsn: ${CONNECT_DSN}
+                      query: |
+                        SELECT count(*) AS n, coalesce(string_agg(cve_id, ' ' ORDER BY cve_id), '') AS ids
+                        FROM (SELECT cve_id FROM kev EXCEPT SELECT jsonb_array_elements_text($1::jsonb)) withdrawn
+                      args_mapping: root = [ content().string() ]
+                  - mapping: root = this.index(0)
+                  - metric:
+                      type: gauge
+                      name: kev_withdrawn
+                      value: ${! this.n }
+                  - switch:
+                      - check: this.n > 0
+                        processors:
+                          - log:
+                              level: WARN
+                              message: 'KEV entries no longer in the catalogue: ${! this.ids }'
+              # A failed count leaves the gauge at its last value, so it is
+              # counted (alert KEVWithdrawnCountFailing); the snapshot is still
+              # ingested.
+              - catch:
+                  - log:
+                      level: WARN
+                      message: "KEV withdrawn count failed: ${! error() }"
+                  - metric:
+                      type: counter
+                      name: kev_withdrawn_count_failures
         - mapping: |
             root = this.vulnerabilities.map_each(v -> {
               "cve_id": v.cveID,
@@ -27,8 +67,30 @@ pipeline:
             })
         - unarchive:
             format: json_array
-    - mapping: |
-        root = if errored() { deleted() }
+    # A failed fetch or an unreadable snapshot writes nothing; the next run
+    # heals it. Counted, so a run of failures can be alerted on.
+    - catch:
+        - log:
+            level: WARN
+            message: 'KEV fetch failed: ${! error() }'
+        - metric:
+            type: counter
+            name: kev_fetch_failures
+        - mapping: root = deleted()
+    # cve_id is the kev primary key and the kev.events key. A null one fails
+    # the NOT NULL upsert and is retried forever, holding its whole batch out
+    # of kev.events; a junk one is stored under a bad key. Drop either, same
+    # pattern as internal/cve ValidID.
+    - switch:
+        - check: '!this.cve_id.string().re_match("^CVE-[0-9]{4}-[0-9]{4,}$")'
+          processors:
+            - log:
+                level: WARN
+                message: 'KEV entry dropped, cveID is not a CVE id: ${! this.cve_id }'
+            - metric:
+                type: counter
+                name: kev_invalid_ids
+            - mapping: root = deleted()
 
 output:
   broker:

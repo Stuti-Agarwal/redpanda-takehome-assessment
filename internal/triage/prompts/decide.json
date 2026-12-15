@@ -1,0 +1,10 @@
+{
+  "type": "object",
+  "properties": {
+    "priority": { "type": "string", "enum": ["P1", "P2", "P3", "P4"] },
+    "rationale": { "type": "string" },
+    "confidence": { "type": "number" }
+  },
+  "required": ["priority", "rationale", "confidence"],
+  "additionalProperties": false
+}

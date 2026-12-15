@@ -1,7 +1,8 @@
 {{/*
-  One CVE: decision and rationale, extraction fields with their evidence quotes, match, remediation and priority history.
+  One CVE: decision and rationale, why it needs review, which checks failed and the checks run on the model's answer (single mode), extraction fields with their evidence quotes, match, remediation and priority history.
   Advisory links are https only with rel="noopener noreferrer".
   Every value is escaped by html/template; quotes and rationales are untrusted text.
+  Each fix action is explained by one fixed line written here, never by the model.
 */}}
 <!doctype html>
 <html lang="en">
@@ -13,9 +14,14 @@
 </head>
 <body>
   <p><a href="/">← Board</a></p>
-  <h1>{{.Summary.CVEID}} <span class="tag">{{.Summary.Priority}}</span> <span class="tag">{{.Summary.Status}}</span></h1>
+  <h1>{{.Summary.CVEID}} <span class="tag">{{.Summary.Priority}}</span> <span class="tag">{{.Summary.Status}}</span>{{if .Summary.KEV}} <span class="tag">exploited</span>{{end}}</h1>
+  {{with .Result.Signals}}<p class="meta">{{if $.Summary.KEV}}On CISA's known-exploited list · {{end}}CVSS {{if .CVSSScore}}{{.CVSSScore}}{{with .CVSSVersion}} ({{.}}){{end}}{{else}}not stated{{end}} · EPSS {{or .EPSS "none (not looked up, the lookup failed, or FIRST has no score)"}}</p>{{end}}
   <p>{{.Result.Decision.Rationale}}</p>
-  <p class="meta">Confidence {{printf "%.2f" .Result.Decision.Confidence}} · decided by {{.Result.Decision.DecidedBy}} ·
+  {{if eq .Result.Decision.DecidedBy "rules"}}<p class="meta">Rules bound the model: exploited and ours is P1, even when the versions say we run a fixed one, and then a person checks it; not ours, or fixed and not exploited, is P4; otherwise a P1 needs a call path from our code, so advisory text alone tops out at P2; ours but not in the configuration the attack needs is at most P3; template, dev-only and test-only code is capped lower. Inside those bounds the model picks the level; when the model fails, severity and EPSS pick it. See README, How the priority is set.</p>{{end}}
+  {{with .Result.ReviewReason}}<p>Needs review: {{.}}</p>{{end}}
+  {{with .Result.FailedChecks}}<p class="meta">Failed checks: {{range $i, $c := .}}{{if $i}}; {{end}}{{$c}}{{end}}</p>{{end}}
+  {{with .Result.Guards}}<p class="meta">Checks on the answer: {{range $i, $g := .}}{{if $i}}; {{end}}{{$g.Name}} {{$g.Outcome}}{{with $g.Detail}} ({{.}}){{end}}{{end}}</p>{{end}}
+  <p class="meta">Decided by {{.Result.Decision.DecidedBy}} ·
     model {{.Result.Model}} · prompt {{.Result.PromptVersion}}</p>
 
   <h2>What the advisory says</h2>
@@ -34,15 +40,38 @@
   {{range .Links}}<p><a href="{{.}}" rel="noopener noreferrer">{{.}}</a></p>{{end}}
 
   <h2>Does it affect us?</h2>
-  <p>In inventory: {{.Result.Match.InInventory}} · affected: {{.Result.Match.Affected}} · precondition met: {{.Result.Match.PreconditionMet}}</p>
-  <ul>{{range .Result.Match.Assets}}<li>{{.Name}} at {{.Version}}: affected {{.Affected}}</li>{{end}}</ul>
+  <p>In inventory: {{if .Result.Match.InInventory}}yes{{else}}no{{end}} · affected: {{or .Result.Match.Affected "unknown"}} · precondition met: {{or .Result.Match.PreconditionMet "unknown"}}</p>
+  <ul>{{range .Result.Match.Assets}}<li>{{.Name}} at {{.Version}}: affected {{.Affected}}{{if .ConfirmedBy}}, confirmed by {{.ConfirmedBy}}{{end}}{{if .Source}}, from {{.Source}}{{end}}{{if .Reachable}}, vulnerable code reachable {{.Reachable}}{{if .ReachNote}} ({{.ReachNote}}){{end}}{{end}}{{if .NameOnly}} (matched on the package name alone){{end}}{{if .LinkedBy}} <span class="meta">[linked by {{.LinkedBy}}]</span>{{end}}</li>{{end}}</ul>
+  {{range .Result.Match.NameChecks}}<p>{{if eq .Verdict "unclear"}}<strong>Possible match</strong>{{else if eq .Verdict "yes"}}Same software{{else}}Not the same software{{end}}: package <code>{{.Package}}</code> ({{.Ecosystem}}) for the advisory's “{{.Product}}”, decided by {{.By}}{{if .Quote}}: “{{.Quote}}”{{end}}{{if .Note}} <span class="meta">({{.Note}})</span>{{end}}</p>{{end}}
+  {{with .Result.Match}}{{if .Reachable}}
+  <p>Vulnerable code reachable from {{.ReachRepo}}: {{.Reachable}}{{if .ReachSymbols}} (calls {{range $i, $s := .ReachSymbols}}{{if $i}}, {{end}}<code>{{$s}}</code>{{end}}){{end}}.
+  <span class="meta">From a govulncheck scan of the Go code; “no” means no call path was found; it never lowers the priority, and sends the result to review unless the CVE is known to be exploited.</span></p>
+  {{end}}{{end}}
+
+  {{if .Result.Match.BlastRadius}}
+  <h2>Blast radius</h2>
+  <p class="meta">Every place the dependency graph says holds an affected package version. The priority uses the worst case across them.</p>
+  <ul>{{range .Result.Match.BlastRadius}}<li><strong>{{if .Image}}image {{.Image}}{{else}}{{.Repo}}{{end}}</strong>{{if .Services}} (service {{range $i, $s := .Services}}{{if $i}}, {{end}}{{$s}}{{end}}){{end}}{{if .Owner}}, owner {{.Owner}}{{end}}: {{.Package}} {{.Version}}, vulnerable code reachable {{.Reachable}}{{if .Fixed}}, fixed in {{.Fixed}}{{end}}{{if .Stale}} <strong>(stale: the last scan of this repository failed)</strong>{{end}}
+    <br><span class="meta">{{range $i, $n := .Path}}{{if $i}} → {{end}}<code>{{$n}}</code>{{end}}{{if .LinkedBy}} · linked by {{.LinkedBy}}{{end}} · scanned {{.ScannedAt.Format "2006-01-02 15:04 MST"}}</span></li>{{end}}</ul>
+  {{end}}
 
   {{with .Result.Remediation}}
   <h2>Fix</h2>
-  <p>{{.Action}}{{if .To}} from {{.From}} to {{.To}}{{end}}{{if eq .Action "bump"}} ({{if .Breaking}}new major version{{else}}claimed non-breaking{{end}}){{end}}{{if .Workaround}} · {{.Workaround}}{{end}}</p>
+  <p>{{.Action}}{{if .To}} from {{.From}} to {{.To}}{{if eq .Action "upgrade"}} or later{{end}}{{end}}{{if .Workaround}} · {{.Workaround}}{{end}}</p>
+  <p class="meta">{{if eq .Action "bump"}}Raise the package version in the manifest to the fixed one.{{else if eq .Action "upgrade"}}Upgrade to the fixed version by hand (a server or appliance, a distribution package, or a version that cannot be compared with ours); no diff is proposed.{{else if eq .Action "upgrade_needs_code_changes"}}A fixed version exists, but moving to it is a breaking change: plan the code changes first; no diff is proposed.{{else if eq .Action "mitigate"}}No fixed version we can move to is known: apply the advisory's workaround until one ships.{{end}}</p>
+  {{if .Breaking}}<p>Breaking change: <strong>{{.Breaking}}</strong> <span class="meta">(decided by {{.BreakingDecidedBy}}; informs the action, never the priority)</span></p>{{end}}
+  {{if .Assets}}<ul>{{range .Assets}}<li>{{.Asset}}: {{.From}} to {{.To}}, breaking <strong>{{.Breaking}}</strong> (by {{.BreakingDecidedBy}}){{range .BreakingReasons}}<br><span class="meta">{{.}}</span>{{end}}{{template "pr" .}}{{if .Diff}}<pre>{{.Diff}}</pre>{{end}}</li>{{end}}</ul>{{end}}
+  {{end}}
+
+  {{with .Result.Fix}}
+  <h2>Proposed change</h2>
+  <p>{{.Package}} from {{.From}} to {{.To}} in {{.File}}. {{if .Breaking}}Breaking: {{.Breaking}}. {{end}}A proposal only: the manifest line changes, the lockfile does not.{{template "pr" .}}</p>
+  <pre>{{.Diff}}</pre>
   {{end}}
 
   <h2>History</h2>
   <ul>{{range .History}}<li>{{.ChangedAt.Format "2006-01-02 15:04 MST"}}: {{.Priority}} ({{.Status}}){{if .Reason}}, {{.Reason}}{{end}}</li>{{end}}</ul>
 </body>
 </html>
+{{/* The pull request opened for a fix, or why opening it failed. html/template keeps a non-web URL out of href. */}}
+{{define "pr"}}{{with .PullRequest}}<br>Pull request: <a href="{{.}}" rel="noopener noreferrer">{{.}}</a>{{end}}{{with .PullRequestError}}<br>Pull request not opened: {{.}}{{end}}{{end}}

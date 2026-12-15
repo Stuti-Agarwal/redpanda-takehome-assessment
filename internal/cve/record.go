@@ -1,5 +1,6 @@
 // Input types: Record (enriched CVE from Connect), Reference, Affected, Signals, and Document (a fetched advisory).
 // ParseRecord and Validate: strict decode, CVE ID format and required fields.
+// ScoreBand: the priority CVSS and EPSS suggest alone, shared by the rules fallback and InputHash.
 // InputHash: stable hash of the fields that matter, used to skip unchanged records. Imports nothing else from this repo.
 
 package cve
@@ -27,8 +28,10 @@ type Record struct {
 	Signals      Signals     `json:"signals"`
 	// Reason is set when the record was re-queued, for example "kev_added".
 	Reason string `json:"reason,omitempty"`
-	// Version is the record's offset in cve.raw. It only ever increases for a
-	// given CVE, so the sink uses it to reject stale results.
+	// Version is the time cve.raw received the record, in milliseconds since
+	// the epoch (stamped by enrich_route). It grows with every new record for
+	// a CVE and survives the topic being recreated, so the sink uses it to
+	// reject stale results.
 	Version int64 `json:"version"`
 }
 
@@ -43,6 +46,11 @@ type Affected struct {
 	Vendor  string  `json:"vendor"`
 	Product string  `json:"product"`
 	Ranges  []Range `json:"ranges,omitempty"`
+	// DefaultStatus is the publisher's status for a version no entry lists:
+	// "affected", "unaffected" or "" (CVE record format `defaultStatus`).
+	DefaultStatus string `json:"default_status,omitempty"`
+	// Unaffected are the ranges the publisher marks not affected.
+	Unaffected []Range `json:"unaffected,omitempty"`
 }
 
 // Signals are the cheap, structured facts added before any model call.
@@ -53,6 +61,12 @@ type Signals struct {
 	EPSS        float64 `json:"epss"`
 	CVSSVersion string  `json:"cvss_version,omitempty"`
 	CVSSScore   float64 `json:"cvss_score,omitempty"`
+	// EPSSUnavailable: the EPSS lookup failed when the record was routed,
+	// so EPSS is unknown and its 0 is not a score. In InputHash, so a result
+	// decided while EPSS was unknown is triaged again once EPSS is back. A
+	// record whose only change is this flag keeps a stored result that had
+	// EPSS (triage.Pipeline.keepsEPSS).
+	EPSSUnavailable bool `json:"epss_unavailable,omitempty"`
 }
 
 // Document is the text of a fetched advisory page.
@@ -61,10 +75,27 @@ type Document struct {
 	Text      string    `json:"-"`
 	Hash      string    `json:"hash"`
 	FetchedAt time.Time `json:"fetched_at"`
-	// VendorDomain is true when the page is hosted on a domain that matches
-	// the vendor. Only those pages count as a high-quality source.
-	VendorDomain bool `json:"vendor_domain"`
+	// VendorEvidence says what makes this the vendor's own page, or is
+	// empty: one of the Evidence constants below. It is recorded on the
+	// result and counted in a metric; no check reads it yet.
+	VendorEvidence string `json:"vendor_evidence"`
 }
+
+// Kinds of vendor evidence on a page, set by fetch (all but repo_org) and
+// triage (repo_org, which needs the matched packages).
+const (
+	// EvidenceNVDTag: NVD tagged the reference "Vendor Advisory". NVD sets
+	// the tag, not the page's author.
+	EvidenceNVDTag = "nvd_tag"
+	// EvidenceRepoOrg: a github.com/<org>/ page whose org owns the GitHub
+	// repository of a matched Go module.
+	EvidenceRepoOrg = "repo_org"
+	// EvidenceDomainAlias: the page's registered domain is one the vendor owns
+	// under another name (fetch's vendorDomains table).
+	EvidenceDomainAlias = "domain_alias"
+	// EvidenceDomain: the page's registered domain is the vendor's name.
+	EvidenceDomain = "domain"
+)
 
 var idPattern = regexp.MustCompile(`^CVE-\d{4}-\d{4,}$`)
 
@@ -98,9 +129,27 @@ func (r Record) Validate() error {
 	return errors.Join(errs...)
 }
 
-// InputHash identifies the content a triage decision depends on. Two records
-// with the same hash would produce the same result, so the second is skipped.
-// kev is passed in because the caller holds the authoritative value.
+// ScoreBand is the priority that severity and exploitation probability
+// suggest on their own, before the hard rules bound it.
+// CVSS 9 and 7 are the Critical and High floors of the CVSS v3/v4 rating
+// scale; EPSS 0.1 matches EPSS_PRIORITY in enrich_route.yaml.
+// shortcut: EPSS 0.5 has no published source, replace it once the eval
+// measures where EPSS starts to predict exploitation in this inventory.
+func ScoreBand(cvss, epss float64) Priority {
+	switch {
+	case cvss >= 9 || epss >= 0.5:
+		return P2
+	case cvss >= 7 || epss >= 0.1:
+		return P3
+	}
+	return P4
+}
+
+// InputHash identifies the content a triage decision depends on, so a record
+// whose hash matches the stored one is skipped. CVSS and EPSS enter only as
+// their ScoreBand: a band change moves the rules fallback, while drift inside
+// a band is not worth a new model call even though the model reads the raw
+// scores. kev is passed in because the caller holds the authoritative value.
 func (r Record) InputHash(kev bool) string {
 	urls := make([]string, len(r.References))
 	for i, ref := range r.References {
@@ -115,7 +164,9 @@ func (r Record) InputHash(kev bool) string {
 		Affected []Affected
 		KEV      bool
 		Reason   string
-	}{r.Description, urls, r.Affected, kev, r.Reason})
+		Band     Priority
+		NoEPSS   bool `json:",omitempty"` // omitted when false, so hashes stored before it still match
+	}{r.Description, urls, r.Affected, kev, r.Reason, ScoreBand(r.Signals.CVSSScore, r.Signals.EPSS), r.Signals.EPSSUnavailable})
 	sum := sha256.Sum256(b)
 	return hex.EncodeToString(sum[:])
 }

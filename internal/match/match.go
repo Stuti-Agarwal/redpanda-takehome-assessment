@@ -18,11 +18,9 @@ func Match(inv *Inventory, ext cve.Extraction) cve.Match {
 		return m
 	}
 	for _, a := range assets {
-		hit := cve.AssetHit{
-			Name:         a.Name,
-			Version:      a.Version,
-			Affected:     affected(a.Version, ext.AffectedRanges),
-			Precondition: preconditions(ext.Preconditions, a.Notes),
+		hit := Hit(a, ext)
+		if !inv.vendorAgrees(ext.Vendor, a) {
+			hit.MatchedBy = cve.MatchedByNameOnly
 		}
 		m.Assets = append(m.Assets, hit)
 		m.Affected = strongest(m.Affected, hit.Affected)
@@ -31,6 +29,36 @@ func Match(inv *Inventory, ext cve.Extraction) cve.Match {
 		}
 	}
 	return m
+}
+
+// Hit is one asset judged against an extraction: the version against the
+// affected ranges, the deployment notes against the preconditions.
+func Hit(a Asset, ext cve.Extraction) cve.AssetHit {
+	h := cve.AssetHit{
+		Name:         a.Name,
+		Version:      a.Version,
+		Affected:     affected(a.Version, ext.AffectedRanges),
+		Precondition: preconditions(ext.Preconditions, a.Notes),
+		Package:      a.Package,
+		Source:       a.Source,
+		Repo:         a.Repo,
+		Ecosystem:    a.Ecosystem,
+		Dev:          a.Dev,
+		// A scanned package matched on its name alone when either side has
+		// no vendor to compare ("n/a" is how CVE records say none).
+		NameOnly:     a.Package != "" && (a.Vendor == "" || clean(ext.Vendor) == "" || clean(ext.Vendor) == "na"),
+		VersionFloor: a.VersionFloor,
+	}
+	NotBelowFloor(&h)
+	return h
+}
+
+// NotBelowFloor turns a no into unknown for an asset whose version is only
+// the least the build may use: a later version it may run can be affected.
+func NotBelowFloor(h *cve.AssetHit) {
+	if h.VersionFloor && h.Affected == cve.No {
+		h.Affected = cve.Unknown
+	}
 }
 
 // affected tests one version against every range. No ranges at all means the

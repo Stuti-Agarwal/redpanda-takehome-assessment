@@ -1,0 +1,12 @@
+{
+  "type": "object",
+  "properties": {
+    "asset_class": {
+      "type": "string",
+      "enum": ["oss_package", "vendor_product", "saas", "os", "hobby_project", "unknown"]
+    },
+    "confidence": { "type": "number" }
+  },
+  "required": ["asset_class", "confidence"],
+  "additionalProperties": false
+}

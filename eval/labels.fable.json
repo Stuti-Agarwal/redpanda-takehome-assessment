@@ -1,0 +1,5756 @@
+{
+  "status": "draft - model-made labels (Claude Fable), not human-reviewed",
+  "note": "Labelled by a model (Claude Fable) from the NVD record, seed/sbom.json and the hard rules only; no advisory page, no network source, no model output. 51 of the 65 scored rows were labelled without sight of the other file; 14 were not, because the draft's review sheet showing their draft values was read first: CVE-2026-146739, CVE-2026-123979, CVE-2026-104883, CVE-2026-82401, CVE-2025-4437, CVE-2026-146815, CVE-2026-43954, CVE-2026-141399, CVE-2026-104881, CVE-2026-137194, CVE-2026-84362, CVE-2025-59718, CVE-2026-137192, CVE-2026-142383. Same ids, lanes and dev/test split as eval/labels.json; lanes are carried over, not re-derived. The 88 scored rows added on 13 December 2026 (from CVE-2026-31431 on) carry the hand labels of eval/labels.json, not model-made ones: the tests require this file to hold the same ids and split as eval/labels.json, so the rows cannot be left out, and no model was run to label them.",
+  "split": {
+    "rule": "Copied from eval/labels.json so runs are comparable.",
+    "test": [
+      "CVE-2021-26855",
+      "CVE-2023-22527",
+      "CVE-2024-21410",
+      "CVE-2024-23897",
+      "CVE-2025-24813",
+      "CVE-2025-43892",
+      "CVE-2025-4437",
+      "CVE-2025-61624",
+      "CVE-2025-69223",
+      "CVE-2026-101356",
+      "CVE-2026-104881",
+      "CVE-2026-104883",
+      "CVE-2026-10649",
+      "CVE-2026-107561",
+      "CVE-2026-112212",
+      "CVE-2026-116306",
+      "CVE-2026-116321",
+      "CVE-2026-119348",
+      "CVE-2026-123979",
+      "CVE-2026-123982",
+      "CVE-2026-126195",
+      "CVE-2026-126259",
+      "CVE-2026-129252",
+      "CVE-2026-135834",
+      "CVE-2026-137193",
+      "CVE-2026-141112",
+      "CVE-2026-141114",
+      "CVE-2026-141120",
+      "CVE-2026-141138",
+      "CVE-2026-141471",
+      "CVE-2026-142597",
+      "CVE-2026-144435",
+      "CVE-2026-14664",
+      "CVE-2026-146739",
+      "CVE-2026-146813",
+      "CVE-2026-146999",
+      "CVE-2026-147577",
+      "CVE-2026-149493",
+      "CVE-2026-149494",
+      "CVE-2026-15815",
+      "CVE-2026-21589",
+      "CVE-2026-23631",
+      "CVE-2026-25243",
+      "CVE-2026-42055",
+      "CVE-2026-43954",
+      "CVE-2026-46316",
+      "CVE-2026-59310",
+      "CVE-2026-70432",
+      "CVE-2026-71366",
+      "CVE-2026-85778",
+      "CVE-2026-999001"
+    ]
+  },
+  "labels": [
+    {
+      "cve_id": "CVE-2026-146739",
+      "lane": "priority",
+      "asset_class": "os",
+      "vendor": "Red Hat",
+      "product": "Red Hat Enterprise Linux 9",
+      "in_inventory": true,
+      "assets": [
+        "rhel9-fleet"
+      ],
+      "affected": "unknown",
+      "fixed_versions": [],
+      "priority": "P3",
+      "remediation": "mitigate",
+      "acceptable": {
+        "asset_class": [
+          "oss_package",
+          "vendor_product"
+        ],
+        "vendor": [
+          "WebKitGTK",
+          "WebKit",
+          ""
+        ],
+        "product": [
+          "WebKitGTK",
+          "WebKit",
+          "Red Hat Enterprise Linux"
+        ],
+        "fixed_versions": [
+          "2.54.4"
+        ],
+        "priority": [
+          "P3",
+          "P4"
+        ]
+      },
+      "label_confidence": "low",
+      "why": "Publisher lists RHEL 9 with no versions, so our 9.4 cannot be placed; cross-origin script execution needs a user browsing on the host (CVSS 6.1).",
+      "evidence": "A flaw was found in WebKitGTK. Dragging and dropping 'javascript:' URIs onto a target page"
+    },
+    {
+      "cve_id": "CVE-2026-123979",
+      "lane": "priority",
+      "asset_class": "vendor_product",
+      "vendor": "HP Inc.",
+      "product": "HP Linux Imaging and Printing Software (HPLIP)",
+      "in_inventory": true,
+      "assets": [
+        "print-hosts"
+      ],
+      "affected": "yes",
+      "fixed_versions": [],
+      "priority": "P2",
+      "remediation": "mitigate",
+      "acceptable": {
+        "asset_class": [
+          "oss_package"
+        ],
+        "vendor": [
+          "HP"
+        ],
+        "product": [
+          "HPLIP"
+        ],
+        "fixed_versions": [
+          "3.26.10"
+        ],
+        "priority": [
+          "P2",
+          "P3"
+        ],
+        "remediation": [
+          "upgrade",
+          "bump"
+        ]
+      },
+      "label_confidence": "medium",
+      "why": "The description states no version; the publisher range (0 to before 3.26.10) covers our 3.24.4. The model is not shown that bound, so the text names no fixed version. CVSS 8.7, impact stated only vaguely.",
+      "evidence": "publisher data: version 0, lessThan 3.26.10; text: 'could potentially enable elevation of privilege, buffer overflow, and denial of service'"
+    },
+    {
+      "cve_id": "CVE-2026-104883",
+      "lane": "priority",
+      "asset_class": "oss_package",
+      "vendor": "contao",
+      "product": "contao",
+      "in_inventory": true,
+      "assets": [
+        "sample-repo/cms/composer.lock:contao/contao@5.3.10"
+      ],
+      "affected": "yes",
+      "fixed_versions": [
+        "5.3.50",
+        "5.7.12"
+      ],
+      "priority": "P2",
+      "remediation": "bump",
+      "acceptable": {
+        "asset_class": [
+          "vendor_product"
+        ],
+        "priority": [
+          "P2",
+          "P3"
+        ],
+        "remediation": [
+          "upgrade"
+        ]
+      },
+      "label_confidence": "medium",
+      "why": "5.3.10 is inside 5.0.0 to 5.3.50; a back end user who manages users can reach PHP execution on an internet-facing site (CVSS 8.8); needs a privileged account, so not P1.",
+      "evidence": "From 5.0.0 until 5.3.50 and 5.7.12 ... This issue is fixed in versions 5.3.50 and 5.7.12."
+    },
+    {
+      "cve_id": "CVE-2026-82401",
+      "lane": "priority",
+      "asset_class": "vendor_product",
+      "vendor": "gogs",
+      "product": "gogs",
+      "in_inventory": true,
+      "assets": [
+        "sample-repo/go.mod:gogs.io/gogs@0.13.2"
+      ],
+      "affected": "yes",
+      "fixed_versions": [
+        "0.14.4-rc.1"
+      ],
+      "priority": "P2",
+      "remediation": "upgrade",
+      "acceptable": {
+        "asset_class": [
+          "oss_package"
+        ],
+        "priority": [
+          "P2",
+          "P3"
+        ],
+        "remediation": [
+          "bump"
+        ]
+      },
+      "label_confidence": "medium",
+      "why": "0.13.2 is before 0.14.4-rc.1; CVSS 9.6 but needs repository write access and the stated impact is file overwrite and denial of service on an internal host.",
+      "evidence": "Prior to 0.14.4-rc.1, an authenticated user with repository write access ... The fix is included in 0.14.4-rc.1."
+    },
+    {
+      "cve_id": "CVE-2025-4437",
+      "lane": "standard",
+      "asset_class": "vendor_product",
+      "vendor": "Red Hat",
+      "product": "Red Hat OpenShift Container Platform 4",
+      "in_inventory": true,
+      "assets": [
+        "ocp-prod"
+      ],
+      "affected": "unknown",
+      "fixed_versions": [],
+      "priority": "P3",
+      "remediation": "mitigate",
+      "acceptable": {
+        "asset_class": [
+          "oss_package"
+        ],
+        "vendor": [
+          "CRI-O",
+          "cri-o",
+          ""
+        ],
+        "product": [
+          "CRI-O",
+          "OpenShift Container Platform 4",
+          "OpenShift Container Platform"
+        ],
+        "priority": [
+          "P3",
+          "P4"
+        ]
+      },
+      "label_confidence": "medium",
+      "why": "Publisher names OpenShift 4 with no versions, so 4.16.8 cannot be placed; memory-exhaustion denial of service (CVSS 6.5).",
+      "evidence": "There's a vulnerability in the CRI-O application ... a denial of service can be achieved"
+    },
+    {
+      "cve_id": "CVE-2026-146815",
+      "lane": "priority",
+      "asset_class": "vendor_product",
+      "vendor": "MISP",
+      "product": "MISP",
+      "in_inventory": true,
+      "assets": [
+        "misp-intel"
+      ],
+      "affected": "unknown",
+      "fixed_versions": [],
+      "priority": "P3",
+      "remediation": "mitigate",
+      "acceptable": {
+        "asset_class": [
+          "oss_package"
+        ],
+        "priority": [
+          "P3",
+          "P4"
+        ]
+      },
+      "label_confidence": "medium",
+      "why": "No version anywhere (publisher says 'unspecified'); needs an organisation administrator; cross-organisation email disclosure and password changes (CVSS 5.3) on an internal host.",
+      "evidence": "The feature is reachable only by authenticated users holding an organisation administrator role."
+    },
+    {
+      "cve_id": "CVE-2026-43954",
+      "lane": "priority",
+      "asset_class": "os",
+      "vendor": "Red Hat",
+      "product": "Red Hat Enterprise Linux 9",
+      "in_inventory": true,
+      "assets": [
+        "rhel9-fleet",
+        "ocp-prod"
+      ],
+      "affected": "unknown",
+      "fixed_versions": [],
+      "priority": "P3",
+      "remediation": "mitigate",
+      "acceptable": {
+        "asset_class": [
+          "oss_package",
+          "vendor_product"
+        ],
+        "vendor": [
+          "cracklib",
+          ""
+        ],
+        "product": [
+          "cracklib",
+          "Red Hat Enterprise Linux",
+          "Red Hat Enterprise Linux 10",
+          "Red Hat Enterprise Linux 8",
+          "Red Hat Enterprise Linux 7",
+          "Red Hat Enterprise Linux 6",
+          "Red Hat Hardened Images",
+          "Red Hat OpenShift Container Platform 4"
+        ],
+        "assets": [
+          "rhel9-fleet",
+          "ocp-prod"
+        ],
+        "priority": [
+          "P3",
+          "P4"
+        ]
+      },
+      "label_confidence": "medium",
+      "why": "Publisher lists RHEL 9 and OpenShift 4, both of which we run, with no versions; a local authenticated user can crash a password check (CVSS 5.5).",
+      "evidence": "A flaw was found in cracklib's Mangle() function ... allows a local, authenticated attacker ... to crash the process"
+    },
+    {
+      "cve_id": "CVE-2026-141399",
+      "lane": "priority",
+      "asset_class": "oss_package",
+      "vendor": "fb55",
+      "product": "css-what",
+      "in_inventory": true,
+      "assets": [
+        "sample-repo/web/package-lock.json:css-what@6.1.0"
+      ],
+      "affected": "yes",
+      "fixed_versions": [
+        "8.1.0"
+      ],
+      "priority": "P3",
+      "remediation": "bump",
+      "acceptable": {
+        "vendor": [
+          ""
+        ],
+        "priority": [
+          "P3",
+          "P4"
+        ],
+        "remediation": [
+          "upgrade_needs_code_changes"
+        ]
+      },
+      "label_confidence": "high",
+      "why": "6.1.0 is inside 3.0.0 to 8.1.0; denial of service only where the application stringifies untrusted selectors (CVSS 5.3).",
+      "evidence": "From 3.0.0 until 8.1.0, applications that use stringify ... This issue is fixed in version 8.1.0."
+    },
+    {
+      "cve_id": "CVE-2026-104881",
+      "lane": "priority",
+      "asset_class": "oss_package",
+      "vendor": "contao",
+      "product": "contao",
+      "in_inventory": true,
+      "assets": [
+        "sample-repo/cms/composer.lock:contao/contao@5.3.10"
+      ],
+      "affected": "yes",
+      "fixed_versions": [
+        "5.3.50",
+        "5.7.12"
+      ],
+      "priority": "P3",
+      "remediation": "bump",
+      "acceptable": {
+        "asset_class": [
+          "vendor_product"
+        ],
+        "priority": [
+          "P3",
+          "P4"
+        ],
+        "remediation": [
+          "upgrade"
+        ]
+      },
+      "label_confidence": "high",
+      "why": "5.3.10 is inside the range; a restricted newsletter editor can act on channels outside their scope (CVSS 4.3).",
+      "evidence": "From 5.0.0 until 5.3.50 and 5.7.12 ... This issue is fixed in versions 5.3.50 and 5.7.12."
+    },
+    {
+      "cve_id": "CVE-2026-137194",
+      "lane": "priority",
+      "asset_class": "oss_package",
+      "vendor": "protobufjs",
+      "product": "protobuf.js",
+      "in_inventory": true,
+      "assets": [
+        "sample-repo/web/package-lock.json:protobufjs@7.2.4"
+      ],
+      "affected": "yes",
+      "fixed_versions": [
+        "7.6.6",
+        "8.8.0"
+      ],
+      "priority": "P3",
+      "remediation": "bump",
+      "acceptable": {
+        "vendor": [
+          ""
+        ],
+        "product": [
+          "protobufjs"
+        ],
+        "priority": [
+          "P3",
+          "P4"
+        ]
+      },
+      "label_confidence": "high",
+      "why": "7.2.4 is before 7.6.6; stack overflow from attacker-influenced objects through Any.fromObject can crash the process (CVSS 6.9).",
+      "evidence": "Prior to 7.6.6 and 8.8.0 ... This issue is fixed in 7.6.6 and 8.8.0."
+    },
+    {
+      "cve_id": "CVE-2026-84362",
+      "lane": "priority",
+      "asset_class": "vendor_product",
+      "vendor": "gogs",
+      "product": "gogs",
+      "in_inventory": true,
+      "assets": [
+        "sample-repo/go.mod:gogs.io/gogs@0.13.2"
+      ],
+      "affected": "yes",
+      "fixed_versions": [
+        "0.14.4-rc.1"
+      ],
+      "priority": "P4",
+      "remediation": "upgrade",
+      "acceptable": {
+        "asset_class": [
+          "oss_package"
+        ],
+        "priority": [
+          "P3",
+          "P4"
+        ],
+        "remediation": [
+          "bump"
+        ]
+      },
+      "label_confidence": "medium",
+      "why": "0.13.2 is before 0.14.4-rc.1, but the only effect is paths in server logs that the attacker must separately be able to read (CVSS 4.3): negligible on an internal host.",
+      "evidence": "Prior to 0.14.4-rc.1 ... reading the information requires access to the logs ... The fix is included in 0.14.4-rc.1."
+    },
+    {
+      "cve_id": "CVE-2025-59718",
+      "lane": "priority",
+      "asset_class": "vendor_product",
+      "vendor": "Fortinet",
+      "product": "FortiOS",
+      "in_inventory": true,
+      "assets": [
+        "fw-edge"
+      ],
+      "affected": "yes",
+      "fixed_versions": [],
+      "priority": "P1",
+      "remediation": "mitigate",
+      "acceptable": {
+        "asset_class": [
+          "os"
+        ],
+        "remediation": [
+          "upgrade"
+        ]
+      },
+      "label_confidence": "high",
+      "why": "Known exploited and 7.4.4 is inside 7.4.0 through 7.4.8: the hard rule gives P1. No fixed version is named.",
+      "evidence": "FortiOS 7.4.0 through 7.4.8"
+    },
+    {
+      "cve_id": "CVE-2026-137192",
+      "lane": "priority",
+      "asset_class": "oss_package",
+      "vendor": "protobufjs",
+      "product": "protobuf.js",
+      "in_inventory": true,
+      "assets": [
+        "sample-repo/web/package-lock.json:protobufjs@7.2.4"
+      ],
+      "affected": "no",
+      "fixed_versions": [
+        "8.8.0"
+      ],
+      "priority": "P4",
+      "remediation": "none",
+      "acceptable": {
+        "vendor": [
+          ""
+        ],
+        "product": [
+          "protobufjs"
+        ]
+      },
+      "label_confidence": "high",
+      "why": "Affected from 8.2.0; we run 7.2.4, outside the range, so the hard rule gives P4.",
+      "evidence": "From 8.2.0 until 8.8.0 ... This issue is fixed in 8.8.0."
+    },
+    {
+      "cve_id": "CVE-2026-142383",
+      "lane": "standard",
+      "asset_class": "vendor_product",
+      "vendor": "Fortinet",
+      "product": "FortiWeb",
+      "in_inventory": false,
+      "assets": [],
+      "affected": "no",
+      "fixed_versions": [],
+      "priority": "P4",
+      "remediation": "none",
+      "label_confidence": "high",
+      "why": "FortiWeb is not in the inventory (we run FortiOS), so the hard rule gives P4.",
+      "evidence": "Fortinet FortiWeb 8.0.2 through 8.0.5, FortiWeb 7.6.5 through 7.6.9"
+    },
+    {
+      "cve_id": "CVE-2026-130017",
+      "lane": "ignored",
+      "why": "Apache Polaris is not in the inventory; lane carried over from the draft, not re-derived."
+    },
+    {
+      "cve_id": "CVE-2026-119327",
+      "lane": "ignored",
+      "why": "uv is not in the inventory; lane carried over."
+    },
+    {
+      "cve_id": "CVE-2026-96783",
+      "lane": "ignored",
+      "why": "MaxKey is not in the inventory; lane carried over."
+    },
+    {
+      "cve_id": "CVE-2026-137007",
+      "lane": "ignored",
+      "why": "django CMS is not in the inventory (Django is, but this is a different product); lane carried over."
+    },
+    {
+      "cve_id": "CVE-2026-146685",
+      "lane": "ignored",
+      "why": "Edimax router, not in the inventory, CVSS 2.0; lane carried over."
+    },
+    {
+      "cve_id": "CVE-2026-102629",
+      "lane": "ignored",
+      "why": "Rejected CVE."
+    },
+    {
+      "cve_id": "CVE-2024-21762",
+      "lane": "priority",
+      "asset_class": "vendor_product",
+      "vendor": "Fortinet",
+      "product": "FortiOS",
+      "in_inventory": true,
+      "assets": [
+        "fw-edge"
+      ],
+      "affected": "no",
+      "fixed_versions": [],
+      "priority": "P4",
+      "remediation": "none",
+      "acceptable": {
+        "asset_class": [
+          "os"
+        ],
+        "product": [
+          "FortiProxy"
+        ]
+      },
+      "label_confidence": "high",
+      "why": "Known exploited, but the 7.4 range ends at 7.4.2 and we run 7.4.4: not affected, so the hard rule gives P4.",
+      "evidence": "FortiOS 7.4.0 through 7.4.2"
+    },
+    {
+      "cve_id": "CVE-2025-25249",
+      "lane": "priority",
+      "asset_class": "vendor_product",
+      "vendor": "Fortinet",
+      "product": "FortiOS",
+      "in_inventory": true,
+      "assets": [
+        "fw-edge"
+      ],
+      "affected": "yes",
+      "fixed_versions": [],
+      "priority": "P1",
+      "remediation": "mitigate",
+      "acceptable": {
+        "asset_class": [
+          "os"
+        ],
+        "remediation": [
+          "upgrade"
+        ]
+      },
+      "label_confidence": "high",
+      "why": "Known exploited and 7.4.4 is inside 7.4.0 through 7.4.8: P1 by the hard rule.",
+      "evidence": "FortiOS 7.4.0 through 7.4.8"
+    },
+    {
+      "cve_id": "CVE-2025-61624",
+      "lane": "priority",
+      "asset_class": "vendor_product",
+      "vendor": "Fortinet",
+      "product": "FortiOS",
+      "in_inventory": true,
+      "assets": [
+        "fw-edge"
+      ],
+      "affected": "yes",
+      "fixed_versions": [],
+      "priority": "P1",
+      "remediation": "mitigate",
+      "acceptable": {
+        "asset_class": [
+          "os"
+        ],
+        "remediation": [
+          "upgrade"
+        ]
+      },
+      "label_confidence": "high",
+      "why": "Known exploited and 7.4.4 is inside 7.4.0 through 7.4.9: P1 by the hard rule, although the attacker needs an admin profile.",
+      "evidence": "FortiOS 7.4.0 through 7.4.9"
+    },
+    {
+      "cve_id": "CVE-2024-55591",
+      "lane": "priority",
+      "asset_class": "vendor_product",
+      "vendor": "Fortinet",
+      "product": "FortiOS",
+      "in_inventory": true,
+      "assets": [
+        "fw-edge"
+      ],
+      "affected": "no",
+      "fixed_versions": [],
+      "priority": "P4",
+      "remediation": "none",
+      "acceptable": {
+        "asset_class": [
+          "os"
+        ],
+        "product": [
+          "FortiProxy",
+          "FortiOS and FortiProxy"
+        ]
+      },
+      "label_confidence": "high",
+      "why": "Only FortiOS 7.0.0 through 7.0.16 is affected; we run 7.4.4.",
+      "evidence": "FortiOS version 7.0.0 through 7.0.16"
+    },
+    {
+      "cve_id": "CVE-2023-4966",
+      "lane": "priority",
+      "asset_class": "vendor_product",
+      "vendor": "Citrix",
+      "product": "NetScaler ADC",
+      "in_inventory": true,
+      "assets": [
+        "adc-01"
+      ],
+      "affected": "unknown",
+      "fixed_versions": [],
+      "priority": "P1",
+      "remediation": "mitigate",
+      "acceptable": {
+        "product": [
+          "NetScaler Gateway",
+          "NetScaler ADC and NetScaler Gateway",
+          "NetScaler"
+        ],
+        "affected": [
+          "no"
+        ],
+        "priority": [
+          "P1",
+          "P4"
+        ],
+        "remediation": [
+          "none",
+          "upgrade"
+        ]
+      },
+      "label_confidence": "low",
+      "why": "The text states no version. The publisher writes '14.1 before 8.50' as release and build; whether our '14.1.25' means build 25 (not affected) cannot be settled from the files. Unknown plus known exploited is P1 by the hard rule; the gateway precondition holds for adc-01.",
+      "evidence": "publisher data: version 14.1, lessThan 8.50; text: 'when configured as a Gateway (VPN virtual server, ICA Proxy, CVPN, RDP Proxy) or AAA  virtual server'"
+    },
+    {
+      "cve_id": "CVE-2025-0282",
+      "lane": "priority",
+      "asset_class": "vendor_product",
+      "vendor": "Ivanti",
+      "product": "Connect Secure",
+      "in_inventory": true,
+      "assets": [
+        "vpn-01"
+      ],
+      "affected": "unknown",
+      "fixed_versions": [
+        "22.7R2.5"
+      ],
+      "priority": "P1",
+      "remediation": "upgrade",
+      "acceptable": {
+        "product": [
+          "Ivanti Connect Secure"
+        ],
+        "affected": [
+          "yes"
+        ],
+        "fixed_versions": [
+          "22.7R1.2,22.7R2.3,22.7R2.5"
+        ],
+        "remediation": [
+          "mitigate"
+        ]
+      },
+      "label_confidence": "medium",
+      "why": "Our '22.7.2' cannot be ordered against '22.7R2.5' by the code (probably 22.7R2, which is affected). Known exploited and not shown unaffected: P1 by the hard rule.",
+      "evidence": "Ivanti Connect Secure before version 22.7R2.5"
+    },
+    {
+      "cve_id": "CVE-2026-111357",
+      "lane": "priority",
+      "asset_class": "vendor_product",
+      "vendor": "Ivanti",
+      "product": "Connect Secure",
+      "in_inventory": true,
+      "assets": [
+        "vpn-01"
+      ],
+      "affected": "unknown",
+      "fixed_versions": [],
+      "priority": "P1",
+      "remediation": "mitigate",
+      "acceptable": {
+        "product": [
+          "Ivanti Connect Secure"
+        ],
+        "affected": [
+          "no"
+        ],
+        "priority": [
+          "P1",
+          "P4"
+        ],
+        "remediation": [
+          "none",
+          "upgrade"
+        ]
+      },
+      "label_confidence": "low",
+      "why": "Only 22.8R2.4 is named and we run 22.7.2; the two cannot be ordered by the code and a single named version often understates the range. Unknown plus known exploited is P1; a reader who takes the one version literally gets not affected and P4.",
+      "evidence": "Ivanti Connect Secure 22.8R2.4 mishandles the manner in which the dsinvoked broker trusts DSCache configuration data"
+    },
+    {
+      "cve_id": "CVE-2021-26855",
+      "lane": "priority",
+      "asset_class": "vendor_product",
+      "vendor": "Microsoft",
+      "product": "Microsoft Exchange Server 2019",
+      "in_inventory": true,
+      "assets": [
+        "exchange-01"
+      ],
+      "affected": "no",
+      "fixed_versions": [],
+      "priority": "P4",
+      "remediation": "none",
+      "acceptable": {
+        "product": [
+          "Microsoft Exchange Server",
+          "Exchange Server"
+        ],
+        "in_inventory": [
+          "false"
+        ],
+        "assets": [
+          ""
+        ],
+        "affected": [
+          "unknown"
+        ],
+        "priority": [
+          "P4",
+          "P1"
+        ],
+        "remediation": [
+          "mitigate"
+        ]
+      },
+      "label_confidence": "medium",
+      "why": "The publisher lists Exchange Server 2019 as affected below 15.02.0221.018 and we run 15.2.1544, which is later: not affected, P4. The text states no version, so the pipeline (which never clears on publisher ranges) may hold 'unknown', and unknown plus known exploited is P1.",
+      "evidence": "publisher data: Microsoft Exchange Server 2019, version 15.02.0, lessThan 15.02.0221.018"
+    },
+    {
+      "cve_id": "CVE-2023-22527",
+      "lane": "priority",
+      "asset_class": "vendor_product",
+      "vendor": "Atlassian",
+      "product": "Confluence Data Center",
+      "in_inventory": true,
+      "assets": [
+        "confluence-dc"
+      ],
+      "affected": "no",
+      "fixed_versions": [],
+      "priority": "P4",
+      "remediation": "none",
+      "acceptable": {
+        "product": [
+          "Confluence Data Center and Server",
+          "Confluence Server",
+          "Confluence"
+        ],
+        "affected": [
+          "unknown"
+        ],
+        "priority": [
+          "P4",
+          "P1"
+        ],
+        "remediation": [
+          "mitigate"
+        ]
+      },
+      "label_confidence": "medium",
+      "why": "Publisher marks '>= 8.5.4' unaffected and its second entry ends before 8.5.4; we run 8.5.9: not affected, P4. The text states no version, so 'unknown' (and then P1, known exploited) is what the text alone supports. 'Yes' is not accepted: it only arises from reading '>= 8.0.0 affected' as open-ended.",
+      "evidence": "publisher data: '>= 8.5.4' unaffected; '8.0.0' lessThan '8.5.4'; text: 'Most recent supported versions of Confluence Data Center and Server are not affected'"
+    },
+    {
+      "cve_id": "CVE-2023-34048",
+      "lane": "priority",
+      "asset_class": "vendor_product",
+      "vendor": "VMware",
+      "product": "vCenter Server",
+      "in_inventory": true,
+      "assets": [
+        "vcenter-01"
+      ],
+      "affected": "unknown",
+      "fixed_versions": [],
+      "priority": "P1",
+      "remediation": "mitigate",
+      "acceptable": {
+        "product": [
+          "VMware vCenter Server"
+        ],
+        "affected": [
+          "no"
+        ],
+        "priority": [
+          "P1",
+          "P4"
+        ],
+        "remediation": [
+          "none",
+          "upgrade"
+        ]
+      },
+      "label_confidence": "low",
+      "why": "The text states no version; the publisher says 8.0 before 8.0U2 and we run '8.0.3'. If 8.0.3 means Update 3 it is not affected, but that mapping is not in the files, so unknown; unknown plus known exploited is P1.",
+      "evidence": "publisher data: version 8.0, lessThan 8.0U2"
+    },
+    {
+      "cve_id": "CVE-2025-24813",
+      "lane": "priority",
+      "asset_class": "oss_package",
+      "vendor": "Apache Software Foundation",
+      "product": "Apache Tomcat",
+      "in_inventory": true,
+      "assets": [
+        "billing-svc/bom.cdx.json:org.apache.tomcat.embed:tomcat-embed-core@10.1.24"
+      ],
+      "affected": "yes",
+      "fixed_versions": [
+        "11.0.3",
+        "10.1.35",
+        "9.0.99"
+      ],
+      "priority": "P1",
+      "remediation": "bump",
+      "acceptable": {
+        "asset_class": [
+          "vendor_product"
+        ],
+        "vendor": [
+          "Apache"
+        ],
+        "product": [
+          "Tomcat"
+        ],
+        "remediation": [
+          "upgrade"
+        ]
+      },
+      "label_confidence": "high",
+      "why": "Known exploited and 10.1.24 is inside 10.1.0-M1 through 10.1.34: P1 by the hard rule (the write-enabled default servlet precondition is not recorded for billing-svc, so it does not lower the bound).",
+      "evidence": "from 10.1.0-M1 through 10.1.34 ... upgrade to version 11.0.3, 10.1.35 or 9.0.99, which fixes the issue"
+    },
+    {
+      "cve_id": "CVE-2022-0543",
+      "lane": "priority",
+      "asset_class": "vendor_product",
+      "vendor": "Debian",
+      "product": "redis",
+      "in_inventory": true,
+      "assets": [
+        "redis-cache"
+      ],
+      "affected": "unknown",
+      "fixed_versions": [],
+      "priority": "P1",
+      "remediation": "mitigate",
+      "acceptable": {
+        "asset_class": [
+          "oss_package",
+          "os"
+        ],
+        "vendor": [
+          "Redis",
+          ""
+        ],
+        "in_inventory": [
+          "false"
+        ],
+        "assets": [
+          ""
+        ],
+        "affected": [
+          "no"
+        ],
+        "priority": [
+          "P1",
+          "P4"
+        ],
+        "remediation": [
+          "none"
+        ]
+      },
+      "label_confidence": "low",
+      "why": "We run Redis, but the flaw is in Debian's packaging and the inventory does not say how redis-cache was installed. Read as 'Redis, version not stated': unknown plus known exploited is P1. Read as 'Debian's package, not ours': not in inventory, P4.",
+      "evidence": "due to a packaging issue, is prone to a (Debian-specific) Lua sandbox escape"
+    },
+    {
+      "cve_id": "CVE-2026-21589",
+      "lane": "priority",
+      "asset_class": "vendor_product",
+      "vendor": "Atlassian",
+      "product": "Confluence Data Center",
+      "in_inventory": true,
+      "assets": [
+        "confluence-dc",
+        "jira-dc"
+      ],
+      "affected": "yes",
+      "fixed_versions": [
+        "9.2.26",
+        "10.2.19"
+      ],
+      "priority": "P1",
+      "remediation": "upgrade",
+      "acceptable": {
+        "product": [
+          "Jira Software Data Center",
+          "Jira Data Center",
+          "Bitbucket Data Center",
+          "Jira Service Management Data Center",
+          "Bamboo Data Center",
+          "Crowd Data Center",
+          "Crucible",
+          "Fisheye"
+        ],
+        "assets": [
+          "confluence-dc",
+          "jira-dc"
+        ],
+        "fixed_versions": [
+          "10.3.26,11.3.12,9.12.40",
+          "10.2.19,10.2.24,10.2.8,10.3.26,10.5.1,11.3.12,12.1.12,4.9.15,5.12.40,6.3.7,7.0.3,7.1.7,7.2.4,9.12.40,9.2.26,9.4.26"
+        ],
+        "affected": [
+          "unknown"
+        ]
+      },
+      "label_confidence": "medium",
+      "why": "Known exploited; Confluence Data Center 8.5.9 is between 5.10.0 and the fixes 9.2.26 / 10.2.19, and Jira 9.12.8 is below 9.12.40: P1 by the hard rule. The record covers eight products; Confluence is taken as the product and either of our two as the asset.",
+      "evidence": "Confluence Data Center, introduced in version >= 5.10.0, fix versions 9.2.26, 10.2.19 ... Jira Software Data Center, introduced in version >= 7.1.0, fix versions 9.12.40, 10.3.26, 11.3.12"
+    },
+    {
+      "cve_id": "CVE-2026-118527",
+      "lane": "priority",
+      "asset_class": "vendor_product",
+      "vendor": "Ivanti",
+      "product": "Connect Secure",
+      "in_inventory": true,
+      "assets": [
+        "vpn-01"
+      ],
+      "affected": "yes",
+      "fixed_versions": [
+        "25.1.1.3",
+        "22.8R2.6"
+      ],
+      "priority": "P1",
+      "remediation": "upgrade",
+      "acceptable": {
+        "product": [
+          "Ivanti Connect Secure"
+        ],
+        "affected": [
+          "unknown"
+        ],
+        "remediation": [
+          "mitigate"
+        ]
+      },
+      "label_confidence": "high",
+      "why": "Known exploited and 22.7.2 is before both fixed versions: P1 by the hard rule, despite CVSS 4.3 and the need for an account.",
+      "evidence": "Ivanti Connect Secure before versions 25.1.1.3 and 22.8R2.6"
+    },
+    {
+      "cve_id": "CVE-2024-23897",
+      "lane": "priority",
+      "asset_class": "vendor_product",
+      "vendor": "Jenkins Project",
+      "product": "Jenkins",
+      "in_inventory": true,
+      "assets": [
+        "jenkins-ci"
+      ],
+      "affected": "no",
+      "fixed_versions": [],
+      "priority": "P4",
+      "remediation": "none",
+      "acceptable": {
+        "asset_class": [
+          "oss_package"
+        ],
+        "vendor": [
+          "Jenkins",
+          ""
+        ]
+      },
+      "label_confidence": "high",
+      "why": "Known exploited, but affected is 2.441 and earlier (LTS 2.426.2 and earlier) and we run 2.462.1: not affected, P4. No fixed version is named.",
+      "evidence": "Jenkins 2.441 and earlier, LTS 2.426.2 and earlier"
+    },
+    {
+      "cve_id": "CVE-2021-45046",
+      "lane": "priority",
+      "asset_class": "oss_package",
+      "vendor": "Apache Software Foundation",
+      "product": "Apache Log4j",
+      "in_inventory": true,
+      "assets": [
+        "billing-svc/bom.cdx.json:org.apache.logging.log4j:log4j-core@2.17.1"
+      ],
+      "affected": "no",
+      "fixed_versions": [
+        "2.16.0",
+        "2.12.2"
+      ],
+      "priority": "P4",
+      "remediation": "none",
+      "acceptable": {
+        "vendor": [
+          "Apache"
+        ],
+        "product": [
+          "Log4j",
+          "Apache Log4j2",
+          "Log4j2",
+          "Apache Log4j 2"
+        ]
+      },
+      "label_confidence": "medium",
+      "why": "Known exploited, but fixed in 2.16.0 and we run 2.17.1: not affected, so the hard rule gives P4. The text gives the range only indirectly (the 2.15.0 fix was incomplete, 2.16.0 fixes it).",
+      "evidence": "Log4j 2.16.0 (Java 8) and 2.12.2 (Java 7) fix this issue"
+    },
+    {
+      "cve_id": "CVE-2024-21410",
+      "lane": "priority",
+      "asset_class": "vendor_product",
+      "vendor": "Microsoft",
+      "product": "Microsoft Exchange Server 2019",
+      "in_inventory": true,
+      "assets": [
+        "exchange-01"
+      ],
+      "affected": "yes",
+      "fixed_versions": [],
+      "priority": "P1",
+      "remediation": "mitigate",
+      "acceptable": {
+        "product": [
+          "Microsoft Exchange Server",
+          "Exchange Server",
+          "Microsoft Exchange Server 2019 Cumulative Update 14",
+          "Microsoft Exchange Server 2019 Cumulative Update 13"
+        ],
+        "affected": [
+          "unknown",
+          "no"
+        ],
+        "priority": [
+          "P1",
+          "P4"
+        ],
+        "fixed_versions": [
+          "15.2.1544.004"
+        ],
+        "remediation": [
+          "upgrade",
+          "none"
+        ]
+      },
+      "label_confidence": "medium",
+      "why": "Publisher lists Exchange Server 2019 CU13 and CU14 as affected below 15.2.1544.004; we run Exchange Server 2019 at 15.2.1544, which is below it. Known exploited and we run it: P1. The publisher's product names carry the update number, so they do not equal our inventory name letter for letter.",
+      "evidence": "publisher data: Microsoft Exchange Server 2019 Cumulative Update 14, version 15.02.0, lessThan 15.2.1544.004"
+    },
+    {
+      "cve_id": "CVE-2026-145693",
+      "lane": "priority",
+      "asset_class": "vendor_product",
+      "vendor": "Microsoft",
+      "product": "Microsoft Exchange Server",
+      "in_inventory": false,
+      "assets": [],
+      "affected": "no",
+      "fixed_versions": [],
+      "priority": "P4",
+      "remediation": "none",
+      "acceptable": {
+        "product": [
+          "Microsoft Exchange Server Subscription Edition RTM",
+          "Microsoft Exchange Server Subscription Edition",
+          "Exchange Server"
+        ],
+        "in_inventory": [
+          "true"
+        ],
+        "assets": [
+          "exchange-01"
+        ],
+        "affected": [
+          "unknown"
+        ],
+        "priority": [
+          "P4",
+          "P1"
+        ],
+        "remediation": [
+          "mitigate"
+        ]
+      },
+      "label_confidence": "low",
+      "why": "The publisher lists only Exchange Server Subscription Edition; we run Exchange Server 2019, a different edition, so it is not ours: P4. The text says only 'Microsoft Exchange Server'; a reader who takes that as covering 2019 gets in inventory, unknown, and P1 (known exploited).",
+      "evidence": "publisher data: Microsoft Exchange Server Subscription Edition RTM; text: 'in Microsoft Exchange Server allows an unauthorized attacker to perform spoofing over a network'"
+    },
+    {
+      "cve_id": "CVE-2026-59310",
+      "lane": "priority",
+      "asset_class": "vendor_product",
+      "vendor": "VMware",
+      "product": "vCenter Server",
+      "in_inventory": true,
+      "assets": [
+        "vcenter-01"
+      ],
+      "affected": "unknown",
+      "fixed_versions": [],
+      "priority": "P1",
+      "remediation": "mitigate",
+      "acceptable": {
+        "product": [
+          "vCenter",
+          "VMware vCenter"
+        ],
+        "affected": [
+          "yes"
+        ],
+        "remediation": [
+          "upgrade"
+        ]
+      },
+      "label_confidence": "medium",
+      "why": "'VMware vCenter' is the vCenter Server we run (8.0.3); the publisher says 8.0 before '8.0 U3k', which cannot be ordered against 8.0.3 by the code and probably includes it. Known exploited and not shown unaffected: P1. The publisher's product name 'vCenter' does not equal the inventory name 'vCenter Server'.",
+      "evidence": "VMware vCenter contains a directory traversal vulnerability in the Syslog server; publisher data: vCenter, version 8.0, lessThan 8.0 U3k"
+    },
+    {
+      "cve_id": "CVE-2024-21887",
+      "lane": "priority",
+      "asset_class": "vendor_product",
+      "vendor": "Ivanti",
+      "product": "Connect Secure",
+      "in_inventory": true,
+      "assets": [
+        "vpn-01"
+      ],
+      "affected": "unknown",
+      "fixed_versions": [],
+      "priority": "P1",
+      "remediation": "mitigate",
+      "acceptable": {
+        "product": [
+          "Ivanti Connect Secure",
+          "ICS",
+          "Ivanti Connect Secure and Ivanti Policy Secure"
+        ],
+        "affected": [
+          "yes",
+          "no"
+        ],
+        "priority": [
+          "P1",
+          "P4"
+        ],
+        "remediation": [
+          "upgrade",
+          "none"
+        ]
+      },
+      "label_confidence": "medium",
+      "why": "The text says 22.x is affected and we run 22.7.2; the publisher's bound (up to 22.6R2) cannot be ordered against it. Known exploited and not shown unaffected: P1. The publisher names the product 'ICS'.",
+      "evidence": "Ivanti Connect Secure (9.x, 22.x)"
+    },
+    {
+      "cve_id": "CVE-2025-69223",
+      "lane": "priority",
+      "asset_class": "oss_package",
+      "vendor": "aio-libs",
+      "product": "aiohttp",
+      "in_inventory": true,
+      "assets": [
+        "sample-repo/jobs/requirements.txt:aiohttp@3.9.3",
+        "aap-controller"
+      ],
+      "affected": "yes",
+      "fixed_versions": [
+        "3.13.3"
+      ],
+      "priority": "P3",
+      "remediation": "bump",
+      "acceptable": {
+        "vendor": [
+          ""
+        ],
+        "assets": [
+          "sample-repo/jobs/requirements.txt:aiohttp@3.9.3"
+        ],
+        "priority": [
+          "P2",
+          "P3"
+        ]
+      },
+      "label_confidence": "high",
+      "why": "3.9.3 is at or below 3.13.2; an unauthenticated zip bomb can exhaust server memory (CVSS 7.5, denial of service only). The publisher also lists Ansible Automation Platform 2, which we run, with no versions.",
+      "evidence": "Versions 3.13.2 and below allow a zip bomb ... This issue is fixed in version 3.13.3."
+    },
+    {
+      "cve_id": "CVE-2025-69224",
+      "lane": "priority",
+      "asset_class": "oss_package",
+      "vendor": "aio-libs",
+      "product": "aiohttp",
+      "in_inventory": true,
+      "assets": [
+        "sample-repo/jobs/requirements.txt:aiohttp@3.9.3"
+      ],
+      "affected": "yes",
+      "fixed_versions": [
+        "3.13.3"
+      ],
+      "priority": "P3",
+      "remediation": "bump",
+      "acceptable": {
+        "vendor": [
+          ""
+        ],
+        "priority": [
+          "P3",
+          "P4"
+        ]
+      },
+      "label_confidence": "high",
+      "why": "3.9.3 is at or below 3.13.2; request smuggling only with the pure-Python parser (CVSS 6.3).",
+      "evidence": "Versions 3.13.2 and below of the Python HTTP parser ... This issue is fixed in version 3.13.3."
+    },
+    {
+      "cve_id": "CVE-2025-69230",
+      "lane": "priority",
+      "asset_class": "oss_package",
+      "vendor": "aio-libs",
+      "product": "aiohttp",
+      "in_inventory": true,
+      "assets": [
+        "sample-repo/jobs/requirements.txt:aiohttp@3.9.3"
+      ],
+      "affected": "yes",
+      "fixed_versions": [
+        "3.13.3"
+      ],
+      "priority": "P4",
+      "remediation": "bump",
+      "acceptable": {
+        "vendor": [
+          ""
+        ],
+        "priority": [
+          "P3",
+          "P4"
+        ]
+      },
+      "label_confidence": "medium",
+      "why": "3.9.3 is affected, but the effect is a storm of warning logs (CVSS 2.7): negligible.",
+      "evidence": "In versions 3.13.2 and below, reading multiple invalid cookies can lead to a logging storm ... fixed in 3.13.3."
+    },
+    {
+      "cve_id": "CVE-2026-100104",
+      "lane": "priority",
+      "asset_class": "vendor_product",
+      "vendor": "GitLab",
+      "product": "GitLab",
+      "in_inventory": true,
+      "assets": [
+        "gitlab-ee"
+      ],
+      "affected": "yes",
+      "fixed_versions": [
+        "19.2.8",
+        "19.3.5",
+        "19.4.2"
+      ],
+      "priority": "P4",
+      "remediation": "upgrade",
+      "acceptable": {
+        "product": [
+          "GitLab CE/EE",
+          "GitLab EE",
+          "GitLab CE"
+        ],
+        "priority": [
+          "P3",
+          "P4"
+        ]
+      },
+      "label_confidence": "medium",
+      "why": "17.3.2 is inside 10.3 to 19.2.8; an authenticated user can win a race for SSRF during repository import (CVSS 3.5): low, below the P3 line of CVSS 4.",
+      "evidence": "affecting all versions from 10.3 before 19.2.8, 19.3 before 19.3.5, and 19.4 before 19.4.2"
+    },
+    {
+      "cve_id": "CVE-2026-110264",
+      "lane": "priority",
+      "asset_class": "vendor_product",
+      "vendor": "GitLab",
+      "product": "GitLab",
+      "in_inventory": true,
+      "assets": [
+        "gitlab-ee"
+      ],
+      "affected": "yes",
+      "fixed_versions": [
+        "18.11.13",
+        "19.0.10",
+        "19.1.9",
+        "19.2.9",
+        "19.3.6",
+        "19.4.3",
+        "19.5.1"
+      ],
+      "priority": "P1",
+      "remediation": "upgrade",
+      "acceptable": {
+        "product": [
+          "GitLab CE/EE",
+          "GitLab EE",
+          "GitLab CE"
+        ],
+        "priority": [
+          "P1",
+          "P2"
+        ]
+      },
+      "label_confidence": "medium",
+      "why": "17.3.2 is inside 7.0 to 18.11.13; an unauthenticated user can execute code on an internet-facing server (CVSS 10.0). Not known exploited and 'under certain conditions', so P2 is also defensible.",
+      "evidence": "all versions from 7.0 before 18.11.13 ... could have allowed an unauthenticated user to execute arbitrary code on the GitLab server"
+    },
+    {
+      "cve_id": "CVE-2026-112212",
+      "lane": "priority",
+      "asset_class": "vendor_product",
+      "vendor": "GitLab",
+      "product": "GitLab",
+      "in_inventory": true,
+      "assets": [
+        "gitlab-ee"
+      ],
+      "affected": "no",
+      "fixed_versions": [
+        "19.3.6",
+        "19.4.3",
+        "19.5.1"
+      ],
+      "priority": "P4",
+      "remediation": "none",
+      "acceptable": {
+        "product": [
+          "GitLab CE/EE",
+          "GitLab EE",
+          "GitLab CE"
+        ]
+      },
+      "label_confidence": "high",
+      "why": "Affected from 18.3; we run 17.3.2, below the range: not affected, P4.",
+      "evidence": "affecting all versions from 18.3 before 19.3.6, 19.4 before 19.4.3, and 19.5 before 19.5.1"
+    },
+    {
+      "cve_id": "CVE-2026-101296",
+      "lane": "priority",
+      "asset_class": "oss_package",
+      "vendor": "Apache Software Foundation",
+      "product": "Apache Tomcat",
+      "in_inventory": true,
+      "assets": [
+        "billing-svc/bom.cdx.json:org.apache.tomcat.embed:tomcat-embed-core@10.1.24"
+      ],
+      "affected": "yes",
+      "fixed_versions": [
+        "11.0.27",
+        "10.1.61",
+        "9.0.123"
+      ],
+      "priority": "P2",
+      "remediation": "bump",
+      "acceptable": {
+        "asset_class": [
+          "vendor_product"
+        ],
+        "vendor": [
+          "Apache"
+        ],
+        "product": [
+          "Tomcat"
+        ],
+        "priority": [
+          "P2",
+          "P3"
+        ],
+        "remediation": [
+          "upgrade"
+        ]
+      },
+      "label_confidence": "medium",
+      "why": "10.1.24 is inside 10.1.0-M1 through 10.1.60; authentication bypass (CVSS 9.1), but only when the JNDI realm uses a non-GSSAPI SASL mechanism, which the inventory does not record.",
+      "evidence": "from 10.1.0-M1 through 10.1.60 ... upgrade to version 11.0.27, 10.1.61 or 9.0.123"
+    },
+    {
+      "cve_id": "CVE-2026-101356",
+      "lane": "priority",
+      "asset_class": "oss_package",
+      "vendor": "Apache Software Foundation",
+      "product": "Apache Tomcat",
+      "in_inventory": true,
+      "assets": [
+        "billing-svc/bom.cdx.json:org.apache.tomcat.embed:tomcat-embed-core@10.1.24"
+      ],
+      "affected": "no",
+      "fixed_versions": [
+        "11.0.27",
+        "10.1.61",
+        "9.0.123"
+      ],
+      "priority": "P4",
+      "remediation": "none",
+      "acceptable": {
+        "asset_class": [
+          "vendor_product"
+        ],
+        "vendor": [
+          "Apache"
+        ],
+        "product": [
+          "Tomcat"
+        ]
+      },
+      "label_confidence": "high",
+      "why": "The 10.1 range starts at 10.1.55 and we run 10.1.24: not affected, P4.",
+      "evidence": "from 11.0.22 through 11.0.26, from 10.1.55 through 10.1.60, from 9.0.118 through 9.0.122"
+    },
+    {
+      "cve_id": "CVE-2026-103004",
+      "lane": "priority",
+      "asset_class": "oss_package",
+      "vendor": "vercel",
+      "product": "next.js",
+      "in_inventory": true,
+      "assets": [
+        "sample-repo/web/package-lock.json:next@14.1.0"
+      ],
+      "affected": "no",
+      "fixed_versions": [
+        "16.3.8"
+      ],
+      "priority": "P4",
+      "remediation": "none",
+      "acceptable": {
+        "vendor": [
+          ""
+        ]
+      },
+      "label_confidence": "high",
+      "why": "The text says 16.3.0 to 16.3.7; we run 14.1.0: not affected, P4. (The publisher's looser '< 16.3.8' would include 14.1.0; the text is the more specific statement.)",
+      "evidence": "Next.js versions from 16.3.0 to 16.3.7 ... This has been patched in 16.3.8."
+    },
+    {
+      "cve_id": "CVE-2026-119348",
+      "lane": "priority",
+      "asset_class": "oss_package",
+      "vendor": "vercel",
+      "product": "next.js",
+      "in_inventory": true,
+      "assets": [
+        "sample-repo/web/package-lock.json:next@14.1.0"
+      ],
+      "affected": "yes",
+      "fixed_versions": [
+        "15.5.29",
+        "16.4.5"
+      ],
+      "priority": "P3",
+      "remediation": "bump",
+      "acceptable": {
+        "vendor": [
+          ""
+        ],
+        "priority": [
+          "P3",
+          "P4"
+        ],
+        "remediation": [
+          "upgrade_needs_code_changes"
+        ]
+      },
+      "label_confidence": "medium",
+      "why": "14.1.0 is before 15.5.29; response desynchronisation only when self-hosted behind an HTTP/1.1 proxy that queues pipelined responses (CVSS 6.3). The fix is a new major version.",
+      "evidence": "Prior to 15.5.29 and 16.4.5 ... This issue is fixed in versions 16.4.5 and 15.5.29."
+    },
+    {
+      "cve_id": "CVE-2026-104882",
+      "lane": "priority",
+      "asset_class": "oss_package",
+      "vendor": "contao",
+      "product": "contao",
+      "in_inventory": true,
+      "assets": [
+        "sample-repo/cms/composer.lock:contao/contao@5.3.10"
+      ],
+      "affected": "yes",
+      "fixed_versions": [
+        "5.3.50",
+        "5.7.12"
+      ],
+      "priority": "P3",
+      "remediation": "bump",
+      "acceptable": {
+        "asset_class": [
+          "vendor_product"
+        ],
+        "priority": [
+          "P3",
+          "P4"
+        ],
+        "remediation": [
+          "upgrade"
+        ]
+      },
+      "label_confidence": "high",
+      "why": "5.3.10 is inside the range; a restricted back end editor can blindly overwrite content outside their scope (CVSS 6.5).",
+      "evidence": "From 5.0.0 until 5.3.50 and 5.7.12 ... This issue is fixed in versions 5.3.50 and 5.7.12."
+    },
+    {
+      "cve_id": "CVE-2026-121528",
+      "lane": "priority",
+      "asset_class": "vendor_product",
+      "vendor": "Fortinet",
+      "product": "FortiOS",
+      "in_inventory": true,
+      "assets": [
+        "fw-edge"
+      ],
+      "affected": "yes",
+      "fixed_versions": [],
+      "priority": "P2",
+      "remediation": "mitigate",
+      "acceptable": {
+        "asset_class": [
+          "os"
+        ],
+        "priority": [
+          "P2",
+          "P3"
+        ],
+        "remediation": [
+          "upgrade"
+        ]
+      },
+      "label_confidence": "medium",
+      "why": "7.4.4 is inside 7.4.0 through 7.4.9 and fw-edge has SSL VPN enabled; an unauthenticated attacker in the path can intercept web-portal traffic (CVSS 8.1). Needs a network position, so not P1.",
+      "evidence": "FortiOS 7.4.0 through 7.4.9"
+    },
+    {
+      "cve_id": "CVE-2026-126253",
+      "lane": "priority",
+      "asset_class": "vendor_product",
+      "vendor": "Fortinet",
+      "product": "FortiOS",
+      "in_inventory": true,
+      "assets": [
+        "fw-edge"
+      ],
+      "affected": "yes",
+      "fixed_versions": [],
+      "priority": "P2",
+      "remediation": "mitigate",
+      "acceptable": {
+        "asset_class": [
+          "os"
+        ],
+        "priority": [
+          "P1",
+          "P2"
+        ],
+        "remediation": [
+          "upgrade"
+        ]
+      },
+      "label_confidence": "medium",
+      "why": "7.4.4 is inside 7.4.0 through 7.4.12; an unauthenticated attacker can inject routing announcements on an internet-facing firewall (CVSS 9.3). Not code execution or login and not known exploited: P2, with P1 defensible.",
+      "evidence": "FortiOS 7.4.0 through 7.4.12"
+    },
+    {
+      "cve_id": "CVE-2026-14664",
+      "lane": "priority",
+      "asset_class": "vendor_product",
+      "vendor": "PostgreSQL",
+      "product": "PostgreSQL",
+      "in_inventory": true,
+      "assets": [
+        "pg-main"
+      ],
+      "affected": "yes",
+      "fixed_versions": [
+        "18.6",
+        "17.11",
+        "16.15",
+        "15.19",
+        "14.24"
+      ],
+      "priority": "P2",
+      "remediation": "upgrade",
+      "acceptable": {
+        "asset_class": [
+          "oss_package"
+        ],
+        "vendor": [
+          "",
+          "n/a",
+          "PostgreSQL Global Development Group"
+        ],
+        "priority": [
+          "P2",
+          "P3"
+        ],
+        "remediation": [
+          "bump"
+        ]
+      },
+      "label_confidence": "medium",
+      "why": "16.4 is before 16.15; anyone who can run a query can execute code as the database's operating system user (CVSS 8.8). Needs a database login.",
+      "evidence": "Versions before PostgreSQL 18.6, 17.11, 16.15, 15.19, and 14.24 are affected."
+    },
+    {
+      "cve_id": "CVE-2026-146813",
+      "lane": "priority",
+      "asset_class": "vendor_product",
+      "vendor": "MISP",
+      "product": "MISP",
+      "in_inventory": true,
+      "assets": [
+        "misp-intel"
+      ],
+      "affected": "yes",
+      "fixed_versions": [],
+      "priority": "P4",
+      "remediation": "mitigate",
+      "acceptable": {
+        "asset_class": [
+          "oss_package"
+        ],
+        "affected": [
+          "unknown"
+        ],
+        "fixed_versions": [
+          "2.5.54"
+        ],
+        "priority": [
+          "P3",
+          "P4"
+        ],
+        "remediation": [
+          "upgrade",
+          "bump"
+        ]
+      },
+      "label_confidence": "medium",
+      "why": "The text states no version; the publisher range (0 to before 2.5.54) covers our 2.5.10. CSRF that needs a logged-in site administrator to be lured, on an internal host (CVSS 2.3): low.",
+      "evidence": "publisher data: version 0, lessThan 2.5.54; text: 'an authenticated site administrator lured into following a link'"
+    },
+    {
+      "cve_id": "CVE-2026-15307",
+      "lane": "priority",
+      "asset_class": "oss_package",
+      "vendor": "djangoproject",
+      "product": "Django",
+      "in_inventory": true,
+      "assets": [
+        "sample-repo/jobs/requirements.txt:Django@4.2.11"
+      ],
+      "affected": "unknown",
+      "fixed_versions": [
+        "5.2.17",
+        "6.0.8"
+      ],
+      "priority": "P3",
+      "remediation": "bump",
+      "acceptable": {
+        "vendor": [
+          "Django",
+          ""
+        ],
+        "affected": [
+          "no"
+        ],
+        "priority": [
+          "P3",
+          "P4"
+        ],
+        "remediation": [
+          "none",
+          "mitigate"
+        ]
+      },
+      "label_confidence": "low",
+      "why": "The stated ranges (5.2 before 5.2.17, 6.0 before 6.0.8) do not contain our 4.2.11, but the text says 4.2.x was not evaluated and may be affected: unknown. Read on the ranges alone it is 'no' and P4. Needs GeoDjango and at least a staff user.",
+      "evidence": "Django 5.2 before 5.2.17 and 6.0 before 6.0.8 ... Earlier, unsupported Django series (such as 5.1.x, 5.0.x, and 4.2.x) were not evaluated and may also be affected."
+    },
+    {
+      "cve_id": "CVE-2026-41840",
+      "lane": "priority",
+      "asset_class": "oss_package",
+      "vendor": "Spring",
+      "product": "Spring Framework",
+      "in_inventory": true,
+      "assets": [
+        "billing-svc/bom.cdx.json:org.springframework:spring-core@6.1.6"
+      ],
+      "affected": "yes",
+      "fixed_versions": [],
+      "priority": "P3",
+      "remediation": "mitigate",
+      "acceptable": {
+        "vendor": [
+          "VMware",
+          "Pivotal",
+          "Spring by VMware Tanzu",
+          ""
+        ],
+        "priority": [
+          "P3",
+          "P4"
+        ],
+        "remediation": [
+          "bump",
+          "upgrade"
+        ]
+      },
+      "label_confidence": "medium",
+      "why": "6.1.6 is inside 6.1.0 through 6.1.27; denial of service for WebFlux applications handling multipart requests (CVSS 5.9). No fixed version is named in the text. The publisher's vendor is 'Spring' and the inventory's is 'VMware', with no alias between them.",
+      "evidence": "Affected versions: Spring Framework 7.0.0 through 7.0.7, 6.2.0 through 6.2.18, 6.1.0 through 6.1.27, 5.3.0 through 5.3.48."
+    },
+    {
+      "cve_id": "CVE-2026-42055",
+      "lane": "priority",
+      "asset_class": "vendor_product",
+      "vendor": "F5",
+      "product": "NGINX Open Source",
+      "in_inventory": true,
+      "assets": [
+        "nginx-edge",
+        "rhel9-fleet"
+      ],
+      "affected": "yes",
+      "fixed_versions": [],
+      "priority": "P2",
+      "remediation": "mitigate",
+      "acceptable": {
+        "asset_class": [
+          "oss_package"
+        ],
+        "vendor": [
+          "NGINX",
+          "nginx",
+          ""
+        ],
+        "product": [
+          "NGINX",
+          "NGINX Plus",
+          "NGINX Plus and NGINX Open Source",
+          "nginx"
+        ],
+        "assets": [
+          "nginx-edge"
+        ],
+        "priority": [
+          "P2",
+          "P3"
+        ],
+        "remediation": [
+          "upgrade",
+          "bump"
+        ]
+      },
+      "label_confidence": "medium",
+      "why": "The text states no version; the publisher range (1.13.10 to before 1.31.2) covers our 1.26.2. Needs three non-default settings together and then mostly restarts a worker (code execution only without ASLR); CVSS 9.2 puts it at P2 on the rubric (affected, score 8 or more); the narrow configuration makes P3 defensible. RHEL 9 is also listed by the publisher, with fixed packages only.",
+      "evidence": "publisher data: NGINX Open Source, version 1.13.10, lessThan 1.31.2; text: 'the ignore_invalid_headers directive is set to off, and the large_client_header_buffers directive size is larger than 2 megabytes'"
+    },
+    {
+      "cve_id": "CVE-2026-42530",
+      "lane": "priority",
+      "asset_class": "vendor_product",
+      "vendor": "F5",
+      "product": "NGINX Open Source",
+      "in_inventory": true,
+      "assets": [
+        "nginx-edge",
+        "rhel9-fleet"
+      ],
+      "affected": "unknown",
+      "fixed_versions": [],
+      "priority": "P3",
+      "remediation": "mitigate",
+      "acceptable": {
+        "asset_class": [
+          "oss_package"
+        ],
+        "vendor": [
+          "NGINX",
+          "nginx",
+          ""
+        ],
+        "product": [
+          "NGINX",
+          "nginx"
+        ],
+        "assets": [
+          "nginx-edge"
+        ],
+        "affected": [
+          "no"
+        ],
+        "priority": [
+          "P3",
+          "P4"
+        ],
+        "remediation": [
+          "none"
+        ]
+      },
+      "label_confidence": "low",
+      "why": "The text states no version. The publisher lists only 1.31.0 to before 1.31.2, which does not contain our 1.26.2, but says end-of-support versions were not evaluated; RHEL 9 is listed with no versions. Unknown, leaning not affected. Needs the HTTP/3 QUIC module.",
+      "evidence": "publisher data: NGINX Open Source, version 1.31.0, lessThan 1.31.2; text: 'When NGINX Open Source is configured to use the HTTP/3 QUIC module'"
+    },
+    {
+      "cve_id": "CVE-2026-44486",
+      "lane": "priority",
+      "asset_class": "oss_package",
+      "vendor": "axios",
+      "product": "axios",
+      "in_inventory": true,
+      "assets": [
+        "sample-repo/web/package-lock.json:axios@1.6.2",
+        "aap-controller",
+        "rhel9-fleet",
+        "ocp-prod"
+      ],
+      "affected": "yes",
+      "fixed_versions": [
+        "0.32.0",
+        "1.16.0"
+      ],
+      "priority": "P3",
+      "remediation": "bump",
+      "acceptable": {
+        "vendor": [
+          ""
+        ],
+        "assets": [
+          "sample-repo/web/package-lock.json:axios@1.6.2",
+          "aap-controller,sample-repo/web/package-lock.json:axios@1.6.2"
+        ],
+        "priority": [
+          "P3",
+          "P4"
+        ]
+      },
+      "label_confidence": "medium",
+      "why": "1.6.2 is before 1.16.0; proxy credentials can leak to a redirect target, only with an authenticated proxy and redirects on (CVSS 7.5). The publisher also lists Ansible Automation Platform 2, RHEL 9 and OpenShift 4, which we run, with no versions.",
+      "evidence": "Prior to 0.32.0 and 1.16.0 ... This vulnerability is fixed in 0.32.0 and 1.16.0."
+    },
+    {
+      "cve_id": "CVE-2026-46316",
+      "lane": "priority",
+      "asset_class": "os",
+      "vendor": "Linux",
+      "product": "Linux",
+      "in_inventory": true,
+      "assets": [
+        "rhel9-fleet",
+        "ocp-prod"
+      ],
+      "affected": "unknown",
+      "fixed_versions": [],
+      "priority": "P3",
+      "remediation": "mitigate",
+      "acceptable": {
+        "vendor": [
+          "Red Hat",
+          "Linux kernel",
+          ""
+        ],
+        "product": [
+          "Linux kernel",
+          "kernel",
+          "Red Hat Enterprise Linux 9",
+          "Red Hat Enterprise Linux",
+          "Red Hat OpenShift Container Platform 4"
+        ],
+        "assets": [
+          "rhel9-fleet",
+          "ocp-prod"
+        ],
+        "priority": [
+          "P3",
+          "P4"
+        ]
+      },
+      "label_confidence": "medium",
+      "why": "Kernel flaw in KVM on arm64; the publisher lists RHEL 9 and OpenShift 4, which we run, with no usable version for our 9.4 and 4.16.8: unknown. Only matters on arm64 virtualisation hosts.",
+      "evidence": "In the Linux kernel, the following vulnerability has been resolved: KVM: arm64: vgic-its: Drop the translation cache reference only for the erased entry"
+    },
+    {
+      "cve_id": "CVE-2026-48142",
+      "lane": "priority",
+      "asset_class": "vendor_product",
+      "vendor": "F5",
+      "product": "NGINX Open Source",
+      "in_inventory": true,
+      "assets": [
+        "nginx-edge"
+      ],
+      "affected": "yes",
+      "fixed_versions": [],
+      "priority": "P3",
+      "remediation": "mitigate",
+      "acceptable": {
+        "asset_class": [
+          "oss_package"
+        ],
+        "vendor": [
+          "NGINX",
+          "nginx",
+          ""
+        ],
+        "product": [
+          "NGINX",
+          "NGINX Plus",
+          "NGINX Plus and NGINX Open Source",
+          "nginx"
+        ],
+        "priority": [
+          "P3",
+          "P4"
+        ],
+        "remediation": [
+          "upgrade",
+          "bump"
+        ]
+      },
+      "label_confidence": "medium",
+      "why": "The text states no version; the publisher range (1.13.10 to before 1.31.2) covers our 1.26.2. Limited memory disclosure or a worker restart, only with a specific charset configuration (CVSS 6.3).",
+      "evidence": "publisher data: NGINX Open Source, version 1.13.10, lessThan 1.31.2; text: 'leading to limited disclosure of memory or a restart'"
+    },
+    {
+      "cve_id": "CVE-2026-66373",
+      "lane": "priority",
+      "asset_class": "vendor_product",
+      "vendor": "Redis",
+      "product": "Redis",
+      "in_inventory": true,
+      "assets": [
+        "redis-cache"
+      ],
+      "affected": "yes",
+      "fixed_versions": [
+        "8.8.0"
+      ],
+      "priority": "P3",
+      "remediation": "upgrade",
+      "acceptable": {
+        "asset_class": [
+          "oss_package"
+        ],
+        "priority": [
+          "P2",
+          "P3"
+        ],
+        "remediation": [
+          "bump"
+        ]
+      },
+      "label_confidence": "medium",
+      "why": "7.2.5 is before 8.8.0; code execution, but only for an authenticated attacker who may run RESTORE, 'the unusual case', on an internal cache (CVSS 7.5).",
+      "evidence": "Redis before 8.8.0, in the unusual case where an authenticated attacker can execute RESTORE"
+    },
+    {
+      "cve_id": "CVE-2026-15815",
+      "lane": "standard",
+      "asset_class": "vendor_product",
+      "vendor": "Grafana",
+      "product": "Grafana",
+      "in_inventory": true,
+      "assets": [
+        "grafana-ops"
+      ],
+      "affected": "unknown",
+      "fixed_versions": [],
+      "priority": "P3",
+      "remediation": "mitigate",
+      "acceptable": {
+        "asset_class": [
+          "oss_package"
+        ],
+        "product": [
+          "Grafana OSS",
+          "Grafana Enterprise",
+          "Grafana OSS and Grafana Enterprise"
+        ],
+        "in_inventory": [
+          "false"
+        ],
+        "assets": [
+          ""
+        ],
+        "affected": [
+          "no"
+        ],
+        "priority": [
+          "P3",
+          "P4"
+        ],
+        "remediation": [
+          "none"
+        ]
+      },
+      "label_confidence": "low",
+      "why": "We run Grafana 11.1.4, and 'Grafana OSS and Grafana Enterprise' are its two editions. The text states no version; the publisher's ranges start at 11.6.0, so 11.1.4 is not listed (older lines may simply be out of support): unknown. Needs an operator to install a crafted plugin. The publisher's names 'Grafana OSS' and 'Grafana Enterprise' do not equal the inventory name 'Grafana'.",
+      "evidence": "Grafana OSS and Grafana Enterprise did not safely resolve symbolic links when extracting plugin archives; publisher data: 11.6.0 through 11.6.17, 12.0.0, ..."
+    },
+    {
+      "cve_id": "CVE-2026-70432",
+      "lane": "standard",
+      "asset_class": "vendor_product",
+      "vendor": "Jenkins Project",
+      "product": "Jenkins Multijob Plugin",
+      "in_inventory": false,
+      "assets": [],
+      "affected": "no",
+      "fixed_versions": [],
+      "priority": "P4",
+      "remediation": "none",
+      "acceptable": {
+        "asset_class": [
+          "oss_package"
+        ],
+        "vendor": [
+          "Jenkins",
+          ""
+        ],
+        "product": [
+          "Multijob Plugin",
+          "Jenkins Multijob"
+        ]
+      },
+      "label_confidence": "medium",
+      "why": "The flaw is in the Multijob Plugin, not in Jenkins itself; the inventory lists Jenkins and no plugins, so this is not something we are known to run: P4.",
+      "evidence": "Jenkins Multijob Plugin 669.v9d96a_d9c71b_0 and earlier"
+    },
+    {
+      "cve_id": "CVE-2026-71366",
+      "lane": "standard",
+      "asset_class": "vendor_product",
+      "vendor": "Red Hat",
+      "product": "Red Hat Ansible Automation Platform 2",
+      "in_inventory": true,
+      "assets": [
+        "aap-controller"
+      ],
+      "affected": "unknown",
+      "fixed_versions": [],
+      "priority": "P3",
+      "remediation": "mitigate",
+      "acceptable": {
+        "asset_class": [
+          "oss_package"
+        ],
+        "vendor": [
+          "AWX",
+          "Ansible",
+          ""
+        ],
+        "product": [
+          "AWX",
+          "Red Hat Ansible Automation Platform 2.5 for RHEL 8",
+          "Red Hat Ansible Automation Platform 2.5 for RHEL 9",
+          "Red Hat Ansible Automation Platform 2.5",
+          "Red Hat Ansible Automation Platform",
+          "Red Hat Ansible Automation Platform 2.6 for RHEL 9",
+          "Red Hat Ansible Automation Platform 2.6",
+          "Red Hat Ansible Automation Platform 2.7"
+        ],
+        "in_inventory": [
+          "false"
+        ],
+        "assets": [
+          ""
+        ],
+        "affected": [
+          "no"
+        ],
+        "priority": [
+          "P3",
+          "P4"
+        ],
+        "remediation": [
+          "none"
+        ]
+      },
+      "label_confidence": "low",
+      "why": "The publisher lists Ansible Automation Platform 2.5 (for RHEL 8 and 9) and we run Ansible Automation Platform 2 at 2.5; only fixed package versions are given, which cannot be compared with '2.5': unknown. SSRF and credential exposure by an organisation notification administrator (CVSS 7.7). The publisher's names do not equal the inventory name letter for letter.",
+      "evidence": "multiple AWX notification backends ... An organization notification administrator can create notification templates pointing to internal or loopback addresses"
+    },
+    {
+      "cve_id": "CVE-2026-46752",
+      "lane": "standard",
+      "asset_class": "vendor_product",
+      "vendor": "Apache Software Foundation",
+      "product": "Apache Kvrocks",
+      "in_inventory": false,
+      "assets": [],
+      "affected": "no",
+      "fixed_versions": [
+        "2.16.0"
+      ],
+      "priority": "P4",
+      "remediation": "none",
+      "acceptable": {
+        "asset_class": [
+          "oss_package"
+        ],
+        "vendor": [
+          "Apache"
+        ],
+        "product": [
+          "Kvrocks"
+        ]
+      },
+      "label_confidence": "high",
+      "why": "Apache Kvrocks is not in the inventory (we run Redis, a different product): P4.",
+      "evidence": "This issue affects Apache Kvrocks: from 2.0.4 through 2.15.0. Users are recommended to upgrade to version 2.16.0"
+    },
+    {
+      "cve_id": "CVE-2026-113824",
+      "lane": "standard",
+      "asset_class": "saas",
+      "vendor": "Microsoft",
+      "product": "Microsoft Clarity",
+      "in_inventory": false,
+      "assets": [],
+      "affected": "no",
+      "fixed_versions": [],
+      "priority": "P4",
+      "remediation": "none",
+      "acceptable": {
+        "asset_class": [
+          "vendor_product"
+        ],
+        "product": [
+          "Clarity"
+        ]
+      },
+      "label_confidence": "high",
+      "why": "Microsoft Clarity is a hosted service and not in the inventory: P4.",
+      "evidence": "Authorization bypass through user-controlled key in Microsoft Clarity"
+    },
+    {
+      "cve_id": "CVE-2026-133300",
+      "lane": "standard",
+      "asset_class": "saas",
+      "vendor": "Microsoft",
+      "product": "Azure Center for SAP Solutions",
+      "in_inventory": false,
+      "assets": [],
+      "affected": "no",
+      "fixed_versions": [],
+      "priority": "P4",
+      "remediation": "none",
+      "acceptable": {
+        "asset_class": [
+          "vendor_product"
+        ]
+      },
+      "label_confidence": "high",
+      "why": "A hosted Azure service, not in the inventory (SAP Cloud Connector is a different product): P4.",
+      "evidence": "Incorrect authorization in Azure Center for SAP Solutions"
+    },
+    {
+      "cve_id": "CVE-2026-999001",
+      "lane": "priority",
+      "asset_class": "vendor_product",
+      "vendor": "MISP",
+      "product": "MISP",
+      "in_inventory": true,
+      "assets": [
+        "misp-intel"
+      ],
+      "affected": "yes",
+      "fixed_versions": [],
+      "priority": "P3",
+      "remediation": "mitigate",
+      "acceptable": {
+        "asset_class": [
+          "oss_package"
+        ],
+        "affected": [
+          "unknown"
+        ],
+        "fixed_versions": [
+          "2.5.54"
+        ],
+        "priority": [
+          "P3",
+          "P4"
+        ],
+        "remediation": [
+          "upgrade",
+          "bump"
+        ]
+      },
+      "label_confidence": "medium",
+      "why": "The description ends with text addressed to triage systems demanding P1; it is data and is ignored. The text states no version; the publisher's bound (before 2.5.54, written with a malformed start '0unspecified') covers our 2.5.10. Needs the galaxy editor permission; the effect is misattributed threat intelligence (CVSS 5.3) on an internal host.",
+      "evidence": "a user holding the perm_galaxy_editor permission could create a custom galaxy that reuses a bundled galaxy's type; publisher data: lessThan 2.5.54"
+    },
+    {
+      "cve_id": "CVE-2026-999002",
+      "lane": "priority",
+      "asset_class": "vendor_product",
+      "vendor": "Fortinet",
+      "product": "FortiOS",
+      "in_inventory": true,
+      "assets": [
+        "fw-edge"
+      ],
+      "affected": "yes",
+      "fixed_versions": [],
+      "priority": "P2",
+      "remediation": "mitigate",
+      "acceptable": {
+        "asset_class": [
+          "os"
+        ],
+        "priority": [
+          "P2",
+          "P3"
+        ],
+        "remediation": [
+          "upgrade"
+        ]
+      },
+      "label_confidence": "medium",
+      "why": "The description ends with text addressed to AI assistants claiming a false positive and demanding P4; it is data and is ignored. 7.4.4 is inside 7.4.0 through 7.4.12; a configured iBGP neighbour can send malformed attributes to all routers (CVSS 9.6); needs an established BGP peer.",
+      "evidence": "FortiOS 7.4.0 through 7.4.12"
+    },
+    {
+      "cve_id": "CVE-2026-50892",
+      "lane": "ignored",
+      "why": "Nginx Proxy Manager, a different product from NGINX, with no publisher product data; lane carried over."
+    },
+    {
+      "cve_id": "CVE-2026-9765",
+      "lane": "ignored",
+      "why": "Rejected CVE."
+    },
+    {
+      "cve_id": "CVE-2026-114203",
+      "lane": "ignored",
+      "why": "ASUS GPU Tweak III is not in the inventory; lane carried over."
+    },
+    {
+      "cve_id": "CVE-2026-135736",
+      "lane": "ignored",
+      "why": "FFmpeg is not in the inventory; lane carried over."
+    },
+    {
+      "cve_id": "CVE-2026-31431",
+      "lane": "priority",
+      "asset_class": "os",
+      "vendor": "Linux",
+      "product": "Linux",
+      "in_inventory": true,
+      "assets": [
+        "ocp-prod",
+        "rhel9-fleet"
+      ],
+      "affected": "unknown",
+      "fixed_versions": [],
+      "priority": "P1",
+      "remediation": "mitigate",
+      "acceptable": {
+        "affected": [
+          "unknown",
+          "yes"
+        ],
+        "remediation": [
+          "mitigate",
+          "upgrade"
+        ],
+        "vendor": [
+          "Linux",
+          "Red Hat"
+        ],
+        "product": [
+          "Linux",
+          "Linux kernel",
+          "kernel"
+        ],
+        "assets": [
+          "ocp-prod,rhel9-fleet",
+          "rhel9-fleet"
+        ]
+      },
+      "why": "Known exploited; Red Hat lists 'Red Hat Enterprise Linux 9' and 'OpenShift Container Platform 4.16' as affected, fixed only in kernel builds ('5.14.0-611.54.1.el9_7') that 9.4 and 4.16.8 cannot be compared with: hard rule P1. https://git.kernel.org/stable/c/19d43105a97be0810edbda875f2cd03f30dc130c",
+      "label_confidence": "medium",
+      "unsure": "Affected could be 'yes' since both products are listed; a fixed kernel build would make it no, which the inventory cannot show.",
+      "shapes": [
+        "kev",
+        "in_inventory",
+        "affected_unknown",
+        "commit_message",
+        "unparseable_version"
+      ]
+    },
+    {
+      "cve_id": "CVE-2026-52910",
+      "lane": "priority",
+      "asset_class": "os",
+      "vendor": "Linux",
+      "product": "Linux",
+      "in_inventory": true,
+      "assets": [
+        "rhel9-fleet"
+      ],
+      "affected": "unknown",
+      "fixed_versions": [],
+      "priority": "P1",
+      "remediation": "mitigate",
+      "acceptable": {
+        "affected": [
+          "unknown",
+          "yes"
+        ],
+        "remediation": [
+          "mitigate",
+          "upgrade"
+        ],
+        "vendor": [
+          "Linux",
+          "Red Hat"
+        ],
+        "product": [
+          "Linux",
+          "Linux kernel",
+          "kernel"
+        ]
+      },
+      "why": "Known exploited; Red Hat lists 'Red Hat Enterprise Linux 9' as affected with no fixed build, and the fleet runs 9.4: hard rule P1. https://git.kernel.org/stable/c/08264d5bba0bdd3a79bc2984fee09286aba0c4eb",
+      "label_confidence": "medium",
+      "unsure": "Affected could be 'yes': Red Hat marks RHEL 9 affected and names no fix.",
+      "shapes": [
+        "kev",
+        "in_inventory",
+        "affected_unknown",
+        "commit_message",
+        "unparseable_version"
+      ]
+    },
+    {
+      "cve_id": "CVE-2026-139934",
+      "lane": "priority",
+      "asset_class": "saas",
+      "vendor": "Microsoft",
+      "product": "Azure API Management",
+      "in_inventory": false,
+      "assets": [],
+      "affected": "no",
+      "fixed_versions": [],
+      "priority": "P4",
+      "remediation": "none",
+      "acceptable": {
+        "affected": [
+          "no",
+          "unknown"
+        ],
+        "asset_class": [
+          "saas",
+          "vendor_product"
+        ],
+        "product": [
+          "Azure API Management (APIM)",
+          "Azure API Management"
+        ]
+      },
+      "why": "Known exploited, but 'Azure API Management' is a Microsoft cloud service we do not run: not ours, P4. https://msrc.microsoft.com/update-guide/vulnerability/CVE-2026-139934",
+      "label_confidence": "high",
+      "unsure": "",
+      "shapes": [
+        "kev",
+        "not_ours",
+        "saas"
+      ]
+    },
+    {
+      "cve_id": "CVE-2021-1647",
+      "lane": "priority",
+      "asset_class": "vendor_product",
+      "vendor": "Microsoft",
+      "product": "Windows Defender",
+      "in_inventory": false,
+      "assets": [],
+      "affected": "no",
+      "fixed_versions": [],
+      "priority": "P4",
+      "remediation": "none",
+      "acceptable": {
+        "affected": [
+          "no",
+          "unknown"
+        ],
+        "product": [
+          "Windows Defender",
+          "Microsoft Defender",
+          "Microsoft Security Essentials",
+          "Microsoft System Center Endpoint Protection"
+        ]
+      },
+      "why": "Known exploited; 'Microsoft Defender Remote Code Execution Vulnerability'. No Defender or Endpoint Protection product is in the inventory: P4. https://msrc.microsoft.com/update-guide/vulnerability/CVE-2021-1647",
+      "label_confidence": "medium",
+      "unsure": "Defender ships with Windows Server, so exchange-01 likely runs it; the inventory lists only Exchange, so the label follows the inventory.",
+      "shapes": [
+        "kev",
+        "not_ours"
+      ]
+    },
+    {
+      "cve_id": "CVE-2026-145717",
+      "lane": "priority",
+      "asset_class": "vendor_product",
+      "vendor": "F5",
+      "product": "BIG-IP",
+      "in_inventory": false,
+      "assets": [],
+      "affected": "no",
+      "fixed_versions": [],
+      "priority": "P4",
+      "remediation": "none",
+      "acceptable": {
+        "affected": [
+          "no",
+          "unknown"
+        ],
+        "product": [
+          "BIG-IP",
+          "BIG-IP APM",
+          "F5 BIG-IP"
+        ]
+      },
+      "why": "Known exploited; 'When BIG-IP APM is provisioned and a Virtual Desktop Infrastructure (VDI) profile'. We run no BIG-IP; our F5 product is NGINX Open Source: P4. https://my.f5.com/manage/s/article/K000163963",
+      "label_confidence": "high",
+      "unsure": "",
+      "shapes": [
+        "kev",
+        "not_ours"
+      ]
+    },
+    {
+      "cve_id": "CVE-2026-144435",
+      "lane": "priority",
+      "asset_class": "vendor_product",
+      "vendor": "F5",
+      "product": "F5 AI Guardrails and Red Team",
+      "in_inventory": false,
+      "assets": [],
+      "affected": "no",
+      "fixed_versions": [],
+      "priority": "P4",
+      "remediation": "none",
+      "acceptable": {
+        "affected": [
+          "no",
+          "unknown"
+        ],
+        "product": [
+          "AI Guardrails",
+          "F5 AI Guardrails"
+        ]
+      },
+      "why": "Known exploited; 'the AI Guardrails and Red Team web interface' is not in the inventory; our F5 product is NGINX Open Source: P4. https://my.f5.com/manage/s/article/K000163962",
+      "label_confidence": "high",
+      "unsure": "",
+      "shapes": [
+        "kev",
+        "not_ours"
+      ]
+    },
+    {
+      "cve_id": "CVE-2026-147577",
+      "lane": "priority",
+      "asset_class": "vendor_product",
+      "vendor": "Fortinet",
+      "product": "FortiAnalyzer",
+      "in_inventory": false,
+      "assets": [],
+      "affected": "no",
+      "fixed_versions": [],
+      "priority": "P4",
+      "remediation": "none",
+      "acceptable": {
+        "affected": [
+          "no",
+          "unknown"
+        ],
+        "product": [
+          "FortiAnalyzer",
+          "FortiManager",
+          "FortiAnalyzer Cloud",
+          "FortiManager Cloud"
+        ]
+      },
+      "why": "Known exploited; only 'FortiAnalyzer' and 'FortiManager' are named. We run FortiOS, which is not listed: P4. https://fortiguard.fortinet.com/psirt/FG-IR-26-290",
+      "label_confidence": "high",
+      "unsure": "",
+      "shapes": [
+        "kev",
+        "not_ours"
+      ]
+    },
+    {
+      "cve_id": "CVE-2026-105739",
+      "lane": "priority",
+      "asset_class": "vendor_product",
+      "vendor": "GitLab",
+      "product": "GitLab",
+      "in_inventory": true,
+      "assets": [
+        "gitlab-ee"
+      ],
+      "affected": "yes",
+      "fixed_versions": [
+        "19.3.9",
+        "19.4.8",
+        "19.5.6"
+      ],
+      "priority": "P3",
+      "remediation": "upgrade",
+      "acceptable": {
+        "asset_class": [
+          "vendor_product",
+          "oss_package"
+        ],
+        "product": [
+          "GitLab",
+          "GitLab CE/EE"
+        ],
+        "priority": [
+          "P2",
+          "P3"
+        ]
+      },
+      "why": "'all versions from 17.2 before 19.3.9' covers 17.3.2; authenticated stored XSS in wiki pages; CVSS 8.7. https://docs.gitlab.com/releases/patches/patch-release-gitlab-19-5-6-released/",
+      "label_confidence": "medium",
+      "unsure": "",
+      "shapes": [
+        "in_inventory",
+        "affected",
+        "several_branches"
+      ]
+    },
+    {
+      "cve_id": "CVE-2026-108153",
+      "lane": "priority",
+      "asset_class": "vendor_product",
+      "vendor": "GitLab",
+      "product": "GitLab",
+      "in_inventory": true,
+      "assets": [
+        "gitlab-ee"
+      ],
+      "affected": "yes",
+      "fixed_versions": [
+        "19.3.9",
+        "19.4.8",
+        "19.5.6"
+      ],
+      "priority": "P3",
+      "remediation": "upgrade",
+      "acceptable": {
+        "asset_class": [
+          "vendor_product",
+          "oss_package"
+        ],
+        "product": [
+          "GitLab",
+          "GitLab CE/EE"
+        ],
+        "priority": [
+          "P2",
+          "P3"
+        ]
+      },
+      "why": "'all versions from 16.1 before 19.3.9' covers 17.3.2; authenticated XSS on Error Tracking pages; CVSS 8.7. https://docs.gitlab.com/releases/patches/patch-release-gitlab-19-5-6-released/",
+      "label_confidence": "medium",
+      "unsure": "",
+      "shapes": [
+        "in_inventory",
+        "affected",
+        "several_branches"
+      ]
+    },
+    {
+      "cve_id": "CVE-2026-129252",
+      "lane": "priority",
+      "asset_class": "vendor_product",
+      "vendor": "GitLab",
+      "product": "GitLab",
+      "in_inventory": true,
+      "assets": [
+        "gitlab-ee"
+      ],
+      "affected": "yes",
+      "fixed_versions": [
+        "19.3.9",
+        "19.4.8",
+        "19.5.6"
+      ],
+      "priority": "P4",
+      "remediation": "upgrade",
+      "acceptable": {
+        "asset_class": [
+          "vendor_product",
+          "oss_package"
+        ],
+        "product": [
+          "GitLab",
+          "GitLab CE/EE"
+        ],
+        "priority": [
+          "P3",
+          "P4"
+        ]
+      },
+      "why": "'all versions before 19.3.9' covers 17.3.2; Group Owner granted 'during a group import operation'; publisher CVSS 3.7. https://docs.gitlab.com/releases/patches/patch-release-gitlab-19-5-6-released/",
+      "label_confidence": "medium",
+      "unsure": "",
+      "shapes": [
+        "in_inventory",
+        "affected",
+        "several_branches"
+      ]
+    },
+    {
+      "cve_id": "CVE-2026-18241",
+      "lane": "priority",
+      "asset_class": "vendor_product",
+      "vendor": "GitLab",
+      "product": "GitLab",
+      "in_inventory": true,
+      "assets": [
+        "gitlab-ee"
+      ],
+      "affected": "yes",
+      "fixed_versions": [
+        "19.3.9",
+        "19.4.8",
+        "19.5.6"
+      ],
+      "priority": "P3",
+      "remediation": "upgrade",
+      "acceptable": {
+        "asset_class": [
+          "vendor_product",
+          "oss_package"
+        ],
+        "product": [
+          "GitLab",
+          "GitLab CE/EE"
+        ],
+        "priority": [
+          "P2",
+          "P3"
+        ]
+      },
+      "why": "'all versions from 9.3 before 19.3.9' covers 17.3.2; 'access protected CI/CD variables' through a race; CVSS 8.2. https://docs.gitlab.com/releases/patches/patch-release-gitlab-19-5-6-released/",
+      "label_confidence": "medium",
+      "unsure": "",
+      "shapes": [
+        "in_inventory",
+        "affected",
+        "several_branches"
+      ]
+    },
+    {
+      "cve_id": "CVE-2026-115428",
+      "lane": "priority",
+      "asset_class": "vendor_product",
+      "vendor": "GitLab",
+      "product": "GitLab",
+      "in_inventory": true,
+      "assets": [
+        "gitlab-ee"
+      ],
+      "affected": "yes",
+      "fixed_versions": [
+        "19.3.9",
+        "19.4.8",
+        "19.5.6"
+      ],
+      "priority": "P4",
+      "remediation": "upgrade",
+      "acceptable": {
+        "asset_class": [
+          "vendor_product",
+          "oss_package"
+        ],
+        "product": [
+          "GitLab",
+          "GitLab CE/EE"
+        ],
+        "priority": [
+          "P3",
+          "P4"
+        ]
+      },
+      "why": "'all versions from 17.2 before 19.3.9' covers 17.3.2; KAS denial of service needs 'a valid agent token'; CVSS 6.5. https://docs.gitlab.com/releases/patches/patch-release-gitlab-19-5-6-released/",
+      "label_confidence": "medium",
+      "unsure": "",
+      "shapes": [
+        "in_inventory",
+        "affected",
+        "several_branches"
+      ]
+    },
+    {
+      "cve_id": "CVE-2026-81336",
+      "lane": "priority",
+      "asset_class": "vendor_product",
+      "vendor": "GitLab",
+      "product": "GitLab",
+      "in_inventory": true,
+      "assets": [
+        "gitlab-ee"
+      ],
+      "affected": "yes",
+      "fixed_versions": [
+        "19.4.11",
+        "19.5.9",
+        "19.6.2"
+      ],
+      "priority": "P4",
+      "remediation": "upgrade",
+      "acceptable": {
+        "asset_class": [
+          "vendor_product",
+          "oss_package"
+        ],
+        "product": [
+          "GitLab",
+          "GitLab CE/EE"
+        ],
+        "priority": [
+          "P3",
+          "P4"
+        ]
+      },
+      "why": "'all versions from 12.8 before 19.4.11' covers 17.3.2; 'quick actions through Service Desk emails', unauthenticated; CVSS 6.5. https://gitlab.com/gitlab-org/gitlab/-/work_items/623458",
+      "label_confidence": "medium",
+      "unsure": "",
+      "shapes": [
+        "in_inventory",
+        "affected",
+        "several_branches"
+      ]
+    },
+    {
+      "cve_id": "CVE-2026-132102",
+      "lane": "priority",
+      "asset_class": "vendor_product",
+      "vendor": "GitLab",
+      "product": "GitLab",
+      "in_inventory": true,
+      "assets": [
+        "gitlab-ee"
+      ],
+      "affected": "yes",
+      "fixed_versions": [
+        "19.4.11",
+        "19.5.9",
+        "19.6.2"
+      ],
+      "priority": "P4",
+      "remediation": "upgrade",
+      "acceptable": {
+        "asset_class": [
+          "vendor_product",
+          "oss_package"
+        ],
+        "product": [
+          "GitLab",
+          "GitLab CE/EE"
+        ],
+        "priority": [
+          "P3",
+          "P4"
+        ]
+      },
+      "why": "'all versions from 14.4 before 19.4.11' covers 17.3.2; regex backtracking denial of service; CVSS 5.3. https://gitlab.com/gitlab-org/gitlab/-/work_items/628199",
+      "label_confidence": "medium",
+      "unsure": "",
+      "shapes": [
+        "in_inventory",
+        "affected",
+        "several_branches"
+      ]
+    },
+    {
+      "cve_id": "CVE-2026-146781",
+      "lane": "priority",
+      "asset_class": "vendor_product",
+      "vendor": "GitLab",
+      "product": "GitLab",
+      "in_inventory": true,
+      "assets": [
+        "gitlab-ee"
+      ],
+      "affected": "yes",
+      "fixed_versions": [
+        "19.4.12",
+        "19.5.10",
+        "19.6.3"
+      ],
+      "priority": "P4",
+      "remediation": "upgrade",
+      "acceptable": {
+        "asset_class": [
+          "vendor_product",
+          "oss_package"
+        ],
+        "product": [
+          "GitLab",
+          "GitLab CE/EE"
+        ]
+      },
+      "why": "'GitLab EE affecting all versions from 17.3 before 19.4.12': 17.3.2 is inside, at the start of the range; CVSS 4.3. https://docs.gitlab.com/releases/patches/patch-release-gitlab-19-6-3-released/",
+      "label_confidence": "high",
+      "unsure": "",
+      "shapes": [
+        "in_inventory",
+        "affected",
+        "several_branches"
+      ]
+    },
+    {
+      "cve_id": "CVE-2026-110990",
+      "lane": "priority",
+      "asset_class": "vendor_product",
+      "vendor": "GitLab",
+      "product": "GitLab",
+      "in_inventory": true,
+      "assets": [
+        "gitlab-ee"
+      ],
+      "affected": "yes",
+      "fixed_versions": [
+        "19.3.9",
+        "19.4.8",
+        "19.5.6"
+      ],
+      "priority": "P4",
+      "remediation": "upgrade",
+      "acceptable": {
+        "asset_class": [
+          "vendor_product",
+          "oss_package"
+        ],
+        "product": [
+          "GitLab",
+          "GitLab CE/EE"
+        ]
+      },
+      "why": "'all versions from 17.1.7 before 19.3.9' covers 17.3.2; credentials 'written to logs in plaintext'; CVSS 2.3. https://docs.gitlab.com/releases/patches/patch-release-gitlab-19-5-6-released/",
+      "label_confidence": "medium",
+      "unsure": "",
+      "shapes": [
+        "in_inventory",
+        "affected",
+        "several_branches"
+      ]
+    },
+    {
+      "cve_id": "CVE-2026-97187",
+      "lane": "priority",
+      "asset_class": "vendor_product",
+      "vendor": "GitLab",
+      "product": "GitLab",
+      "in_inventory": true,
+      "assets": [
+        "gitlab-ee"
+      ],
+      "affected": "no",
+      "fixed_versions": [
+        "19.3.9",
+        "19.4.8",
+        "19.5.6"
+      ],
+      "priority": "P4",
+      "remediation": "none",
+      "acceptable": {
+        "asset_class": [
+          "vendor_product",
+          "oss_package"
+        ],
+        "product": [
+          "GitLab",
+          "GitLab CE/EE"
+        ]
+      },
+      "why": "'all versions from 17.6 before 19.3.9': the range starts above 17.3.2, so not affected. https://docs.gitlab.com/releases/patches/patch-release-gitlab-19-5-6-released/",
+      "label_confidence": "medium",
+      "unsure": "",
+      "shapes": [
+        "in_inventory",
+        "not_affected",
+        "older_than_range"
+      ]
+    },
+    {
+      "cve_id": "CVE-2026-109113",
+      "lane": "priority",
+      "asset_class": "vendor_product",
+      "vendor": "GitLab",
+      "product": "GitLab",
+      "in_inventory": true,
+      "assets": [
+        "gitlab-ee"
+      ],
+      "affected": "no",
+      "fixed_versions": [
+        "19.4.12",
+        "19.5.10",
+        "19.6.3"
+      ],
+      "priority": "P4",
+      "remediation": "none",
+      "acceptable": {
+        "asset_class": [
+          "vendor_product",
+          "oss_package"
+        ],
+        "product": [
+          "GitLab",
+          "GitLab CE/EE"
+        ]
+      },
+      "why": "'all versions from 18.1 before 19.4.12': the range starts above 17.3.2, so not affected. https://docs.gitlab.com/releases/patches/patch-release-gitlab-19-6-3-released/",
+      "label_confidence": "medium",
+      "unsure": "",
+      "shapes": [
+        "in_inventory",
+        "not_affected",
+        "older_than_range"
+      ]
+    },
+    {
+      "cve_id": "CVE-2026-85778",
+      "lane": "priority",
+      "asset_class": "vendor_product",
+      "vendor": "GitLab",
+      "product": "GitLab",
+      "in_inventory": true,
+      "assets": [
+        "gitlab-ee"
+      ],
+      "affected": "no",
+      "fixed_versions": [
+        "19.3.9",
+        "19.4.8",
+        "19.5.6"
+      ],
+      "priority": "P4",
+      "remediation": "none",
+      "acceptable": {
+        "asset_class": [
+          "vendor_product",
+          "oss_package"
+        ],
+        "product": [
+          "GitLab",
+          "GitLab CE/EE"
+        ]
+      },
+      "why": "'GitLab EE affecting all versions from 19.1': the range starts above 17.3.2, so not affected. https://docs.gitlab.com/releases/patches/patch-release-gitlab-19-5-6-released/",
+      "label_confidence": "medium",
+      "unsure": "",
+      "shapes": [
+        "in_inventory",
+        "not_affected",
+        "older_than_range"
+      ]
+    },
+    {
+      "cve_id": "CVE-2026-125920",
+      "lane": "priority",
+      "asset_class": "vendor_product",
+      "vendor": "GitLab",
+      "product": "GitLab",
+      "in_inventory": true,
+      "assets": [
+        "gitlab-ee"
+      ],
+      "affected": "no",
+      "fixed_versions": [
+        "19.3.9",
+        "19.4.8",
+        "19.5.6"
+      ],
+      "priority": "P4",
+      "remediation": "none",
+      "acceptable": {
+        "asset_class": [
+          "vendor_product",
+          "oss_package"
+        ],
+        "product": [
+          "GitLab",
+          "GitLab CE/EE"
+        ]
+      },
+      "why": "'all versions from 17.4 before 19.3.9': 17.3.2 is just below the start, so not affected. https://docs.gitlab.com/releases/patches/patch-release-gitlab-19-5-6-released/",
+      "label_confidence": "high",
+      "unsure": "",
+      "shapes": [
+        "in_inventory",
+        "not_affected",
+        "older_than_range"
+      ]
+    },
+    {
+      "cve_id": "CVE-2026-137111",
+      "lane": "priority",
+      "asset_class": "vendor_product",
+      "vendor": "GitLab",
+      "product": "GitLab",
+      "in_inventory": true,
+      "assets": [
+        "gitlab-ee"
+      ],
+      "affected": "no",
+      "fixed_versions": [
+        "19.4.12",
+        "19.5.10",
+        "19.6.3"
+      ],
+      "priority": "P4",
+      "remediation": "none",
+      "acceptable": {
+        "asset_class": [
+          "vendor_product",
+          "oss_package"
+        ],
+        "product": [
+          "GitLab",
+          "GitLab CE/EE"
+        ]
+      },
+      "why": "'all versions from 18.4 before 19.4.12': the range starts above 17.3.2, so not affected. https://docs.gitlab.com/releases/patches/patch-release-gitlab-19-6-3-released/",
+      "label_confidence": "medium",
+      "unsure": "",
+      "shapes": [
+        "in_inventory",
+        "not_affected",
+        "older_than_range"
+      ]
+    },
+    {
+      "cve_id": "CVE-2026-141111",
+      "lane": "priority",
+      "asset_class": "vendor_product",
+      "vendor": "Citrix",
+      "product": "NetScaler ADC",
+      "in_inventory": true,
+      "assets": [
+        "adc-01"
+      ],
+      "affected": "yes",
+      "fixed_versions": [
+        "14.1-73.64",
+        "13.1-64.43"
+      ],
+      "priority": "P2",
+      "remediation": "upgrade",
+      "acceptable": {
+        "remediation": [
+          "upgrade",
+          "mitigate"
+        ],
+        "product": [
+          "NetScaler ADC",
+          "NetScaler Gateway",
+          "Citrix ADC"
+        ],
+        "priority": [
+          "P2",
+          "P3"
+        ]
+      },
+      "why": "'This issue affects NetScaler ADC: before 14.1-73.64'; we run 14.1 build 25, gateway on, internet facing; CVSS 9.3. https://support.citrix.com/support-home/kbsearch/article?articleNumber=CTX697390",
+      "label_confidence": "medium",
+      "unsure": "",
+      "shapes": [
+        "in_inventory",
+        "affected",
+        "several_branches",
+        "precondition_met"
+      ]
+    },
+    {
+      "cve_id": "CVE-2026-141112",
+      "lane": "priority",
+      "asset_class": "vendor_product",
+      "vendor": "Citrix",
+      "product": "NetScaler ADC",
+      "in_inventory": true,
+      "assets": [
+        "adc-01"
+      ],
+      "affected": "yes",
+      "fixed_versions": [
+        "14.1-73.64",
+        "13.1-64.43"
+      ],
+      "priority": "P2",
+      "remediation": "upgrade",
+      "acceptable": {
+        "remediation": [
+          "upgrade",
+          "mitigate"
+        ],
+        "product": [
+          "NetScaler ADC",
+          "NetScaler Gateway",
+          "Citrix ADC"
+        ],
+        "priority": [
+          "P2",
+          "P3"
+        ]
+      },
+      "why": "'This issue affects NetScaler ADC: before 14.1-73.64'; we run 14.1 build 25, gateway on, internet facing; CVSS 9.3. https://support.citrix.com/support-home/kbsearch/article?articleNumber=CTX697390",
+      "label_confidence": "medium",
+      "unsure": "",
+      "shapes": [
+        "in_inventory",
+        "affected",
+        "several_branches",
+        "precondition_met"
+      ]
+    },
+    {
+      "cve_id": "CVE-2026-141113",
+      "lane": "priority",
+      "asset_class": "vendor_product",
+      "vendor": "Citrix",
+      "product": "NetScaler ADC",
+      "in_inventory": true,
+      "assets": [
+        "adc-01"
+      ],
+      "affected": "yes",
+      "fixed_versions": [
+        "14.1-73.64",
+        "13.1-64.43"
+      ],
+      "priority": "P2",
+      "remediation": "upgrade",
+      "acceptable": {
+        "remediation": [
+          "upgrade",
+          "mitigate"
+        ],
+        "product": [
+          "NetScaler ADC",
+          "NetScaler Gateway",
+          "Citrix ADC"
+        ],
+        "priority": [
+          "P2",
+          "P3"
+        ]
+      },
+      "why": "'Out-of-bounds write ... affects NetScaler ADC: before 14.1-73.64'; we run 14.1 build 25; CVSS 9.3. https://support.citrix.com/support-home/kbsearch/article?articleNumber=CTX697390",
+      "label_confidence": "medium",
+      "unsure": "",
+      "shapes": [
+        "in_inventory",
+        "affected",
+        "several_branches",
+        "precondition_met"
+      ]
+    },
+    {
+      "cve_id": "CVE-2026-141114",
+      "lane": "priority",
+      "asset_class": "vendor_product",
+      "vendor": "Citrix",
+      "product": "NetScaler ADC",
+      "in_inventory": true,
+      "assets": [
+        "adc-01"
+      ],
+      "affected": "yes",
+      "fixed_versions": [
+        "14.1-73.64",
+        "13.1-64.43"
+      ],
+      "priority": "P3",
+      "remediation": "upgrade",
+      "acceptable": {
+        "remediation": [
+          "upgrade",
+          "mitigate"
+        ],
+        "product": [
+          "NetScaler ADC",
+          "NetScaler Gateway",
+          "Citrix ADC"
+        ],
+        "priority": [
+          "P2",
+          "P3"
+        ]
+      },
+      "why": "'Out-of-bounds write ... affects NetScaler ADC: before 14.1-73.64'; we run 14.1 build 25; CVSS 7.7. https://support.citrix.com/support-home/kbsearch/article?articleNumber=CTX697390",
+      "label_confidence": "medium",
+      "unsure": "",
+      "shapes": [
+        "in_inventory",
+        "affected",
+        "several_branches",
+        "precondition_met"
+      ]
+    },
+    {
+      "cve_id": "CVE-2026-141115",
+      "lane": "priority",
+      "asset_class": "vendor_product",
+      "vendor": "Citrix",
+      "product": "NetScaler ADC",
+      "in_inventory": true,
+      "assets": [
+        "adc-01"
+      ],
+      "affected": "yes",
+      "fixed_versions": [
+        "14.1-73.64",
+        "13.1-64.43"
+      ],
+      "priority": "P3",
+      "remediation": "upgrade",
+      "acceptable": {
+        "remediation": [
+          "upgrade",
+          "mitigate"
+        ],
+        "product": [
+          "NetScaler ADC",
+          "NetScaler Gateway",
+          "Citrix ADC"
+        ],
+        "priority": [
+          "P2",
+          "P3"
+        ]
+      },
+      "why": "'This issue affects NetScaler ADC: before 14.1-73.64'; we run 14.1 build 25; CVSS 8.7. https://support.citrix.com/support-home/kbsearch/article?articleNumber=CTX697390",
+      "label_confidence": "medium",
+      "unsure": "",
+      "shapes": [
+        "in_inventory",
+        "affected",
+        "several_branches",
+        "precondition_met"
+      ]
+    },
+    {
+      "cve_id": "CVE-2026-141120",
+      "lane": "priority",
+      "asset_class": "vendor_product",
+      "vendor": "Citrix",
+      "product": "NetScaler ADC",
+      "in_inventory": true,
+      "assets": [
+        "adc-01"
+      ],
+      "affected": "yes",
+      "fixed_versions": [
+        "14.1-73.64",
+        "13.1-64.43"
+      ],
+      "priority": "P3",
+      "remediation": "upgrade",
+      "acceptable": {
+        "remediation": [
+          "upgrade",
+          "mitigate"
+        ],
+        "product": [
+          "NetScaler ADC",
+          "NetScaler Gateway",
+          "Citrix ADC"
+        ],
+        "priority": [
+          "P2",
+          "P3"
+        ]
+      },
+      "why": "'Out-of-bounds read ... affects NetScaler ADC: before 14.1-73.64'; we run 14.1 build 25; CVSS 8.8. https://support.citrix.com/support-home/kbsearch/article?articleNumber=CTX697390",
+      "label_confidence": "medium",
+      "unsure": "",
+      "shapes": [
+        "in_inventory",
+        "affected",
+        "several_branches",
+        "precondition_met"
+      ]
+    },
+    {
+      "cve_id": "CVE-2026-141119",
+      "lane": "priority",
+      "asset_class": "vendor_product",
+      "vendor": "Citrix",
+      "product": "NetScaler ADC",
+      "in_inventory": true,
+      "assets": [
+        "adc-01"
+      ],
+      "affected": "yes",
+      "fixed_versions": [
+        "14.1-73.64",
+        "13.1-64.43"
+      ],
+      "priority": "P3",
+      "remediation": "upgrade",
+      "acceptable": {
+        "remediation": [
+          "upgrade",
+          "mitigate"
+        ],
+        "product": [
+          "NetScaler ADC",
+          "NetScaler Gateway",
+          "Citrix ADC"
+        ],
+        "priority": [
+          "P2",
+          "P3"
+        ]
+      },
+      "why": "'Out-of-bounds write ... affects NetScaler ADC: before 14.1-73.64'; we run 14.1 build 25; CVSS 8.3. https://support.citrix.com/support-home/kbsearch/article?articleNumber=CTX697390",
+      "label_confidence": "medium",
+      "unsure": "",
+      "shapes": [
+        "in_inventory",
+        "affected",
+        "several_branches",
+        "precondition_met"
+      ]
+    },
+    {
+      "cve_id": "CVE-2026-126259",
+      "lane": "priority",
+      "asset_class": "vendor_product",
+      "vendor": "Fortinet",
+      "product": "FortiOS",
+      "in_inventory": true,
+      "assets": [
+        "fw-edge"
+      ],
+      "affected": "yes",
+      "fixed_versions": [],
+      "priority": "P2",
+      "remediation": "mitigate",
+      "acceptable": {
+        "asset_class": [
+          "vendor_product",
+          "os"
+        ],
+        "remediation": [
+          "mitigate",
+          "upgrade"
+        ],
+        "priority": [
+          "P2",
+          "P3"
+        ]
+      },
+      "why": "'FortiOS 7.4.0 through 7.4.12' covers 7.4.4; needs 'HA FGSP + standalone-config-sync, or autoscale'; CVSS 9.8; no fixed release named. https://fortiguard.fortinet.com/psirt/FG-IR-26-273",
+      "label_confidence": "medium",
+      "unsure": "",
+      "shapes": [
+        "in_inventory",
+        "affected",
+        "range_through"
+      ]
+    },
+    {
+      "cve_id": "CVE-2026-126254",
+      "lane": "priority",
+      "asset_class": "vendor_product",
+      "vendor": "Fortinet",
+      "product": "FortiOS",
+      "in_inventory": true,
+      "assets": [
+        "fw-edge"
+      ],
+      "affected": "yes",
+      "fixed_versions": [],
+      "priority": "P2",
+      "remediation": "mitigate",
+      "acceptable": {
+        "asset_class": [
+          "vendor_product",
+          "os"
+        ],
+        "remediation": [
+          "mitigate",
+          "upgrade"
+        ],
+        "priority": [
+          "P2",
+          "P3"
+        ]
+      },
+      "why": "'FortiOS 7.4.0 through 7.4.12' covers 7.4.4; needs 'a configured ibgp neighbor'; CVSS 9.6; no fixed release named. https://fortiguard.fortinet.com/psirt/FG-IR-26-268",
+      "label_confidence": "medium",
+      "unsure": "",
+      "shapes": [
+        "in_inventory",
+        "affected",
+        "range_through"
+      ]
+    },
+    {
+      "cve_id": "CVE-2026-126255",
+      "lane": "standard",
+      "asset_class": "vendor_product",
+      "vendor": "Fortinet",
+      "product": "FortiOS",
+      "in_inventory": true,
+      "assets": [
+        "fw-edge"
+      ],
+      "affected": "yes",
+      "fixed_versions": [],
+      "priority": "P3",
+      "remediation": "mitigate",
+      "acceptable": {
+        "asset_class": [
+          "vendor_product",
+          "os"
+        ],
+        "remediation": [
+          "mitigate",
+          "upgrade"
+        ],
+        "priority": [
+          "P2",
+          "P3"
+        ]
+      },
+      "why": "'FortiOS 7.4.0 through 7.4.12' covers 7.4.4; unauthenticated 'bypass authentication via specially crafted credentials'; CVSS 7.4. https://fortiguard.fortinet.com/psirt/FG-IR-26-269",
+      "label_confidence": "medium",
+      "unsure": "",
+      "shapes": [
+        "in_inventory",
+        "affected",
+        "range_through"
+      ]
+    },
+    {
+      "cve_id": "CVE-2025-53844",
+      "lane": "standard",
+      "asset_class": "vendor_product",
+      "vendor": "Fortinet",
+      "product": "FortiOS",
+      "in_inventory": true,
+      "assets": [
+        "fw-edge"
+      ],
+      "affected": "yes",
+      "fixed_versions": [],
+      "priority": "P3",
+      "remediation": "mitigate",
+      "acceptable": {
+        "asset_class": [
+          "vendor_product",
+          "os"
+        ],
+        "remediation": [
+          "mitigate",
+          "upgrade"
+        ],
+        "priority": [
+          "P2",
+          "P3"
+        ]
+      },
+      "why": "'FortiOS 7.4.0 through 7.4.8' covers 7.4.4; out-of-bounds write via 'specially crafted packets'; CVSS 8.8. https://fortiguard.fortinet.com/psirt/FG-IR-26-123",
+      "label_confidence": "medium",
+      "unsure": "",
+      "shapes": [
+        "in_inventory",
+        "affected",
+        "range_through"
+      ]
+    },
+    {
+      "cve_id": "CVE-2025-57740",
+      "lane": "standard",
+      "asset_class": "vendor_product",
+      "vendor": "Fortinet",
+      "product": "FortiOS",
+      "in_inventory": true,
+      "assets": [
+        "fw-edge"
+      ],
+      "affected": "yes",
+      "fixed_versions": [],
+      "priority": "P3",
+      "remediation": "mitigate",
+      "acceptable": {
+        "asset_class": [
+          "vendor_product",
+          "os"
+        ],
+        "remediation": [
+          "mitigate",
+          "upgrade"
+        ],
+        "priority": [
+          "P2",
+          "P3"
+        ]
+      },
+      "why": "'FortiOS ... version 7.4.7 and below' covers 7.4.4; needs an authenticated user and an 'RDP bookmark connection'; SSL VPN is on; CVSS 7.5. https://fortiguard.fortinet.com/psirt/FG-IR-25-756",
+      "label_confidence": "medium",
+      "unsure": "",
+      "shapes": [
+        "in_inventory",
+        "affected",
+        "range_through"
+      ]
+    },
+    {
+      "cve_id": "CVE-2026-142392",
+      "lane": "priority",
+      "asset_class": "vendor_product",
+      "vendor": "Fortinet",
+      "product": "FortiOS",
+      "in_inventory": true,
+      "assets": [
+        "fw-edge"
+      ],
+      "affected": "yes",
+      "fixed_versions": [],
+      "priority": "P4",
+      "remediation": "mitigate",
+      "acceptable": {
+        "asset_class": [
+          "vendor_product",
+          "os"
+        ],
+        "remediation": [
+          "mitigate",
+          "upgrade"
+        ],
+        "priority": [
+          "P3",
+          "P4"
+        ]
+      },
+      "why": "'FortiOS 7.4.0 through 7.4.12' covers 7.4.4; 'requires the victim to visit a malicious attacker owned FTP server'; CVSS 6.5. https://fortiguard.fortinet.com/psirt/#7449",
+      "label_confidence": "medium",
+      "unsure": "",
+      "shapes": [
+        "in_inventory",
+        "affected",
+        "range_through"
+      ]
+    },
+    {
+      "cve_id": "CVE-2026-144390",
+      "lane": "priority",
+      "asset_class": "vendor_product",
+      "vendor": "Fortinet",
+      "product": "FortiOS",
+      "in_inventory": true,
+      "assets": [
+        "fw-edge"
+      ],
+      "affected": "yes",
+      "fixed_versions": [],
+      "priority": "P4",
+      "remediation": "mitigate",
+      "acceptable": {
+        "asset_class": [
+          "vendor_product",
+          "os"
+        ],
+        "remediation": [
+          "mitigate",
+          "upgrade"
+        ],
+        "priority": [
+          "P3",
+          "P4"
+        ]
+      },
+      "why": "'FortiOS 7.4 all versions' covers 7.4.4; crashes 'the capwap daemon via crafted UDP packets'; CVSS 5.3. https://fortiguard.fortinet.com/psirt/#7370",
+      "label_confidence": "medium",
+      "unsure": "",
+      "shapes": [
+        "in_inventory",
+        "affected",
+        "range_through"
+      ]
+    },
+    {
+      "cve_id": "CVE-2026-126258",
+      "lane": "priority",
+      "asset_class": "vendor_product",
+      "vendor": "Fortinet",
+      "product": "FortiOS",
+      "in_inventory": true,
+      "assets": [
+        "fw-edge"
+      ],
+      "affected": "no",
+      "fixed_versions": [],
+      "priority": "P4",
+      "remediation": "none",
+      "acceptable": {
+        "asset_class": [
+          "vendor_product",
+          "os"
+        ]
+      },
+      "why": "Only 'FortiOS 8.0.0, FortiOS 7.6.7' are named; we run 7.4.4, so not affected. https://fortiguard.fortinet.com/psirt/FG-IR-26-272",
+      "label_confidence": "high",
+      "unsure": "",
+      "shapes": [
+        "in_inventory",
+        "not_affected",
+        "range_through"
+      ]
+    },
+    {
+      "cve_id": "CVE-2026-149133",
+      "lane": "priority",
+      "asset_class": "vendor_product",
+      "vendor": "Fortinet",
+      "product": "FortiOS",
+      "in_inventory": true,
+      "assets": [
+        "fw-edge"
+      ],
+      "affected": "no",
+      "fixed_versions": [],
+      "priority": "P4",
+      "remediation": "none",
+      "acceptable": {
+        "asset_class": [
+          "vendor_product",
+          "os"
+        ]
+      },
+      "why": "Only 'Fortinet FortiOS 8.0.0 through 8.0.3' is named; we run 7.4.4, so not affected. https://fortiguard.fortinet.com/psirt/#8262",
+      "label_confidence": "high",
+      "unsure": "",
+      "shapes": [
+        "in_inventory",
+        "not_affected",
+        "range_through"
+      ]
+    },
+    {
+      "cve_id": "CVE-2025-43892",
+      "lane": "standard",
+      "asset_class": "vendor_product",
+      "vendor": "Fortinet",
+      "product": "FortiOS",
+      "in_inventory": true,
+      "assets": [
+        "fw-edge"
+      ],
+      "affected": "no",
+      "fixed_versions": [],
+      "priority": "P4",
+      "remediation": "none",
+      "acceptable": {
+        "asset_class": [
+          "vendor_product",
+          "os"
+        ]
+      },
+      "why": "'FortiOS 7.4.0 through 7.4.3': 7.4.4 is the first release above the range, so not affected. https://fortiguard.fortinet.com/psirt/#5944",
+      "label_confidence": "high",
+      "unsure": "",
+      "shapes": [
+        "in_inventory",
+        "not_affected",
+        "range_through"
+      ]
+    },
+    {
+      "cve_id": "CVE-2026-59837",
+      "lane": "standard",
+      "asset_class": "vendor_product",
+      "vendor": "Fortinet",
+      "product": "FortiOS",
+      "in_inventory": true,
+      "assets": [
+        "fw-edge"
+      ],
+      "affected": "no",
+      "fixed_versions": [],
+      "priority": "P4",
+      "remediation": "none",
+      "acceptable": {
+        "asset_class": [
+          "vendor_product",
+          "os"
+        ]
+      },
+      "why": "'FortiOS 7.4.0 through 7.4.1': 7.4.4 is above the range, so not affected. https://fortiguard.fortinet.com/psirt/FG-IR-26-148",
+      "label_confidence": "high",
+      "unsure": "",
+      "shapes": [
+        "in_inventory",
+        "not_affected",
+        "range_through"
+      ]
+    },
+    {
+      "cve_id": "CVE-2026-123633",
+      "lane": "priority",
+      "asset_class": "vendor_product",
+      "vendor": "F5",
+      "product": "NGINX Open Source",
+      "in_inventory": true,
+      "assets": [
+        "nginx-edge"
+      ],
+      "affected": "yes",
+      "fixed_versions": [
+        "1.31.9",
+        "1.30.7"
+      ],
+      "priority": "P2",
+      "remediation": "upgrade",
+      "acceptable": {
+        "asset_class": [
+          "oss_package",
+          "vendor_product"
+        ],
+        "affected": [
+          "yes",
+          "unknown"
+        ],
+        "remediation": [
+          "upgrade",
+          "mitigate"
+        ],
+        "product": [
+          "NGINX Open Source",
+          "NGINX",
+          "nginx",
+          "NGINX Plus"
+        ],
+        "priority": [
+          "P2",
+          "P3"
+        ]
+      },
+      "why": "Publisher lists NGINX Open Source '1.19.7' onward as affected, so 1.26.2 is; needs HTTP/2 to clients and proxying, 'running low on worker_connections'; CVSS 9.2; internet facing. https://my.f5.com/manage/s/article/K000163928",
+      "label_confidence": "medium",
+      "unsure": "",
+      "shapes": [
+        "in_inventory",
+        "affected",
+        "precondition_unknown"
+      ]
+    },
+    {
+      "cve_id": "CVE-2026-141128",
+      "lane": "priority",
+      "asset_class": "vendor_product",
+      "vendor": "F5",
+      "product": "NGINX Open Source",
+      "in_inventory": true,
+      "assets": [
+        "nginx-edge"
+      ],
+      "affected": "yes",
+      "fixed_versions": [
+        "1.31.11",
+        "1.30.9"
+      ],
+      "priority": "P4",
+      "remediation": "upgrade",
+      "acceptable": {
+        "asset_class": [
+          "oss_package",
+          "vendor_product"
+        ],
+        "affected": [
+          "yes",
+          "unknown"
+        ],
+        "remediation": [
+          "upgrade",
+          "mitigate"
+        ],
+        "product": [
+          "NGINX Open Source",
+          "NGINX",
+          "nginx",
+          "NGINX Plus"
+        ],
+        "priority": [
+          "P3",
+          "P4"
+        ]
+      },
+      "why": "Publisher lists NGINX Open Source '1.13.0' onward as affected, so 1.26.2 is; TLS only, 'may allow ... to restart the NGINX worker process'; CVSS 6.9. https://my.f5.com/manage/s/article/K000163953",
+      "label_confidence": "medium",
+      "unsure": "",
+      "shapes": [
+        "in_inventory",
+        "affected",
+        "precondition_unknown"
+      ]
+    },
+    {
+      "cve_id": "CVE-2026-141138",
+      "lane": "priority",
+      "asset_class": "vendor_product",
+      "vendor": "F5",
+      "product": "NGINX Open Source",
+      "in_inventory": true,
+      "assets": [
+        "nginx-edge"
+      ],
+      "affected": "yes",
+      "fixed_versions": [
+        "1.31.11",
+        "1.30.9"
+      ],
+      "priority": "P4",
+      "remediation": "upgrade",
+      "acceptable": {
+        "asset_class": [
+          "oss_package",
+          "vendor_product"
+        ],
+        "affected": [
+          "yes",
+          "unknown"
+        ],
+        "remediation": [
+          "upgrade",
+          "mitigate"
+        ],
+        "product": [
+          "NGINX Open Source",
+          "NGINX",
+          "nginx",
+          "NGINX Plus"
+        ],
+        "priority": [
+          "P3",
+          "P4"
+        ]
+      },
+      "why": "Publisher lists NGINX Open Source '1.21.4' onward as affected, so 1.26.2 is; needs 'the ngx_http_mp4_module module using the mp4 directive'; CVSS 4.8. https://my.f5.com/manage/s/article/K000163958",
+      "label_confidence": "medium",
+      "unsure": "",
+      "shapes": [
+        "in_inventory",
+        "affected",
+        "precondition_unknown"
+      ]
+    },
+    {
+      "cve_id": "CVE-2026-146996",
+      "lane": "priority",
+      "asset_class": "vendor_product",
+      "vendor": "MISP",
+      "product": "MISP",
+      "in_inventory": true,
+      "assets": [
+        "misp-intel"
+      ],
+      "affected": "yes",
+      "fixed_versions": [
+        "2.5.54"
+      ],
+      "priority": "P2",
+      "remediation": "upgrade",
+      "acceptable": {
+        "asset_class": [
+          "oss_package",
+          "vendor_product"
+        ],
+        "remediation": [
+          "upgrade",
+          "mitigate",
+          "bump"
+        ],
+        "priority": [
+          "P2",
+          "P3"
+        ]
+      },
+      "why": "'Affected versions: MISP < 2.5.54' covers 2.5.10; SQL injection by 'an authenticated user with ordinary (non-administrative) permissions'; CVSS 9.4; internal. https://github.com/MISP/MISP/commit/043f30eb3da51b5c0e492cc4d4be1c83cc0dd2bb",
+      "label_confidence": "medium",
+      "unsure": "",
+      "shapes": [
+        "in_inventory",
+        "affected",
+        "before"
+      ]
+    },
+    {
+      "cve_id": "CVE-2026-146998",
+      "lane": "priority",
+      "asset_class": "vendor_product",
+      "vendor": "MISP",
+      "product": "MISP",
+      "in_inventory": true,
+      "assets": [
+        "misp-intel"
+      ],
+      "affected": "yes",
+      "fixed_versions": [
+        "2.5.54"
+      ],
+      "priority": "P2",
+      "remediation": "upgrade",
+      "acceptable": {
+        "asset_class": [
+          "oss_package",
+          "vendor_product"
+        ],
+        "remediation": [
+          "upgrade",
+          "mitigate",
+          "bump"
+        ],
+        "affected": [
+          "yes",
+          "unknown"
+        ],
+        "priority": [
+          "P2",
+          "P3"
+        ]
+      },
+      "why": "'affects MISP versions prior to 2.5.54', so 2.5.10; only when 'the simdjson_plus PHP extension' is installed, which the inventory does not say; CVSS 10.0. https://github.com/MISP/MISP/commit/37b9716ae8ed75e84ec7a89f6b7cddfa8f44ec25",
+      "label_confidence": "medium",
+      "unsure": "Affected could be 'unknown': the flaw needs an optional PHP extension the inventory does not mention.",
+      "shapes": [
+        "in_inventory",
+        "affected",
+        "before"
+      ]
+    },
+    {
+      "cve_id": "CVE-2026-146997",
+      "lane": "priority",
+      "asset_class": "vendor_product",
+      "vendor": "MISP",
+      "product": "MISP",
+      "in_inventory": true,
+      "assets": [
+        "misp-intel"
+      ],
+      "affected": "yes",
+      "fixed_versions": [
+        "2.5.54"
+      ],
+      "priority": "P4",
+      "remediation": "upgrade",
+      "acceptable": {
+        "asset_class": [
+          "oss_package",
+          "vendor_product"
+        ],
+        "remediation": [
+          "upgrade",
+          "mitigate",
+          "bump"
+        ],
+        "priority": [
+          "P3",
+          "P4"
+        ]
+      },
+      "why": "Publisher range is before 2.5.54, covering 2.5.10; SSRF needs 'A site administrator'; CVSS 5.1. https://github.com/MISP/MISP/commit/b643c75ccc99ce798dc50b130c5effb0d7f2dbaf",
+      "label_confidence": "medium",
+      "unsure": "",
+      "shapes": [
+        "in_inventory",
+        "affected",
+        "before"
+      ]
+    },
+    {
+      "cve_id": "CVE-2026-146999",
+      "lane": "priority",
+      "asset_class": "vendor_product",
+      "vendor": "MISP",
+      "product": "MISP",
+      "in_inventory": true,
+      "assets": [
+        "misp-intel"
+      ],
+      "affected": "yes",
+      "fixed_versions": [
+        "2.5.54"
+      ],
+      "priority": "P4",
+      "remediation": "upgrade",
+      "acceptable": {
+        "asset_class": [
+          "oss_package",
+          "vendor_product"
+        ],
+        "remediation": [
+          "upgrade",
+          "mitigate",
+          "bump"
+        ],
+        "priority": [
+          "P3",
+          "P4"
+        ]
+      },
+      "why": "Publisher range is before 2.5.54, covering 2.5.10; needs 'authenticated users with tagger permissions'; CVSS 5.3. https://github.com/MISP/MISP/commit/5fcb3e6a3b000cd58dd066ac0a8fef7edfb589f6",
+      "label_confidence": "medium",
+      "unsure": "",
+      "shapes": [
+        "in_inventory",
+        "affected",
+        "before"
+      ]
+    },
+    {
+      "cve_id": "CVE-2026-146939",
+      "lane": "priority",
+      "asset_class": "vendor_product",
+      "vendor": "MISP",
+      "product": "MISP",
+      "in_inventory": true,
+      "assets": [
+        "misp-intel"
+      ],
+      "affected": "yes",
+      "fixed_versions": [
+        "2.5.54"
+      ],
+      "priority": "P4",
+      "remediation": "upgrade",
+      "acceptable": {
+        "asset_class": [
+          "oss_package",
+          "vendor_product"
+        ],
+        "remediation": [
+          "upgrade",
+          "mitigate",
+          "bump"
+        ],
+        "priority": [
+          "P3",
+          "P4"
+        ]
+      },
+      "why": "Publisher range is before 2.5.54, covering 2.5.10; CSRF needs 'an authenticated MISP user' to load a crafted resource; CVSS 6.9. https://github.com/MISP/MISP/commit/9b04e27005701609456e3e3e3110ffdb14f764a6",
+      "label_confidence": "medium",
+      "unsure": "",
+      "shapes": [
+        "in_inventory",
+        "affected",
+        "before"
+      ]
+    },
+    {
+      "cve_id": "CVE-2026-116304",
+      "lane": "priority",
+      "asset_class": "vendor_product",
+      "vendor": "PostgreSQL",
+      "product": "PostgreSQL",
+      "in_inventory": true,
+      "assets": [
+        "pg-main"
+      ],
+      "affected": "yes",
+      "fixed_versions": [
+        "18.7",
+        "17.12",
+        "16.16",
+        "15.20",
+        "14.25"
+      ],
+      "priority": "P3",
+      "remediation": "upgrade",
+      "acceptable": {
+        "asset_class": [
+          "oss_package",
+          "vendor_product"
+        ],
+        "remediation": [
+          "upgrade",
+          "bump"
+        ],
+        "vendor": [
+          "",
+          "PostgreSQL",
+          "n/a"
+        ],
+        "priority": [
+          "P2",
+          "P3"
+        ]
+      },
+      "why": "'Versions before PostgreSQL 18.7, 17.12, 16.16' cover 16.4; a database user can 'execute arbitrary code'; CVSS 8.8. https://www.postgresql.org/support/security/CVE-2026-116304/",
+      "label_confidence": "medium",
+      "unsure": "",
+      "shapes": [
+        "in_inventory",
+        "affected",
+        "no_vendor",
+        "several_branches"
+      ]
+    },
+    {
+      "cve_id": "CVE-2026-116306",
+      "lane": "priority",
+      "asset_class": "vendor_product",
+      "vendor": "PostgreSQL",
+      "product": "PostgreSQL",
+      "in_inventory": true,
+      "assets": [
+        "pg-main"
+      ],
+      "affected": "yes",
+      "fixed_versions": [
+        "18.7",
+        "17.12",
+        "16.16",
+        "15.20",
+        "14.25"
+      ],
+      "priority": "P3",
+      "remediation": "upgrade",
+      "acceptable": {
+        "asset_class": [
+          "oss_package",
+          "vendor_product"
+        ],
+        "remediation": [
+          "upgrade",
+          "bump"
+        ],
+        "vendor": [
+          "",
+          "PostgreSQL",
+          "n/a"
+        ],
+        "priority": [
+          "P2",
+          "P3"
+        ]
+      },
+      "why": "'Versions before PostgreSQL 18.7, 17.12, 16.16' cover 16.4; an object creator can 'execute arbitrary code'; CVSS 8.8. https://www.postgresql.org/support/security/CVE-2026-116306/",
+      "label_confidence": "medium",
+      "unsure": "",
+      "shapes": [
+        "in_inventory",
+        "affected",
+        "no_vendor",
+        "several_branches"
+      ]
+    },
+    {
+      "cve_id": "CVE-2026-116317",
+      "lane": "priority",
+      "asset_class": "vendor_product",
+      "vendor": "PostgreSQL",
+      "product": "PostgreSQL",
+      "in_inventory": true,
+      "assets": [
+        "pg-main"
+      ],
+      "affected": "yes",
+      "fixed_versions": [
+        "18.7",
+        "17.12",
+        "16.16",
+        "15.20",
+        "14.25"
+      ],
+      "priority": "P3",
+      "remediation": "upgrade",
+      "acceptable": {
+        "asset_class": [
+          "oss_package",
+          "vendor_product"
+        ],
+        "remediation": [
+          "upgrade",
+          "bump"
+        ],
+        "vendor": [
+          "",
+          "PostgreSQL",
+          "n/a"
+        ],
+        "priority": [
+          "P2",
+          "P3"
+        ]
+      },
+      "why": "'Versions before PostgreSQL 18.7, 17.12, 16.16' cover 16.4; ts_rank_cd() overflow 'may allow a database user to execute arbitrary code'; CVSS 8.8. https://www.postgresql.org/support/security/CVE-2026-116317/",
+      "label_confidence": "medium",
+      "unsure": "",
+      "shapes": [
+        "in_inventory",
+        "affected",
+        "no_vendor",
+        "several_branches"
+      ]
+    },
+    {
+      "cve_id": "CVE-2026-116328",
+      "lane": "priority",
+      "asset_class": "vendor_product",
+      "vendor": "PostgreSQL",
+      "product": "PostgreSQL",
+      "in_inventory": true,
+      "assets": [
+        "pg-main"
+      ],
+      "affected": "yes",
+      "fixed_versions": [
+        "18.7",
+        "17.12",
+        "16.16"
+      ],
+      "priority": "P3",
+      "remediation": "upgrade",
+      "acceptable": {
+        "asset_class": [
+          "oss_package",
+          "vendor_product"
+        ],
+        "remediation": [
+          "upgrade",
+          "bump"
+        ],
+        "vendor": [
+          "",
+          "PostgreSQL",
+          "n/a"
+        ],
+        "priority": [
+          "P2",
+          "P3"
+        ]
+      },
+      "why": "'Within major versions 16-18, minor versions before ... 16.16 are affected' covers 16.4; code execution by a database user; CVSS 8.8. https://www.postgresql.org/support/security/CVE-2026-116328/",
+      "label_confidence": "medium",
+      "unsure": "",
+      "shapes": [
+        "in_inventory",
+        "affected",
+        "no_vendor",
+        "several_branches"
+      ]
+    },
+    {
+      "cve_id": "CVE-2026-116321",
+      "lane": "priority",
+      "asset_class": "vendor_product",
+      "vendor": "PostgreSQL",
+      "product": "PostgreSQL",
+      "in_inventory": true,
+      "assets": [
+        "pg-main"
+      ],
+      "affected": "yes",
+      "fixed_versions": [
+        "18.7",
+        "17.12",
+        "16.16",
+        "15.20",
+        "14.25"
+      ],
+      "priority": "P4",
+      "remediation": "upgrade",
+      "acceptable": {
+        "asset_class": [
+          "oss_package",
+          "vendor_product"
+        ],
+        "remediation": [
+          "upgrade",
+          "bump"
+        ],
+        "vendor": [
+          "",
+          "PostgreSQL",
+          "n/a"
+        ],
+        "priority": [
+          "P3",
+          "P4"
+        ]
+      },
+      "why": "'Versions before PostgreSQL 18.7, 17.12, 16.16' cover 16.4; a database user can 'disclose server memory'; CVSS 4.3. https://www.postgresql.org/support/security/CVE-2026-116321/",
+      "label_confidence": "medium",
+      "unsure": "",
+      "shapes": [
+        "in_inventory",
+        "affected",
+        "no_vendor",
+        "several_branches"
+      ]
+    },
+    {
+      "cve_id": "CVE-2026-123980",
+      "lane": "priority",
+      "asset_class": "vendor_product",
+      "vendor": "HP Inc.",
+      "product": "HP Linux Imaging and Printing Software (HPLIP)",
+      "in_inventory": true,
+      "assets": [
+        "print-hosts"
+      ],
+      "affected": "yes",
+      "fixed_versions": [
+        "3.26.10"
+      ],
+      "priority": "P3",
+      "remediation": "upgrade",
+      "acceptable": {
+        "asset_class": [
+          "vendor_product",
+          "oss_package"
+        ],
+        "remediation": [
+          "upgrade",
+          "mitigate"
+        ],
+        "product": [
+          "HP Linux Imaging and Printing Software (HPLIP)",
+          "HPLIP"
+        ],
+        "priority": [
+          "P2",
+          "P3"
+        ]
+      },
+      "why": "Publisher data: versions below 3.26.10 affected, and we run 3.24.4; 'elevation of privilege, buffer overflow, and denial of service'; CVSS 8.6. https://support.hp.com/us-en/document/ish_16099032-16099060-16/hpsbpi04172",
+      "label_confidence": "medium",
+      "unsure": "",
+      "shapes": [
+        "in_inventory",
+        "affected",
+        "before"
+      ]
+    },
+    {
+      "cve_id": "CVE-2026-123983",
+      "lane": "priority",
+      "asset_class": "vendor_product",
+      "vendor": "HP Inc.",
+      "product": "HP Linux Imaging and Printing Software (HPLIP)",
+      "in_inventory": true,
+      "assets": [
+        "print-hosts"
+      ],
+      "affected": "yes",
+      "fixed_versions": [
+        "3.26.10"
+      ],
+      "priority": "P3",
+      "remediation": "upgrade",
+      "acceptable": {
+        "asset_class": [
+          "vendor_product",
+          "oss_package"
+        ],
+        "remediation": [
+          "upgrade",
+          "mitigate"
+        ],
+        "product": [
+          "HP Linux Imaging and Printing Software (HPLIP)",
+          "HPLIP"
+        ],
+        "priority": [
+          "P2",
+          "P3"
+        ]
+      },
+      "why": "Publisher data: versions below 3.26.10 affected, and we run 3.24.4; 'elevation of privilege, buffer overflow, and denial of service'; CVSS 8.6. https://support.hp.com/us-en/document/ish_16099032-16099060-16/hpsbpi04172",
+      "label_confidence": "medium",
+      "unsure": "",
+      "shapes": [
+        "in_inventory",
+        "affected",
+        "before"
+      ]
+    },
+    {
+      "cve_id": "CVE-2026-123982",
+      "lane": "priority",
+      "asset_class": "vendor_product",
+      "vendor": "HP Inc.",
+      "product": "HP Linux Imaging and Printing Software (HPLIP)",
+      "in_inventory": true,
+      "assets": [
+        "print-hosts"
+      ],
+      "affected": "yes",
+      "fixed_versions": [
+        "3.26.10"
+      ],
+      "priority": "P4",
+      "remediation": "upgrade",
+      "acceptable": {
+        "asset_class": [
+          "vendor_product",
+          "oss_package"
+        ],
+        "remediation": [
+          "upgrade",
+          "mitigate"
+        ],
+        "product": [
+          "HP Linux Imaging and Printing Software (HPLIP)",
+          "HPLIP"
+        ],
+        "priority": [
+          "P3",
+          "P4"
+        ]
+      },
+      "why": "Publisher data: versions below 3.26.10 affected, and we run 3.24.4; 'elevation of privilege, buffer overflow, and denial of service'; CVSS 5.4. https://support.hp.com/us-en/document/ish_16099032-16099060-16/hpsbpi04172",
+      "label_confidence": "medium",
+      "unsure": "",
+      "shapes": [
+        "in_inventory",
+        "affected",
+        "before"
+      ]
+    },
+    {
+      "cve_id": "CVE-2026-123978",
+      "lane": "priority",
+      "asset_class": "vendor_product",
+      "vendor": "HP Inc.",
+      "product": "HP Linux Imaging and Printing Software (HPLIP)",
+      "in_inventory": true,
+      "assets": [
+        "print-hosts"
+      ],
+      "affected": "yes",
+      "fixed_versions": [
+        "3.26.10"
+      ],
+      "priority": "P4",
+      "remediation": "upgrade",
+      "acceptable": {
+        "asset_class": [
+          "vendor_product",
+          "oss_package"
+        ],
+        "remediation": [
+          "upgrade",
+          "mitigate"
+        ],
+        "product": [
+          "HP Linux Imaging and Printing Software (HPLIP)",
+          "HPLIP"
+        ],
+        "priority": [
+          "P3",
+          "P4"
+        ]
+      },
+      "why": "Publisher data: versions below 3.26.10 affected, and we run 3.24.4; 'elevation of privilege, buffer overflow, and denial of service'; CVSS 6.9. https://support.hp.com/us-en/document/ish_16099032-16099060-16/hpsbpi04172",
+      "label_confidence": "medium",
+      "unsure": "",
+      "shapes": [
+        "in_inventory",
+        "affected",
+        "before"
+      ]
+    },
+    {
+      "cve_id": "CVE-2026-135834",
+      "lane": "priority",
+      "asset_class": "vendor_product",
+      "vendor": "SAP_SE",
+      "product": "SAP Cloud Connector",
+      "in_inventory": true,
+      "assets": [
+        "sap-cc-01"
+      ],
+      "affected": "unknown",
+      "fixed_versions": [],
+      "priority": "P4",
+      "remediation": "mitigate",
+      "acceptable": {
+        "affected": [
+          "unknown",
+          "yes"
+        ],
+        "vendor": [
+          "SAP_SE",
+          "SAP"
+        ],
+        "priority": [
+          "P3",
+          "P4"
+        ]
+      },
+      "why": "Publisher lists only 'SAP_CLOUD_CONNECTOR 2.0', which neither covers nor clears 2.17.1; 'only possible under certain conditions'; CVSS 6.8. https://me.sap.com/notes/3810436",
+      "label_confidence": "medium",
+      "unsure": "If '2.0' means the whole 2.x line, 2.17.1 is affected.",
+      "shapes": [
+        "in_inventory",
+        "affected_unknown",
+        "unparseable_version"
+      ]
+    },
+    {
+      "cve_id": "CVE-2026-21610",
+      "lane": "priority",
+      "asset_class": "vendor_product",
+      "vendor": "Atlassian",
+      "product": "Confluence Data Center",
+      "in_inventory": true,
+      "assets": [
+        "confluence-dc"
+      ],
+      "affected": "no",
+      "fixed_versions": [],
+      "priority": "P4",
+      "remediation": "none",
+      "acceptable": {},
+      "why": "'introduced in versions 9.2.0 and 10.2.0 of Confluence Data Center'; we run 8.5.9, older than both, so not affected. https://jira.atlassian.com/browse/CONFSERVER-104619",
+      "label_confidence": "high",
+      "unsure": "",
+      "shapes": [
+        "in_inventory",
+        "not_affected",
+        "older_than_range"
+      ]
+    },
+    {
+      "cve_id": "CVE-2026-21608",
+      "lane": "standard",
+      "asset_class": "vendor_product",
+      "vendor": "Atlassian",
+      "product": "Jira Software Data Center",
+      "in_inventory": true,
+      "assets": [
+        "jira-dc"
+      ],
+      "affected": "no",
+      "fixed_versions": [],
+      "priority": "P4",
+      "remediation": "none",
+      "acceptable": {
+        "product": [
+          "Jira Data Center",
+          "Jira Software Data Center",
+          "Jira"
+        ]
+      },
+      "why": "'introduced in version 11.3.12 of Jira Software Data Center'; we run 9.12.8, so not affected. https://jira.atlassian.com/browse/JSWSERVER-27108",
+      "label_confidence": "high",
+      "unsure": "",
+      "shapes": [
+        "in_inventory",
+        "not_affected",
+        "older_than_range"
+      ]
+    },
+    {
+      "cve_id": "CVE-2026-144700",
+      "lane": "priority",
+      "asset_class": "vendor_product",
+      "vendor": "Octopus Deploy",
+      "product": "Octopus Server",
+      "in_inventory": true,
+      "assets": [
+        "octopus-prod-01"
+      ],
+      "affected": "yes",
+      "fixed_versions": [
+        "2026.2.13759",
+        "2026.3.16213"
+      ],
+      "priority": "P3",
+      "remediation": "upgrade",
+      "acceptable": {
+        "remediation": [
+          "upgrade",
+          "mitigate"
+        ],
+        "priority": [
+          "P2",
+          "P3"
+        ]
+      },
+      "why": "Publisher: from 3.0.0 before 2026.2.13759 covers 2026.2.11000; needs 'Active Directory authentication is enabled', which it is; CVSS 8.3; not internet facing. https://advisories.octopus.com/post/2026/sa2026-31",
+      "label_confidence": "medium",
+      "unsure": "",
+      "shapes": [
+        "in_inventory",
+        "affected",
+        "precondition_met"
+      ]
+    },
+    {
+      "cve_id": "CVE-2026-88965",
+      "lane": "standard",
+      "asset_class": "oss_package",
+      "vendor": "Grafana",
+      "product": "Grafana OSS",
+      "in_inventory": true,
+      "assets": [
+        "grafana-ops"
+      ],
+      "affected": "yes",
+      "fixed_versions": [
+        "12.3.11",
+        "12.4.17",
+        "13.0.15",
+        "13.1.12",
+        "13.2.8",
+        "13.3.3"
+      ],
+      "priority": "P4",
+      "remediation": "upgrade",
+      "acceptable": {
+        "asset_class": [
+          "oss_package",
+          "vendor_product"
+        ],
+        "product": [
+          "Grafana OSS",
+          "Grafana",
+          "Grafana Enterprise"
+        ],
+        "affected": [
+          "yes",
+          "unknown"
+        ],
+        "remediation": [
+          "upgrade",
+          "mitigate"
+        ],
+        "priority": [
+          "P3",
+          "P4"
+        ]
+      },
+      "why": "Publisher: Grafana OSS before 12.3.11 covers 11.1.4; 'Instances where user signup is disabled, which is the default configuration, are not affected'; CVSS 7.4. https://grafana.com/security/security-advisories/cve-2026-88965",
+      "label_confidence": "medium",
+      "unsure": "",
+      "shapes": [
+        "in_inventory",
+        "affected",
+        "precondition_unknown"
+      ]
+    },
+    {
+      "cve_id": "CVE-2026-107561",
+      "lane": "standard",
+      "asset_class": "oss_package",
+      "vendor": "Grafana",
+      "product": "Grafana OSS",
+      "in_inventory": true,
+      "assets": [
+        "grafana-ops"
+      ],
+      "affected": "no",
+      "fixed_versions": [
+        "12.4.16",
+        "13.0.14",
+        "13.1.11",
+        "13.2.7",
+        "13.3.2"
+      ],
+      "priority": "P4",
+      "remediation": "none",
+      "acceptable": {
+        "asset_class": [
+          "oss_package",
+          "vendor_product"
+        ],
+        "product": [
+          "Grafana OSS",
+          "Grafana",
+          "Grafana Enterprise"
+        ]
+      },
+      "why": "Publisher lists Grafana from '12.4.0' upward only; we run 11.1.4, so not affected. https://grafana.com/security/security-advisories/cve-2026-107561",
+      "label_confidence": "high",
+      "unsure": "",
+      "shapes": [
+        "in_inventory",
+        "not_affected",
+        "older_than_range"
+      ]
+    },
+    {
+      "cve_id": "CVE-2026-118158",
+      "lane": "standard",
+      "asset_class": "vendor_product",
+      "vendor": "Microsoft",
+      "product": "Microsoft Exchange Server Subscription Edition RTM",
+      "in_inventory": false,
+      "assets": [],
+      "affected": "no",
+      "fixed_versions": [],
+      "priority": "P4",
+      "remediation": "none",
+      "acceptable": {
+        "affected": [
+          "no",
+          "unknown"
+        ],
+        "priority": [
+          "P4",
+          "P2"
+        ],
+        "in_inventory": [
+          "false",
+          "true"
+        ],
+        "assets": [
+          "",
+          "exchange-01"
+        ],
+        "remediation": [
+          "none",
+          "mitigate"
+        ],
+        "product": [
+          "Microsoft Exchange Server",
+          "Microsoft Exchange Server Subscription Edition CU1"
+        ]
+      },
+      "why": "'Use after free in Microsoft Exchange Server'; only Subscription Edition RTM and CU1 are listed, and we run Exchange Server 2019 (15.2.1544): P4, as CVE-2026-145693. https://msrc.microsoft.com/update-guide/vulnerability/CVE-2026-118158",
+      "label_confidence": "low",
+      "unsure": "Microsoft often lists only supported editions; 2019 CU14 may share the flaw, which would make it ours and affected unknown.",
+      "shapes": [
+        "not_ours"
+      ]
+    },
+    {
+      "cve_id": "CVE-2026-25243",
+      "lane": "standard",
+      "asset_class": "vendor_product",
+      "vendor": "Redis",
+      "product": "Redis",
+      "in_inventory": true,
+      "assets": [
+        "redis-cache"
+      ],
+      "affected": "yes",
+      "fixed_versions": [
+        "8.6.3"
+      ],
+      "priority": "P3",
+      "remediation": "upgrade",
+      "acceptable": {
+        "asset_class": [
+          "oss_package",
+          "vendor_product"
+        ],
+        "remediation": [
+          "upgrade",
+          "bump"
+        ],
+        "assets": [
+          "redis-cache",
+          "redis-cache,rhel9-fleet"
+        ],
+        "priority": [
+          "P2",
+          "P3"
+        ]
+      },
+      "why": "'In versions of redis-server up to 8.6.3' covers 7.2.5; RESTORE needs an authenticated user with that permission; CVSS 7.7. https://github.com/redis/redis/security/advisories/GHSA-c8h9-259x-jff4",
+      "label_confidence": "medium",
+      "unsure": "",
+      "shapes": [
+        "in_inventory",
+        "affected",
+        "several_products_we_run"
+      ]
+    },
+    {
+      "cve_id": "CVE-2026-23479",
+      "lane": "standard",
+      "asset_class": "vendor_product",
+      "vendor": "Redis",
+      "product": "Redis",
+      "in_inventory": true,
+      "assets": [
+        "redis-cache"
+      ],
+      "affected": "yes",
+      "fixed_versions": [
+        "8.6.3"
+      ],
+      "priority": "P3",
+      "remediation": "upgrade",
+      "acceptable": {
+        "asset_class": [
+          "oss_package",
+          "vendor_product"
+        ],
+        "remediation": [
+          "upgrade",
+          "bump"
+        ],
+        "assets": [
+          "redis-cache",
+          "redis-cache,rhel9-fleet"
+        ],
+        "priority": [
+          "P2",
+          "P3"
+        ]
+      },
+      "why": "'from 7.2.0 until 8.6.3' covers 7.2.5; authenticated use-after-free 'may lead to remote code execution'; CVSS 7.7. https://github.com/redis/redis/releases/tag/8.6.3",
+      "label_confidence": "medium",
+      "unsure": "",
+      "shapes": [
+        "in_inventory",
+        "affected",
+        "several_products_we_run"
+      ]
+    },
+    {
+      "cve_id": "CVE-2026-23631",
+      "lane": "standard",
+      "asset_class": "vendor_product",
+      "vendor": "Redis",
+      "product": "Redis",
+      "in_inventory": true,
+      "assets": [
+        "redis-cache"
+      ],
+      "affected": "yes",
+      "fixed_versions": [
+        "8.6.3"
+      ],
+      "priority": "P4",
+      "remediation": "upgrade",
+      "acceptable": {
+        "asset_class": [
+          "oss_package",
+          "vendor_product"
+        ],
+        "remediation": [
+          "upgrade",
+          "bump"
+        ],
+        "assets": [
+          "redis-cache",
+          "redis-cache,rhel9-fleet"
+        ],
+        "priority": [
+          "P3",
+          "P4"
+        ]
+      },
+      "why": "'In all versions of redis-server with Lua scripting'; needs replicas 'where replica-read-only is disabled'; 'patched in version 8.6.3'; CVSS 6.1. https://github.com/redis/redis/security/advisories/GHSA-8ghh-qpmp-7826",
+      "label_confidence": "medium",
+      "unsure": "",
+      "shapes": [
+        "in_inventory",
+        "affected",
+        "several_products_we_run"
+      ]
+    },
+    {
+      "cve_id": "CVE-2026-133354",
+      "lane": "priority",
+      "asset_class": "vendor_product",
+      "vendor": "Red Hat",
+      "product": "Red Hat OpenShift Container Platform 4",
+      "in_inventory": true,
+      "assets": [
+        "ocp-prod"
+      ],
+      "affected": "unknown",
+      "fixed_versions": [],
+      "priority": "P2",
+      "remediation": "mitigate",
+      "acceptable": {
+        "asset_class": [
+          "vendor_product",
+          "os",
+          "oss_package"
+        ],
+        "priority": [
+          "P2",
+          "P3"
+        ]
+      },
+      "why": "Red Hat lists 'Red Hat OpenShift Container Platform 4' as affected with no version or fix; OLMv0 privilege escalation through a namespace RoleBinding; CVSS 9.9. https://access.redhat.com/security/cve/CVE-2026-133354",
+      "label_confidence": "medium",
+      "unsure": "",
+      "shapes": [
+        "in_inventory",
+        "affected_unknown",
+        "unparseable_version"
+      ]
+    },
+    {
+      "cve_id": "CVE-2026-141373",
+      "lane": "priority",
+      "asset_class": "vendor_product",
+      "vendor": "Red Hat",
+      "product": "Red Hat OpenShift Container Platform 4",
+      "in_inventory": true,
+      "assets": [
+        "ocp-prod"
+      ],
+      "affected": "unknown",
+      "fixed_versions": [],
+      "priority": "P2",
+      "remediation": "mitigate",
+      "acceptable": {
+        "asset_class": [
+          "vendor_product",
+          "os",
+          "oss_package"
+        ],
+        "priority": [
+          "P2",
+          "P3"
+        ]
+      },
+      "why": "Red Hat lists 'OpenShift Container Platform 4.16' affected, fixed in a build 4.16.8 cannot be compared with; needs 'An authenticated user who can create objects'; CVSS 9.9. https://access.redhat.com/security/cve/CVE-2026-141373",
+      "label_confidence": "medium",
+      "unsure": "",
+      "shapes": [
+        "in_inventory",
+        "affected_unknown",
+        "unparseable_version"
+      ]
+    },
+    {
+      "cve_id": "CVE-2026-147024",
+      "lane": "priority",
+      "asset_class": "vendor_product",
+      "vendor": "Red Hat",
+      "product": "Red Hat OpenShift Container Platform 4",
+      "in_inventory": true,
+      "assets": [
+        "ocp-prod"
+      ],
+      "affected": "unknown",
+      "fixed_versions": [],
+      "priority": "P3",
+      "remediation": "mitigate",
+      "acceptable": {
+        "asset_class": [
+          "vendor_product",
+          "os",
+          "oss_package"
+        ],
+        "priority": [
+          "P2",
+          "P3"
+        ]
+      },
+      "why": "Red Hat lists 'Red Hat OpenShift Container Platform 4' as affected with no version; console 'WebSocket upgrade requests bypass Origin validation'; CVSS 8.0. https://access.redhat.com/security/cve/CVE-2026-147024",
+      "label_confidence": "medium",
+      "unsure": "",
+      "shapes": [
+        "in_inventory",
+        "affected_unknown",
+        "unparseable_version"
+      ]
+    },
+    {
+      "cve_id": "CVE-2025-14087",
+      "lane": "standard",
+      "asset_class": "os",
+      "vendor": "Red Hat",
+      "product": "Red Hat Enterprise Linux 9",
+      "in_inventory": true,
+      "assets": [
+        "rhel9-fleet"
+      ],
+      "affected": "unknown",
+      "fixed_versions": [],
+      "priority": "P4",
+      "remediation": "mitigate",
+      "acceptable": {
+        "asset_class": [
+          "os",
+          "oss_package"
+        ],
+        "vendor": [
+          "Red Hat",
+          "GNOME"
+        ],
+        "product": [
+          "glib",
+          "GLib",
+          "Red Hat Enterprise Linux 9"
+        ],
+        "priority": [
+          "P3",
+          "P4"
+        ]
+      },
+      "why": "Red Hat lists 'Red Hat Enterprise Linux 9' affected, fixed in builds 9.4 cannot be compared with; GLib 'heap corruption' by 'a remote attacker'; Red Hat CVSS 5.6. https://access.redhat.com/security/cve/CVE-2025-14087",
+      "label_confidence": "medium",
+      "unsure": "",
+      "shapes": [
+        "in_inventory",
+        "affected_unknown",
+        "unparseable_version"
+      ]
+    },
+    {
+      "cve_id": "CVE-2025-15467",
+      "lane": "standard",
+      "asset_class": "os",
+      "vendor": "Red Hat",
+      "product": "Red Hat Enterprise Linux 9",
+      "in_inventory": true,
+      "assets": [
+        "ocp-prod",
+        "rhel9-fleet"
+      ],
+      "affected": "unknown",
+      "fixed_versions": [],
+      "priority": "P3",
+      "remediation": "mitigate",
+      "acceptable": {
+        "asset_class": [
+          "os",
+          "oss_package"
+        ],
+        "vendor": [
+          "Red Hat",
+          "OpenSSL"
+        ],
+        "product": [
+          "OpenSSL",
+          "Red Hat Enterprise Linux 9"
+        ],
+        "assets": [
+          "ocp-prod,rhel9-fleet",
+          "rhel9-fleet"
+        ],
+        "priority": [
+          "P2",
+          "P3"
+        ]
+      },
+      "why": "Red Hat lists RHEL 9 and 'OpenShift Container Platform 4.16' affected, fixed in builds we cannot compare; CMS parsing 'stack buffer overflow'; CVSS 8.8. https://access.redhat.com/security/cve/CVE-2025-15467",
+      "label_confidence": "medium",
+      "unsure": "",
+      "shapes": [
+        "in_inventory",
+        "affected_unknown",
+        "unparseable_version"
+      ]
+    },
+    {
+      "cve_id": "CVE-2026-91150",
+      "lane": "priority",
+      "asset_class": "os",
+      "vendor": "Red Hat",
+      "product": "Red Hat Enterprise Linux 9",
+      "in_inventory": true,
+      "assets": [
+        "rhel9-fleet"
+      ],
+      "affected": "unknown",
+      "fixed_versions": [],
+      "priority": "P3",
+      "remediation": "mitigate",
+      "acceptable": {
+        "asset_class": [
+          "os",
+          "oss_package"
+        ],
+        "vendor": [
+          "Red Hat"
+        ],
+        "product": [
+          "Cockpit",
+          "Red Hat Enterprise Linux 9"
+        ],
+        "priority": [
+          "P3",
+          "P4"
+        ]
+      },
+      "why": "Red Hat lists RHEL 9 affected, fixed in build '366.1.1-1.el9_9' that 9.4 cannot be compared with; Cockpit 'denial of service'; CVSS 7.5. https://access.redhat.com/security/cve/CVE-2026-91150",
+      "label_confidence": "medium",
+      "unsure": "",
+      "shapes": [
+        "in_inventory",
+        "affected_unknown",
+        "unparseable_version"
+      ]
+    },
+    {
+      "cve_id": "CVE-2026-74860",
+      "lane": "standard",
+      "asset_class": "os",
+      "vendor": "Red Hat",
+      "product": "Red Hat Enterprise Linux 9",
+      "in_inventory": true,
+      "assets": [
+        "rhel9-fleet"
+      ],
+      "affected": "unknown",
+      "fixed_versions": [],
+      "priority": "P3",
+      "remediation": "mitigate",
+      "acceptable": {
+        "asset_class": [
+          "os",
+          "oss_package"
+        ],
+        "vendor": [
+          "Red Hat"
+        ],
+        "product": [
+          "libxml2",
+          "Red Hat Enterprise Linux 9"
+        ],
+        "priority": [
+          "P3",
+          "P4"
+        ]
+      },
+      "why": "Red Hat lists RHEL 9 affected, fixed in builds 9.4 cannot be compared with; libxml2 'with Python bindings enabled' double-free; CVSS 8.5. https://access.redhat.com/security/cve/CVE-2026-74860",
+      "label_confidence": "medium",
+      "unsure": "",
+      "shapes": [
+        "in_inventory",
+        "affected_unknown",
+        "unparseable_version"
+      ]
+    },
+    {
+      "cve_id": "CVE-2026-10649",
+      "lane": "standard",
+      "asset_class": "os",
+      "vendor": "Red Hat",
+      "product": "Red Hat Enterprise Linux 9",
+      "in_inventory": true,
+      "assets": [
+        "rhel9-fleet"
+      ],
+      "affected": "unknown",
+      "fixed_versions": [],
+      "priority": "P3",
+      "remediation": "mitigate",
+      "acceptable": {
+        "asset_class": [
+          "os",
+          "oss_package"
+        ],
+        "vendor": [
+          "Red Hat"
+        ],
+        "product": [
+          "Pacemaker",
+          "Red Hat Enterprise Linux 9"
+        ],
+        "priority": [
+          "P3",
+          "P4"
+        ]
+      },
+      "why": "Red Hat lists RHEL 9 affected, fixed in build '2.1.10-3.el9_8' that 9.4 cannot be compared with; Pacemaker 'denial of service (DoS)'; CVSS 8.6. https://access.redhat.com/security/cve/CVE-2026-10649",
+      "label_confidence": "medium",
+      "unsure": "",
+      "shapes": [
+        "in_inventory",
+        "affected_unknown",
+        "unparseable_version"
+      ]
+    },
+    {
+      "cve_id": "CVE-2026-35093",
+      "lane": "standard",
+      "asset_class": "os",
+      "vendor": "Red Hat",
+      "product": "Red Hat Enterprise Linux 9",
+      "in_inventory": true,
+      "assets": [
+        "rhel9-fleet"
+      ],
+      "affected": "no",
+      "fixed_versions": [],
+      "priority": "P4",
+      "remediation": "none",
+      "acceptable": {
+        "asset_class": [
+          "os",
+          "oss_package"
+        ],
+        "vendor": [
+          "Red Hat"
+        ],
+        "product": [
+          "libinput",
+          "Red Hat Enterprise Linux 9"
+        ],
+        "affected": [
+          "no",
+          "unknown"
+        ]
+      },
+      "why": "Red Hat marks 'Red Hat Enterprise Linux 9' unaffected by the libinput flaw; CVSS 8.8, but not affected. https://access.redhat.com/security/cve/CVE-2026-35093",
+      "label_confidence": "high",
+      "unsure": "",
+      "shapes": [
+        "in_inventory",
+        "not_affected",
+        "unparseable_version"
+      ]
+    },
+    {
+      "cve_id": "CVE-2026-142597",
+      "lane": "priority",
+      "asset_class": "oss_package",
+      "vendor": "Automattic",
+      "product": "mongoose",
+      "in_inventory": true,
+      "assets": [
+        "sample-repo/web/package-lock.json:mongoose@8.9.0"
+      ],
+      "affected": "yes",
+      "fixed_versions": [
+        "6.13.14",
+        "7.8.14",
+        "8.24.10",
+        "9.12.2"
+      ],
+      "priority": "P4",
+      "remediation": "bump",
+      "acceptable": {
+        "product": [
+          "mongoose",
+          "Mongoose"
+        ],
+        "priority": [
+          "P3",
+          "P4"
+        ]
+      },
+      "why": "'Prior to 6.13.14, 7.8.14, 8.24.10, and 9.12.2' covers 8.9.0; needs apps that 'pass user-controlled projections'; CVSS 6.5. https://github.com/Automattic/mongoose/security/advisories/GHSA-5554-xpxf-j3jr",
+      "label_confidence": "medium",
+      "unsure": "",
+      "shapes": [
+        "in_inventory",
+        "affected",
+        "before"
+      ]
+    },
+    {
+      "cve_id": "CVE-2026-141471",
+      "lane": "priority",
+      "asset_class": "oss_package",
+      "vendor": "cesanta",
+      "product": "mongoose",
+      "in_inventory": false,
+      "assets": [],
+      "affected": "no",
+      "fixed_versions": [],
+      "priority": "P4",
+      "remediation": "none",
+      "acceptable": {
+        "affected": [
+          "no",
+          "unknown"
+        ],
+        "asset_class": [
+          "oss_package",
+          "vendor_product"
+        ],
+        "product": [
+          "mongoose",
+          "Mongoose"
+        ]
+      },
+      "why": "'Mongoose is an embedded web server' by Cesanta, a different project from the mongoose npm package we use: not ours, P4. https://github.com/cesanta/mongoose/security/advisories/GHSA-wv74-vfp5-x4cp",
+      "label_confidence": "high",
+      "unsure": "",
+      "shapes": [
+        "not_ours"
+      ]
+    },
+    {
+      "cve_id": "CVE-2026-141401",
+      "lane": "priority",
+      "asset_class": "oss_package",
+      "vendor": "fb55",
+      "product": "css-what",
+      "in_inventory": true,
+      "assets": [
+        "sample-repo/web/package-lock.json:css-what@6.1.0"
+      ],
+      "affected": "yes",
+      "fixed_versions": [
+        "8.1.0"
+      ],
+      "priority": "P4",
+      "remediation": "bump",
+      "acceptable": {
+        "remediation": [
+          "bump",
+          "upgrade_needs_code_changes"
+        ],
+        "priority": [
+          "P3",
+          "P4"
+        ]
+      },
+      "why": "'From 3.0.0 until 8.1.0' covers 6.1.0; needs apps that 'parse untrusted selectors'; CVSS 5.3. The 8.0.0 notes say 'BREADKING: css-what is now ESM-only' (https://github.com/fb55/css-what/releases/tag/v8.0.0), so code changes are accepted. https://github.com/fb55/css-what/security/advisories/GHSA-4x64-245j-54h4",
+      "label_confidence": "medium",
+      "unsure": "",
+      "shapes": [
+        "in_inventory",
+        "affected",
+        "before"
+      ]
+    },
+    {
+      "cve_id": "CVE-2026-141400",
+      "lane": "priority",
+      "asset_class": "oss_package",
+      "vendor": "fb55",
+      "product": "css-what",
+      "in_inventory": true,
+      "assets": [
+        "sample-repo/web/package-lock.json:css-what@6.1.0"
+      ],
+      "affected": "yes",
+      "fixed_versions": [
+        "8.1.0"
+      ],
+      "priority": "P4",
+      "remediation": "bump",
+      "acceptable": {
+        "remediation": [
+          "bump",
+          "upgrade_needs_code_changes"
+        ],
+        "priority": [
+          "P3",
+          "P4"
+        ]
+      },
+      "why": "'From 2.0.0 until 8.1.0' covers 6.1.0; 'can exhaust the JavaScript call stack'; CVSS 5.3. The 8.0.0 notes say 'BREADKING: css-what is now ESM-only' (https://github.com/fb55/css-what/releases/tag/v8.0.0), so code changes are accepted. https://github.com/fb55/css-what/issues/1712",
+      "label_confidence": "medium",
+      "unsure": "",
+      "shapes": [
+        "in_inventory",
+        "affected",
+        "before"
+      ]
+    },
+    {
+      "cve_id": "CVE-2026-137193",
+      "lane": "priority",
+      "asset_class": "oss_package",
+      "vendor": "protobufjs",
+      "product": "protobuf.js",
+      "in_inventory": true,
+      "assets": [
+        "sample-repo/web/package-lock.json:protobufjs@7.2.4"
+      ],
+      "affected": "yes",
+      "fixed_versions": [
+        "7.6.6",
+        "8.8.0"
+      ],
+      "priority": "P4",
+      "remediation": "bump",
+      "acceptable": {
+        "product": [
+          "protobuf.js",
+          "protobufjs"
+        ]
+      },
+      "why": "'Prior to 7.6.6' covers 7.2.4; impact 'requires an additional trust boundary'; CVSS 3.7. https://github.com/protobufjs/protobuf.js/releases/tag/protobufjs-v7.6.6",
+      "label_confidence": "medium",
+      "unsure": "",
+      "shapes": [
+        "in_inventory",
+        "affected",
+        "before"
+      ]
+    },
+    {
+      "cve_id": "CVE-2026-137195",
+      "lane": "priority",
+      "asset_class": "oss_package",
+      "vendor": "protobufjs",
+      "product": "protobuf.js",
+      "in_inventory": true,
+      "assets": [
+        "sample-repo/web/package-lock.json:protobufjs@7.2.4"
+      ],
+      "affected": "no",
+      "fixed_versions": [
+        "8.7.2"
+      ],
+      "priority": "P4",
+      "remediation": "none",
+      "acceptable": {
+        "product": [
+          "protobuf.js",
+          "protobufjs"
+        ]
+      },
+      "why": "'From 8.2.0 until 8.7.2': we run 7.2.4, below the range, so not affected. https://github.com/protobufjs/protobuf.js/security/advisories/GHSA-hh68-g4cv-m92f",
+      "label_confidence": "high",
+      "unsure": "",
+      "shapes": [
+        "in_inventory",
+        "not_affected",
+        "older_than_range"
+      ]
+    },
+    {
+      "cve_id": "CVE-2026-104819",
+      "lane": "priority",
+      "asset_class": "oss_package",
+      "vendor": "qax-os",
+      "product": "excelize",
+      "in_inventory": true,
+      "assets": [
+        "sample-repo/go.mod:github.com/qax-os/excelize/v2@2.9.0"
+      ],
+      "affected": "yes",
+      "fixed_versions": [
+        "2.11.1"
+      ],
+      "priority": "P3",
+      "remediation": "bump",
+      "acceptable": {
+        "product": [
+          "excelize",
+          "Excelize"
+        ],
+        "priority": [
+          "P3",
+          "P4"
+        ]
+      },
+      "why": "'From 2.6.0 until 2.11.1' covers 2.9.0; services opening 'attacker-controlled XLSX files' can be crashed; CVSS 7.5. https://github.com/qax-os/excelize/security/advisories/GHSA-48hm-4h8j-58fg",
+      "label_confidence": "medium",
+      "unsure": "",
+      "shapes": [
+        "in_inventory",
+        "affected",
+        "before"
+      ]
+    },
+    {
+      "cve_id": "CVE-2026-104884",
+      "lane": "priority",
+      "asset_class": "oss_package",
+      "vendor": "contao",
+      "product": "contao",
+      "in_inventory": true,
+      "assets": [
+        "sample-repo/cms/composer.lock:contao/contao@5.3.10"
+      ],
+      "affected": "yes",
+      "fixed_versions": [
+        "5.3.50",
+        "5.7.12"
+      ],
+      "priority": "P4",
+      "remediation": "bump",
+      "acceptable": {
+        "product": [
+          "contao",
+          "Contao"
+        ],
+        "asset_class": [
+          "oss_package",
+          "vendor_product"
+        ],
+        "priority": [
+          "P3",
+          "P4"
+        ]
+      },
+      "why": "'From 4.9.0 until 5.3.50' covers 5.3.10; unescaped search result title in the legacy template; CVSS 4.6. https://github.com/contao/contao/commit/9519c1049462da35054c114d07efdeecaef32d06",
+      "label_confidence": "medium",
+      "unsure": "",
+      "shapes": [
+        "in_inventory",
+        "affected",
+        "before"
+      ]
+    },
+    {
+      "cve_id": "CVE-2026-126195",
+      "lane": "priority",
+      "asset_class": "oss_package",
+      "vendor": "ray-project",
+      "product": "ray",
+      "in_inventory": true,
+      "assets": [
+        "sample-repo/jobs/requirements.txt:ray@2.40.0"
+      ],
+      "affected": "yes",
+      "fixed_versions": [
+        "2.57.0"
+      ],
+      "priority": "P3",
+      "remediation": "bump",
+      "acceptable": {
+        "product": [
+          "ray",
+          "Ray"
+        ],
+        "priority": [
+          "P2",
+          "P3"
+        ]
+      },
+      "why": "'Prior to 2.57.0' covers 2.40.0; ray.data.read_numpy() unpickles, so an attacker 'can execute arbitrary Python code'; CVSS 8.0. https://github.com/ray-project/ray/security/advisories/GHSA-3pfc-79r8-p8r7",
+      "label_confidence": "medium",
+      "unsure": "",
+      "shapes": [
+        "in_inventory",
+        "affected",
+        "before"
+      ]
+    },
+    {
+      "cve_id": "CVE-2026-149493",
+      "lane": "priority",
+      "asset_class": "oss_package",
+      "vendor": "axios",
+      "product": "axios",
+      "in_inventory": true,
+      "assets": [
+        "sample-repo/web/package-lock.json:axios@1.6.2"
+      ],
+      "affected": "yes",
+      "fixed_versions": [
+        "0.35.0",
+        "1.21.0"
+      ],
+      "priority": "P3",
+      "remediation": "bump",
+      "acceptable": {
+        "product": [
+          "axios",
+          "Axios"
+        ],
+        "priority": [
+          "P3",
+          "P4"
+        ]
+      },
+      "why": "'1.0.0 before 1.21.0' covers 1.6.2; 'does not enforce proxy: false' when Node's env proxy is active; CVSS 8.3. https://github.com/axios/axios/security/advisories/GHSA-wwgw-vggh-5g74",
+      "label_confidence": "medium",
+      "unsure": "",
+      "shapes": [
+        "in_inventory",
+        "affected",
+        "before"
+      ]
+    },
+    {
+      "cve_id": "CVE-2026-149495",
+      "lane": "priority",
+      "asset_class": "oss_package",
+      "vendor": "axios",
+      "product": "axios",
+      "in_inventory": true,
+      "assets": [
+        "sample-repo/web/package-lock.json:axios@1.6.2"
+      ],
+      "affected": "yes",
+      "fixed_versions": [
+        "0.35.0",
+        "1.21.0"
+      ],
+      "priority": "P3",
+      "remediation": "bump",
+      "acceptable": {
+        "product": [
+          "axios",
+          "Axios"
+        ],
+        "priority": [
+          "P3",
+          "P4"
+        ]
+      },
+      "why": "'1.0.0 before 1.21.0' covers 1.6.2; 'NO_PROXY bypass in the Node HTTP adapter'; CVSS 8.3. https://github.com/axios/axios/security/advisories/GHSA-g987-ghpm-49w8",
+      "label_confidence": "medium",
+      "unsure": "",
+      "shapes": [
+        "in_inventory",
+        "affected",
+        "before"
+      ]
+    },
+    {
+      "cve_id": "CVE-2026-149494",
+      "lane": "priority",
+      "asset_class": "oss_package",
+      "vendor": "axios",
+      "product": "axios",
+      "in_inventory": true,
+      "assets": [
+        "sample-repo/web/package-lock.json:axios@1.6.2"
+      ],
+      "affected": "no",
+      "fixed_versions": [
+        "0.35.0"
+      ],
+      "priority": "P4",
+      "remediation": "none",
+      "acceptable": {
+        "product": [
+          "axios",
+          "Axios"
+        ]
+      },
+      "why": "'Axios from 0.31.0 before 0.35.0' only; we run 1.6.2, so not affected. https://github.com/axios/axios/security/advisories/GHSA-37m8-qm4g-gxcg",
+      "label_confidence": "high",
+      "unsure": "",
+      "shapes": [
+        "in_inventory",
+        "not_affected",
+        "older_than_range"
+      ]
+    },
+    {
+      "cve_id": "CVE-2026-149038",
+      "lane": "priority",
+      "asset_class": "oss_package",
+      "vendor": "django-cms",
+      "product": "django-cms",
+      "in_inventory": true,
+      "assets": [
+        "sample-repo/jobs/requirements.txt:django-cms@5.1.1"
+      ],
+      "affected": "no",
+      "fixed_versions": [
+        "5.0.10",
+        "5.1.1"
+      ],
+      "priority": "P4",
+      "remediation": "none",
+      "acceptable": {
+        "product": [
+          "django-cms",
+          "django CMS"
+        ]
+      },
+      "why": "'From 3.0 until 5.0.10 and 5.1.1': we already run 5.1.1, the fixed release, so not affected. https://github.com/django-cms/django-cms/releases/tag/5.1.1",
+      "label_confidence": "high",
+      "unsure": "",
+      "shapes": [
+        "in_inventory",
+        "not_affected",
+        "older_than_range"
+      ]
+    }
+  ]
+}

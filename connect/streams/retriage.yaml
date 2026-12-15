@@ -1,6 +1,6 @@
-# Consume `kev.events` and look up the CVE in Postgres.
-# Continue only if it is already triaged with kev = false; everything else is dropped.
-# Refetch that CVE from NVD by ID, tag `reason: kev_added`, and write it to `cve.raw` so it takes the normal path.
+# Consume `kev.events` and look the CVE up in Postgres; act only when the stored triage predates the KEV add.
+# A stored row with kev = false: send the record it was triaged from back to `cve.priority` with `reason: kev_added`, on a backoff for one round (5 sends). No NVD call. The results sink sets the row's kev flag when the re-triaged result is stored.
+# No stored record (the lanes ignored the CVE, NVD had not published it, or the row predates stored inputs): fetch it from NVD into `cve.raw` on a backoff, for KEV_RECENT_DAYS after the add.
 
 input:
   redpanda:
@@ -13,35 +13,110 @@ pipeline:
     - try:
         # Level-triggered: the question is "is our stored result out of
         # date?", not "is this event new?", so replays and repeats are safe.
+        # KEV membership comes from CISA, not NVD, and the worker reads it
+        # from the kev table, so a stored record needs no NVD call. NVD is
+        # asked only for a record we do not have.
         - branch:
             processors:
               - sql_raw:
                   driver: postgres
                   dsn: ${CONNECT_DSN}
-                  query: SELECT 1 AS hit FROM triage WHERE cve_id = $1 AND kev = false
-                  args_mapping: root = [ this.cve_id ]
-            result_map: root.stale = this.length() > 0
+                  query: |
+                    SELECT
+                      (SELECT payload ->> 'input' FROM triage WHERE cve_id = $1 AND NOT kev) AS input,
+                      NULLIF($2, '')::date >= current_date - $3::int
+                        AND NOT EXISTS (SELECT 1 FROM triage WHERE cve_id = $1 AND (kev OR payload -> 'input' IS NOT NULL)) AS refetch
+                  args_mapping: root = [ this.cve_id, this.date_added.or(""), ${KEV_RECENT_DAYS:14} ]
+            result_map: |
+              root.input = this.index(0).input
+              root.refetch = this.index(0).refetch == true
         - mapping: |
-            root = if this.stale { this } else { deleted() }
-        - http:
-            url: ${NVD_URL:https://services.nvd.nist.gov/rest/json/cves/2.0}?cveId=${! this.cve_id }
-            verb: GET
-            headers:
-              User-Agent: ${HTTP_USER_AGENT:cve-triage/0.1}
-            rate_limit: nvd
-            timeout: 30s
-            retries: 4
-            backoff_on: [429, 503]
+            root = if this.input != null || this.refetch { this } else { deleted() }
+            meta route = if this.input != null { "rerun" } else { "refetch" }
+        # Claim one send: a row for the CVE that is due, or none. Both routes
+        # share the schedule. It is the user's choice: the first wait is 1 hour,
+        # each next one doubles, capped at 12 hours, and after the capped wait
+        # it starts again from 1 hour. 5 is the length of one round: 1, 2, 4, 8,
+        # then 16 capped to 12. A round is 27 h and 5 sends.
+        # NVD fetch: stops KEV_RECENT_DAYS (14) after the add, so 14 days
+        # (336 h) cost at most 64 calls per CVE, not 336; KEV dates are days,
+        # so the window can run into a 15th day (at most 69 calls, not 360).
+        # Rerun: one round, then it stops. Each send is a model run, and a
+        # rerun that failed 5 times over 15 h (sends at 0, 1, 3, 7, 15 h) is
+        # not a blip the next send fixes; `make drill-status` lists it and
+        # `make retriage-all` re-runs it once a person has fixed the cause.
+        # shortcut: kev_refetch rows are never deleted (one per such CVE,
+        # about 1.3 KEV adds a day at most), add a cleanup if that grows.
+        # The CVE is seen once per KEV poll, so half a poll interval
+        # is taken off each wait: the send lands on the poll nearest
+        # the target instead of slipping to the one after.
+        - branch:
+            processors:
+              - sql_raw:
+                  driver: postgres
+                  dsn: ${CONNECT_DSN}
+                  query: |
+                    INSERT INTO kev_refetch AS r (cve_id, attempts, next_at)
+                    VALUES ($1, 1, now() + interval '1 hour' - $2::interval / 2)
+                    ON CONFLICT (cve_id) DO UPDATE SET attempts = r.attempts + 1,
+                      next_at = now() + least(2 ^ (r.attempts % 5), 12) * interval '1 hour' - $2::interval / 2
+                    WHERE r.next_at <= now() AND (NOT $3 OR r.attempts < 5)
+                    RETURNING attempts
+                  args_mapping: root = [ this.cve_id, "${KEV_POLL_INTERVAL:1h}", @route == "rerun" ]
+            result_map: root.due = this.length() > 0
         - mapping: |
-            root = this.vulnerabilities.index(0).cve
-            root.reason = "kev_added"
-    # A failed lookup or fetch is dropped here; the next hourly KEV run
-    # raises the same event again.
-    - mapping: |
-        root = if errored() { deleted() }
+            root = if this.due { this } else { deleted() }
+        - switch:
+            - check: '@route == "rerun"'
+              processors:
+                # The stored EPSS score is sent as it was, not fetched again:
+                # with KEV set the rules fix the priority whatever EPSS says
+                # (Bounds in internal/triage/decide.go), so a fresh score would
+                # change only the signal stored and shown to the model.
+                - mapping: |
+                    root = this.input.parse_json()
+                    root.reason = "kev_added"
+                    root.signals.kev = true
+            - processors:
+                - http:
+                    url: ${NVD_URL:https://services.nvd.nist.gov/rest/json/cves/2.0}?cveId=${! this.cve_id }
+                    verb: GET
+                    headers:
+                      User-Agent: ${HTTP_USER_AGENT:cve-triage/0.1}
+                    rate_limit: nvd
+                    # rule: one CVE by id, as small an answer as ingest_nvd's count call, so the same 30 s; a failed fetch waits for its next send.
+                    timeout: 30s
+                    retries: 4
+                    backoff_on: [429, 503]
+                - mapping: |
+                    root = this.vulnerabilities.index(0).cve
+                    root.reason = "kev_added"
+    # A failed lookup or send is dropped here; the next hourly KEV run raises
+    # the same event again. A failed send has used its attempt and waits
+    # for the next one on the schedule.
+    - catch:
+        - log:
+            level: WARN
+            message: "re-triage of ${! meta(\"kafka_key\") } failed: ${! error() }"
+        - mapping: root = deleted()
 
 output:
-  redpanda:
-    seed_brokers: ["${REDPANDA_BROKERS:redpanda:9092}"]
-    topic: cve.raw
-    key: ${! this.id }
+  switch:
+    cases:
+      # No flag is written here: the sink sets the row's kev column from the
+      # result the worker stores (signals.kev). Until that result lands, the
+      # row stays kev = false and the record is sent again on the claim's
+      # schedule for one round (a duplicate the worker skips once a result is
+      # stored), so the flag can never say KEV while the stored priority was
+      # decided without it.
+      - check: '@route == "rerun"'
+        output:
+          redpanda:
+            seed_brokers: ["${REDPANDA_BROKERS:redpanda:9092}"]
+            topic: cve.priority
+            key: ${! this.id }
+      - output:
+          redpanda:
+            seed_brokers: ["${REDPANDA_BROKERS:redpanda:9092}"]
+            topic: cve.raw
+            key: ${! this.id }

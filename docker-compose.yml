@@ -230,6 +230,9 @@ services:
     # gemma4:e4b-it-q4_K_M-text, the default LLM_MODEL (built by model-pull from the same download, without the projector and
     # draft model) loads at 6.3 GB. On the five demo CVEs the cgroup still killed llama-server twice while it answered; the
     # workers' retries covered both, so nothing was dead-lettered, at 141 s per CVE (wall clock, both workers sharing the one server).
+    # Measured again on 14 December 2026: it loads at 6.5 GiB and, while answering, reaches the cap (cgroup memory.peak
+    # 7,516,196,864 B); the cgroup killed llama-server once before the first P1, the worker retried, nothing was dead-lettered.
+    # So the kills are expected at this cap, not chance; raising it needs more than the 11 GiB the README asks colima for.
     mem_limit: 7g
     restart: unless-stopped
     healthcheck:

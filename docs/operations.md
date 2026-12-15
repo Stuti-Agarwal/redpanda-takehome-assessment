@@ -75,7 +75,7 @@ Read the causes with `docker-compose exec redpanda rpk topic consume triage.dlq 
 
 ## Prometheus, as an override
 
-No Prometheus ships; this recipe runs one beside the stack with the shipped rules. No live Prometheus has evaluated the rules yet. `make e2e` checks that its drills move the metrics the rules read: `triage_breaker_open` reads 1 while the model is down, and the dead-letter counters rise in the poison drill. CI evaluates two rules, with promtool's unit tests on made-up series (`ops/alerts_test.yml`): `TriageLaneBacklog` (an empty lane at 0 does not fire, a record older than 86,400 s does) and `ConnectDown` (fires with no `up` series for Connect, not with `up` at 1). The other rules were evaluated by hand once against scraped values, not by Prometheus. Put two files beside `docker-compose.yml`:
+No Prometheus ships; this recipe runs one beside the stack with the shipped rules. On 14 December 2026 a live Prometheus (this recipe, v3.17.0, 19 rules loaded, 3 targets scraped) evaluated the rules beside the stack: `TriageModelDown` went to firing 62 s after the host's Ollama was stopped by `make drill-model-down`; the breaker had opened 2 s after the stop. `make e2e` checks that its drills move the metrics the rules read: `triage_breaker_open` reads 1 while the model is down, and the dead-letter counters rise in the poison drill. CI evaluates two rules, with promtool's unit tests on made-up series (`ops/alerts_test.yml`): `TriageLaneBacklog` (an empty lane at 0 does not fire, a record older than 86,400 s does) and `ConnectDown` (fires with no `up` series for Connect, not with `up` at 1). The other rules were evaluated by hand once against scraped values, not by Prometheus. Put two files beside `docker-compose.yml`:
 
 ```yaml
 # ops/prometheus.yml
@@ -97,7 +97,7 @@ services:
     ports: ["127.0.0.1:9090:9090"]
 ```
 
-`docker-compose up -d prometheus`, then http://127.0.0.1:9090/alerts lists every rule and its state. `make drill-model-down` should turn `TriageModelDown` to firing once the breaker opens, within two minutes at Prometheus's default 1m scrape and evaluation intervals. Sending alerts on needs an Alertmanager, not included.
+`docker-compose up -d prometheus`, then http://127.0.0.1:9090/alerts lists every rule and its state. `make drill-model-down` turns `TriageModelDown` to firing once the breaker opens, within two minutes at Prometheus's default 1m scrape and evaluation intervals. Keep the model down for more than a minute (the live run above kept it down 150 s): the breaker closes within 15 s of the model's return (`BREAKER_COOLDOWN`), so a 1-minute scrape can miss a shorter outage. Sending alerts on needs an Alertmanager, not included.
 
 ## Failure drills
 
@@ -121,6 +121,8 @@ services:
 | Profiler | `PPROF_ENABLED=true`, then `make drill-pprof` | Profiles on the ops port inside the network only | Heap profile 10,418 bytes from `worker-priority:9100`; published API port answers 404 for `/debug/pprof/`; port 9100 unreachable from the host |
 
 The model drill stops the bundled Ollama by default, the workers' default endpoint (with the host opt-in, only a worker that fell back uses it). To take away another endpoint, pass the two commands: `MODEL_STOP="docker stop my-proxy" MODEL_START="docker start my-proxy" make drill-model-down`.
+
+The host's Ollama app on a Mac (14 December 2026, passed: breaker open 2 s after the stop, held record stored 65 s after the restart, dead letters 0): `MODEL_STOP='pkill -f /Applications/Ollama.app/Contents/MacOS/Ollama; pkill -f "Ollama.app/Contents/Resources/ollama serve"; while curl -s -m 1 http://127.0.0.1:11434/ >/dev/null; do sleep 1; done' MODEL_START='open -a Ollama; until curl -s -m 1 http://127.0.0.1:11434/ >/dev/null; do sleep 1; done' make drill-model-down`. `osascript -e 'quit app "Ollama"'` does not do it: with a model loaded the app answers "User canceled" and keeps serving. The app keeps its context setting across the restart.
 
 ## Hosted model, one call
 

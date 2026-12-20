@@ -1,4 +1,4 @@
-// Reloading: picks up a new inventory without a restart. `scan load` counts every load in the database; once per poll batch the
+// Reloading: picks up a new inventory without a restart. `scan load` counts every load in the database; once per poll the
 // worker compares that count with the one its pipeline was built at, and builds a new pipeline from the files when it moved.
 
 package worker
@@ -41,7 +41,8 @@ func NewReloading(ctx context.Context, version func(context.Context) (int64, err
 
 // Reload checks the load count and builds a new pipeline when it moved.
 // The consumer calls it once per poll, before the poll's records, so a load
-// takes effect at the next batch and one batch runs on one pipeline. A
+// takes effect at the next poll. Other partitions may be mid-record then:
+// each record keeps the pipeline Run took at its start. A
 // count that cannot be read keeps the current pipeline: usually the
 // database is down, and the consumer's gate holds records until it is
 // back; a lasting error (a revoked grant) would stop every reload. A failed

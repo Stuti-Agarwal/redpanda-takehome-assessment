@@ -13,11 +13,11 @@ input:
 
 pipeline:
   processors:
-    # The idempotency key below needs both fields; a record without them is
-    # dead-lettered rather than posted with a key that cannot dedupe it.
+    # The idempotency key below needs cve_id and input_ref (or triaged_at); a record
+    # without them is dead-lettered rather than posted with a key that cannot dedupe it.
     - mapping: |
-        root = if this.cve_id.type() != "string" || this.input_ref.type() != "string" {
-          throw("alert has no cve_id or input_ref")
+        root = if this.cve_id.type() != "string" || (this.input_ref.type() != "string" && this.triaged_at.type() != "string") {
+          throw("alert has no cve_id, or neither input_ref nor triaged_at")
         } else { this }
 
     - switch:
@@ -46,7 +46,8 @@ pipeline:
                         # resend of these bytes (retry after a timeout, DLQ replay) has the same key too.
                         # A P1 that leaves and comes back (retriage-all, KEV rerun) is a new input record
                         # at a new offset, so it alerts again.
-                        root.idempotency_key = this.cve_id + "/" + this.input_ref
+                        # Old-worker alerts in the topic at upgrade have no input_ref and keep the old key.
+                        root.idempotency_key = this.cve_id + "/" + if this.input_ref.type() == "string" { this.input_ref } else { this.triaged_at }
                       processors:
                         # One attempt per pass: the retry above does every retry,
                         # so the status can decide whether to retry at all.

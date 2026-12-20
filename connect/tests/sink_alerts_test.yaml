@@ -3,8 +3,9 @@
 # Cases: a 400 leaves the retry on the first answer, errored with the status but not the URL, and marked for
 # replay to triage.alerts; 401, 403, 404, 503 and 429 are retried until the webhook answers and are not
 # dead-lettered (the 503 mock only answers 200 to the expected body: the status in the text, the CVE/input_ref
-# idempotency key); two triages of the same input record (a replay) post the same key; a record without input_ref
-# is errored before any post; a retried failure (a 503, or no HTTP answer) carries the status but not the URL; the
+# idempotency key); two triages of the same input record (a replay) post the same key; an old-worker record with
+# only triaged_at posts the old CVE/triaged_at key; a record with neither input_ref nor triaged_at is errored before
+# any post; a retried failure (a 503, or no HTTP answer) carries the status but not the URL; the
 # DLQ case counts the dead letter.
 # Run with `connect test` (see `make test-connect`); no network is used.
 
@@ -110,16 +111,34 @@ tests:
       - - bloblang: '!errored() && meta("dlq-topic") == null'
         - bloblang: '!errored() && meta("dlq-topic") == null'
 
-  - name: a record without input_ref is errored and never posted
+  # An alert the previous worker wrote before the upgrade has no input_ref: it still pages, with the old key.
+  - name: a record with only triaged_at posts with the old key
+    target_processors: '../streams/sink_alerts.yaml#/pipeline/processors'
+    mocks:
+      /pipeline/processors/1/switch/0/processors/0/retry/processors/0/branch/processors/0:
+        switch:
+          - check: this.idempotency_key == "CVE-2026-10010/2026-12-13T10:00:10Z"
+            processors:
+              - mapping: root = "ok"
+          - processors:
+              - mutation: meta http_status_code = 400
+              - mapping: root = throw("HTTP request returned unexpected response code (400)")
+    input_batch:
+      - metadata: {kafka_topic: triage.alerts}
+        content: '{"cve_id":"CVE-2026-10010","version":1765533600130,"triaged_at":"2026-12-13T10:00:10Z"}'
+    output_batches:
+      - - bloblang: '!errored() && meta("dlq-topic") == null'
+
+  - name: a record with neither input_ref nor triaged_at is errored and never posted
     target_processors: '../streams/sink_alerts.yaml#/pipeline/processors'
     mocks:
       /pipeline/processors/1/switch/0/processors/0/retry/processors/0/branch/processors/0:
         mapping: root = throw("posted")
     input_batch:
       - metadata: {kafka_topic: triage.alerts}
-        content: '{"cve_id":"CVE-2026-10004","version":1765533600126,"triaged_at":"2026-12-13T10:00:04Z"}'
+        content: '{"cve_id":"CVE-2026-10004","version":1765533600126}'
     output_batches:
-      - - bloblang: 'errored() && error().contains("alert has no cve_id or input_ref") && meta("dlq-topic") == null'
+      - - bloblang: 'errored() && error().contains("alert has no cve_id, or neither input_ref nor triaged_at") && meta("dlq-topic") == null'
 
   # Only the branch, so the error the retry would log can be read: it names the status, never the URL.
   - name: a retried failure carries the status but not the webhook URL

@@ -1,6 +1,6 @@
 #!/bin/sh
 # Run by `make up` and `make up-offline` before compose: stops on a Docker VM too small for the stack.
-# need_mib is the sum of the services' memory caps, listed in README "Start up". It is not the 11 GiB the README asks
+# need_mib is the sum of the services' memory caps, listed in README "Quickstart". It is not the 11 GiB the README asks
 # the VM for: Docker reports what the VM gives it, and colima set to 11 GiB reports about 10.7 GiB.
 
 set -eu

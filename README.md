@@ -6,7 +6,10 @@ It is for the people who patch: results land in Postgres and on a board, each wi
 
 ## Quickstart
 
-Needs Docker with 11 GiB of memory for its VM, `docker-compose` (or `docker compose`) and `make`. No `.env` and no API key are needed.
+Needs Docker, `docker-compose` (or `docker compose`) and `make`. No `.env`, no API key and no Go are needed (Go is only for developing it).
+
+- **Memory: 11 GiB for Docker's VM.** The memory caps of the services that keep running add up to 10,588 MiB (ollama 7g, redpanda 1500m, postgres and connect 512m each, the two workers and the API 256m each, the webhook stand-in 128m). `make up` and `make up-offline` refuse to start when Docker reports less, and print the command to raise it.
+- **Disk: about 14.8 GB** (images 8.0 GB, the model 6.6 GB, topics and Postgres the rest). `make clean` frees it.
 
 ```sh
 colima start --memory 11            # or Resources > Memory in Docker Desktop
@@ -22,13 +25,7 @@ make try                            # replays 11 recorded CVEs, one per routing 
 - Six of the eleven CVEs are ignored by rule and never reach the board. `make drill-status` shows the lane backlog while you wait.
 - `make up` polls the live NVD API instead, starting two hours back, with no API key. `make down` stops; `make clean` also deletes the data and the model.
 
-## Start up
-
-### Prerequisites
-
-- **Memory: 11 GiB for Docker's VM.** The memory caps of the services that keep running add up to 10,588 MiB (ollama 7g, redpanda 1500m, postgres and connect 512m each, the two workers and the API 256m each, the webhook stand-in 128m). `make up` and `make up-offline` refuse to start when Docker reports less, and print the command to raise it.
-- **Disk: about 14.8 GB** (images 8.0 GB, the model 6.6 GB, topics and Postgres the rest). `make clean` frees it.
-- Go is not needed to run the stack, only to develop it.
+## Set up
 
 ### Which model server
 

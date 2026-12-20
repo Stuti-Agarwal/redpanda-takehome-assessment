@@ -170,7 +170,7 @@ The 51 held-out test rows are not scored while prompts still change; they are sc
 | 2,000 | 1 + 1, API under load at the same time | 11.5 s | 25.2 s | 71 rec/s |
 | 5,000 | 1 + 1 | 13.4 s (168 rec/s on that lane) | 33.8 s | 133 rec/s |
 | 5,000 | 2 + 1 | 18.1 s | 37.9 s | 119 rec/s |
-| 5,000 | priority scaled 2 → 1 → 2 during the run | not recorded | 33.0 s | 137 rec/s |
+| 5,000 | priority scaled 2 → 1 → 2 during the run | 17.8 s | 33.0 s | 137 rec/s |
 
 - Nothing lost or duplicated: in every run the rows in Postgres equal the records sent to the lanes, with 0 dead letters and 0 restarts or OOM kills. The webhook got 1,734 posts for 1,734 P1 rows, with 1,734 distinct idempotency keys. Scaling during a run grew `triage.results` by exactly 4,500. Workers used about 12 MiB of their 256 MiB.
 - A lane runs at most 3 records at once, one per partition (`dev/topics.sh`). With the model at 1 s per call, a lane made 3 calls/s even at `LLM_MAX_CONCURRENCY=16`. More partitions and workers raise that; more concurrency does not.

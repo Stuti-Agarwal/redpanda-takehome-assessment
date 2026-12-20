@@ -141,7 +141,7 @@ go run ./cmd/eval pairs -model <model>                                 # the "sa
 go run ./cmd/eval breaking [-model <model>]                            # the breaking-change verdict
 ```
 
-**Reviewed labels** (14 December 2026, `gemma4:e4b-it-q4_K_M` on the host's Ollama at an 8,192-token context, reasoning off, the 102 dev rows, the recorded advisory pages):
+**Reviewed labels** (14 December 2026, `gemma4:e4b-it-q4_K_M` on the host's Ollama at an 8,192-token context, reasoning off, the 102 rows, the recorded advisory pages):
 
 | Measure | Result |
 |---|---|
@@ -157,7 +157,7 @@ go run ./cmd/eval breaking [-model <model>]                            # the bre
 
 **Earlier run for comparison** (same day, draft labels, older prompts): acceptable priority 84%, exact 55%, fixed versions 57%, 26 sent to review. The labels and prompts both changed, so the difference is not the review alone.
 
-Limits: each figure is a single run, on 102 dev rows, with labels from one reviewer. No hosted endpoint was scored: no key was available. The failure drills test the pipeline's behaviour, not the model's answers.
+Limits: each figure is a single run, on 102 rows, with labels from one reviewer. No hosted endpoint was scored: no key was available. The failure drills test the pipeline's behaviour, not the model's answers.
 
 The 51 held-out test rows are not scored while prompts still change; they are scored once, when the prompts are frozen.
 

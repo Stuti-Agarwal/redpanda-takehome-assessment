@@ -81,7 +81,7 @@ Each rule's `runbook` names its row here.
 | Failure | Alert | What to do |
 |---|---|---|
 | Model down | `TriageModelDown` | Check `LLM_BASE_URL` (bundled: `docker-compose logs ollama`). Records wait in their lane and resume by themselves |
-| Lane backlog | `TriageLaneBacklog` | `make drill-status`. Point `LLM_BASE_URL` at a faster endpoint, or raise `LLM_MAX_CONCURRENCY` if it serves calls in parallel |
+| Lane backlog | `TriageLaneBacklog` | `make drill-status`. Point `LLM_BASE_URL` at a faster endpoint. `LLM_MAX_CONCURRENCY` helps only up to the lane's 3 partitions (one record at a time per partition); past that, add partitions and worker replicas. `dev/topics.sh` sets the 3 only when it creates the topic |
 | Lane stalled | `TriageLaneStalled` | Check the worker log for fetch or commit errors, then restart the worker: it resumes from its committed offset |
 | Worker down | `TriageWorkerDown` | `make ps`; `docker-compose logs worker-priority` (or `worker-standard`) names the setting to fix |
 | Dead letters | `TriageDeadLetters`, `ResultsDeadLettered` | Read `triage.dlq` (command below), fix by its `dlq-error` header, then `make replay-dlq` |
@@ -160,6 +160,25 @@ go run ./cmd/eval breaking [-model <model>]                            # the bre
 Limits: each figure is a single run, on 102 rows, with labels from one reviewer. No hosted endpoint was scored: no key was available. The failure drills test the pipeline's behaviour, not the model's answers.
 
 The 51 held-out test rows are not scored while prompts still change; they are scored once, when the prompts are frozen.
+
+### Burst test
+
+20 December 2026, colima with 6 CPUs and 11 GiB, a stand-in OpenAI-compatible model that answered every step at once and validly, NVD offline, no EPSS or advisory fetches. It measures the pipeline around the model, not the model. Records split 45% priority lane, 45% standard, 10% ignored by rule. The harness is not in the repo.
+
+| CVEs | Workers (priority + standard) | Priority lane empty | All rows landed | Overall |
+|---|---|---|---|---|
+| 2,000 | 1 + 1, API under load at the same time | 11.5 s | 25.2 s | 71 rec/s |
+| 5,000 | 1 + 1 | 13.4 s (168 rec/s on that lane) | 33.8 s | 133 rec/s |
+| 5,000 | 2 + 1 | 18.1 s | 37.9 s | 119 rec/s |
+| 5,000 | priority scaled 2 → 1 → 2 during the run | not recorded | 33.0 s | 137 rec/s |
+
+- Nothing lost or duplicated: in every run the rows in Postgres equal the records sent to the lanes, with 0 dead letters and 0 restarts or OOM kills. The webhook got 1,734 posts for 1,734 P1 rows, with 1,734 distinct idempotency keys. Scaling during a run grew `triage.results` by exactly 4,500. Workers used about 12 MiB of their 256 MiB.
+- A lane runs at most 3 records at once, one per partition (`dev/topics.sh`). With the model at 1 s per call, a lane made 3 calls/s even at `LLM_MAX_CONCURRENCY=16`. More partitions and workers raise that; more concurrency does not.
+- A second priority worker was slower (about 125 against 168 rec/s): 3 partitions split 2 and 1. One run each, so partly noise.
+- With an instant model the handler took about 2.2 ms per record, but a record took about 18 ms per partition. The rest is likely the produce and commit per record (inferred, not profiled); the `shortcut:` in `internal/kafka/consumer.go` names batching commits per poll.
+- Postgres is shared with the API. At 16 concurrent clients, 0 errors: about 1,700 req/s with p95 10 to 19 ms on a quiet pipeline (15k rows), about 640 req/s with p95 up to 82 ms during a drain. Heavy reads took Postgres to 532% CPU and cut the priority lane from 168 to 79 rec/s.
+
+Not covered: a real model, the EPSS and fetch paths, the repair, review and failure paths. One run per setup; CPU sampled about every 10 s.
 
 ## Tradeoffs
 

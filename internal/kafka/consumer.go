@@ -1,4 +1,4 @@
-// Consumer and Handler type: poll, process each partition in order (partitions in parallel); per record: produce outputs, wait for acks, then commit; Revoked cancels a revoked partition's record in flight, uncommitted.
+// Consumer and Handler type: poll, process each partition in order (partitions in parallel); per record: produce outputs, wait for acks, then commit; Revoked cancels a revoked partition's record in flight, uncommitted; Lost does too and never commits a lost partition.
 // Gate blocks processing while a dependency is down, so the backlog waits in Redpanda instead of flooding the DLQ. BeforeBatch runs once per poll, before its records.
 // Transient handler errors are retried, then sent to the DLQ, as is a record whose output the broker refuses as too large or invalid; knows nothing about CVEs.
 
@@ -78,7 +78,7 @@ type Consumer struct {
 	Oldest  func(ts time.Time)
 	mu      sync.Mutex                   // guards heads and running
 	heads   map[topicPartition]time.Time // timestamp of the record each partition is on
-	running map[topicPartition]running   // the partitions being processed, for Revoked
+	running map[topicPartition]running   // the partitions being processed, for Revoked and Lost
 	// BeforeBatch, when set, is called once per poll, before any of its
 	// records is handled and after every record of the poll before has
 	// finished, so whatever it changes holds for one whole batch.
@@ -132,8 +132,8 @@ func (c *Consumer) Run(ctx context.Context) error {
 			errs  []error
 			ready = make(chan struct{}) // closed once BeforeBatch is done
 		)
-		// Each partition is registered for Revoked first, then BeforeBatch
-		// runs, so a revoke during it is not missed.
+		// Each partition is registered for Revoked and Lost first, then
+		// BeforeBatch runs, so a revoke or loss during it is not missed.
 		fetches.EachPartition(func(p kgo.FetchTopicPartition) {
 			if len(p.Records) == 0 {
 				return
@@ -210,10 +210,11 @@ func (c *Consumer) processPartition(ctx, work context.Context, recs []*kgo.Recor
 				c.OnHold()
 			}
 		}
-		if ctx.Err() != nil || (herr != nil && work.Err() != nil) {
+		if ctx.Err() != nil || (herr != nil && work.Err() != nil) || context.Cause(work) == errLost {
 			// Shutting down, or revoked, mid-record: leave it uncommitted so
 			// it is replayed, here or by the new owner, rather than
-			// dead-lettering a healthy record.
+			// dead-lettering a healthy record. Lost: the new owner may already
+			// be on it, so its outputs are not sent here either.
 			return nil
 		}
 		outcome := "ok"
@@ -270,10 +271,13 @@ func (c *Consumer) processPartition(ctx, work context.Context, recs []*kgo.Recor
 		// needless reprocessing.
 		// A revoke waits for this commit (Revoked), so the new owner starts
 		// after it. A partition lost outright (session expired) already has a
-		// new owner: this commit then fails or lands late, and the new owner
-		// re-triages the record, which the unchanged skip and the sink's
-		// version guard absorb. BlockRebalanceOnPoll would prevent it, but
-		// would stall every rebalance for the minutes one record takes.
+		// new owner, so Lost stops the record without this commit, and the
+		// new owner replays it. Lost can land while the outputs are being
+		// sent; that record is then sent twice, which the unchanged skip and
+		// the sink's version guard absorb.
+		if context.Cause(work) == errLost {
+			return nil
+		}
 		// shortcut: one commit request per record, fine while a record costs seconds of model time; batch per poll if records ever get cheap.
 		// 10 s is franz-go's per-request deadline (kgo RequestTimeoutOverhead
 		// default): one commit attempt, not kgo's 30 s of retries, because
@@ -299,14 +303,14 @@ type topicPartition struct {
 // running is one partition's processing: cancel ends its work context, done
 // is closed once its goroutine has returned.
 type running struct {
-	cancel context.CancelFunc
+	cancel context.CancelCauseFunc
 	done   chan struct{}
 }
 
 // start registers p as processing and returns its work context and the func
 // its goroutine calls when it returns.
 func (c *Consumer) start(ctx context.Context, p topicPartition) (context.Context, func()) {
-	work, cancel := context.WithCancel(ctx)
+	work, cancel := context.WithCancelCause(ctx)
 	r := running{cancel, make(chan struct{})}
 	c.mu.Lock()
 	if c.running == nil {
@@ -318,7 +322,7 @@ func (c *Consumer) start(ctx context.Context, p topicPartition) (context.Context
 		c.mu.Lock()
 		delete(c.running, p)
 		c.mu.Unlock()
-		cancel()
+		cancel(nil)
 		close(r.done)
 	}
 }
@@ -333,12 +337,29 @@ func (c *Consumer) start(ctx context.Context, p topicPartition) (context.Context
 // seen, so that batch still runs here; the window is one loop over the
 // fetches, against minutes of model time per record.
 func (c *Consumer) Revoked(_ context.Context, _ *kgo.Client, revoked map[string][]int32) {
+	c.stop(revoked, nil)
+}
+
+// errLost is the cause Lost cancels a partition's work with.
+var errLost = errors.New("partition lost")
+
+// Lost is for kgo.OnPartitionsLost (session expired, member fenced). It stops
+// each lost partition like Revoked, but its record in flight is neither
+// produced nor committed: the group already gave the partition to another
+// member, which replays the record, so finishing it here would alert twice.
+func (c *Consumer) Lost(_ context.Context, _ *kgo.Client, lost map[string][]int32) {
+	c.stop(lost, errLost)
+}
+
+// stop cancels the work of each partition in parts with cause and waits until
+// its goroutine has returned.
+func (c *Consumer) stop(parts map[string][]int32, cause error) {
 	var wait []chan struct{}
 	c.mu.Lock()
-	for topic, parts := range revoked {
-		for _, p := range parts {
+	for topic, ps := range parts {
+		for _, p := range ps {
 			if r, ok := c.running[topicPartition{topic, p}]; ok {
-				r.cancel()
+				r.cancel(cause)
 				wait = append(wait, r.done)
 			}
 		}

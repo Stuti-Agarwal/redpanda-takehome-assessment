@@ -27,6 +27,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -588,6 +589,11 @@ func classOf(assets []cve.AssetHit) triage.Class {
 	return class
 }
 
+// sqlstateBadData matches a class 22 or 23 SQLSTATE in brackets, which lib/pq
+// puts at the end of its error text (see connect/streams/sink_results.yaml);
+// not anchored, since Connect may wrap the text when it raises it again.
+var sqlstateBadData = regexp.MustCompile(`\((?:22|23)[0-9A-Z]{3}\)`)
+
 // causeClass maps a dlq-error to its cause class: 1 decode, 2 model refuses the record, 3 model down,
 // 4 schema or table refusal, 5 webhook; 0 for none of them.
 func causeClass(e string) int {
@@ -600,7 +606,7 @@ func causeClass(e string) int {
 	case strings.HasSuffix(e, "canary failed too, so the server is down"), strings.Contains(e, "model unavailable: circuit breaker open"):
 		return 3
 	case strings.Contains(e, "result does not match the triage schema"),
-		strings.Contains(e, "(SQLSTATE 22"), strings.Contains(e, "(SQLSTATE 23"):
+		sqlstateBadData.MatchString(e):
 		return 4
 	case strings.HasPrefix(e, "webhook rejected the alert with HTTP "):
 		return 5

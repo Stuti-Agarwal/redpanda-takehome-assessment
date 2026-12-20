@@ -244,8 +244,12 @@ func run(ctx context.Context, getenv func(string) string) error {
 		},
 		Log: log,
 	}
-	// Made after the consumer, whose Revoked it calls on a rebalance.
-	client, err := kafka.NewClient(cfg.Kafka, log, kgo.OnPartitionsRevoked(consumer.Revoked))
+	// Made after the consumer, whose Revoked it calls on a rebalance and
+	// whose Lost it calls when the group drops this member; unset, franz-go
+	// does nothing on a loss and the record in flight runs on beside the new
+	// owner.
+	client, err := kafka.NewClient(cfg.Kafka, log,
+		kgo.OnPartitionsRevoked(consumer.Revoked), kgo.OnPartitionsLost(consumer.Lost))
 	if err != nil {
 		return err
 	}

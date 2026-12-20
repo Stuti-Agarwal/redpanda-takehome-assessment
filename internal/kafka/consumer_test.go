@@ -643,3 +643,35 @@ func TestRevokeWaitsForAHandledRecord(t *testing.T) {
 		t.Errorf("when Revoked returned: %q, want the record produced and committed", got)
 	}
 }
+
+// The group drops this member while partition 0's answer arrives: the new
+// owner replays the record, so it is neither produced nor committed here, and
+// the rest of the batch is not started. Partition 1 is not lost and carries on.
+func TestLostNeverProducesOrCommits(t *testing.T) {
+	started := make(chan struct{})
+	c, run := start(t, func(ctx context.Context, in *kgo.Record) ([]*kgo.Record, error) {
+		switch in.Offset {
+		case 6:
+			t.Error("the record after the loss was started")
+			return nil, nil
+		case 5:
+			close(started)
+			<-ctx.Done() // the answer arrives just as the loss does
+		}
+		return result(ctx, in)
+	}, fetch(rec(0, 5), rec(0, 6), rec(1, 7)))
+	fake := c.Client.(*fakeClient)
+	lost := make(chan struct{})
+	go func() {
+		<-started
+		c.Lost(context.Background(), nil, map[string][]int32{"cve.priority": {0}})
+		close(lost)
+	}()
+	if _, err := run(); err != nil {
+		t.Fatal(err)
+	}
+	<-lost
+	if got := strings.Join(fake.events, ", "); got != "produce triage.results, commit 1/7" {
+		t.Errorf("events %q, want only partition 1's record produced and committed", got)
+	}
+}

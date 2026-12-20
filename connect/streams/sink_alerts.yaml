@@ -16,8 +16,8 @@ pipeline:
     # The idempotency key below needs both fields; a record without them is
     # dead-lettered rather than posted with a key that cannot dedupe it.
     - mapping: |
-        root = if this.cve_id.type() != "string" || this.triaged_at.type() != "string" {
-          throw("alert has no cve_id or triaged_at")
+        root = if this.cve_id.type() != "string" || this.input_ref.type() != "string" {
+          throw("alert has no cve_id or input_ref")
         } else { this }
 
     - switch:
@@ -40,15 +40,13 @@ pipeline:
                           this.status.or("unknown"), this.cve_id, this.extraction.vendor.or(""), this.extraction.product.or(""), this.decision.rationale.or("")
                         )
                         root.cve_id = this.cve_id
-                        # One key per triage: a resend of these bytes (retry after a
-                        # timeout, DLQ replay) has the same key, and a P1 that leaves
-                        # and comes back at the same version (retriage-all, KEV rerun)
-                        # is a new triage, so it alerts again. A worker crash before
-                        # its commit re-triages too: a duplicate, never a loss.
-                        # A rebalance cancels the call in flight uncommitted (`kafka.Consumer.Revoked`);
-                        # it can still duplicate when the call finishes first and its commit fails or
-                        # lands after the partition was lost.
-                        root.idempotency_key = this.cve_id + "/" + this.triaged_at
+                        # One key per worker input record (input_ref = topic/partition/offset), not per
+                        # triage: a worker that crashes or loses its partition before committing re-reads
+                        # the same offset and re-triages it with a new triaged_at but the same key; a
+                        # resend of these bytes (retry after a timeout, DLQ replay) has the same key too.
+                        # A P1 that leaves and comes back (retriage-all, KEV rerun) is a new input record
+                        # at a new offset, so it alerts again.
+                        root.idempotency_key = this.cve_id + "/" + this.input_ref
                       processors:
                         # One attempt per pass: the retry above does every retry,
                         # so the status can decide whether to retry at all.

@@ -62,7 +62,7 @@ Out of the box it triages for a sample company: `seed/infrastructure.json` and t
      inventory:
        command: ["inventory", "-repo", "/seed/my-repo", "-merge", "/seed/my-assets.json", "-out", "/gen/inventory.json"]
    ```
-4. **Your alert receiver:** set `ALERT_WEBHOOK_URL` in `.env`. Each CVE that becomes P1 is POSTed as `{"text": …, "cve_id": …, "idempotency_key": "<cve>/<triaged_at>"}`. The secret goes in the URL, as Slack and Teams webhooks carry it.
+4. **Your alert receiver:** set `ALERT_WEBHOOK_URL` in `.env`. Each CVE that becomes P1 is POSTed as `{"text": …, "cve_id": …, "idempotency_key": "<cve>/<topic>/<partition>/<offset>"}` (the worker's input record, so a replay after a crash posts the same key). The secret goes in the URL, as Slack and Teams webhooks carry it.
 5. `make up` (not `make up-offline`: its recorded CVEs were chosen for the sample). After you change the inventory on a running stack, run `make reroute`.
 
 With Go on the host, `make repo-check SAMPLE_REPO=seed/my-repo ASSETS=seed/my-assets.json SBOM= IMAGE=<image>` also adds reachability and OSV. It sends package names and versions to api.osv.dev: put private name patterns in `seed/osv_skip.json` first, or set `OSV_OFFLINE=1`.

@@ -1,13 +1,13 @@
 {{/*
   One board list on its own page (/review, /p3, /p4): the board's cards, up to store.MaxLimit; a "+" after the count means there may be more.
-  Server-rendered with html/template (auto-escaped); refreshes every 5 seconds like the board.
+  Server-rendered with html/template (auto-escaped); refreshes every minute like the board.
 */}}
 <!doctype html>
 <html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta http-equiv="refresh" content="5">
+  <meta http-equiv="refresh" content="60">
   <title>{{.Title}} · CVE exposure triage</title>
   <link rel="stylesheet" href="/static/style.css">
 </head>

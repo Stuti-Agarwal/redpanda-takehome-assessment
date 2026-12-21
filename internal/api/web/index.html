@@ -1,6 +1,6 @@
 {{/*
   Board page: P1 (every status, shown as a tag), P2 and the review list (P1 left out); a "+" after a count means the column is full; the footer links the API filters for what the board leaves out.
-  Server-rendered with html/template (auto-escaped); refreshes every 5 seconds.
+  Server-rendered with html/template (auto-escaped); refreshes every minute.
   No scripts and no inline styles, so the Content-Security-Policy can forbid both.
 */}}
 <!doctype html>
@@ -8,7 +8,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta http-equiv="refresh" content="5">
+  <meta http-equiv="refresh" content="60">
   <title>CVE exposure triage</title>
   <link rel="stylesheet" href="/static/style.css">
 </head>

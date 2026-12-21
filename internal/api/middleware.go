@@ -36,7 +36,7 @@ func (w *statusWriter) WriteHeader(code int) {
 }
 
 // logRequests writes one line per request, at Debug: the board refreshes
-// every 5 s, so at Info an open tab alone would log 17,280 lines a day. A
+// every 60 s, so at Info an open tab alone would log 1,440 lines a day. A
 // 5xx is logged at Warn. The query string is left out because it is user
 // input and adds nothing the path and status do not.
 func logRequests(log *slog.Logger, next http.Handler) http.Handler {

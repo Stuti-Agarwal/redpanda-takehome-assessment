@@ -186,7 +186,7 @@ func TestPagesEscapeUntrustedText(t *testing.T) {
 	if !strings.Contains(body, `<a href="https://acme.example/advisory?id=1" rel="noopener noreferrer">`) {
 		t.Error("the https source is not linked")
 	}
-	if n := strings.Count(body, "<a href="); n != 5 { // the four nav links and the one https source
+	if n := strings.Count(body, "<a href="); n != 7 { // the six nav links and the one https source
 		t.Errorf("%d links on the page, want 5", n)
 	}
 	if !strings.Contains(body, "<pre>--- a/package.json") || !strings.Contains(body, "&lt;script&gt;alert(5)&lt;/script&gt;") {
@@ -461,6 +461,8 @@ func TestListPages(t *testing.T) {
 		{Status: "review", NotPriority: "P1", Limit: store.MaxLimit}: {CVEID: "CVE-2026-20001", Priority: "P2", Status: "review"},
 		{Priority: "P3", Status: "published", Limit: store.MaxLimit}: {CVEID: "CVE-2026-20003", Priority: "P3", Status: "published"},
 		{Priority: "P4", Status: "published", Limit: store.MaxLimit}: {CVEID: "CVE-2026-20004", Priority: "P4", Status: "published"},
+		{Status: "extraction_failed", Limit: store.MaxLimit}:         {CVEID: "CVE-2026-20005", Priority: "P2", Status: "extraction_failed"},
+		{Status: "low_value", Limit: store.MaxLimit}:                 {CVEID: "CVE-2026-20006", Priority: "P4", Status: "low_value"},
 	}
 	s := &fakeStore{list: func(f store.Filter) []store.Summary {
 		if r, ok := rows[f]; ok {
@@ -468,7 +470,7 @@ func TestListPages(t *testing.T) {
 		}
 		return nil
 	}}
-	for path, want := range map[string]string{"/review": "CVE-2026-20001", "/p3": "CVE-2026-20003", "/p4": "CVE-2026-20004"} {
+	for path, want := range map[string]string{"/review": "CVE-2026-20001", "/p3": "CVE-2026-20003", "/p4": "CVE-2026-20004", "/extraction-failed": "CVE-2026-20005", "/low-value": "CVE-2026-20006"} {
 		resp, body := get(t, s, path)
 		if resp.StatusCode != http.StatusOK || !strings.Contains(body, `<a href="/cve/`+want+`">`) || !strings.Contains(body, "(1)</h1>") {
 			t.Errorf("%s: status %d, lacks %s:\n%s", path, resp.StatusCode, want, body)
@@ -490,7 +492,7 @@ func TestListPages(t *testing.T) {
 		t.Error("a full list page is not marked full")
 	}
 
-	nav := `<nav class="meta"><a href="/">Board</a> · <a href="/review">Needs review</a> · <a href="/p3">P3</a> · <a href="/p4">P4</a></nav>`
+	nav := `<nav class="meta"><a href="/">Board</a> · <a href="/review">Needs review</a> · <a href="/p3">P3</a> · <a href="/p4">P4</a> · <a href="/extraction-failed">Extraction failed</a> · <a href="/low-value">Low value</a></nav>`
 	for _, path := range []string{"/", "/review", "/cve/CVE-2026-10001"} {
 		if _, body := get(t, hostile(), path); !strings.Contains(body, nav) {
 			t.Errorf("%s lacks the nav", path)

@@ -318,7 +318,7 @@ func (p *Pipeline) sameName(name string) []match.Asset { return p.d.Inventory.Lo
 //   - yes: the package's assets join the match, judged by version like any other;
 //   - no: they are taken out, if a name match had put them in, and the CVE stays quiet. A known-exploited CVE
 //     keeps an exact-name match the model rejected and goes to review (see keptNames), since a wrong "no" would hide a P1;
-//   - unclear: nothing changes, and the check is listed so the result goes to review.
+//   - unclear: nothing changes, except that a first-word candidate joins name-only, and the check is listed so the result goes to review.
 //
 // Assets a scan already tied to the CVE (hits) and assets matched with a
 // vendor on both sides are left alone. The rules below settle what they
@@ -410,8 +410,14 @@ func (p *Pipeline) linkNames(ctx context.Context, rec cve.Record, ext cve.Extrac
 		mine := func(h cve.AssetHit) bool {
 			return slices.ContainsFunc(assets, func(a match.Asset) bool { return a.Name == h.Name })
 		}
-		switch check.Verdict {
-		case "yes":
+		// An unclear first-word candidate joins the match name-only, as an
+		// exact name with no vendor to compare stays in it: the record's vendor
+		// owns the package, and sources that never name it cannot settle it, so
+		// leaving it out would read "not in inventory" (CVE-2025-24813, a KEV
+		// CVE, came out P4). The unclear check still sends it to review.
+		unclearOwned := check.Verdict == "unclear" && check.FirstWord
+		switch {
+		case check.Verdict == "yes" || unclearOwned:
 			judged := cve.Extraction{Preconditions: ext.Preconditions}
 			if check.Product == ext.Product {
 				// The extracted ranges belong to the name the model extracted.
@@ -422,14 +428,15 @@ func (p *Pipeline) linkNames(ctx context.Context, rec cve.Record, ext cve.Extrac
 				if err := p.judgeHit(ctx, rec, judged.AffectedRanges, &h); err != nil {
 					return m, err
 				}
+				h.NameOnly = h.NameOnly || unclearOwned
 				m = merge(m, cve.Match{Assets: []cve.AssetHit{h}})
 			}
 			for i := range m.Assets {
-				if mine(m.Assets[i]) {
+				if mine(m.Assets[i]) && !unclearOwned {
 					m.Assets[i].NameOnly, m.Assets[i].LinkedBy = false, check.By
 				}
 			}
-		case "no":
+		case check.Verdict == "no":
 			if slices.ContainsFunc(m.Assets, mine) && (!kev || check.By != "model") {
 				kept := cve.Match{Affected: cve.No, PreconditionMet: cve.No, NameChecks: m.NameChecks}
 				m = merge(kept, cve.Match{Assets: slices.DeleteFunc(slices.Clone(m.Assets), mine)})

@@ -84,7 +84,7 @@ Each rule's `runbook` names its row here.
 | Lane backlog | `TriageLaneBacklog` | `make drill-status`. Point `LLM_BASE_URL` at a faster endpoint. `LLM_MAX_CONCURRENCY` helps only up to the lane's 3 partitions (one record at a time per partition); past that, add partitions and worker replicas. `dev/topics.sh` sets the 3 only when it creates the topic |
 | Lane stalled | `TriageLaneStalled` | Check the worker log for fetch or commit errors, then restart the worker: it resumes from its committed offset |
 | Worker down | `TriageWorkerDown` | `make ps`; `docker-compose logs worker-priority` (or `worker-standard`) names the setting to fix |
-| Dead letters | `TriageDeadLetters`, `ResultsDeadLettered` | Read `triage.dlq` (command below), fix by its `dlq-error` header, then `make replay-dlq` |
+| Dead letters | `TriageDeadLetters`, `ResultsDeadLettered`, `AnswersDeadLettered` | Read `triage.dlq` (command below), fix by its `dlq-error` header, then `make replay-dlq` |
 | Connect down | `ConnectDown` | `docker-compose logs connect`, then `docker-compose up -d connect`. Consumer groups and the NVD cursor resume; nothing is lost |
 | P1 alert rejected | `P1AlertRejected` | Fix the payload or receiver, `docker-compose up -d connect`, then `make replay-dlq` within the 14 days `triage.dlq` keeps |
 | P1 alerts held | `P1AlertsHeld` | Fix the URL or receiver; held alerts post by themselves once it answers. `docker-compose logs webhook` shows what the stand-in received |

@@ -3,6 +3,7 @@
 -- the model, the prompt version and the question, so a new model or prompt starts on new rows and old ones are never read.
 -- shortcut: no row is ever deleted, so the table grows by one row per distinct question per model and prompt version;
 -- when its size matters, delete the rows whose model or prompt_version is retired (the two columns below exist for that).
+-- triage.answers keeps one record per key the same way; workers read only the table, so give the topic a retention.ms then.
 
 -- +goose Up
 CREATE TABLE IF NOT EXISTS answer_cache (

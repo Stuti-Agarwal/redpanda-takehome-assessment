@@ -1,4 +1,4 @@
-// Entry point for the read-only JSON API and web page.
+// Entry point for the JSON API and web pages (read-only apart from the reviewer's decide form).
 // run(): load config, open the store with the api_ro role, build the handler, start the public and ops servers.
 // Graceful shutdown on SIGTERM; /healthz, /readyz and /metrics come from internal/ops.
 

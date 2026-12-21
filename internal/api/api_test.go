@@ -32,6 +32,21 @@ type fakeStore struct {
 	gets     int
 	fill     bool                               // List returns as many rows as the filter allows
 	list     func(store.Filter) []store.Summary // when set, List's rows per filter
+	counts   []store.StatusCount
+	decided  []string // Decide's arguments, "id priority status reason"
+}
+
+// Decide accepts only the detail row, and only while it is in review.
+func (f *fakeStore) Decide(_ context.Context, id, priority, status, reason string) error {
+	if id != f.detail.CVEID || f.detail.Status != "review" {
+		return store.ErrNotFound
+	}
+	f.decided = append(f.decided, strings.Join([]string{id, priority, status, reason}, " "))
+	return nil
+}
+
+func (f *fakeStore) Counts(context.Context) ([]store.StatusCount, error) {
+	return f.counts, f.err
 }
 
 func (f *fakeStore) note(ctx context.Context) {
@@ -135,7 +150,7 @@ func TestBadRequests(t *testing.T) {
 	if resp, _ := get(t, s, "/api/cves/cve-2026-10001"); resp.StatusCode != http.StatusOK {
 		t.Errorf("lower-case id: status %d", resp.StatusCode)
 	}
-	// Read-only: nothing but GET is routed.
+	// Nothing but GET is routed here; the one write is POST /cve/{id}/decide.
 	w := httptest.NewRecorder()
 	New(s, slog.New(slog.NewTextHandler(io.Discard, nil))).ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/api/cves", nil))
 	if w.Code != http.StatusMethodNotAllowed {
@@ -186,8 +201,8 @@ func TestPagesEscapeUntrustedText(t *testing.T) {
 	if !strings.Contains(body, `<a href="https://acme.example/advisory?id=1" rel="noopener noreferrer">`) {
 		t.Error("the https source is not linked")
 	}
-	if n := strings.Count(body, "<a href="); n != 2 { // the board link and the one https source
-		t.Errorf("%d links on the page, want 2", n)
+	if n := strings.Count(body, "<a href="); n != 7 { // the six nav links and the one https source
+		t.Errorf("%d links on the page, want 5", n)
 	}
 	if !strings.Contains(body, "<pre>--- a/package.json") || !strings.Contains(body, "&lt;script&gt;alert(5)&lt;/script&gt;") {
 		t.Error("the proposed diff is not shown escaped in a <pre>")
@@ -229,7 +244,7 @@ func TestSecurityHeadersAndDeadline(t *testing.T) {
 		if !strings.Contains(csp, "default-src 'none'") || !strings.Contains(csp, "frame-ancestors 'none'") || strings.Contains(csp, "unsafe") {
 			t.Errorf("%s: Content-Security-Policy = %q", target, csp)
 		}
-		if h.Get("X-Content-Type-Options") != "nosniff" || h.Get("X-Frame-Options") != "DENY" || h.Get("Referrer-Policy") != "no-referrer" {
+		if h.Get("X-Content-Type-Options") != "nosniff" || h.Get("X-Frame-Options") != "DENY" || h.Get("Referrer-Policy") != "same-origin" {
 			t.Errorf("%s: headers %v", target, h)
 		}
 		if status == 200 && target != "/static/style.css" && (s.deadline <= 0 || s.deadline > requestTimeout) {
@@ -324,12 +339,12 @@ func TestBoardExplainsItself(t *testing.T) {
 	s := hostile()
 	s.detail.Priority, s.detail.Status = "P2", "review"
 	_, body := get(t, s, "/")
-	if strings.Contains(body, "+)") {
+	if strings.Contains(body, "+</span>") {
 		t.Error("a column with room left is marked full")
 	}
 	for _, want := range []string{
-		"(1)",
-		`<span class="tag">P2</span>`, // a review card shows its priority
+		`<span class="count">1</span>`,
+		`<span class="tag P2">P2</span>`, // a review card shows its priority
 		`<a href="/api/cves?priority=P3">`,
 		`<a href="/api/cves?priority=P4">`,
 		`<a href="/api/cves?status=extraction_failed">`,
@@ -343,8 +358,29 @@ func TestBoardExplainsItself(t *testing.T) {
 
 	s.fill = true
 	_, body = get(t, s, "/")
-	if want := fmt.Sprintf("(%d+)", s.filters[len(s.filters)-1].Limit); !strings.Contains(body, want) {
+	if want := fmt.Sprintf(`<span class="count">%d+</span>`, s.filters[len(s.filters)-1].Limit); !strings.Contains(body, want) {
 		t.Errorf("a full column is not marked %s", want)
+	}
+}
+
+func TestBoardCountsEveryStatus(t *testing.T) {
+	s := hostile()
+	s.counts = []store.StatusCount{
+		{Status: "published", P1: 3, P3: 200, Total: 203},
+		{Status: "review", P2: 1, P4: 300, Total: 301},
+	}
+	_, body := get(t, s, "/")
+	for _, want := range []string{
+		`<td>Published</td><td>3</td><td class="zero">0</td><td>200</td><td class="zero">0</td><td>203</td>`,
+		`<td><a href="/review">Needs review</a></td><td class="zero">0</td><td>1</td><td class="zero">0</td><td>300</td><td>301</td>`,
+		// A status with no rows still gets its row and link.
+		`<td><a href="/extraction-failed">Extraction failed</a></td><td class="zero">0</td><td class="zero">0</td><td class="zero">0</td><td class="zero">0</td><td class="zero">0</td>`,
+		`<td><a href="/low-value">Low value</a></td>`,
+		"<td>Total</td><td>3</td><td>1</td><td>200</td><td>300</td><td>504</td>",
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("board lacks %s", want)
+		}
 	}
 }
 
@@ -397,16 +433,16 @@ func TestBoardShowsEveryP1(t *testing.T) {
 	}
 	p1, review := sections[1], sections[3]
 	for _, want := range []string{
-		"<h2>P1 (2)</h2>",
-		`CVE-2026-10011</a> <span class="tag">P1</span> <span class="tag">review</span>`,
-		`CVE-2026-10012</a> <span class="tag">P1</span> <span class="tag">extraction_failed</span>`,
+		`<h2>P1 <span class="count">2</span></h2>`,
+		`CVE-2026-10011</a> <span class="tag P1">P1</span> <span class="tag review">review</span>`,
+		`CVE-2026-10012</a> <span class="tag P1">P1</span> <span class="tag extraction_failed">extraction_failed</span>`,
 		"Assets: billing, edge · fix version 1.2.4",
 	} {
 		if !strings.Contains(p1, want) {
 			t.Errorf("P1 column lacks %s", want)
 		}
 	}
-	if strings.Contains(review, "CVE-2026-10011") || !strings.Contains(review, "Needs review (1)") || !strings.Contains(review, "CVE-2026-10013") {
+	if strings.Contains(review, "CVE-2026-10011") || !strings.Contains(review, `<a href="/review">Needs review</a> <span class="count">1</span>`) || !strings.Contains(review, "CVE-2026-10013") {
 		t.Errorf("review column should hold the P2 only:\n%s", review)
 	}
 	// The query leaves P1 out, so the column fills its 50 with real review rows.
@@ -451,5 +487,117 @@ func TestRequestLogLevel(t *testing.T) {
 	}
 	if out := buf.String(); strings.Count(out, "\n") != 1 || !strings.Contains(out, "level=WARN") || !strings.Contains(out, "path=/fail status=503") {
 		t.Errorf("want one Warn line for the 503 and none for the 200, got:\n%s", out)
+	}
+}
+
+// The list pages show their filter's CVEs as linked cards, say when there may
+// be more, and every page carries the nav.
+func TestListPages(t *testing.T) {
+	rows := map[store.Filter]store.Summary{
+		{Status: "review", NotPriority: "P1", Limit: store.MaxLimit}: {CVEID: "CVE-2026-20001", Priority: "P2", Status: "review"},
+		{Priority: "P3", Status: "published", Limit: store.MaxLimit}: {CVEID: "CVE-2026-20003", Priority: "P3", Status: "published"},
+		{Priority: "P4", Status: "published", Limit: store.MaxLimit}: {CVEID: "CVE-2026-20004", Priority: "P4", Status: "published"},
+		{Status: "extraction_failed", Limit: store.MaxLimit}:         {CVEID: "CVE-2026-20005", Priority: "P2", Status: "extraction_failed"},
+		{Status: "low_value", Limit: store.MaxLimit}:                 {CVEID: "CVE-2026-20006", Priority: "P4", Status: "low_value"},
+	}
+	s := &fakeStore{list: func(f store.Filter) []store.Summary {
+		if r, ok := rows[f]; ok {
+			return []store.Summary{r}
+		}
+		return nil
+	}}
+	for path, want := range map[string]string{"/review": "CVE-2026-20001", "/p3": "CVE-2026-20003", "/p4": "CVE-2026-20004", "/extraction-failed": "CVE-2026-20005", "/low-value": "CVE-2026-20006"} {
+		resp, body := get(t, s, path)
+		if resp.StatusCode != http.StatusOK || !strings.Contains(body, `<a href="/cve/`+want+`">`) || !strings.Contains(body, `<span class="count">1</span></h1>`) {
+			t.Errorf("%s: status %d, lacks %s:\n%s", path, resp.StatusCode, want, body)
+		}
+		for _, other := range rows {
+			if other.CVEID != want && strings.Contains(body, other.CVEID) {
+				t.Errorf("%s shows %s", path, other.CVEID)
+			}
+		}
+		if strings.Contains(body, "there may be more") {
+			t.Errorf("%s: a short list says there may be more", path)
+		}
+	}
+
+	if _, body := get(t, &fakeStore{list: func(store.Filter) []store.Summary { return nil }}, "/p4"); !strings.Contains(body, "No CVEs on this list right now.") {
+		t.Errorf("empty list has no empty message:\n%s", body)
+	}
+	if _, body := get(t, &fakeStore{fill: true}, "/p3"); !strings.Contains(body, fmt.Sprintf(`<span class="count">%d+</span></h1>`, store.MaxLimit)) || !strings.Contains(body, "there may be more") {
+		t.Error("a full list page is not marked full")
+	}
+
+	nav := `<a href="/review"%s>Needs review</a><a href="/p3">P3</a><a href="/p4">P4</a><a href="/extraction-failed">Extraction failed</a><a href="/low-value">Low value</a></nav>`
+	for path, cur := range map[string]string{"/": "", "/review": ` aria-current="page"`, "/cve/CVE-2026-10001": ""} {
+		if _, body := get(t, hostile(), path); !strings.Contains(body, fmt.Sprintf(nav, cur)) {
+			t.Errorf("%s lacks the nav", path)
+		}
+	}
+	if _, body := get(t, hostile(), "/"); !strings.Contains(body, `<a href="/" aria-current="page">Board</a>`) {
+		t.Error("the board does not mark its own tab")
+	}
+}
+
+// post sends a decide form with the given headers.
+func post(s *fakeStore, target, form string, headers map[string]string) *httptest.ResponseRecorder {
+	r := httptest.NewRequest(http.MethodPost, target, strings.NewReader(form))
+	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	for k, v := range headers {
+		r.Header.Set(k, v)
+	}
+	w := httptest.NewRecorder()
+	New(s, slog.New(slog.NewTextHandler(io.Discard, nil))).ServeHTTP(w, r)
+	return w
+}
+
+func TestDecide(t *testing.T) {
+	inReview := func() *fakeStore {
+		s := hostile()
+		s.detail.Status = "review"
+		return s
+	}
+	same := map[string]string{"Origin": "http://example.com", "Sec-Fetch-Site": "same-origin", "Referer": "http://example.com/"}
+	s := inReview()
+	w := post(s, "/cve/cve-2026-10001/decide", "priority=P3", same)
+	if w.Code != http.StatusSeeOther || w.Header().Get("Location") != "/" {
+		t.Errorf("decide P3: %d to %q, want 303 to /", w.Code, w.Header().Get("Location"))
+	}
+	w = post(s, "/cve/CVE-2026-10001/decide", "priority=ignore", map[string]string{"Referer": "https://evil.example/review"})
+	if w.Code != http.StatusSeeOther || w.Header().Get("Location") != "/review" {
+		t.Errorf("ignore: %d to %q, want 303 to /review", w.Code, w.Header().Get("Location"))
+	}
+	if got := strings.Join(s.decided, "; "); got != "CVE-2026-10001 P3 published Reviewer set P3; CVE-2026-10001  low_value Reviewer ignored" {
+		t.Errorf("store got %q", got)
+	}
+	for _, c := range []struct {
+		target, form string
+		headers      map[string]string
+		code         int
+	}{
+		{"/cve/CVE-2026-10001/decide", "priority=P9", same, http.StatusBadRequest},
+		{"/cve/CVE-2026-10001/decide", "", same, http.StatusBadRequest},
+		{"/cve/CVE-26-1/decide", "priority=P1", same, http.StatusBadRequest},
+		{"/cve/CVE-2026-99999/decide", "priority=P1", same, http.StatusNotFound},
+		{"/cve/CVE-2026-10001/decide", "priority=P1", map[string]string{"Origin": "http://evil.example"}, http.StatusForbidden},
+		{"/cve/CVE-2026-10001/decide", "priority=P1", map[string]string{"Sec-Fetch-Site": "cross-site"}, http.StatusForbidden},
+	} {
+		s := inReview()
+		if w := post(s, c.target, c.form, c.headers); w.Code != c.code || len(s.decided) != 0 {
+			t.Errorf("%s %q %v: status %d, store calls %v; want %d and none", c.target, c.form, c.headers, w.Code, s.decided, c.code)
+		}
+	}
+	// A CVE no longer in review cannot be decided.
+	if w := post(hostile(), "/cve/CVE-2026-10001/decide", "priority=P1", same); w.Code != http.StatusNotFound {
+		t.Errorf("published CVE: status %d, want 404", w.Code)
+	}
+	// The form is on review cards and the review detail page only.
+	for _, target := range []string{"/", "/review", "/cve/CVE-2026-10001"} {
+		if _, body := get(t, inReview(), target); !strings.Contains(body, `action="/cve/CVE-2026-10001/decide"`) || !strings.Contains(body, `value="ignore"`) {
+			t.Errorf("%s: no decide form on a review card", target)
+		}
+		if _, body := get(t, hostile(), target); strings.Contains(body, "/decide") {
+			t.Errorf("%s: decide form on a published card", target)
+		}
 	}
 }

@@ -12,7 +12,7 @@ input:
 
 pipeline:
   processors:
-    # The answer_cache table's own constraints (db/migrations/0008_answer_cache.sql), and the key's form
+    # The answer_cache table's own constraints (db/migrations/0009_answer_cache.sql), and the key's form
     # (a hex SHA-256, triage answerKey), checked before the database sees the record. jsonb rejects the NUL
     # escape \u0000; the regex is sink_results.yaml's, which skips an escaped backslash followed by u0000.
     # sink_error is set only by the write below; a Kafka header of that name must not dead-letter an answer.

@@ -18,7 +18,8 @@
   {{with .Result.Signals}}<p class="meta">{{if $.Summary.KEV}}On CISA's known-exploited list · {{end}}CVSS {{if .CVSSScore}}{{.CVSSScore}}{{with .CVSSVersion}} ({{.}}){{end}}{{else}}not stated{{end}} · EPSS {{or .EPSS "none (not looked up, the lookup failed, or FIRST has no score)"}}</p>{{end}}
   <p>{{.Result.Decision.Rationale}}</p>
   {{if eq .Result.Decision.DecidedBy "rules"}}<p class="meta">Rules bound the model: exploited and ours is P1, even when the versions say we run a fixed one, and then a person checks it; not ours, or fixed and not exploited, is P4; otherwise a P1 needs a call path from our code, so advisory text alone tops out at P2; ours but not in the configuration the attack needs is at most P3; template and dev-only code is at most P2 and test-only code at most P3. Inside those bounds the model picks the level; when the model fails, severity and EPSS pick it. See README, Design decisions.</p>{{end}}
-  {{with .Result.ReviewReason}}<p class="note">Needs review: {{.}}</p>{{end}}
+  {{with .Result.ReviewReason}}<p class="note">{{if eq $.Summary.Status "review"}}Needs review{{else}}Was in review{{end}}: {{.}}</p>{{end}}
+  {{if eq .Summary.Status "review"}}{{template "decide" .Summary.CVEID}}{{end}}
   {{with .Result.FailedChecks}}<p class="meta">Failed checks: {{range $i, $c := .}}{{if $i}}; {{end}}{{$c}}{{end}}</p>{{end}}
   {{with .Result.Guards}}<p class="meta">Checks on the answer: {{range $i, $g := .}}{{if $i}}; {{end}}{{$g.Name}} {{$g.Outcome}}{{with $g.Detail}} ({{.}}){{end}}{{end}}</p>{{end}}
   <p class="meta">Decided by {{.Result.Decision.DecidedBy}} ·

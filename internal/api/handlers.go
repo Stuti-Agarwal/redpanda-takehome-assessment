@@ -1,4 +1,4 @@
-// list, get, index and detail handlers.
+// list, get, index, detail and decide handlers.
 // parseFilter validates priority, status, since, before and limit; a bad CVE ID is a 400.
 // writeJSON and writeError keep response shapes uniform.
 
@@ -150,6 +150,54 @@ func (s *server) detail(w http.ResponseWriter, r *http.Request) {
 		"History": history,
 		"Links":   httpsLinks(res.Sources),
 	})
+}
+
+// decide serves POST /cve/{id}/decide: a reviewer sets the priority
+// (priority=P1..P4, published) or ignores the CVE (priority=ignore: status
+// low_value, priority kept). Only a CVE in review can be decided.
+func (s *server) decide(w http.ResponseWriter, r *http.Request) {
+	id := strings.ToUpper(r.PathValue("id"))
+	if !cve.ValidID(id) {
+		writeError(w, http.StatusBadRequest, "invalid CVE id")
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 1<<10)
+	choice := r.PostFormValue("priority")
+	priority, status, reason := choice, string(cve.StatusPublished), "Reviewer set "+choice
+	switch {
+	case choice == "ignore":
+		priority, status, reason = "", string(cve.StatusLowValue), "Reviewer ignored"
+	case choice == "" || !validPriority[choice]:
+		writeError(w, http.StatusBadRequest, "priority must be one of P1, P2, P3, P4 or ignore")
+		return
+	}
+	err := s.store.Decide(r.Context(), id, priority, status, reason)
+	if errors.Is(err, store.ErrNotFound) {
+		writeError(w, http.StatusNotFound, "no CVE with that id is waiting for review")
+		return
+	}
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	http.Redirect(w, r, backTo(r), http.StatusSeeOther)
+}
+
+// backTo is the page the decision was made on, when it is one of ours that
+// shows review cards, else /review. Only a fixed set of paths is accepted,
+// so the Referer cannot redirect anywhere else.
+func backTo(r *http.Request) string {
+	u, err := url.Parse(r.Referer())
+	if err != nil || u.Host != r.Host {
+		return "/review"
+	}
+	if id, ok := strings.CutPrefix(u.Path, "/cve/"); ok && cve.ValidID(id) {
+		return u.Path
+	}
+	if u.Path == "/" || u.Path == "/review" {
+		return u.Path
+	}
+	return "/review"
 }
 
 // style serves the one stylesheet, so the pages need no inline CSS and the

@@ -354,7 +354,7 @@ services:
     depends_on:
       migrate: { condition: service_completed_successfully }
     environment:
-      # api_ro can only read the triage tables.
+      # api_ro reads the triage tables; its one write is a reviewer's decision on a CVE in review (priority, status, payload, updated_at).
       DATABASE_URL: postgres://api_ro:${API_DB_PASSWORD:-dev-api}@postgres:5432/triage?sslmode=disable
       LOG_LEVEL: ${LOG_LEVEL:-info}
       PPROF_ENABLED: ${PPROF_ENABLED:-false}

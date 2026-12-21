@@ -1,4 +1,4 @@
-// List, Get, History and Counts for the API, with parameterised SQL and a capped limit.
+// List, Get, History and Counts for the API, and Decide, its one write (a reviewer's call on a CVE in review), with parameterised SQL and a capped limit.
 // Listed implements triage.KEV; Prior implements triage.Seen; Version is the worker's stale-record check.
 // Maps rows to small structs; no business rules.
 
@@ -173,6 +173,31 @@ func (s *Store) History(ctx context.Context, id string) ([]Change, error) {
 		return nil, fmt.Errorf("history %s: %w", id, err)
 	}
 	return out, nil
+}
+
+// Decide records a reviewer's call on a CVE in review: priority, empty to
+// keep the current one, and the new status. Only a row still in review
+// changes, so a decision cannot override one the pipeline has since
+// re-triaged; ErrNotFound when no such row. The history trigger logs it with
+// reason. shortcut: a newer source record for the CVE re-triages it and
+// replaces this decision (the sink's version guard): new evidence, new triage.
+func (s *Store) Decide(ctx context.Context, id, priority, status, reason string) error {
+	tag, err := s.pool.Exec(ctx, `
+		UPDATE triage SET
+			priority = coalesce(nullif($2, ''), priority),
+			status = $3,
+			payload = payload || jsonb_build_object('reason', $4::text, 'status', $3::text,
+				'decision', coalesce(payload -> 'decision', '{}') ||
+					jsonb_build_object('priority', coalesce(nullif($2, ''), priority), 'decided_by', 'reviewer')),
+			updated_at = now()
+		WHERE cve_id = $1 AND status = 'review'`, id, priority, status, reason)
+	if err != nil {
+		return fmt.Errorf("decide %s: %w", id, err)
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
 }
 
 // queryTimeout bounds the lookups the worker makes. Its context has no

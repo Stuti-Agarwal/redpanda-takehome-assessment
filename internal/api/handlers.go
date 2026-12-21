@@ -85,10 +85,11 @@ func (s *server) index(w http.ResponseWriter, r *http.Request) {
 	s.render(w, "index.html", map[string]any{"Columns": board, "Counts": statusTable(counts)})
 }
 
-// countRow is one line of the board's status table; Link is the status's own page.
+// countRow is one line of the board's status table; Label is the status as
+// shown, Link is the status's own page.
 type countRow struct {
 	store.StatusCount
-	Link string
+	Label, Link string
 }
 
 // statusTable puts every status in a fixed order, zero when none is stored,
@@ -99,10 +100,10 @@ func statusTable(counts []store.StatusCount) []countRow {
 		byStatus[c.Status] = c
 	}
 	rows := []countRow{
-		{Link: ""}, // published has no page of its own: P1 and P2 are on the board, P3 and P4 have theirs
-		{Link: "/review"},
-		{Link: "/extraction-failed"},
-		{Link: "/low-value"},
+		{Label: "Published"}, // no page of its own: P1 and P2 are on the board, P3 and P4 have theirs
+		{Label: "Needs review", Link: "/review"},
+		{Label: "Extraction failed", Link: "/extraction-failed"},
+		{Label: "Low value", Link: "/low-value"},
 	}
 	total := store.StatusCount{Status: "Total"}
 	for i, st := range []cve.Status{cve.StatusPublished, cve.StatusReview, cve.StatusExtractionFailed, cve.StatusLowValue} {
@@ -115,7 +116,7 @@ func statusTable(counts []store.StatusCount) []countRow {
 		total.P4 += c.P4
 		total.Total += c.Total
 	}
-	return append(rows, countRow{StatusCount: total})
+	return append(rows, countRow{StatusCount: total, Label: "Total"})
 }
 
 // listPage serves one filter as a page of its own, in the board's card style,

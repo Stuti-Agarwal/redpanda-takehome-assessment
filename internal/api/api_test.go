@@ -329,12 +329,12 @@ func TestBoardExplainsItself(t *testing.T) {
 	s := hostile()
 	s.detail.Priority, s.detail.Status = "P2", "review"
 	_, body := get(t, s, "/")
-	if strings.Contains(body, "+)") {
+	if strings.Contains(body, "+</span>") {
 		t.Error("a column with room left is marked full")
 	}
 	for _, want := range []string{
-		"(1)",
-		`<span class="tag">P2</span>`, // a review card shows its priority
+		`<span class="count">1</span>`,
+		`<span class="tag P2">P2</span>`, // a review card shows its priority
 		`<a href="/api/cves?priority=P3">`,
 		`<a href="/api/cves?priority=P4">`,
 		`<a href="/api/cves?status=extraction_failed">`,
@@ -348,7 +348,7 @@ func TestBoardExplainsItself(t *testing.T) {
 
 	s.fill = true
 	_, body = get(t, s, "/")
-	if want := fmt.Sprintf("(%d+)", s.filters[len(s.filters)-1].Limit); !strings.Contains(body, want) {
+	if want := fmt.Sprintf(`<span class="count">%d+</span>`, s.filters[len(s.filters)-1].Limit); !strings.Contains(body, want) {
 		t.Errorf("a full column is not marked %s", want)
 	}
 }
@@ -361,11 +361,11 @@ func TestBoardCountsEveryStatus(t *testing.T) {
 	}
 	_, body := get(t, s, "/")
 	for _, want := range []string{
-		"<td>published</td><td>3</td><td>0</td><td>200</td><td>0</td><td>203</td>",
-		`<td><a href="/review">review</a></td><td>0</td><td>1</td><td>0</td><td>300</td><td>301</td>`,
+		`<td>Published</td><td>3</td><td class="zero">0</td><td>200</td><td class="zero">0</td><td>203</td>`,
+		`<td><a href="/review">Needs review</a></td><td class="zero">0</td><td>1</td><td class="zero">0</td><td>300</td><td>301</td>`,
 		// A status with no rows still gets its row and link.
-		`<td><a href="/extraction-failed">extraction_failed</a></td><td>0</td><td>0</td><td>0</td><td>0</td><td>0</td>`,
-		`<td><a href="/low-value">low_value</a></td>`,
+		`<td><a href="/extraction-failed">Extraction failed</a></td><td class="zero">0</td><td class="zero">0</td><td class="zero">0</td><td class="zero">0</td><td class="zero">0</td>`,
+		`<td><a href="/low-value">Low value</a></td>`,
 		"<td>Total</td><td>3</td><td>1</td><td>200</td><td>300</td><td>504</td>",
 	} {
 		if !strings.Contains(body, want) {
@@ -423,16 +423,16 @@ func TestBoardShowsEveryP1(t *testing.T) {
 	}
 	p1, review := sections[1], sections[3]
 	for _, want := range []string{
-		"<h2>P1 (2)</h2>",
-		`CVE-2026-10011</a> <span class="tag">P1</span> <span class="tag">review</span>`,
-		`CVE-2026-10012</a> <span class="tag">P1</span> <span class="tag">extraction_failed</span>`,
+		`<h2>P1 <span class="count">2</span></h2>`,
+		`CVE-2026-10011</a> <span class="tag P1">P1</span> <span class="tag review">review</span>`,
+		`CVE-2026-10012</a> <span class="tag P1">P1</span> <span class="tag extraction_failed">extraction_failed</span>`,
 		"Assets: billing, edge · fix version 1.2.4",
 	} {
 		if !strings.Contains(p1, want) {
 			t.Errorf("P1 column lacks %s", want)
 		}
 	}
-	if strings.Contains(review, "CVE-2026-10011") || !strings.Contains(review, `<a href="/review">Needs review</a> (1)`) || !strings.Contains(review, "CVE-2026-10013") {
+	if strings.Contains(review, "CVE-2026-10011") || !strings.Contains(review, `<a href="/review">Needs review</a> <span class="count">1</span>`) || !strings.Contains(review, "CVE-2026-10013") {
 		t.Errorf("review column should hold the P2 only:\n%s", review)
 	}
 	// The query leaves P1 out, so the column fills its 50 with real review rows.
@@ -498,7 +498,7 @@ func TestListPages(t *testing.T) {
 	}}
 	for path, want := range map[string]string{"/review": "CVE-2026-20001", "/p3": "CVE-2026-20003", "/p4": "CVE-2026-20004", "/extraction-failed": "CVE-2026-20005", "/low-value": "CVE-2026-20006"} {
 		resp, body := get(t, s, path)
-		if resp.StatusCode != http.StatusOK || !strings.Contains(body, `<a href="/cve/`+want+`">`) || !strings.Contains(body, "(1)</h1>") {
+		if resp.StatusCode != http.StatusOK || !strings.Contains(body, `<a href="/cve/`+want+`">`) || !strings.Contains(body, `<span class="count">1</span></h1>`) {
 			t.Errorf("%s: status %d, lacks %s:\n%s", path, resp.StatusCode, want, body)
 		}
 		for _, other := range rows {
@@ -514,14 +514,17 @@ func TestListPages(t *testing.T) {
 	if _, body := get(t, &fakeStore{list: func(store.Filter) []store.Summary { return nil }}, "/p4"); !strings.Contains(body, "No CVEs on this list right now.") {
 		t.Errorf("empty list has no empty message:\n%s", body)
 	}
-	if _, body := get(t, &fakeStore{fill: true}, "/p3"); !strings.Contains(body, fmt.Sprintf("(%d+)</h1>", store.MaxLimit)) || !strings.Contains(body, "there may be more") {
+	if _, body := get(t, &fakeStore{fill: true}, "/p3"); !strings.Contains(body, fmt.Sprintf(`<span class="count">%d+</span></h1>`, store.MaxLimit)) || !strings.Contains(body, "there may be more") {
 		t.Error("a full list page is not marked full")
 	}
 
-	nav := `<nav class="meta"><a href="/">Board</a> · <a href="/review">Needs review</a> · <a href="/p3">P3</a> · <a href="/p4">P4</a> · <a href="/extraction-failed">Extraction failed</a> · <a href="/low-value">Low value</a></nav>`
-	for _, path := range []string{"/", "/review", "/cve/CVE-2026-10001"} {
-		if _, body := get(t, hostile(), path); !strings.Contains(body, nav) {
+	nav := `<a href="/review"%s>Needs review</a><a href="/p3">P3</a><a href="/p4">P4</a><a href="/extraction-failed">Extraction failed</a><a href="/low-value">Low value</a></nav>`
+	for path, cur := range map[string]string{"/": "", "/review": ` aria-current="page"`, "/cve/CVE-2026-10001": ""} {
+		if _, body := get(t, hostile(), path); !strings.Contains(body, fmt.Sprintf(nav, cur)) {
 			t.Errorf("%s lacks the nav", path)
 		}
+	}
+	if _, body := get(t, hostile(), "/"); !strings.Contains(body, `<a href="/" aria-current="page">Board</a>`) {
+		t.Error("the board does not mark its own tab")
 	}
 }

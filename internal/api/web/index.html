@@ -13,18 +13,20 @@
   <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
-  {{template "nav"}}
-  <h1>CVE exposure triage</h1>
+  {{template "nav" "Board"}}
+  <h1>Triage board</h1>
   <table class="counts">
-    <tr><th>Status</th><th>P1</th><th>P2</th><th>P3</th><th>P4</th><th>Total</th></tr>
+    <thead><tr><th>Status</th><th>P1</th><th>P2</th><th>P3</th><th>P4</th><th>Total</th></tr></thead>
+    <tbody>
     {{range .Counts}}
-    <tr><td>{{if .Link}}<a href="{{.Link}}">{{.Status}}</a>{{else}}{{.Status}}{{end}}</td><td>{{.P1}}</td><td>{{.P2}}</td><td>{{.P3}}</td><td>{{.P4}}</td><td>{{.Total}}</td></tr>
+    <tr><td>{{if .Link}}<a href="{{.Link}}">{{.Label}}</a>{{else}}{{.Label}}{{end}}</td>{{template "n" .P1}}{{template "n" .P2}}{{template "n" .P3}}{{template "n" .P4}}{{template "n" .Total}}</tr>
     {{end}}
+    </tbody>
   </table>
   <main class="board">
     {{range .Columns}}
     <section>
-      <h2>{{if .Link}}<a href="{{.Link}}">{{.Title}}</a>{{else}}{{.Title}}{{end}} ({{len .Rows}}{{if .Full}}+{{end}})</h2>
+      <h2>{{if .Link}}<a href="{{.Link}}">{{.Title}}</a>{{else}}{{.Title}}{{end}} <span class="count">{{len .Rows}}{{if .Full}}+{{end}}</span></h2>
       {{range .Rows}}
       {{template "card" .}}
       {{else}}
@@ -37,12 +39,14 @@
 </body>
 </html>
 {{/* One CVE card, on the board and the list pages. */}}
-{{define "card"}}<article>
-        <h3><a href="/cve/{{.CVEID}}">{{.CVEID}}</a> <span class="tag">{{.Priority}}</span>{{if ne .Status "published"}} <span class="tag">{{.Status}}</span>{{end}}{{if .KEV}} <span class="tag">exploited</span>{{end}}</h3>
+{{define "card"}}<article class="card">
+        <h3><a href="/cve/{{.CVEID}}">{{.CVEID}}</a> <span class="tag {{.Priority}}">{{.Priority}}</span>{{if ne .Status "published"}} <span class="tag {{.Status}}">{{.Status}}</span>{{end}}{{if .KEV}} <span class="tag kev">exploited</span>{{end}}</h3>
         <p class="meta">{{.Product}} · {{.UpdatedAt.Format "2006-01-02 15:04 MST"}}</p>
         {{if or .Assets .FixTo}}<p class="meta">{{with .Assets}}Assets: {{range $i, $a := .}}{{if $i}}, {{end}}{{$a}}{{end}}{{end}}{{if and .Assets .FixTo}} · {{end}}{{with .FixTo}}fix version {{.}}{{end}}</p>{{end}}
         <p>{{.Rationale}}</p>
-        {{with .ReviewReason}}<p class="meta">Needs review: {{.}}</p>{{end}}
+        {{with .ReviewReason}}<p class="note">Needs review: {{.}}</p>{{end}}
 </article>{{end}}
-{{/* The links between pages, at the top of every page. */}}
-{{define "nav"}}<nav class="meta"><a href="/">Board</a> · <a href="/review">Needs review</a> · <a href="/p3">P3</a> · <a href="/p4">P4</a> · <a href="/extraction-failed">Extraction failed</a> · <a href="/low-value">Low value</a></nav>{{end}}
+{{/* The header and the links between pages, at the top of every page; the argument is the current page's title, its tab is highlighted. */}}
+{{define "nav"}}<header class="top"><span class="brand">CVE exposure triage</span><nav><a href="/"{{if eq . "Board"}} aria-current="page"{{end}}>Board</a><a href="/review"{{if eq . "Needs review"}} aria-current="page"{{end}}>Needs review</a><a href="/p3"{{if eq . "P3"}} aria-current="page"{{end}}>P3</a><a href="/p4"{{if eq . "P4"}} aria-current="page"{{end}}>P4</a><a href="/extraction-failed"{{if eq . "Extraction failed"}} aria-current="page"{{end}}>Extraction failed</a><a href="/low-value"{{if eq . "Low value"}} aria-current="page"{{end}}>Low value</a></nav></header>{{end}}
+{{/* One number cell of the status table; a zero is muted. */}}
+{{define "n"}}<td{{if not .}} class="zero"{{end}}>{{.}}</td>{{end}}

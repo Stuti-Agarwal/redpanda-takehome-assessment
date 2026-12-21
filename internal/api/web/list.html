@@ -12,8 +12,8 @@
   <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
-  {{template "nav"}}
-  <h1>{{.Title}} ({{len .Rows}}{{if .Full}}+{{end}})</h1>
+  {{template "nav" .Title}}
+  <h1>{{.Title}} <span class="count">{{len .Rows}}{{if .Full}}+{{end}}</span></h1>
   {{if .Full}}<p class="meta">Showing the newest {{len .Rows}}; there may be more. The JSON API at <code>/api/cves</code> pages through the rest with <code>before=</code>.</p>{{end}}
   <main class="list">
     {{range .Rows}}

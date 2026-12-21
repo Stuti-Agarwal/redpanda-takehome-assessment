@@ -1,0 +1,26 @@
+{{/*
+  One board list on its own page (/review, /p3, /p4): the board's cards, up to store.MaxLimit; a "+" after the count means there may be more.
+  Server-rendered with html/template (auto-escaped); refreshes every 5 seconds like the board.
+*/}}
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="refresh" content="5">
+  <title>{{.Title}} · CVE exposure triage</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  {{template "nav"}}
+  <h1>{{.Title}} ({{len .Rows}}{{if .Full}}+{{end}})</h1>
+  {{if .Full}}<p class="meta">Showing the newest {{len .Rows}}; there may be more. The JSON API at <code>/api/cves</code> pages through the rest with <code>before=</code>.</p>{{end}}
+  <main class="list">
+    {{range .Rows}}
+    {{template "card" .}}
+    {{else}}
+    <p class="meta">No CVEs on this list right now.</p>
+    {{end}}
+  </main>
+</body>
+</html>

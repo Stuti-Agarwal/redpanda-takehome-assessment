@@ -13,19 +13,14 @@
   <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
+  {{template "nav"}}
   <h1>CVE exposure triage</h1>
   <main class="board">
     {{range .}}
     <section>
-      <h2>{{.Title}} ({{len .Rows}}{{if .Full}}+{{end}})</h2>
+      <h2>{{if .Link}}<a href="{{.Link}}">{{.Title}}</a>{{else}}{{.Title}}{{end}} ({{len .Rows}}{{if .Full}}+{{end}})</h2>
       {{range .Rows}}
-      <article>
-        <h3><a href="/cve/{{.CVEID}}">{{.CVEID}}</a> <span class="tag">{{.Priority}}</span>{{if ne .Status "published"}} <span class="tag">{{.Status}}</span>{{end}}{{if .KEV}} <span class="tag">exploited</span>{{end}}</h3>
-        <p class="meta">{{.Product}} · {{.UpdatedAt.Format "2006-01-02 15:04 MST"}}</p>
-        {{if or .Assets .FixTo}}<p class="meta">{{with .Assets}}Assets: {{range $i, $a := .}}{{if $i}}, {{end}}{{$a}}{{end}}{{end}}{{if and .Assets .FixTo}} · {{end}}{{with .FixTo}}fix version {{.}}{{end}}</p>{{end}}
-        <p>{{.Rationale}}</p>
-        {{with .ReviewReason}}<p class="meta">Needs review: {{.}}</p>{{end}}
-      </article>
+      {{template "card" .}}
       {{else}}
       <p class="meta">Nothing here yet. <code>make drill-status</code> shows the lane backlog.</p>
       {{end}}
@@ -35,3 +30,13 @@
   <footer class="meta">Not on the board (published P3 and P4, failed extractions below P1, records stopped early), as JSON: <a href="/api/cves?priority=P3">P3</a> · <a href="/api/cves?priority=P4">P4</a> · <a href="/api/cves?status=extraction_failed">extraction failed</a> · <a href="/api/cves?status=low_value">low value</a>. Priorities come from fixed checks, not a score: see README, Design decisions.</footer>
 </body>
 </html>
+{{/* One CVE card, on the board and the list pages. */}}
+{{define "card"}}<article>
+        <h3><a href="/cve/{{.CVEID}}">{{.CVEID}}</a> <span class="tag">{{.Priority}}</span>{{if ne .Status "published"}} <span class="tag">{{.Status}}</span>{{end}}{{if .KEV}} <span class="tag">exploited</span>{{end}}</h3>
+        <p class="meta">{{.Product}} · {{.UpdatedAt.Format "2006-01-02 15:04 MST"}}</p>
+        {{if or .Assets .FixTo}}<p class="meta">{{with .Assets}}Assets: {{range $i, $a := .}}{{if $i}}, {{end}}{{$a}}{{end}}{{end}}{{if and .Assets .FixTo}} · {{end}}{{with .FixTo}}fix version {{.}}{{end}}</p>{{end}}
+        <p>{{.Rationale}}</p>
+        {{with .ReviewReason}}<p class="meta">Needs review: {{.}}</p>{{end}}
+</article>{{end}}
+{{/* The links between pages, at the top of every page. */}}
+{{define "nav"}}<nav class="meta"><a href="/">Board</a> · <a href="/review">Needs review</a> · <a href="/p3">P3</a> · <a href="/p4">P4</a></nav>{{end}}

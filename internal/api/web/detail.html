@@ -13,7 +13,7 @@
   <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
-  <p><a href="/">← Board</a></p>
+  {{template "nav"}}
   <h1>{{.Summary.CVEID}} <span class="tag">{{.Summary.Priority}}</span> <span class="tag">{{.Summary.Status}}</span>{{if .Summary.KEV}} <span class="tag">exploited</span>{{end}}</h1>
   {{with .Result.Signals}}<p class="meta">{{if $.Summary.KEV}}On CISA's known-exploited list · {{end}}CVSS {{if .CVSSScore}}{{.CVSSScore}}{{with .CVSSVersion}} ({{.}}){{end}}{{else}}not stated{{end}} · EPSS {{or .EPSS "none (not looked up, the lookup failed, or FIRST has no score)"}}</p>{{end}}
   <p>{{.Result.Decision.Rationale}}</p>

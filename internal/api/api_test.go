@@ -186,8 +186,8 @@ func TestPagesEscapeUntrustedText(t *testing.T) {
 	if !strings.Contains(body, `<a href="https://acme.example/advisory?id=1" rel="noopener noreferrer">`) {
 		t.Error("the https source is not linked")
 	}
-	if n := strings.Count(body, "<a href="); n != 2 { // the board link and the one https source
-		t.Errorf("%d links on the page, want 2", n)
+	if n := strings.Count(body, "<a href="); n != 5 { // the four nav links and the one https source
+		t.Errorf("%d links on the page, want 5", n)
 	}
 	if !strings.Contains(body, "<pre>--- a/package.json") || !strings.Contains(body, "&lt;script&gt;alert(5)&lt;/script&gt;") {
 		t.Error("the proposed diff is not shown escaped in a <pre>")
@@ -406,7 +406,7 @@ func TestBoardShowsEveryP1(t *testing.T) {
 			t.Errorf("P1 column lacks %s", want)
 		}
 	}
-	if strings.Contains(review, "CVE-2026-10011") || !strings.Contains(review, "Needs review (1)") || !strings.Contains(review, "CVE-2026-10013") {
+	if strings.Contains(review, "CVE-2026-10011") || !strings.Contains(review, `<a href="/review">Needs review</a> (1)`) || !strings.Contains(review, "CVE-2026-10013") {
 		t.Errorf("review column should hold the P2 only:\n%s", review)
 	}
 	// The query leaves P1 out, so the column fills its 50 with real review rows.
@@ -451,5 +451,49 @@ func TestRequestLogLevel(t *testing.T) {
 	}
 	if out := buf.String(); strings.Count(out, "\n") != 1 || !strings.Contains(out, "level=WARN") || !strings.Contains(out, "path=/fail status=503") {
 		t.Errorf("want one Warn line for the 503 and none for the 200, got:\n%s", out)
+	}
+}
+
+// The list pages show their filter's CVEs as linked cards, say when there may
+// be more, and every page carries the nav.
+func TestListPages(t *testing.T) {
+	rows := map[store.Filter]store.Summary{
+		{Status: "review", NotPriority: "P1", Limit: store.MaxLimit}: {CVEID: "CVE-2026-20001", Priority: "P2", Status: "review"},
+		{Priority: "P3", Status: "published", Limit: store.MaxLimit}: {CVEID: "CVE-2026-20003", Priority: "P3", Status: "published"},
+		{Priority: "P4", Status: "published", Limit: store.MaxLimit}: {CVEID: "CVE-2026-20004", Priority: "P4", Status: "published"},
+	}
+	s := &fakeStore{list: func(f store.Filter) []store.Summary {
+		if r, ok := rows[f]; ok {
+			return []store.Summary{r}
+		}
+		return nil
+	}}
+	for path, want := range map[string]string{"/review": "CVE-2026-20001", "/p3": "CVE-2026-20003", "/p4": "CVE-2026-20004"} {
+		resp, body := get(t, s, path)
+		if resp.StatusCode != http.StatusOK || !strings.Contains(body, `<a href="/cve/`+want+`">`) || !strings.Contains(body, "(1)</h1>") {
+			t.Errorf("%s: status %d, lacks %s:\n%s", path, resp.StatusCode, want, body)
+		}
+		for _, other := range rows {
+			if other.CVEID != want && strings.Contains(body, other.CVEID) {
+				t.Errorf("%s shows %s", path, other.CVEID)
+			}
+		}
+		if strings.Contains(body, "there may be more") {
+			t.Errorf("%s: a short list says there may be more", path)
+		}
+	}
+
+	if _, body := get(t, &fakeStore{list: func(store.Filter) []store.Summary { return nil }}, "/p4"); !strings.Contains(body, "No CVEs on this list right now.") {
+		t.Errorf("empty list has no empty message:\n%s", body)
+	}
+	if _, body := get(t, &fakeStore{fill: true}, "/p3"); !strings.Contains(body, fmt.Sprintf("(%d+)</h1>", store.MaxLimit)) || !strings.Contains(body, "there may be more") {
+		t.Error("a full list page is not marked full")
+	}
+
+	nav := `<nav class="meta"><a href="/">Board</a> · <a href="/review">Needs review</a> · <a href="/p3">P3</a> · <a href="/p4">P4</a></nav>`
+	for _, path := range []string{"/", "/review", "/cve/CVE-2026-10001"} {
+		if _, body := get(t, hostile(), path); !strings.Contains(body, nav) {
+			t.Errorf("%s lacks the nav", path)
+		}
 	}
 }

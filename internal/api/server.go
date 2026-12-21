@@ -1,5 +1,5 @@
 // Reader interface (List, Get, History) and New, which registers routes and wraps the middleware.
-// Routes: GET /api/cves, GET /api/cves/{id}, GET /, GET /cve/{id} and the embedded stylesheet.
+// Routes: GET /api/cves, GET /api/cves/{id}, GET /, GET /review, /p3, /p4, GET /cve/{id} and the embedded stylesheet.
 // Read-only; no route changes state.
 
 package api
@@ -54,6 +54,11 @@ func New(r Reader, log *slog.Logger) http.Handler {
 	mux.HandleFunc("GET /cve/{id}", s.detail)
 	mux.HandleFunc("GET /static/style.css", s.style)
 	mux.HandleFunc("GET /{$}", s.index)
+	// The review page uses the board column's filter; P3 and P4 are published
+	// only, like P2, because P3 and P4 under review are already on /review.
+	mux.HandleFunc("GET /review", s.listPage("Needs review", store.Filter{Status: "review", NotPriority: "P1"}))
+	mux.HandleFunc("GET /p3", s.listPage("P3", store.Filter{Priority: "P3", Status: "published"}))
+	mux.HandleFunc("GET /p4", s.listPage("P4", store.Filter{Priority: "P4", Status: "published"}))
 	// TimeoutHandler puts a deadline on each request's context, so a slow
 	// query is cancelled and its database connection returned to the pool
 	// even if the client keeps waiting.

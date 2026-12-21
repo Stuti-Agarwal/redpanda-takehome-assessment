@@ -46,6 +46,7 @@ func (s *server) get(w http.ResponseWriter, r *http.Request) {
 // column is one list on the board.
 type column struct {
 	Title string
+	Link  string // the column's own page, when it has one
 	Rows  []store.Summary
 	// Full: the column holds as many rows as its filter allows, so there may be more.
 	Full bool
@@ -59,13 +60,13 @@ func (s *server) index(w http.ResponseWriter, r *http.Request) {
 	// fills; the JSON API returns up to store.MaxLimit.
 	const columnLimit = 50
 	columns := []struct {
-		title  string
-		filter store.Filter
+		title, link string
+		filter      store.Filter
 	}{
 		// Not "patch now": a card tagged with a status other than published is a P1 still in review.
-		{"P1", store.Filter{Priority: "P1", Limit: columnLimit}},
-		{"P2: patch this cycle", store.Filter{Priority: "P2", Status: "published", Limit: columnLimit}},
-		{"Needs review", store.Filter{Status: "review", NotPriority: "P1", Limit: columnLimit}},
+		{"P1", "", store.Filter{Priority: "P1", Limit: columnLimit}},
+		{"P2: patch this cycle", "", store.Filter{Priority: "P2", Status: "published", Limit: columnLimit}},
+		{"Needs review", "/review", store.Filter{Status: "review", NotPriority: "P1", Limit: columnLimit}},
 	}
 	board := make([]column, 0, len(columns))
 	for _, c := range columns {
@@ -74,9 +75,23 @@ func (s *server) index(w http.ResponseWriter, r *http.Request) {
 			s.fail(w, r, err)
 			return
 		}
-		board = append(board, column{Title: c.title, Rows: rows, Full: len(rows) == c.filter.Limit})
+		board = append(board, column{Title: c.title, Link: c.link, Rows: rows, Full: len(rows) == c.filter.Limit})
 	}
 	s.render(w, "index.html", board)
+}
+
+// listPage serves one filter as a page of its own, in the board's card style,
+// up to store.MaxLimit rows.
+func (s *server) listPage(title string, f store.Filter) http.HandlerFunc {
+	f.Limit = store.MaxLimit
+	return func(w http.ResponseWriter, r *http.Request) {
+		rows, err := s.store.List(r.Context(), f)
+		if err != nil {
+			s.fail(w, r, err)
+			return
+		}
+		s.render(w, "list.html", column{Title: title, Rows: rows, Full: len(rows) == f.Limit})
+	}
 }
 
 // detail serves the evidence view for one CVE.

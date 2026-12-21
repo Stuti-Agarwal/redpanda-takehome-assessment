@@ -44,18 +44,91 @@ type Deps struct {
 	// one after every graph load and hands each the same Cache, since
 	// neither answer depends on the graph. Nil means a new one.
 	Cache *Cache
+	// Answers is the answer cache every replica shares (the answer_cache
+	// table), read on a Cache miss. Nil means only the Cache.
+	Answers Answers
 }
 
-// Cache holds the same-package, breaking-change and release-notes fix answers.
+// Cache holds the same-package, breaking-change and release-notes fix
+// answers in this process. It is the first level: a miss reads Deps.Answers.
 type Cache struct{ links, breaks, notes memo }
 
-// maxMemo caps each answer cache. An answer is at most one model reply,
+// maxMemo caps each in-process answer cache. An answer is at most one model reply,
 // LLM_MAX_TOKENS (1,024) tokens at about 4 bytes each, so 4 KiB. A full cache
 // holds 1,024 x 4 KiB = 4 MiB and the three about 12 MiB, under 5% of the
 // worker's 256 MiB mem_limit (docker-compose.yml; the worker sets no GOMEMLIMIT).
-// shortcut: past the cap an arbitrary answer is dropped and its question is
-// asked again; move the caches to Postgres before a second replica.
+// Past the cap an arbitrary answer is dropped here; the shared table still
+// holds it, so it costs a database read, not a model call.
 const maxMemo = 1024
+
+// cached is one kind of cached answer: its in-process memo, its kind in
+// answer_cache and the version of the prompt that produces it.
+type cached struct {
+	m            *memo
+	kind, prompt string
+}
+
+// answerKey is an answer's key in both caches. The model and the prompt
+// version are part of it, so a new LLM_MODEL, VERIFY_MODEL or prompt never
+// reuses an answer another gave. Hashed, since the parts can hold NUL and
+// raw hash bytes, which Postgres text refuses.
+func (p *Pipeline) answerKey(c cached, key string) string {
+	sum := sha256.Sum256([]byte(p.answerModel() + "\x00" + c.prompt + "\x00" + key))
+	return hex.EncodeToString(sum[:])
+}
+
+// answerModel is the model that gives the cached answers: every one comes
+// from the Verifier.
+func (p *Pipeline) answerModel() string {
+	if p.o.VerifyModel != "" {
+		return p.o.VerifyModel
+	}
+	return p.o.Model
+}
+
+// recall returns the cached answer for key: from this process, else from the
+// shared table, which then fills this process's memo. A failed or unreadable
+// read is a miss, reported through Observe: it costs a model call, never the record.
+func recall[T any](ctx context.Context, p *Pipeline, c cached, key string) (T, bool) {
+	k := p.answerKey(c, key)
+	if v, ok := c.m.Load(k); ok {
+		return v.(T), true
+	}
+	var v T
+	if p.d.Answers == nil {
+		return v, false
+	}
+	raw, err := p.d.Answers.Answer(ctx, c.kind, k)
+	if err == nil && raw == nil {
+		return v, false
+	}
+	if err == nil {
+		err = json.Unmarshal(raw, &v)
+	}
+	if err != nil {
+		if ctx.Err() == nil { // a read cut short by shutdown is not worth a warning
+			p.observe(Call{Step: c.kind, Outcome: OutcomeCacheReadFailed, Err: err})
+		}
+		var zero T // not what a bad row half-filled
+		return zero, false
+	}
+	c.m.Store(k, v)
+	return v, true
+}
+
+// remember caches v under key in this process and adds it to the record's
+// Answers, which the worker sends on to the shared table.
+func (p *Pipeline) remember(ctx context.Context, c cached, key string, v any) {
+	k := p.answerKey(c, key)
+	c.m.Store(k, v)
+	t, ok := ctx.Value(tallyKey{}).(*tally)
+	if !ok {
+		return
+	}
+	// The values are structs of strings and string slices: Marshal cannot fail.
+	raw, _ := json.Marshal(v)
+	t.answers = append(t.answers, cve.Answer{Kind: c.kind, Key: k, Model: p.answerModel(), PromptVersion: c.prompt, Value: raw})
+}
 
 // memo is a map safe for concurrent use that drops an arbitrary entry when a
 // new key would pass maxMemo. A dropped answer only costs a model call.
@@ -93,6 +166,9 @@ type Options struct {
 	// (one call, see single.go).
 	Mode  string
 	Model string // recorded on every result
+	// VerifyModel is the Verifier's model, part of every cached answer's key;
+	// empty means Model.
+	VerifyModel string
 	// ReleaseNotes lets the breaking-change step fetch a package's release
 	// page from GitHub (RELEASE_NOTES_FETCH). Off: the version rules decide alone.
 	ReleaseNotes bool
@@ -120,11 +196,12 @@ const VerifyError = "verify_error"
 
 // Outcomes reported through Options.Observe.
 const (
-	OutcomeCalled          = "called"           // a model call finished (see Err)
-	OutcomeInvalidJSON     = "invalid_json"     // the answer could not be parsed
-	OutcomeInvalidFields   = "invalid_fields"   // parsed, but failed validation
-	OutcomeVerifyFailed    = "verify_failed"    // a try of the second extraction failed (see Err)
-	OutcomeVerifyExhausted = "verify_exhausted" // verify gave up: the result goes to review
+	OutcomeCalled          = "called"            // a model call finished (see Err)
+	OutcomeInvalidJSON     = "invalid_json"      // the answer could not be parsed
+	OutcomeInvalidFields   = "invalid_fields"    // parsed, but failed validation
+	OutcomeVerifyFailed    = "verify_failed"     // a try of the second extraction failed (see Err)
+	OutcomeVerifyExhausted = "verify_exhausted"  // verify gave up: the result goes to review
+	OutcomeCacheReadFailed = "cache_read_failed" // the shared answer cache could not be read (see Err): the model is asked
 )
 
 // Call describes one model call or one rejected answer.
@@ -148,11 +225,11 @@ type Pipeline struct {
 	d Deps
 	o Options
 	// links caches same-package answers; see SamePackages.
-	links *memo
+	links cached
 	// breaks caches breaking-change answers; see Breaking.
-	breaks *memo
+	breaks cached
 	// notes caches release-notes fix answers; see FixFromNotes.
-	notes *memo
+	notes cached
 }
 
 // New returns a Pipeline.
@@ -166,7 +243,11 @@ func New(d Deps, o Options) *Pipeline {
 	if d.Cache == nil {
 		d.Cache = &Cache{}
 	}
-	return &Pipeline{d: d, o: o, links: &d.Cache.links, breaks: &d.Cache.breaks, notes: &d.Cache.notes}
+	return &Pipeline{d: d, o: o,
+		links:  cached{&d.Cache.links, "link", LinkPromptVersion},
+		breaks: cached{&d.Cache.breaks, "breaking", BreakingPromptVersion},
+		notes:  cached{&d.Cache.notes, "notes", NotesPromptVersion},
+	}
 }
 
 // promptVersion is stored on every result and compared by the unchanged
@@ -210,7 +291,7 @@ func (p *Pipeline) Run(ctx context.Context, rec cve.Record) (res cve.Result, ski
 	cost := &tally{}
 	ctx = context.WithValue(ctx, tallyKey{}, cost)
 	defer func() {
-		res.ModelCalls, res.ModelSeconds = cost.calls, cost.took.Seconds()
+		res.ModelCalls, res.ModelSeconds, res.Answers = cost.calls, cost.took.Seconds(), cost.answers
 	}()
 	res, skip, err = p.run(ctx, rec, true)
 	if errors.Is(err, llm.ErrContextLength) {
@@ -565,11 +646,12 @@ func (p *Pipeline) matchInventory(ctx context.Context, rec cve.Record, ext cve.E
 	return facts, nil
 }
 
-// tally adds up what one record cost in model calls. It travels in the
-// context so the steps need no extra parameter.
+// tally adds up what one record cost in model calls, and the answers it
+// added to the cache. It travels in the context so the steps need no extra parameter.
 type tally struct {
-	calls int
-	took  time.Duration
+	calls   int
+	took    time.Duration
+	answers []cve.Answer
 }
 
 type tallyKey struct{}

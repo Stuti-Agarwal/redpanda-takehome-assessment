@@ -1,5 +1,5 @@
 // List, Get and History for the API, with parameterised SQL and a capped limit.
-// Listed implements triage.KEV; Prior implements triage.Seen; Version is the worker's stale-record check.
+// Listed implements triage.KEV; Prior implements triage.Seen; Answer implements triage.Answers; Version is the worker's stale-record check.
 // Maps rows to small structs; no business rules.
 
 package store
@@ -195,6 +195,23 @@ func (s *Store) Version(ctx context.Context, id string) (int64, error) {
 	}
 	if err != nil {
 		return 0, fmt.Errorf("version lookup %s: %w", id, err)
+	}
+	return v, nil
+}
+
+// Answer implements triage.Answers: the cached model answer for kind and key
+// (answer_cache, written by connect/streams/sink_answers.yaml), or nil when
+// there is none.
+func (s *Store) Answer(ctx context.Context, kind, key string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(ctx, queryTimeout)
+	defer cancel()
+	var v []byte
+	err := s.pool.QueryRow(ctx, `SELECT value FROM answer_cache WHERE kind = $1 AND key = $2`, kind, key).Scan(&v)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("answer lookup %s %s: %w", kind, key, err)
 	}
 	return v, nil
 }

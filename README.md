@@ -123,8 +123,8 @@ NVD, CISA KEV ──> Redpanda Connect ──> cve.raw ──> Connect: enrich +
 
 1. **Ingest** (Connect, `ingest_nvd.yaml`, `ingest_kev.yaml`). Polls NVD for records modified since its cursor and writes them to `cve.raw`; the cursor is saved only after the write. CISA's KEV list goes to `kev.events`.
 2. **Enrich and route** (Connect, `enrich_route.yaml`). Looks each record up in the inventory keys, asks EPSS when needed, and sends it by fixed rules to `cve.priority`, `cve.standard` or `cve.ignored`. No model is involved.
-3. **Triage** (Go, `worker-priority` and `worker-standard`, one per lane). Route (is this about something we run?), extract (affected and fixed versions, preconditions, each with a quote), check every quote against the sources, then decide a priority inside the rule bounds. Writes `triage.results`, P1s to `triage.alerts`, failures to `triage.dlq`.
-4. **Store and alert** (Connect, `sink_results.yaml`, `sink_alerts.yaml`). Writes each result to Postgres unless it is older than the stored one; posts each new P1 to the webhook.
+3. **Triage** (Go, `worker-priority` and `worker-standard`, one per lane). Route (is this about something we run?), extract (affected and fixed versions, preconditions, each with a quote), check every quote against the sources, then decide a priority inside the rule bounds. Writes `triage.results`, P1s to `triage.alerts`, failures to `triage.dlq`, and each new same-package, breaking-change or release-notes answer to `triage.answers`. A worker keeps these answers in memory and, on a miss, reads the `answer_cache` table, so every replica reuses them; the key holds the model and the prompt version, so a new one asks again.
+4. **Store and alert** (Connect, `sink_results.yaml`, `sink_alerts.yaml`, `sink_answers.yaml`). Writes each result to Postgres unless it is older than the stored one; posts each new P1 to the webhook; upserts each answer into `answer_cache`.
 5. **Serve** (Go, `api`). The board and the JSON API read Postgres.
 6. **Re-triage** (Connect, `retriage.yaml`, `kev_reruns.yaml`). When a triaged CVE is added to KEV, its stored record goes back to `cve.priority`.
 
@@ -212,7 +212,7 @@ A platform security team gets 100s of new CVEs a day; this helps teams sort thro
 **Limits**
 
 - **The model is the bottleneck.** One bundled CPU model slot took 141 to 283 s per CVE, so it serves 305 to 612 CVEs a day. Past that the lanes queue in Redpanda and nothing is lost; the lane-age alert fires when a record has waited more than a day.
-- **Then the partitions.** Bundled Ollama serves one call at a time, so both lanes together make one model call at a time. On an endpoint that serves calls in parallel, each lane's worker runs up to `LLM_MAX_CONCURRENCY` calls (default 1), at most 3, one per partition of its lane. More partitions and a parallel endpoint come first; then the caches move to Postgres.
+- **Then the partitions.** Bundled Ollama serves one call at a time, so both lanes together make one model call at a time. On an endpoint that serves calls in parallel, each lane's worker runs up to `LLM_MAX_CONCURRENCY` calls (default 1), at most 3, one per partition of its lane. More partitions and a parallel endpoint come first; worker replicas already share their model answers through `answer_cache`.
 - Reachability covers Go only. Real pull requests were tested against a stand-in server only.
 - The board and API have no login; the API is published on 127.0.0.1 only. Set the five `*_PASSWORD` values in `.env` before using a shared host.
 - A failed webhook post logs `ALERT_WEBHOOK_URL` with its path: restrict who reads the connect logs.

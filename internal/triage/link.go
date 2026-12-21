@@ -125,8 +125,7 @@ func (p *Pipeline) SamePackages(ctx context.Context, checks []cve.NameCheck, sou
 		// quote passes judgeLink on these sources (the name alone can be a
 		// common word here), a no when they do not name the package. A no for
 		// a first-word candidate is never reused: here it would be demoted.
-		if v, ok := p.links.Load(linkKey(*c)); ok {
-			a := v.(cve.NameCheck)
+		if a, ok := recall[cve.NameCheck](ctx, p, p.links, linkKey(*c)); ok {
 			fits := !namedIn(sources, *c)
 			if a.Verdict == "yes" {
 				verdict, _, _ := judgeLink(linkAnswer{SamePackage: "yes", Quote: a.Quote}, c.Ecosystem, c.Package, sources)
@@ -203,7 +202,7 @@ func (p *Pipeline) SamePackages(ctx context.Context, checks []cve.NameCheck, sou
 	}
 	for _, i := range ask {
 		if c := checks[i]; c.Verdict != "unclear" {
-			p.links.Store(linkKey(c), c)
+			p.remember(ctx, p.links, linkKey(c), c)
 		}
 	}
 	return nil

@@ -58,12 +58,14 @@ func TestOutputs(t *testing.T) {
 	}
 }
 
-// A P1 with a fix proposal: alert, then proposal, then result. The result
+// A P1 with a fix proposal and a new cached answer: alert, proposal, answer,
+// then result. The result
 // is last because once it is stored a replay skips the CVE, so a write
 // after it would be lost if the worker stopped in between.
 func TestOutputsWriteResultLast(t *testing.T) {
-	all := Topics{Results: "triage.results", Alerts: "triage.alerts", Fixes: "fix.proposals"}
-	res := cve.Result{CVEID: "CVE-2026-10001", Decision: cve.Decision{Priority: cve.P1}, Fix: &cve.Fix{Package: "css-what", To: "6.2.2"}}
+	all := Topics{Results: "triage.results", Alerts: "triage.alerts", Fixes: "fix.proposals", Answers: "triage.answers"}
+	res := cve.Result{CVEID: "CVE-2026-10001", Decision: cve.Decision{Priority: cve.P1}, Fix: &cve.Fix{Package: "css-what", To: "6.2.2"},
+		Answers: []cve.Answer{{Kind: "breaking", Key: "ab12", Model: "m", PromptVersion: "breaking-v3", Value: []byte(`{"breaking":"no"}`)}}}
 	out, err := outputs(res, all)
 	if err != nil {
 		t.Fatal(err)
@@ -72,7 +74,8 @@ func TestOutputsWriteResultLast(t *testing.T) {
 	for _, r := range out {
 		got = append(got, r.Topic)
 	}
-	if strings.Join(got, ", ") != "triage.alerts, fix.proposals, triage.results" {
+	if strings.Join(got, ", ") != "triage.alerts, fix.proposals, triage.answers, triage.results" || string(out[2].Key) != "breaking/ab12" ||
+		!strings.Contains(string(out[2].Value), `"value":{"breaking":"no"}`) || strings.Contains(string(out[3].Value), "ab12") {
 		t.Errorf("write order: %v", got)
 	}
 }

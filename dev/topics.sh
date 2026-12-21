@@ -80,12 +80,13 @@ ensure() {
   verify $topics $cfgs
 }
 
-# Compacted: the latest record per CVE is the state.
+# Compacted: the latest record per CVE is the state (per cache key for triage.answers,
+# which the worker writes beside triage.results, so it gets the same partitions).
 # cve.raw is stamped by the broker (LogAppendTime): enrich_route uses that
 # time as the version the results sink guards on, so it comes from one clock
 # whichever producer wrote the record.
 ensure cve.raw -p 12 -c cleanup.policy=compact -c message.timestamp.type=LogAppendTime
-ensure kev.events triage.results -p 12 -c cleanup.policy=compact
+ensure kev.events triage.results triage.answers -p 12 -c cleanup.policy=compact
 # The lanes feed the model, which is the bottleneck: three partitions are
 # three workers' worth of parallelism, and LLM_MAX_CONCURRENCY bounds the
 # calls below that. Partitions can be added later, never removed.

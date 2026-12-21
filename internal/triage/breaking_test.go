@@ -4,7 +4,9 @@ package triage
 
 import (
 	"context"
+	"errors"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 
@@ -213,6 +215,74 @@ func TestCachedAnswersSurviveARebuild(t *testing.T) {
 	}
 	if n := asked(New(first.d, first.o)); n != 1 {
 		t.Errorf("rebuilt with the same cache: %d questions, want the cached answer", n)
+	}
+}
+
+// answerTable stands in for the answer_cache table: sink writes the answers a
+// Run returns, as triage.answers and sink_answers.yaml do; err fails every read.
+type answerTable struct {
+	rows map[string][]byte
+	err  error
+}
+
+func (a *answerTable) Answer(_ context.Context, kind, key string) ([]byte, error) {
+	return a.rows[kind+"/"+key], a.err
+}
+
+func (a *answerTable) sink(answers []cve.Answer) {
+	for _, x := range answers {
+		a.rows[x.Kind+"/"+x.Key] = x.Value
+	}
+}
+
+// Replicas keep their own in-process cache and share the table: a second
+// replica reuses the first one's answer without a model call. Another verify
+// model asks again, and a failed read is a miss, not a failed record.
+func TestAnswersAreSharedAcrossReplicas(t *testing.T) {
+	a, ix := lib("pypi", "0.3.5", "0.4.0")
+	llm := goodLLM(0.9, "P2")
+	llm.answers["breaking"] = []string{breakingJSON("no", quoteFixOnly, "")}
+	table := &answerTable{rows: map[string][]byte{}}
+	base := setup{llm: llm, assets: []match.Asset{a}, vulns: ix, notes: recorded(t, "jinja2_3.1.3")}.pipeline(t)
+	replica := func(verifyModel string) cve.Result {
+		t.Helper()
+		d, o := base.d, base.o
+		d.Cache, d.Answers, o.VerifyModel = &Cache{}, table, verifyModel
+		res, _, err := New(d, o).Run(context.Background(), other)
+		if err != nil || res.Remediation.Assets[0].Breaking != cve.BreakNo || res.Remediation.Assets[0].BreakingDecidedBy != "model" {
+			t.Fatalf("%+v, %v", res.Remediation, err)
+		}
+		return res
+	}
+	first := replica("")
+	if llm.calls["breaking"] != 1 || !slices.ContainsFunc(first.Answers, func(x cve.Answer) bool {
+		return x.Kind == "breaking" && x.Model == "test-model" && x.PromptVersion == BreakingPromptVersion
+	}) {
+		t.Fatalf("%d questions, answers to share %+v", llm.calls["breaking"], first.Answers)
+	}
+	table.sink(first.Answers)
+	if second := replica(""); llm.calls["breaking"] != 1 || len(second.Answers) != 0 {
+		t.Errorf("second replica: %d questions, %d new answers; want the shared one reused", llm.calls["breaking"], len(second.Answers))
+	}
+	if replica("other-model"); llm.calls["breaking"] != 2 {
+		t.Errorf("another verify model: %d questions, want a new one", llm.calls["breaking"])
+	}
+	table.err = errors.New("connection refused")
+	if replica(""); llm.calls["breaking"] != 3 {
+		t.Errorf("table down: %d questions, want the model asked", llm.calls["breaking"])
+	}
+}
+
+// The stored key changes with the model and with the prompt version, so
+// neither reuses an answer given by another.
+func TestAnswerKeyHoldsModelAndPrompt(t *testing.T) {
+	p := New(Deps{}, Options{Model: "m"})
+	bumped := p.breaks
+	bumped.prompt += "-next"
+	verifier := New(Deps{}, Options{Model: "m", VerifyModel: "v"})
+	key := p.answerKey(p.breaks, "k")
+	if key != New(Deps{}, Options{Model: "m"}).answerKey(p.breaks, "k") || key == p.answerKey(bumped, "k") || key == verifier.answerKey(verifier.breaks, "k") {
+		t.Error("the key must be the same for the same model and prompt and differ for any other")
 	}
 }
 

@@ -1,5 +1,6 @@
 // Glue between Kafka and the pipeline: Handle parses the record, calls Pipeline.Run and encodes the result.
-// outputs: always `triage.results`; also `triage.alerts` when a CVE becomes P1, whatever its status, and `fix.proposals` when a fix diff was proposed.
+// outputs: always `triage.results`; also `triage.alerts` when a CVE becomes P1, whatever its status, `fix.proposals` when a fix diff was proposed,
+// and `triage.answers` for each model answer the triage added to the shared answer cache.
 // Malformed input is a permanent error (dead-lettered at once); a skip produces nothing.
 // Per-record lines are Debug; LogSummary writes one Info line a minute with the counts.
 
@@ -30,6 +31,7 @@ type Topics struct {
 	Results string
 	Alerts  string
 	Fixes   string
+	Answers string
 }
 
 // Handler turns one input record into output records.
@@ -145,6 +147,17 @@ func outputs(res cve.Result, t Topics) ([]*kgo.Record, error) {
 			return nil, retry.Permanent(fmt.Errorf("encode fix: %w", err))
 		}
 		out = append(out, &kgo.Record{Topic: t.Fixes, Key: key, Value: fixValue})
+	}
+	// Before the result, like the others: a replay that skips the stored
+	// result has nothing left to resend, so an answer sent after it could be lost.
+	if t.Answers != "" {
+		for _, a := range res.Answers {
+			v, err := json.Marshal(a)
+			if err != nil {
+				return nil, retry.Permanent(fmt.Errorf("encode answer: %w", err))
+			}
+			out = append(out, &kgo.Record{Topic: t.Answers, Key: []byte(a.Kind + "/" + a.Key), Value: v})
+		}
 	}
 	return append(out, &kgo.Record{Topic: t.Results, Key: key, Value: value}), nil
 }

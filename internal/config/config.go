@@ -23,6 +23,7 @@ type Kafka struct {
 	AlertsTopic  string
 	DLQTopic     string
 	FixTopic     string
+	AnswersTopic string
 	TLS          bool
 	SASLUser     string
 	SASLPassword string
@@ -135,6 +136,7 @@ func LoadWorker(getenv func(string) string) (Worker, error) {
 			AlertsTopic:  e.str("ALERTS_TOPIC", "triage.alerts"),
 			DLQTopic:     e.str("DLQ_TOPIC", "triage.dlq"),
 			FixTopic:     e.str("FIX_TOPIC", "fix.proposals"),
+			AnswersTopic: e.str("ANSWERS_TOPIC", "triage.answers"),
 			TLS:          e.boolean("KAFKA_TLS", false),
 			SASLUser:     e.str("KAFKA_SASL_USER", ""),
 			SASLPassword: e.str("KAFKA_SASL_PASSWORD", ""),

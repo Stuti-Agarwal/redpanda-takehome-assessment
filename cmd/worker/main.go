@@ -121,8 +121,9 @@ func run(ctx context.Context, getenv func(string) string) error {
 
 	// The pipeline reads the inventory and the two optional reports from
 	// files. It is built again after every `scan load` (see worker.Reloading),
-	// so a new inventory needs no restart. Every pipeline shares one cache of
-	// model answers, which do not depend on the graph.
+	// so a new inventory needs no restart. Every pipeline shares one in-process
+	// cache of model answers, which do not depend on the graph; on a miss it
+	// reads the answer_cache table, which every replica fills through triage.answers.
 	graphStore := &graph.Store{Pool: db.Pool()}
 	cache := &triage.Cache{}
 	build := func() (worker.Runner, error) {
@@ -150,11 +151,13 @@ func run(ctx context.Context, getenv func(string) string) error {
 		return triage.New(triage.Deps{
 			LLM: model, Verifier: verifier, Fetcher: fetcher, KEV: db, Seen: db, Inventory: inventory, Reach: scans, Vulns: vulns,
 			// Empty until `scan load -graph` has run; then every result lists who holds the package.
-			Graph: graphStore, Cache: cache,
+			// Answers: the cache every replica shares; cache stays the first level.
+			Graph: graphStore, Cache: cache, Answers: db,
 		}, triage.Options{
 			MaxRepairs:   cfg.MaxRepairs,
 			Mode:         cfg.Mode,
 			Model:        cfg.LLM.Model,
+			VerifyModel:  verifier.Model(),
 			ReleaseNotes: cfg.ReleaseNotesFetch,
 			VerifyRetry:  retry.Policy{Attempts: cfg.VerifyRetry.Attempts, Base: cfg.VerifyRetry.Base, Max: cfg.VerifyRetry.Max},
 			Observe:      observeCall(metrics, log, cfg.VerifyRetry.Attempts),
@@ -177,7 +180,7 @@ func run(ctx context.Context, getenv func(string) string) error {
 
 	handler := &worker.Handler{
 		Pipeline: pipeline,
-		Topics:   worker.Topics{Results: cfg.Kafka.ResultsTopic, Alerts: cfg.Kafka.AlertsTopic, Fixes: cfg.Kafka.FixTopic},
+		Topics:   worker.Topics{Results: cfg.Kafka.ResultsTopic, Alerts: cfg.Kafka.AlertsTopic, Fixes: cfg.Kafka.FixTopic, Answers: cfg.Kafka.AnswersTopic},
 		Metrics:  metrics,
 		Log:      log,
 		Versions: db,
@@ -360,6 +363,9 @@ func observeCall(metrics *ops.Metrics, log *slog.Logger, verifyTries int) func(t
 		case c.Outcome == triage.OutcomeVerifyExhausted:
 			metrics.VerifyFailures.WithLabelValues("exhausted").Inc()
 			log.Warn("second extraction gave up, result sent to review", "cve", c.CVE, "attempts", c.Attempt, "reason", triage.VerifyError, "err", c.Err)
+		case c.Outcome == triage.OutcomeCacheReadFailed:
+			// Not a record failure: the model is asked instead (dbUp holds records while the database is down).
+			log.Warn("shared answer cache not read, asking the model", "step", c.Step, "err", c.Err)
 		case c.Outcome != triage.OutcomeCalled:
 			log.Warn("model answer rejected", "step", c.Step, "outcome", c.Outcome)
 		case c.Err != nil:

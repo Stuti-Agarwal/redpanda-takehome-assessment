@@ -394,6 +394,21 @@ type Result struct {
 	// InputRef is the lane record this triage came from, "topic/partition/offset";
 	// the alert key uses it so a replay of the same record dedupes.
 	InputRef string `json:"input_ref,omitempty"`
+	// Answers are the model answers this triage added to the answer cache. The
+	// worker sends them to triage.answers, so other replicas reuse them; they are
+	// not part of the stored result.
+	Answers []Answer `json:"-"`
+}
+
+// Answer is one cached model answer, as triage.answers carries it into the
+// answer_cache table. Key already holds the model and prompt version; they are
+// stored beside it so a retired model's rows can be found.
+type Answer struct {
+	Kind          string          `json:"kind"` // link, breaking or notes
+	Key           string          `json:"key"`
+	Model         string          `json:"model"`
+	PromptVersion string          `json:"prompt_version"`
+	Value         json.RawMessage `json:"value"`
 }
 
 // Guard is one check and what it found.

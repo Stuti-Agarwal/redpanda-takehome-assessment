@@ -56,10 +56,10 @@ type notesFix struct {
 }
 
 // notesResult is a cached FixFromNotes answer: the versions whose notes fix
-// the CVE, or why there are none.
+// the CVE, or why there are none. Exported for its JSON form in answer_cache.
 type notesResult struct {
-	fixes []string
-	why   string
+	Fixes []string `json:"fixes"`
+	Why   string   `json:"why"`
 }
 
 // releaseHead is how a release starts after "<who> released this" on a GitHub
@@ -119,9 +119,8 @@ func (p *Pipeline) FixFromNotes(ctx context.Context, cveID string, a cve.AssetHi
 		return nil, "no GitHub repository is known for the package", nil
 	}
 	key := strings.ToLower(repo + "\x00" + cveID)
-	if v, ok := p.notes.Load(key); ok {
-		r := v.(notesResult)
-		return r.fixes, r.why, nil
+	if r, ok := recall[notesResult](ctx, p, p.notes, key); ok {
+		return r.Fixes, r.Why, nil
 	}
 	docs := p.d.Fetcher.Advisories(ctx, []cve.Reference{{URL: repo + "/releases"}}, "")
 	if len(docs) == 0 {
@@ -136,7 +135,7 @@ func (p *Pipeline) FixFromNotes(ctx context.Context, cveID string, a cve.AssetHi
 			notes = append(notes, Source{Name: "release " + r.version, Text: r.text()})
 		}
 	}
-	r := notesResult{why: "no release on the first releases page of " + repo + " names " + cveID}
+	r := notesResult{Why: "no release on the first releases page of " + repo + " names " + cveID}
 	if len(named) > 0 {
 		facts, _ := json.Marshal(map[string]string{"cve": cveID, "package": a.Package})
 		user := "FACTS " + string(facts) + "\n\n" + sourcesBlock(notes)
@@ -146,9 +145,8 @@ func (p *Pipeline) FixFromNotes(ctx context.Context, cveID string, a cve.AssetHi
 		// that names the CVE changes the text and asks again.
 		sum := sha256.Sum256([]byte(user))
 		asked := key + "\x00" + string(sum[:])
-		if v, ok := p.notes.Load(asked); ok {
-			r := v.(notesResult)
-			return r.fixes, r.why, nil
+		if r, ok := recall[notesResult](ctx, p, p.notes, asked); ok {
+			return r.Fixes, r.Why, nil
 		}
 		raw, err := p.call(ctx, p.d.Verifier, "notes", notesSystem, user, notesSchema)
 		if err != nil {
@@ -160,25 +158,25 @@ func (p *Pipeline) FixFromNotes(ctx context.Context, cveID string, a cve.AssetHi
 			ans.Verdict = "unclear"
 		}
 		r = judgeNotes(ans, cveID, named)
-		if r.why == "" {
-			if r.why, err = p.checkFixLines(ctx, cveID, ans.Fixes, named); err != nil {
+		if r.Why == "" {
+			if r.Why, err = p.checkFixLines(ctx, cveID, ans.Fixes, named); err != nil {
 				return nil, "the release-notes line check failed", err
 			}
-			if r.why != "" {
-				r.fixes = nil
+			if r.Why != "" {
+				r.Fixes = nil
 			}
 		}
 		// An answer that did not parse is not kept: the next call asks again.
-		if parsed && len(r.fixes) == 0 {
-			p.notes.Store(asked, r)
+		if parsed && len(r.Fixes) == 0 {
+			p.remember(ctx, p.notes, asked, r)
 		}
 	}
 	// A page that names the CVE in no release is not kept: it may predate
 	// the fixing release, and within FETCH_CACHE_TTL it is not refetched.
-	if len(r.fixes) > 0 {
-		p.notes.Store(key, r)
+	if len(r.Fixes) > 0 {
+		p.remember(ctx, p.notes, key, r)
 	}
-	return r.fixes, r.why, nil
+	return r.Fixes, r.Why, nil
 }
 
 // judgeNotes accepts a "fixed" answer only when every release it lists is
@@ -188,23 +186,23 @@ func (p *Pipeline) FixFromNotes(ctx context.Context, cveID string, a cve.AssetHi
 func judgeNotes(ans notesAnswer, cveID string, named []release) notesResult {
 	switch {
 	case ans.Verdict == "not_fixed":
-		return notesResult{why: "the release notes name " + cveID + " but, the model says, no release fixes it"}
+		return notesResult{Why: "the release notes name " + cveID + " but, the model says, no release fixes it"}
 	case ans.Verdict != "fixed" || len(ans.Fixes) == 0:
-		return notesResult{why: "the model could not tell from the release notes which release fixes " + cveID}
+		return notesResult{Why: "the model could not tell from the release notes which release fixes " + cveID}
 	}
 	var r notesResult
 	for _, f := range ans.Fixes {
 		version := tagToVersion(f.Release)
 		i := slices.IndexFunc(named, func(n release) bool { return n.version == version })
 		if i < 0 {
-			return notesResult{why: "the model named " + truncate(f.Release, 40) + ", not a release on the page that names " + cveID}
+			return notesResult{Why: "the model named " + truncate(f.Release, 40) + ", not a release on the page that names " + cveID}
 		}
 		q := normalizeText(f.Quote)
 		if !quoteSaysMore(f.Quote, cveID) || !strings.Contains(q, normalizeText(cveID)) || !strings.Contains(normalizeText(named[i].text()), q) {
-			return notesResult{why: "the model said " + version + " fixes it, but its quote is not in that release's notes, does not name " + cveID + ", or is only the id"}
+			return notesResult{Why: "the model said " + version + " fixes it, but its quote is not in that release's notes, does not name " + cveID + ", or is only the id"}
 		}
-		if !slices.Contains(r.fixes, version) {
-			r.fixes = append(r.fixes, version)
+		if !slices.Contains(r.Fixes, version) {
+			r.Fixes = append(r.Fixes, version)
 		}
 	}
 	return r

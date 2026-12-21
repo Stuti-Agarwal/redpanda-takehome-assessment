@@ -146,6 +146,24 @@ func TestFirstWordNoGoesToReview(t *testing.T) {
 			if !named && (c[0].Verdict != "unclear" || res.Status != cve.StatusReview || !strings.Contains(res.ReviewReason, "possible match not confirmed: "+coord)) {
 				t.Errorf("%s, package not named: verdict %s, status %s, reason %q", product, c[0].Verdict, res.Status, res.ReviewReason)
 			}
+			// Unsettled, the package the vendor owns stays in the match name-only,
+			// judged by version, so the CVE does not read "not in inventory".
+			if a := res.Match.Assets; !named && (!res.Match.InInventory || len(a) != 1 || a[0].LinkedBy != "name_only" || a[0].Affected != cve.Yes) {
+				t.Errorf("%s, package not named: match %+v", product, res.Match)
+			}
+			if named && len(res.Match.Assets) != 0 {
+				t.Errorf("%s, package named: a rejected package stayed in %+v", product, res.Match.Assets)
+			}
+		}
+		// On KEV, a held asset is P1 whatever its version, so an unsettled
+		// package outside the affected range stays out of the match.
+		fixed := pkg("maven", coord, "5.3.60")
+		fixed.Product = asset.Product
+		rec := advisoryFor(product)
+		rec.Affected[0].Vendor = strings.Fields(product)[0]
+		res := run(t, setup{llm: linkLLM(product, no), kev: fakeKEV{listed: true}, assets: []match.Asset{fixed}}, rec)
+		if c := res.Match.NameChecks; len(c) != 1 || c[0].Verdict != "unclear" || len(res.Match.Assets) != 0 || res.Decision.Priority == cve.P1 {
+			t.Errorf("%s, KEV, fixed version: checks %+v, assets %+v, priority %s", product, c, res.Match.Assets, res.Decision.Priority)
 		}
 	}
 }

@@ -90,7 +90,7 @@ func (f *fakeRunner) Run(_ context.Context, rec cve.Record) (cve.Result, bool, e
 }
 
 func TestHandle(t *testing.T) {
-	in := &kgo.Record{Value: []byte(`{"id":"CVE-2026-10001","description":"A flaw.","version":42}`)}
+	in := &kgo.Record{Topic: "cve.priority", Partition: 3, Offset: 17, Value: []byte(`{"id":"CVE-2026-10001","description":"A flaw.","version":42}`)}
 	ctx := context.Background()
 
 	// Malformed input: permanent, and the pipeline is never called.
@@ -145,13 +145,13 @@ func TestHandle(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got.Version != 42 || got.PromptVersion != "v2" || got.InputHash != "abc123" || got.ReviewReason != want.ReviewReason ||
-		got.Decision != want.Decision || got.Status != want.Status {
+		got.Decision != want.Decision || got.Status != want.Status || got.InputRef != "cve.priority/3/17" {
 		t.Errorf("round trip: %+v", got)
 	}
 	// The field names are the sink's contract (connect/streams/sink_results.yaml).
 	var fields map[string]any
 	_ = json.Unmarshal(out[0].Value, &fields)
-	for _, name := range []string{"cve_id", "decision", "status", "signals", "input_hash", "prompt_version", "version", "triaged_at"} {
+	for _, name := range []string{"cve_id", "decision", "status", "signals", "input_hash", "prompt_version", "version", "triaged_at", "input_ref"} {
 		if _, ok := fields[name]; !ok {
 			t.Errorf("result JSON lacks %q", name)
 		}

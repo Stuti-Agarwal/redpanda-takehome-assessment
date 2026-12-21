@@ -1,6 +1,6 @@
 {{/*
-  Board page: P1 (every status, shown as a tag), P2 and the review list (P1 left out); a "+" after a count means the column is full; the footer links the API filters for what the board leaves out.
-  Server-rendered with html/template (auto-escaped); refreshes every 5 seconds.
+  Board page: a status table (all rows, per priority, from one count query), then P1 (every status, shown as a tag), P2 and the review list (P1 left out); a "+" after a count means the column is full; the footer links the API filters for what the board leaves out.
+  Server-rendered with html/template (auto-escaped); refreshes every minute.
   No scripts and no inline styles, so the Content-Security-Policy can forbid both.
 */}}
 <!doctype html>
@@ -8,24 +8,27 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta http-equiv="refresh" content="5">
+  <meta http-equiv="refresh" content="60">
   <title>CVE exposure triage</title>
   <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
-  <h1>CVE exposure triage</h1>
+  {{template "nav" "Board"}}
+  <h1>Triage board</h1>
+  <table class="counts">
+    <thead><tr><th>Status</th><th>P1</th><th>P2</th><th>P3</th><th>P4</th><th>Total</th></tr></thead>
+    <tbody>
+    {{range .Counts}}
+    <tr><td>{{if .Link}}<a href="{{.Link}}">{{.Label}}</a>{{else}}{{.Label}}{{end}}</td>{{template "n" .P1}}{{template "n" .P2}}{{template "n" .P3}}{{template "n" .P4}}{{template "n" .Total}}</tr>
+    {{end}}
+    </tbody>
+  </table>
   <main class="board">
-    {{range .}}
+    {{range .Columns}}
     <section>
-      <h2>{{.Title}} ({{len .Rows}}{{if .Full}}+{{end}})</h2>
+      <h2>{{if .Link}}<a href="{{.Link}}">{{.Title}}</a>{{else}}{{.Title}}{{end}} <span class="count">{{len .Rows}}{{if .Full}}+{{end}}</span></h2>
       {{range .Rows}}
-      <article>
-        <h3><a href="/cve/{{.CVEID}}">{{.CVEID}}</a> <span class="tag">{{.Priority}}</span>{{if ne .Status "published"}} <span class="tag">{{.Status}}</span>{{end}}{{if .KEV}} <span class="tag">exploited</span>{{end}}</h3>
-        <p class="meta">{{.Product}} · {{.UpdatedAt.Format "2006-01-02 15:04 MST"}}</p>
-        {{if or .Assets .FixTo}}<p class="meta">{{with .Assets}}Assets: {{range $i, $a := .}}{{if $i}}, {{end}}{{$a}}{{end}}{{end}}{{if and .Assets .FixTo}} · {{end}}{{with .FixTo}}fix version {{.}}{{end}}</p>{{end}}
-        <p>{{.Rationale}}</p>
-        {{with .ReviewReason}}<p class="meta">Needs review: {{.}}</p>{{end}}
-      </article>
+      {{template "card" .}}
       {{else}}
       <p class="meta">Nothing here yet. <code>make drill-status</code> shows the lane backlog.</p>
       {{end}}
@@ -35,3 +38,18 @@
   <footer class="meta">Not on the board (published P3 and P4, failed extractions below P1, records stopped early), as JSON: <a href="/api/cves?priority=P3">P3</a> · <a href="/api/cves?priority=P4">P4</a> · <a href="/api/cves?status=extraction_failed">extraction failed</a> · <a href="/api/cves?status=low_value">low value</a>. Priorities come from fixed checks, not a score: see README, Design decisions.</footer>
 </body>
 </html>
+{{/* One CVE card, on the board and the list pages; a card in review carries the decide buttons. */}}
+{{define "card"}}<article class="card">
+        <h3><a href="/cve/{{.CVEID}}">{{.CVEID}}</a> <span class="tag {{.Priority}}">{{.Priority}}</span>{{if ne .Status "published"}} <span class="tag {{.Status}}">{{.Status}}</span>{{end}}{{if .KEV}} <span class="tag kev">exploited</span>{{end}}</h3>
+        <p class="meta">{{.Product}} · {{.UpdatedAt.Format "2006-01-02 15:04 MST"}}</p>
+        {{if or .Assets .FixTo}}<p class="meta">{{with .Assets}}Assets: {{range $i, $a := .}}{{if $i}}, {{end}}{{$a}}{{end}}{{end}}{{if and .Assets .FixTo}} · {{end}}{{with .FixTo}}fix version {{.}}{{end}}</p>{{end}}
+        <p>{{.Rationale}}</p>
+        {{with .ReviewReason}}<p class="note">{{if eq $.Status "review"}}Needs review{{else}}Was in review{{end}}: {{.}}</p>{{end}}
+        {{if eq .Status "review"}}{{template "decide" .CVEID}}{{end}}
+</article>{{end}}
+{{/* A reviewer's call on a CVE in review: set its priority (published) or ignore it (low value). Plain form posts, no script; the argument is the CVE id. */}}
+{{define "decide"}}<form class="decide" method="post" action="/cve/{{.}}/decide"><span class="decide-label">Decide:</span><button name="priority" value="P1" class="P1">P1</button><button name="priority" value="P2" class="P2">P2</button><button name="priority" value="P3" class="P3">P3</button><button name="priority" value="P4" class="P4">P4</button><button name="priority" value="ignore" class="ignore">Ignore</button></form>{{end}}
+{{/* The header and the links between pages, at the top of every page; the argument is the current page's title, its tab is highlighted. */}}
+{{define "nav"}}<header class="top"><span class="brand">CVE exposure triage</span><nav><a href="/"{{if eq . "Board"}} aria-current="page"{{end}}>Board</a><a href="/review"{{if eq . "Needs review"}} aria-current="page"{{end}}>Needs review</a><a href="/p3"{{if eq . "P3"}} aria-current="page"{{end}}>P3</a><a href="/p4"{{if eq . "P4"}} aria-current="page"{{end}}>P4</a><a href="/extraction-failed"{{if eq . "Extraction failed"}} aria-current="page"{{end}}>Extraction failed</a><a href="/low-value"{{if eq . "Low value"}} aria-current="page"{{end}}>Low value</a></nav></header>{{end}}
+{{/* One number cell of the status table; a zero is muted. */}}
+{{define "n"}}<td{{if not .}} class="zero"{{end}}>{{.}}</td>{{end}}

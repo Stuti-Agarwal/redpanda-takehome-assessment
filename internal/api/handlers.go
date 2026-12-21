@@ -1,4 +1,4 @@
-// list, get, index and detail handlers.
+// list, get, index, detail and decide handlers.
 // parseFilter validates priority, status, since, before and limit; a bad CVE ID is a 400.
 // writeJSON and writeError keep response shapes uniform.
 
@@ -46,6 +46,7 @@ func (s *server) get(w http.ResponseWriter, r *http.Request) {
 // column is one list on the board.
 type column struct {
 	Title string
+	Link  string // the column's own page, when it has one
 	Rows  []store.Summary
 	// Full: the column holds as many rows as its filter allows, so there may be more.
 	Full bool
@@ -59,13 +60,13 @@ func (s *server) index(w http.ResponseWriter, r *http.Request) {
 	// fills; the JSON API returns up to store.MaxLimit.
 	const columnLimit = 50
 	columns := []struct {
-		title  string
-		filter store.Filter
+		title, link string
+		filter      store.Filter
 	}{
 		// Not "patch now": a card tagged with a status other than published is a P1 still in review.
-		{"P1", store.Filter{Priority: "P1", Limit: columnLimit}},
-		{"P2: patch this cycle", store.Filter{Priority: "P2", Status: "published", Limit: columnLimit}},
-		{"Needs review", store.Filter{Status: "review", NotPriority: "P1", Limit: columnLimit}},
+		{"P1", "", store.Filter{Priority: "P1", Limit: columnLimit}},
+		{"P2: patch this cycle", "", store.Filter{Priority: "P2", Status: "published", Limit: columnLimit}},
+		{"Needs review", "/review", store.Filter{Status: "review", NotPriority: "P1", Limit: columnLimit}},
 	}
 	board := make([]column, 0, len(columns))
 	for _, c := range columns {
@@ -74,9 +75,62 @@ func (s *server) index(w http.ResponseWriter, r *http.Request) {
 			s.fail(w, r, err)
 			return
 		}
-		board = append(board, column{Title: c.title, Rows: rows, Full: len(rows) == c.filter.Limit})
+		board = append(board, column{Title: c.title, Link: c.link, Rows: rows, Full: len(rows) == c.filter.Limit})
 	}
-	s.render(w, "index.html", board)
+	counts, err := s.store.Counts(r.Context())
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	s.render(w, "index.html", map[string]any{"Columns": board, "Counts": statusTable(counts)})
+}
+
+// countRow is one line of the board's status table; Label is the status as
+// shown, Link is the status's own page.
+type countRow struct {
+	store.StatusCount
+	Label, Link string
+}
+
+// statusTable puts every status in a fixed order, zero when none is stored,
+// and appends a Total row.
+func statusTable(counts []store.StatusCount) []countRow {
+	byStatus := make(map[string]store.StatusCount, len(counts))
+	for _, c := range counts {
+		byStatus[c.Status] = c
+	}
+	rows := []countRow{
+		{Label: "Published"}, // no page of its own: P1 and P2 are on the board, P3 and P4 have theirs
+		{Label: "Needs review", Link: "/review"},
+		{Label: "Extraction failed", Link: "/extraction-failed"},
+		{Label: "Low value", Link: "/low-value"},
+	}
+	total := store.StatusCount{Status: "Total"}
+	for i, st := range []cve.Status{cve.StatusPublished, cve.StatusReview, cve.StatusExtractionFailed, cve.StatusLowValue} {
+		c := byStatus[string(st)]
+		c.Status = string(st)
+		rows[i].StatusCount = c
+		total.P1 += c.P1
+		total.P2 += c.P2
+		total.P3 += c.P3
+		total.P4 += c.P4
+		total.Total += c.Total
+	}
+	return append(rows, countRow{StatusCount: total, Label: "Total"})
+}
+
+// listPage serves one filter as a page of its own, in the board's card style,
+// up to store.MaxLimit rows.
+func (s *server) listPage(title string, f store.Filter) http.HandlerFunc {
+	f.Limit = store.MaxLimit
+	return func(w http.ResponseWriter, r *http.Request) {
+		rows, err := s.store.List(r.Context(), f)
+		if err != nil {
+			s.fail(w, r, err)
+			return
+		}
+		s.render(w, "list.html", column{Title: title, Rows: rows, Full: len(rows) == f.Limit})
+	}
 }
 
 // detail serves the evidence view for one CVE.
@@ -96,6 +150,54 @@ func (s *server) detail(w http.ResponseWriter, r *http.Request) {
 		"History": history,
 		"Links":   httpsLinks(res.Sources),
 	})
+}
+
+// decide serves POST /cve/{id}/decide: a reviewer sets the priority
+// (priority=P1..P4, published) or ignores the CVE (priority=ignore: status
+// low_value, priority kept). Only a CVE in review can be decided.
+func (s *server) decide(w http.ResponseWriter, r *http.Request) {
+	id := strings.ToUpper(r.PathValue("id"))
+	if !cve.ValidID(id) {
+		writeError(w, http.StatusBadRequest, "invalid CVE id")
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 1<<10)
+	choice := r.PostFormValue("priority")
+	priority, status, reason := choice, string(cve.StatusPublished), "Reviewer set "+choice
+	switch {
+	case choice == "ignore":
+		priority, status, reason = "", string(cve.StatusLowValue), "Reviewer ignored"
+	case choice == "" || !validPriority[choice]:
+		writeError(w, http.StatusBadRequest, "priority must be one of P1, P2, P3, P4 or ignore")
+		return
+	}
+	err := s.store.Decide(r.Context(), id, priority, status, reason)
+	if errors.Is(err, store.ErrNotFound) {
+		writeError(w, http.StatusNotFound, "no CVE with that id is waiting for review")
+		return
+	}
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	http.Redirect(w, r, backTo(r), http.StatusSeeOther)
+}
+
+// backTo is the page the decision was made on, when it is one of ours that
+// shows review cards, else /review. Only a fixed set of paths is accepted,
+// so the Referer cannot redirect anywhere else.
+func backTo(r *http.Request) string {
+	u, err := url.Parse(r.Referer())
+	if err != nil || u.Host != r.Host {
+		return "/review"
+	}
+	if id, ok := strings.CutPrefix(u.Path, "/cve/"); ok && cve.ValidID(id) {
+		return u.Path
+	}
+	if u.Path == "/" || u.Path == "/review" {
+		return u.Path
+	}
+	return "/review"
 }
 
 // style serves the one stylesheet, so the pages need no inline CSS and the

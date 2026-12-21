@@ -391,6 +391,9 @@ type Result struct {
 	// Input is the record this result was triaged from. retriage sends it
 	// back to the worker when the CVE is added to KEV, so that needs no NVD call.
 	Input Record `json:"input"`
+	// InputRef is the lane record this triage came from, "topic/partition/offset";
+	// the alert key uses it so a replay of the same record dedupes.
+	InputRef string `json:"input_ref,omitempty"`
 }
 
 // Guard is one check and what it found.

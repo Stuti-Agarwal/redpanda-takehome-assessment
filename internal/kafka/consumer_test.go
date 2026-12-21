@@ -1,6 +1,6 @@
 // Uses a fake client to assert ordering: produce ack happens before commit, and a failed produce never commits.
 // A handler error after retries, or an output the broker refuses for good, yields one DLQ record with the right headers and the offset still commits.
-// Shutdown mid-record and a closed gate leave records uncommitted; an outage holds a record instead of dead-lettering it; after a model 500 the client's canary decides between holding and dead-lettering (a 400 is not held); a fetch error does not spin; BeforeBatch runs once per poll.
+// Shutdown mid-record and a closed gate leave records uncommitted; an outage holds a record instead of dead-lettering it; after a model 500 the client's canary decides between holding and dead-lettering (a 400 is not held); a fetch error does not spin; BeforeBatch runs once per poll; a partition is polled again while another is still working.
 
 package kafka
 
@@ -27,7 +27,9 @@ import (
 )
 
 // fakeClient hands out queued fetches and records every produce and commit
-// in the order they happen. When the queue is empty it ends the run.
+// in the order they happen. Like franz-go it holds back a paused partition's
+// records: a fetch waits until none of its partitions is paused. When the
+// queue is empty and no partition is paused it ends the run.
 type fakeClient struct {
 	mu         sync.Mutex
 	fetches    []kgo.Fetches
@@ -37,19 +39,57 @@ type fakeClient struct {
 	events     []string
 	produced   []*kgo.Record
 	polls      int
+	paused     map[int32]bool // the topic is always cve.priority
 }
 
-func (f *fakeClient) PollRecords(context.Context, int) kgo.Fetches {
+func (f *fakeClient) PollRecords(ctx context.Context, _ int) kgo.Fetches {
+	for {
+		f.mu.Lock()
+		if len(f.fetches) == 0 && len(f.paused) == 0 {
+			f.stop()
+			f.mu.Unlock()
+			return nil
+		}
+		if len(f.fetches) > 0 && !f.holds(f.fetches[0]) {
+			next := f.fetches[0]
+			f.fetches = f.fetches[1:]
+			f.mu.Unlock()
+			return next
+		}
+		f.mu.Unlock()
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-time.After(time.Millisecond):
+		}
+	}
+}
+
+// holds reports whether fs has records of a paused partition.
+func (f *fakeClient) holds(fs kgo.Fetches) bool {
+	held := false
+	fs.EachPartition(func(p kgo.FetchTopicPartition) { held = held || f.paused[p.Partition] })
+	return held
+}
+
+func (f *fakeClient) PauseFetchPartitions(tps map[string][]int32) map[string][]int32 {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.polls++
-	if len(f.fetches) == 0 {
-		f.stop()
-		return nil
+	if f.paused == nil {
+		f.paused = map[int32]bool{}
 	}
-	next := f.fetches[0]
-	f.fetches = f.fetches[1:]
-	return next
+	for _, p := range tps["cve.priority"] {
+		f.paused[p] = true
+	}
+	return nil
+}
+
+func (f *fakeClient) ResumeFetchPartitions(tps map[string][]int32) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, p := range tps["cve.priority"] {
+		delete(f.paused, p)
+	}
 }
 
 func (f *fakeClient) ProduceSync(_ context.Context, rs ...*kgo.Record) kgo.ProduceResults {
@@ -477,6 +517,17 @@ func TestOldestIsTheOldestUnfinishedRecord(t *testing.T) {
 			mu.Unlock()
 		}
 		if r.Offset == 6 {
+			// Partition 0 is polled again as soon as its batch is done, so
+			// partition 1 may still be finishing: wait for its head to clear.
+			for {
+				mu.Lock()
+				o := oldest
+				mu.Unlock()
+				if !o.Before(r.Timestamp) || ctx.Err() != nil {
+					break
+				}
+				time.Sleep(time.Millisecond)
+			}
 			look()
 			return result(ctx, r)
 		}
@@ -504,10 +555,9 @@ func TestOldestIsTheOldestUnfinishedRecord(t *testing.T) {
 	}
 }
 
-// BeforeBatch runs once per poll, before that poll's records and after
-// every record of the poll before has finished.
+// BeforeBatch runs once per poll, before that poll's records.
 func TestBeforeBatchRunsOncePerPoll(t *testing.T) {
-	c, run := start(t, result, fetch(rec(0, 5), rec(1, 9), rec(0, 6)), fetch(rec(0, 7)))
+	c, run := start(t, result, fetch(rec(0, 5), rec(0, 6)), fetch(rec(0, 7)))
 	fake := c.Client.(*fakeClient)
 	c.BeforeBatch = func(context.Context) {
 		fake.mu.Lock()
@@ -523,8 +573,8 @@ func TestBeforeBatchRunsOncePerPoll(t *testing.T) {
 			at = append(at, i)
 		}
 	}
-	// Three records of two events each between the two batches.
-	if fmt.Sprint(at) != "[0 7]" || len(fake.events) != 10 {
+	// Two records of two events each between the two batches.
+	if fmt.Sprint(at) != "[0 5]" || len(fake.events) != 8 {
 		t.Errorf("events: %v", fake.events)
 	}
 }
@@ -641,5 +691,76 @@ func TestRevokeWaitsForAHandledRecord(t *testing.T) {
 	}
 	if got := strings.Join(<-seen, ", "); got != "produce triage.results, commit 0/5" {
 		t.Errorf("when Revoked returned: %q, want the record produced and committed", got)
+	}
+}
+
+// The group drops this member while partition 0's answer arrives: the new
+// owner replays the record, so it is neither produced nor committed here, and
+// the rest of the batch is not started. Partition 1 is not lost and carries on.
+func TestLostNeverProducesOrCommits(t *testing.T) {
+	started := make(chan struct{})
+	c, run := start(t, func(ctx context.Context, in *kgo.Record) ([]*kgo.Record, error) {
+		switch in.Offset {
+		case 6:
+			t.Error("the record after the loss was started")
+			return nil, nil
+		case 5:
+			close(started)
+			<-ctx.Done() // the answer arrives just as the loss does
+		}
+		return result(ctx, in)
+	}, fetch(rec(0, 5), rec(0, 6), rec(1, 7)))
+	fake := c.Client.(*fakeClient)
+	lost := make(chan struct{})
+	go func() {
+		<-started
+		c.Lost(context.Background(), nil, map[string][]int32{"cve.priority": {0}})
+		close(lost)
+	}()
+	if _, err := run(); err != nil {
+		t.Fatal(err)
+	}
+	<-lost
+	if got := strings.Join(fake.events, ", "); got != "produce triage.results, commit 1/7" {
+		t.Errorf("events %q, want only partition 1's record produced and committed", got)
+	}
+}
+
+// Partition 0 is in a long model call while partition 1 finishes its batch:
+// partition 1's next records are polled and handled without waiting for it.
+func TestFinishedPartitionDoesNotWaitForTheSlowest(t *testing.T) {
+	release, second := make(chan struct{}), make(chan struct{})
+	_, run := start(t, func(ctx context.Context, in *kgo.Record) ([]*kgo.Record, error) {
+		switch in.Offset {
+		case 5:
+			select {
+			case <-release:
+			case <-ctx.Done():
+			}
+		case 8:
+			close(second)
+		}
+		return result(ctx, in)
+	}, fetch(rec(0, 5), rec(1, 7)), fetch(rec(1, 8)))
+	go func() {
+		select {
+		case <-second:
+		case <-time.After(2 * time.Second):
+			t.Error("partition 1's second poll waited for partition 0's batch")
+		}
+		close(release)
+	}()
+	fake, err := run()
+	if err != nil {
+		t.Fatal(err)
+	}
+	commits := 0
+	for _, e := range fake.events {
+		if strings.HasPrefix(e, "commit") {
+			commits++
+		}
+	}
+	if commits != 3 {
+		t.Errorf("events %v, want all three records committed", fake.events)
 	}
 }

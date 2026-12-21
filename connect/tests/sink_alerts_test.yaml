@@ -2,9 +2,11 @@
 # `http_status_code` and fails the way the http processor does (its error text starts with the URL).
 # Cases: a 400 leaves the retry on the first answer, errored with the status but not the URL, and marked for
 # replay to triage.alerts; 401, 403, 404, 503 and 429 are retried until the webhook answers and are not
-# dead-lettered (the 503 mock only answers 200 to the expected body: the status in the text, the CVE/triaged_at
-# idempotency key); a record without triaged_at is errored before any post; a retried failure (a 503, or no HTTP
-# answer) carries the status but not the URL; the DLQ case counts the dead letter.
+# dead-lettered (the 503 mock only answers 200 to the expected body: the status in the text, the CVE/input_ref
+# idempotency key); two triages of the same input record (a replay) post the same key; an old-worker record with
+# only triaged_at posts the old CVE/triaged_at key; a record with neither input_ref nor triaged_at is errored before
+# any post; a retried failure (a 503, or no HTTP answer) carries the status but not the URL; the
+# DLQ case counts the dead letter.
 # Run with `connect test` (see `make test-connect`); no network is used.
 
 tests:
@@ -21,7 +23,7 @@ tests:
               - mapping: 'root = throw("https://hooks.example/services/T0/SECRET: HTTP request returned unexpected response code (400): 400 Bad Request")'
     input_batch:
       - metadata: {kafka_topic: triage.alerts, kafka_key: CVE-2026-10001}
-        content: '{"cve_id":"CVE-2026-10001","version":1765533600123,"triaged_at":"2026-12-13T10:00:00Z"}'
+        content: '{"cve_id":"CVE-2026-10001","version":1765533600123,"triaged_at":"2026-12-13T10:00:00Z","input_ref":"cve.priority/0/10"}'
     output_batches:
       - - bloblang: |
             errored() && @retry_count == 0 && meta("dlq-topic") == "triage.alerts" && this.cve_id == "CVE-2026-10001" &&
@@ -43,7 +45,7 @@ tests:
                   - mapping: root = "ok"
     input_batch:
       - metadata: {kafka_topic: triage.alerts}
-        content: '{"cve_id":"CVE-2026-10007","version":1765533600128,"triaged_at":"2026-12-13T10:00:07Z"}'
+        content: '{"cve_id":"CVE-2026-10007","version":1765533600128,"triaged_at":"2026-12-13T10:00:07Z","input_ref":"cve.priority/0/17"}'
     output_batches:
       - - bloblang: '!errored() && @retry_count == 3 && meta("dlq-topic") == null'
 
@@ -58,7 +60,7 @@ tests:
               - mapping: root = throw("HTTP request returned unexpected response code (503)")
           # The webhook takes only the expected body; anything else is a 400, which would dead-letter it.
           - check: |
-              this == {"text": "P1 (review) CVE-2026-10002: Fortinet FortiOS. exploited", "cve_id": "CVE-2026-10002", "idempotency_key": "CVE-2026-10002/2026-12-13T10:00:02.5Z"}
+              this == {"text": "P1 (review) CVE-2026-10002: Fortinet FortiOS. exploited", "cve_id": "CVE-2026-10002", "idempotency_key": "CVE-2026-10002/cve.priority/0/12"}
             processors:
               - mapping: root = "ok"
           - processors:
@@ -66,7 +68,7 @@ tests:
               - mapping: root = throw("HTTP request returned unexpected response code (400)")
     input_batch:
       - metadata: {kafka_topic: triage.alerts}
-        content: '{"cve_id":"CVE-2026-10002","version":1765533600124,"triaged_at":"2026-12-13T10:00:02.5Z","status":"review","extraction":{"vendor":"Fortinet","product":"FortiOS"},"decision":{"rationale":"exploited"}}'
+        content: '{"cve_id":"CVE-2026-10002","version":1765533600124,"triaged_at":"2026-12-13T10:00:02.5Z","input_ref":"cve.priority/0/12","status":"review","extraction":{"vendor":"Fortinet","product":"FortiOS"},"decision":{"rationale":"exploited"}}'
     output_batches:
       - - bloblang: '!errored() && @retry_count == 2 && meta("dlq-topic") == null && this.cve_id == "CVE-2026-10002"'
 
@@ -83,11 +85,51 @@ tests:
               - mapping: root = "ok"
     input_batch:
       - metadata: {kafka_topic: triage.alerts}
-        content: '{"cve_id":"CVE-2026-10003","version":1765533600125,"triaged_at":"2026-12-13T10:00:03Z"}'
+        content: '{"cve_id":"CVE-2026-10003","version":1765533600125,"triaged_at":"2026-12-13T10:00:03Z","input_ref":"cve.priority/0/13"}'
     output_batches:
       - - bloblang: '!errored() && @retry_count == 2 && meta("dlq-topic") == null'
 
-  - name: a record without triaged_at is errored and never posted
+  # A worker that crashes or loses its partition before committing re-triages the same input record: a new
+  # triaged_at, the same input_ref, so the receiver gets the same key and pages once.
+  - name: two triages of the same input record post the same idempotency key
+    target_processors: '../streams/sink_alerts.yaml#/pipeline/processors'
+    mocks:
+      /pipeline/processors/1/switch/0/processors/0/retry/processors/0/branch/processors/0:
+        switch:
+          - check: this.idempotency_key == "CVE-2026-10009/cve.priority/3/17"
+            processors:
+              - mapping: root = "ok"
+          - processors:
+              - mutation: meta http_status_code = 400
+              - mapping: root = throw("HTTP request returned unexpected response code (400)")
+    input_batch:
+      - metadata: {kafka_topic: triage.alerts}
+        content: '{"cve_id":"CVE-2026-10009","version":1765533600129,"triaged_at":"2026-12-13T10:00:09Z","input_ref":"cve.priority/3/17"}'
+      - metadata: {kafka_topic: triage.alerts}
+        content: '{"cve_id":"CVE-2026-10009","version":1765533600129,"triaged_at":"2026-12-13T10:05:09Z","input_ref":"cve.priority/3/17"}'
+    output_batches:
+      - - bloblang: '!errored() && meta("dlq-topic") == null'
+        - bloblang: '!errored() && meta("dlq-topic") == null'
+
+  # An alert the previous worker wrote before the upgrade has no input_ref: it still pages, with the old key.
+  - name: a record with only triaged_at posts with the old key
+    target_processors: '../streams/sink_alerts.yaml#/pipeline/processors'
+    mocks:
+      /pipeline/processors/1/switch/0/processors/0/retry/processors/0/branch/processors/0:
+        switch:
+          - check: this.idempotency_key == "CVE-2026-10010/2026-12-13T10:00:10Z"
+            processors:
+              - mapping: root = "ok"
+          - processors:
+              - mutation: meta http_status_code = 400
+              - mapping: root = throw("HTTP request returned unexpected response code (400)")
+    input_batch:
+      - metadata: {kafka_topic: triage.alerts}
+        content: '{"cve_id":"CVE-2026-10010","version":1765533600130,"triaged_at":"2026-12-13T10:00:10Z"}'
+    output_batches:
+      - - bloblang: '!errored() && meta("dlq-topic") == null'
+
+  - name: a record with neither input_ref nor triaged_at is errored and never posted
     target_processors: '../streams/sink_alerts.yaml#/pipeline/processors'
     mocks:
       /pipeline/processors/1/switch/0/processors/0/retry/processors/0/branch/processors/0:
@@ -96,7 +138,7 @@ tests:
       - metadata: {kafka_topic: triage.alerts}
         content: '{"cve_id":"CVE-2026-10004","version":1765533600126}'
     output_batches:
-      - - bloblang: 'errored() && error().contains("alert has no cve_id or triaged_at") && meta("dlq-topic") == null'
+      - - bloblang: 'errored() && error().contains("alert has no cve_id, or neither input_ref nor triaged_at") && meta("dlq-topic") == null'
 
   # Only the branch, so the error the retry would log can be read: it names the status, never the URL.
   - name: a retried failure carries the status but not the webhook URL

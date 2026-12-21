@@ -1,6 +1,6 @@
 // Integration tests against real Postgres (skipped without TEST_DSN, which must be a role that can create schemas and roles; the tests work in their own schema).
 // Sink upsert SQL, read from connect/streams/sink_results.yaml: an older version does not overwrite and is reported with the stored version, an equal or newer one does, the history trigger fires on a priority or status change, and updated_at is the database's time of the write.
-// List filters, limit cap and the (updated_at, cve_id) page cursor; Get, History, Listed and Prior lookups.
+// List filters, limit cap and the (updated_at, cve_id) page cursor; Get, History, Counts, Listed and Prior lookups.
 
 package store
 
@@ -305,6 +305,17 @@ func TestReads(t *testing.T) {
 	if err := s.Ping(ctx); err != nil {
 		t.Errorf("Ping: %v", err)
 	}
+
+	counts, err := s.Counts(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := fmt.Sprint(counts)
+	for _, want := range []string{"{published 2 1 250 0 253}", "{review 1 0 0 0 1}"} { // 250 P3 rows from the limit check above
+		if !strings.Contains(got, want) || len(counts) != 2 {
+			t.Errorf("Counts = %s; want %s among 2 statuses", got, want)
+		}
+	}
 }
 
 // Rows stored in the same microsecond are paged by cve_id: a page ending in
@@ -374,5 +385,42 @@ func TestUnfilteredListUsesAnIndex(t *testing.T) {
 	}
 	if rows.Err() != nil || strings.Contains(plan.String(), "Sort") || !strings.Contains(plan.String(), "triage_updated_id") {
 		t.Errorf("plan (%v):\n%s", rows.Err(), plan.String())
+	}
+}
+
+// Decide changes only a row in review, and the history trigger records the
+// reviewer's reason; ignoring keeps the priority.
+func TestDecide(t *testing.T) {
+	s := open(t)
+	q := sinkSQL(t)
+	ctx := context.Background()
+	sink(t, s, q, "CVE-2026-20001", "P3", "review", 1)
+	sink(t, s, q, "CVE-2026-20002", "P4", "review", 1)
+	sink(t, s, q, "CVE-2026-20003", "P2", "published", 1)
+
+	if err := s.Decide(ctx, "CVE-2026-20001", "P2", "published", "Reviewer set P2"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Decide(ctx, "CVE-2026-20002", "", "low_value", "Reviewer ignored"); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"CVE-2026-20001", "CVE-2026-20003", "CVE-2026-29999"} { // decided already, not in review, unknown
+		if err := s.Decide(ctx, id, "P1", "published", "Reviewer set P1"); !errors.Is(err, ErrNotFound) {
+			t.Errorf("%s: %v, want ErrNotFound", id, err)
+		}
+	}
+	for id, want := range map[string]string{"CVE-2026-20001": "P2 published Reviewer set P2", "CVE-2026-20002": "P4 low_value Reviewer ignored", "CVE-2026-20003": "P2 published kev_added"} {
+		d, err := s.Get(ctx, id)
+		h, herr := s.History(ctx, id)
+		if err != nil || herr != nil || len(h) == 0 {
+			t.Fatalf("%s: %v %v", id, err, herr)
+		}
+		if got := d.Priority + " " + d.Status + " " + h[0].Reason; got != want {
+			t.Errorf("%s: %s, want %s", id, got, want)
+		}
+	}
+	d, _ := s.Get(ctx, "CVE-2026-20001")
+	if !strings.Contains(string(d.Payload), `"decided_by": "reviewer"`) {
+		t.Errorf("payload does not name the reviewer: %s", d.Payload)
 	}
 }

@@ -1,4 +1,4 @@
-// List, Get and History for the API, with parameterised SQL and a capped limit.
+// List, Get, History and Counts for the API, and Decide, its one write (a reviewer's call on a CVE in review), with parameterised SQL and a capped limit.
 // Listed implements triage.KEV; Prior implements triage.Seen; Version is the worker's stale-record check.
 // Maps rows to small structs; no business rules.
 
@@ -110,6 +110,37 @@ func (s *Store) List(ctx context.Context, f Filter) ([]Summary, error) {
 	return out, nil
 }
 
+// StatusCount is how many triage rows hold one status, in total and per priority.
+type StatusCount struct {
+	Status                string
+	P1, P2, P3, P4, Total int
+}
+
+// Counts returns every stored status with its row counts, from one GROUP BY,
+// so the totals are not capped like List.
+func (s *Store) Counts(ctx context.Context) ([]StatusCount, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT status,
+		       count(*) FILTER (WHERE priority = 'P1'),
+		       count(*) FILTER (WHERE priority = 'P2'),
+		       count(*) FILTER (WHERE priority = 'P3'),
+		       count(*) FILTER (WHERE priority = 'P4'),
+		       count(*)
+		FROM triage GROUP BY status`)
+	if err != nil {
+		return nil, fmt.Errorf("count triage: %w", err)
+	}
+	out, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (StatusCount, error) {
+		var c StatusCount
+		err := row.Scan(&c.Status, &c.P1, &c.P2, &c.P3, &c.P4, &c.Total)
+		return c, err
+	})
+	if err != nil {
+		return nil, fmt.Errorf("count triage: %w", err)
+	}
+	return out, nil
+}
+
 // Get returns one CVE or ErrNotFound.
 func (s *Store) Get(ctx context.Context, id string) (Detail, error) {
 	var d Detail
@@ -142,6 +173,31 @@ func (s *Store) History(ctx context.Context, id string) ([]Change, error) {
 		return nil, fmt.Errorf("history %s: %w", id, err)
 	}
 	return out, nil
+}
+
+// Decide records a reviewer's call on a CVE in review: priority, empty to
+// keep the current one, and the new status. Only a row still in review
+// changes, so a decision cannot override one the pipeline has since
+// re-triaged; ErrNotFound when no such row. The history trigger logs it with
+// reason. shortcut: a newer source record for the CVE re-triages it and
+// replaces this decision (the sink's version guard): new evidence, new triage.
+func (s *Store) Decide(ctx context.Context, id, priority, status, reason string) error {
+	tag, err := s.pool.Exec(ctx, `
+		UPDATE triage SET
+			priority = coalesce(nullif($2, ''), priority),
+			status = $3,
+			payload = payload || jsonb_build_object('reason', $4::text, 'status', $3::text,
+				'decision', coalesce(payload -> 'decision', '{}') ||
+					jsonb_build_object('priority', coalesce(nullif($2, ''), priority), 'decided_by', 'reviewer')),
+			updated_at = now()
+		WHERE cve_id = $1 AND status = 'review'`, id, priority, status, reason)
+	if err != nil {
+		return fmt.Errorf("decide %s: %w", id, err)
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
 }
 
 // queryTimeout bounds the lookups the worker makes. Its context has no

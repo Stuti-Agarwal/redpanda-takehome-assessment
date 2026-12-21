@@ -108,6 +108,7 @@ func (h *Handler) Handle(ctx context.Context, in *kgo.Record) ([]*kgo.Record, er
 			h.Metrics.SourceEvidence.WithLabelValues(evidence).Inc()
 		}
 	}
+	res.InputRef = fmt.Sprintf("%s/%d/%d", in.Topic, in.Partition, in.Offset)
 	return outputs(res, h.Topics)
 }
 

@@ -155,6 +155,16 @@ func TestFirstWordNoGoesToReview(t *testing.T) {
 				t.Errorf("%s, package named: a rejected package stayed in %+v", product, res.Match.Assets)
 			}
 		}
+		// On KEV, a held asset is P1 whatever its version, so an unsettled
+		// package outside the affected range stays out of the match.
+		fixed := pkg("maven", coord, "5.3.60")
+		fixed.Product = asset.Product
+		rec := advisoryFor(product)
+		rec.Affected[0].Vendor = strings.Fields(product)[0]
+		res := run(t, setup{llm: linkLLM(product, no), kev: fakeKEV{listed: true}, assets: []match.Asset{fixed}}, rec)
+		if c := res.Match.NameChecks; len(c) != 1 || c[0].Verdict != "unclear" || len(res.Match.Assets) != 0 || res.Decision.Priority == cve.P1 {
+			t.Errorf("%s, KEV, fixed version: checks %+v, assets %+v, priority %s", product, c, res.Match.Assets, res.Decision.Priority)
+		}
 	}
 }
 

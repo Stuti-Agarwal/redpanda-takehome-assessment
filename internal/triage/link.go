@@ -24,7 +24,8 @@ import (
 // v4: the recheck wraps the first answer as untrusted data.
 // v5: a "no" needs a quote from the sources, like a "yes".
 // v6: a quote is minQuoteWords words or more, found on word boundaries.
-const LinkPromptVersion = "link-v6"
+// v7: an unclear first-word package joins the match when its version is affected.
+const LinkPromptVersion = "link-v7"
 
 // Prompts and SinglePrompts are what a result stores as its prompt version
 // in multi and single mode. Both modes ask the same-package, breaking-change,
@@ -414,7 +415,10 @@ func (p *Pipeline) linkNames(ctx context.Context, rec cve.Record, ext cve.Extrac
 		// exact name with no vendor to compare stays in it: the record's vendor
 		// owns the package, and sources that never name it cannot settle it, so
 		// leaving it out would read "not in inventory" (CVE-2025-24813, a KEV
-		// CVE, came out P4). The unclear check still sends it to review.
+		// CVE, came out P4). The unclear check still sends it to review. It
+		// joins only when its version is affected: KEV puts any held asset at
+		// P1 whatever its version, so a sister package of the vendor
+		// (spring-core for a Spring Cloud Gateway CVE) would page on-call.
 		unclearOwned := check.Verdict == "unclear" && check.FirstWord
 		switch {
 		case check.Verdict == "yes" || unclearOwned:
@@ -427,6 +431,9 @@ func (p *Pipeline) linkNames(ctx context.Context, rec cve.Record, ext cve.Extrac
 				h := match.Hit(a, judged)
 				if err := p.judgeHit(ctx, rec, judged.AffectedRanges, &h); err != nil {
 					return m, err
+				}
+				if unclearOwned && h.Affected != cve.Yes {
+					continue
 				}
 				h.NameOnly = h.NameOnly || unclearOwned
 				m = merge(m, cve.Match{Assets: []cve.AssetHit{h}})

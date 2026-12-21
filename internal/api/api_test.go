@@ -32,6 +32,11 @@ type fakeStore struct {
 	gets     int
 	fill     bool                               // List returns as many rows as the filter allows
 	list     func(store.Filter) []store.Summary // when set, List's rows per filter
+	counts   []store.StatusCount
+}
+
+func (f *fakeStore) Counts(context.Context) ([]store.StatusCount, error) {
+	return f.counts, f.err
 }
 
 func (f *fakeStore) note(ctx context.Context) {
@@ -345,6 +350,27 @@ func TestBoardExplainsItself(t *testing.T) {
 	_, body = get(t, s, "/")
 	if want := fmt.Sprintf("(%d+)", s.filters[len(s.filters)-1].Limit); !strings.Contains(body, want) {
 		t.Errorf("a full column is not marked %s", want)
+	}
+}
+
+func TestBoardCountsEveryStatus(t *testing.T) {
+	s := hostile()
+	s.counts = []store.StatusCount{
+		{Status: "published", P1: 3, P3: 200, Total: 203},
+		{Status: "review", P2: 1, P4: 300, Total: 301},
+	}
+	_, body := get(t, s, "/")
+	for _, want := range []string{
+		"<td>published</td><td>3</td><td>0</td><td>200</td><td>0</td><td>203</td>",
+		`<td><a href="/review">review</a></td><td>0</td><td>1</td><td>0</td><td>300</td><td>301</td>`,
+		// A status with no rows still gets its row and link.
+		`<td><a href="/extraction-failed">extraction_failed</a></td><td>0</td><td>0</td><td>0</td><td>0</td><td>0</td>`,
+		`<td><a href="/low-value">low_value</a></td>`,
+		"<td>Total</td><td>3</td><td>1</td><td>200</td><td>300</td><td>504</td>",
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("board lacks %s", want)
+		}
 	}
 }
 

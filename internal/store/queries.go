@@ -1,4 +1,4 @@
-// List, Get and History for the API, with parameterised SQL and a capped limit.
+// List, Get, History and Counts for the API, with parameterised SQL and a capped limit.
 // Listed implements triage.KEV; Prior implements triage.Seen; Version is the worker's stale-record check.
 // Maps rows to small structs; no business rules.
 
@@ -106,6 +106,37 @@ func (s *Store) List(ctx context.Context, f Filter) ([]Summary, error) {
 	})
 	if err != nil {
 		return nil, fmt.Errorf("list triage: %w", err)
+	}
+	return out, nil
+}
+
+// StatusCount is how many triage rows hold one status, in total and per priority.
+type StatusCount struct {
+	Status                string
+	P1, P2, P3, P4, Total int
+}
+
+// Counts returns every stored status with its row counts, from one GROUP BY,
+// so the totals are not capped like List.
+func (s *Store) Counts(ctx context.Context) ([]StatusCount, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT status,
+		       count(*) FILTER (WHERE priority = 'P1'),
+		       count(*) FILTER (WHERE priority = 'P2'),
+		       count(*) FILTER (WHERE priority = 'P3'),
+		       count(*) FILTER (WHERE priority = 'P4'),
+		       count(*)
+		FROM triage GROUP BY status`)
+	if err != nil {
+		return nil, fmt.Errorf("count triage: %w", err)
+	}
+	out, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (StatusCount, error) {
+		var c StatusCount
+		err := row.Scan(&c.Status, &c.P1, &c.P2, &c.P3, &c.P4, &c.Total)
+		return c, err
+	})
+	if err != nil {
+		return nil, fmt.Errorf("count triage: %w", err)
 	}
 	return out, nil
 }

@@ -1,5 +1,5 @@
 {{/*
-  Board page: P1 (every status, shown as a tag), P2 and the review list (P1 left out); a "+" after a count means the column is full; the footer links the API filters for what the board leaves out.
+  Board page: a status table (all rows, per priority, from one count query), then P1 (every status, shown as a tag), P2 and the review list (P1 left out); a "+" after a count means the column is full; the footer links the API filters for what the board leaves out.
   Server-rendered with html/template (auto-escaped); refreshes every minute.
   No scripts and no inline styles, so the Content-Security-Policy can forbid both.
 */}}
@@ -15,8 +15,14 @@
 <body>
   {{template "nav"}}
   <h1>CVE exposure triage</h1>
+  <table class="counts">
+    <tr><th>Status</th><th>P1</th><th>P2</th><th>P3</th><th>P4</th><th>Total</th></tr>
+    {{range .Counts}}
+    <tr><td>{{if .Link}}<a href="{{.Link}}">{{.Status}}</a>{{else}}{{.Status}}{{end}}</td><td>{{.P1}}</td><td>{{.P2}}</td><td>{{.P3}}</td><td>{{.P4}}</td><td>{{.Total}}</td></tr>
+    {{end}}
+  </table>
   <main class="board">
-    {{range .}}
+    {{range .Columns}}
     <section>
       <h2>{{if .Link}}<a href="{{.Link}}">{{.Title}}</a>{{else}}{{.Title}}{{end}} ({{len .Rows}}{{if .Full}}+{{end}})</h2>
       {{range .Rows}}

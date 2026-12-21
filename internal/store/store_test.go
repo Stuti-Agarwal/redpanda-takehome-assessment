@@ -1,6 +1,6 @@
 // Integration tests against real Postgres (skipped without TEST_DSN, which must be a role that can create schemas and roles; the tests work in their own schema).
 // Sink upsert SQL, read from connect/streams/sink_results.yaml: an older version does not overwrite and is reported with the stored version, an equal or newer one does, the history trigger fires on a priority or status change, and updated_at is the database's time of the write.
-// List filters, limit cap and the (updated_at, cve_id) page cursor; Get, History, Listed and Prior lookups.
+// List filters, limit cap and the (updated_at, cve_id) page cursor; Get, History, Counts, Listed and Prior lookups.
 
 package store
 
@@ -304,6 +304,17 @@ func TestReads(t *testing.T) {
 	}
 	if err := s.Ping(ctx); err != nil {
 		t.Errorf("Ping: %v", err)
+	}
+
+	counts, err := s.Counts(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := fmt.Sprint(counts)
+	for _, want := range []string{"{published 1 1 0 0 2}", "{review 1 0 0 0 1}"} {
+		if !strings.Contains(got, want) || len(counts) != 2 {
+			t.Errorf("Counts = %s; want %s among 2 statuses", got, want)
+		}
 	}
 }
 

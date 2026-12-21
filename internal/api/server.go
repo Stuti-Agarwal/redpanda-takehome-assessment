@@ -1,4 +1,4 @@
-// Reader interface (List, Get, History) and New, which registers routes and wraps the middleware.
+// Reader interface (List, Get, History, Counts) and New, which registers routes and wraps the middleware.
 // Routes: GET /api/cves, GET /api/cves/{id}, GET /, GET /review, /p3, /p4, /extraction-failed, /low-value, GET /cve/{id} and the embedded stylesheet.
 // Read-only; no route changes state.
 
@@ -21,6 +21,7 @@ type Reader interface {
 	List(ctx context.Context, f store.Filter) ([]store.Summary, error)
 	Get(ctx context.Context, id string) (store.Detail, error)
 	History(ctx context.Context, id string) ([]store.Change, error)
+	Counts(ctx context.Context) ([]store.StatusCount, error)
 }
 
 // requestTimeout bounds one request, database time included. It stays under

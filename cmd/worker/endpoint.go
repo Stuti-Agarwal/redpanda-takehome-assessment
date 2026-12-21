@@ -9,10 +9,14 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"cvetriage/internal/config"
+	"cvetriage/internal/cve"
 	"cvetriage/internal/llm"
+	"cvetriage/internal/triage"
+	"cvetriage/internal/worker"
 )
 
 // pingTimeout bounds the check of the preferred endpoint at start. It is the
@@ -21,11 +25,12 @@ import (
 // time counts as down there too.
 const pingTimeout = 5 * time.Second
 
-// pickEndpoint returns the model endpoint the worker uses for its whole run:
-// cfg.LLM when it lists cfg.LLM.Model, else cfg.LLM pointed at the fallback URL
-// and model. The fallback is not checked: it is the bundled server, whose model
-// model-pull put there before the workers start. Chosen once: a chosen endpoint
-// that goes away later holds records behind the breaker, as a single one does.
+// pickEndpoint returns the model endpoint the worker starts on: cfg.LLM when it
+// lists cfg.LLM.Model, else fallbackOf(cfg). The fallback is not checked: it is
+// the bundled server, whose model model-pull put there before the workers
+// start. A worker that starts on cfg.LLM moves to the fallback later if that
+// endpoint goes away (failover); one on the fallback holds records behind the
+// breaker, as a single endpoint does.
 func pickEndpoint(ctx context.Context, cfg config.Worker, log *slog.Logger) config.LLM {
 	c := cfg.LLM
 	if cfg.FallbackURL == "" {
@@ -41,8 +46,74 @@ func pickEndpoint(ctx context.Context, cfg config.Worker, log *slog.Logger) conf
 	}
 	log.Warn("model endpoint chosen", "url", cfg.FallbackURL, "model", cfg.FallbackModel,
 		"reason", "fallback: "+c.BaseURL+" did not answer for "+c.Model, "err", err)
+	return fallbackOf(cfg)
+}
+
+// fallbackOf is cfg.LLM pointed at the fallback URL and model.
+func fallbackOf(cfg config.Worker) config.LLM {
+	c := cfg.LLM
 	c.BaseURL, c.Model = cfg.FallbackURL, cfg.FallbackModel
 	return c
+}
+
+// endpoint is one model server and what is tied to it: its breaker, the
+// clients that call it, and the cache of its answers, which another model
+// must not reuse.
+type endpoint struct {
+	cfg      config.LLM
+	breaker  *llm.Breaker
+	model    *llm.Client
+	verifier *llm.Client
+	cache    *triage.Cache
+}
+
+// failover is the endpoint the worker calls: main, until main's breaker opens
+// while a fallback is set; from then on the fallback, until the worker
+// restarts. It never moves back: a worker that flapped between two models
+// would re-triage every CVE it saw on each (the pipeline reuses a result only
+// from the same model) and flip their priorities. Safe for concurrent use.
+type failover struct {
+	main     *endpoint
+	fallback *endpoint // nil: nothing to move to
+	moved    atomic.Bool
+	onMove   func(from, to config.LLM) // called once, by the call that moves
+}
+
+// now returns the endpoint to call, moving to the fallback first when main's
+// breaker is open.
+func (f *failover) now() *endpoint {
+	if f.fallback == nil {
+		return f.main
+	}
+	if !f.moved.Load() && f.main.breaker.Open() && f.moved.CompareAndSwap(false, true) {
+		f.onMove(f.main.cfg, f.fallback.cfg)
+	}
+	if f.moved.Load() {
+		return f.fallback
+	}
+	return f.main
+}
+
+// wait holds a record while the endpoint in use is down. Main is not waited
+// on while a fallback is left: its open breaker moves the worker (now), and a
+// breaker that opens after the check fails the record fast with ErrOpen, so
+// it is held and comes back here.
+func (f *failover) wait(ctx context.Context) error {
+	if ep := f.now(); ep != f.main || f.fallback == nil {
+		return ep.model.Wait(ctx)
+	}
+	return ctx.Err()
+}
+
+// pipelines runs each record on the pipeline of the endpoint in use at its
+// start, so one model judges the whole record and its result names that model.
+type pipelines struct {
+	f  *failover
+	by map[*endpoint]worker.Runner
+}
+
+func (p pipelines) Run(ctx context.Context, rec cve.Record) (cve.Result, bool, error) {
+	return p.by[p.f.now()].Run(ctx, rec)
 }
 
 // checkContext refuses a model server that runs c.Model with a context smaller

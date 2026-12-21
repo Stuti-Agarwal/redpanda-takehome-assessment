@@ -2,6 +2,7 @@
 // Status-code classification table (a 404 while a model downloads is transient) and Ping.
 // MaxConcurrency bounds the calls in flight and a cancelled waiter gives up without calling; Yield runs once the slot is taken.
 // Breaker opens, rejects while open, stays open on a failed probe and closes after a successful one; a 429 opens it and Wait needs an answered completion.
+// Hold holds a 5xx another endpoint gave without blaming the record.
 
 package llm
 
@@ -422,5 +423,25 @@ func TestHostedRequestSwitchesAndUsage(t *testing.T) {
 	}
 	if in != 120 || out != 30 {
 		t.Errorf("usage = %d in, %d out", in, out)
+	}
+}
+
+// A 5xx from the endpoint the worker moved away from is not blamed on the
+// record because the new endpoint answers the canary: it is held, to be tried
+// there. The new endpoint's own 5xx still is.
+func TestHoldDoesNotBlameAnotherEndpoints5xx(t *testing.T) {
+	ctx := context.Background()
+	crash := `{"error":"llama-server process no longer running"}`
+	old := newServer(t, http.StatusInternalServerError, crash)
+	_, err := New(old.cfg(), nil).Complete(ctx, "s", "u", nil)
+	up := newServer(t, http.StatusOK, completion)
+	if hold, herr := New(up.cfg(), nil).Hold(ctx, err, 5); !hold || up.calls != 0 {
+		t.Errorf("another endpoint's 5xx: hold %v, canaries %d, err %v; want held with no canary", hold, up.calls, herr)
+	}
+	// Its own 5xx: the canary decides, as before.
+	own := newServer(t, http.StatusInternalServerError, crash)
+	_, err = New(own.cfg(), nil).Complete(ctx, "s", "u", nil)
+	if hold, _ := New(own.cfg(), nil).Hold(ctx, err, 5); !hold || own.calls != 2 {
+		t.Errorf("own 5xx, canary failing too: hold %v, calls %d; want held after one canary", hold, own.calls)
 	}
 }

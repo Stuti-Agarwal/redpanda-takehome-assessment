@@ -52,7 +52,8 @@ type Cache struct{ links, breaks, notes memo }
 // maxMemo caps each answer cache. An answer is at most one model reply,
 // LLM_MAX_TOKENS (1,024) tokens at about 4 bytes each, so 4 KiB. A full cache
 // holds 1,024 x 4 KiB = 4 MiB and the three about 12 MiB, under 5% of the
-// worker's 256 MiB mem_limit (docker-compose.yml; the worker sets no GOMEMLIMIT).
+// worker's 256 MiB mem_limit (docker-compose.yml; the worker sets no GOMEMLIMIT);
+// a worker that moved to its fallback model keeps a second Cache, under 10%.
 // shortcut: past the cap an arbitrary answer is dropped and its question is
 // asked again; move the caches to Postgres before a second replica.
 const maxMemo = 1024
@@ -258,8 +259,9 @@ func (p *Pipeline) run(ctx context.Context, rec cve.Record, pages bool) (res cve
 	if err != nil {
 		return cve.Result{}, false, fmt.Errorf("prior lookup: %w", err)
 	}
-	// Another model (the -text fallback at start, or a new LLM_MODEL) may
-	// answer differently, so its results are not reused.
+	// Another model (the fallback, at start or after the main endpoint went
+	// down, or a new LLM_MODEL) may answer differently, so its results are
+	// not reused.
 	if priorPrompt == p.promptVersion() && priorModel == p.o.Model && (priorHash == hash || p.keepsEPSS(rec, kev, priorEPSS, priorHash, hash[len(base):])) {
 		return cve.Result{}, true, nil
 	}

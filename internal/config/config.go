@@ -76,8 +76,9 @@ type Worker struct {
 	LLM    LLM
 	Verify LLM // zero Model means "verify with the main model"
 	// FallbackURL and FallbackModel replace LLM's endpoint and model when, at
-	// start, LLM's endpoint does not list LLM.Model (cmd/worker/endpoint.go).
-	// Empty FallbackURL: LLM is used as is.
+	// start, LLM's endpoint does not list LLM.Model, or later, when its
+	// breaker opens; the worker stays on them until it restarts
+	// (cmd/worker/endpoint.go). Empty FallbackURL: LLM is used as is.
 	FallbackURL   string
 	FallbackModel string
 	// MinContext, when above 0, is the fewest context tokens the chosen Ollama

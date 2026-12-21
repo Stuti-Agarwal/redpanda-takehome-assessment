@@ -88,43 +88,65 @@ func run(ctx context.Context, getenv func(string) string) error {
 	}
 	defer db.Close()
 
-	// One breaker guards the model endpoint. While it is open the consumer
+	// One breaker guards each model endpoint. While it is open the consumer
 	// waits instead of failing records, so an outage grows consumer lag
 	// rather than the dead-letter topic.
-	breaker := &llm.Breaker{
-		Failures: cfg.BreakerFailures,
-		Cooldown: cfg.BreakerCooldown,
-		OnChange: func(open bool) {
-			log.Warn("model circuit breaker changed", "open", open)
-			if open {
-				metrics.BreakerOpen.Set(1)
-			} else {
-				metrics.BreakerOpen.Set(0)
-			}
-		},
+	var models *failover
+	newEndpoint := func(c config.LLM) *endpoint {
+		breaker := &llm.Breaker{
+			Failures: cfg.BreakerFailures,
+			Cooldown: cfg.BreakerCooldown,
+			OnChange: func(open bool) {
+				log.Warn("model circuit breaker changed", "open", open, "url", c.BaseURL)
+				// The gauge is the breaker of the endpoint in use: main's
+				// opening moves a worker with a fallback onto it (now).
+				if models.now().breaker.Open() {
+					metrics.BreakerOpen.Set(1)
+				} else {
+					metrics.BreakerOpen.Set(0)
+				}
+			},
+		}
+		model := llm.New(c, breaker)
+		model.OnWait = func(d time.Duration) { metrics.LLMWait.Observe(d.Seconds()) }
+		model.OnUsage = func(prompt, completion int) {
+			metrics.LLMTokens.WithLabelValues("prompt").Add(float64(prompt))
+			metrics.LLMTokens.WithLabelValues("completion").Add(float64(completion))
+		}
+		model.OnCanary = func(ok bool) { metrics.Canaries.WithLabelValues(strconv.FormatBool(ok)).Inc() }
+		on := cfg
+		on.LLM = c
+		return &endpoint{cfg: c, breaker: breaker, model: model, verifier: verifierFor(on, model), cache: &triage.Cache{}}
 	}
 	cfg.LLM = pickEndpoint(ctx, cfg, log)
 	if err := checkContext(ctx, cfg.LLM, cfg.MinContext); err != nil {
 		return err
 	}
-	model := llm.New(cfg.LLM, breaker)
-	model.OnWait = func(d time.Duration) { metrics.LLMWait.Observe(d.Seconds()) }
-	model.OnUsage = func(prompt, completion int) {
-		metrics.LLMTokens.WithLabelValues("prompt").Add(float64(prompt))
-		metrics.LLMTokens.WithLabelValues("completion").Add(float64(completion))
+	models = &failover{main: newEndpoint(cfg.LLM), onMove: func(from, to config.LLM) {
+		log.Warn("model endpoint moved to the fallback", "from_url", from.BaseURL, "from_model", from.Model,
+			"url", to.BaseURL, "model", to.Model, "reason", "circuit breaker opened on "+from.BaseURL+"; stays until the worker restarts")
+		metrics.OnFallback.Set(1)
+	}}
+	switch fb := fallbackOf(cfg); {
+	case cfg.FallbackURL == "":
+	case fb == cfg.LLM: // pickEndpoint chose the fallback
+		metrics.OnFallback.Set(1)
+	default:
+		// Not checked against LLM_MIN_CONTEXT: compose sets that and the
+		// bundled server's context from the same OLLAMA_CONTEXT_LENGTH, and
+		// the check would load the fallback's model beside the main one.
+		models.fallback = newEndpoint(fb)
 	}
-	model.OnCanary = func(ok bool) { metrics.Canaries.WithLabelValues(strconv.FormatBool(ok)).Inc() }
-	verifier := verifierFor(cfg, model)
 
 	fetcher := fetch.New(cfg.Fetch, log)
 	fetcher.OnFailure = metrics.FetchFailures.Inc
 
 	// The pipeline reads the inventory and the two optional reports from
 	// files. It is built again after every `scan load` (see worker.Reloading),
-	// so a new inventory needs no restart. Every pipeline shares one cache of
-	// model answers, which do not depend on the graph.
+	// so a new inventory needs no restart. Every pipeline on an endpoint
+	// shares that endpoint's cache of model answers, which do not depend on
+	// the graph.
 	graphStore := &graph.Store{Pool: db.Pool()}
-	cache := &triage.Cache{}
 	build := func() (worker.Runner, error) {
 		inventory, err := match.Load(cfg.InventoryPath)
 		if err != nil {
@@ -147,18 +169,25 @@ func run(ctx context.Context, getenv func(string) string) error {
 				return nil, err
 			}
 		}
-		return triage.New(triage.Deps{
-			LLM: model, Verifier: verifier, Fetcher: fetcher, KEV: db, Seen: db, Inventory: inventory, Reach: scans, Vulns: vulns,
-			// Empty until `scan load -graph` has run; then every result lists who holds the package.
-			Graph: graphStore, Cache: cache,
-		}, triage.Options{
-			MaxRepairs:   cfg.MaxRepairs,
-			Mode:         cfg.Mode,
-			Model:        cfg.LLM.Model,
-			ReleaseNotes: cfg.ReleaseNotesFetch,
-			VerifyRetry:  retry.Policy{Attempts: cfg.VerifyRetry.Attempts, Base: cfg.VerifyRetry.Base, Max: cfg.VerifyRetry.Max},
-			Observe:      observeCall(metrics, log, cfg.VerifyRetry.Attempts),
-		}), nil
+		p := pipelines{f: models, by: map[*endpoint]worker.Runner{}}
+		for _, ep := range []*endpoint{models.main, models.fallback} {
+			if ep == nil {
+				continue
+			}
+			p.by[ep] = triage.New(triage.Deps{
+				LLM: ep.model, Verifier: ep.verifier, Fetcher: fetcher, KEV: db, Seen: db, Inventory: inventory, Reach: scans, Vulns: vulns,
+				// Empty until `scan load -graph` has run; then every result lists who holds the package.
+				Graph: graphStore, Cache: ep.cache,
+			}, triage.Options{
+				MaxRepairs:   cfg.MaxRepairs,
+				Mode:         cfg.Mode,
+				Model:        ep.cfg.Model,
+				ReleaseNotes: cfg.ReleaseNotesFetch,
+				VerifyRetry:  retry.Policy{Attempts: cfg.VerifyRetry.Attempts, Base: cfg.VerifyRetry.Base, Max: cfg.VerifyRetry.Max},
+				Observe:      observeCall(metrics, log, cfg.VerifyRetry.Attempts),
+			})
+		}
+		return p, nil
 	}
 	pipeline, err := worker.NewReloading(ctx, graphStore.Version, build, log, metrics)
 	if err != nil {
@@ -199,7 +228,7 @@ func run(ctx context.Context, getenv func(string) string) error {
 		DLQTopic: cfg.Kafka.DLQTopic,
 		Retry:    retry.Policy{Attempts: cfg.Retry.Attempts, Base: cfg.Retry.Base, Max: cfg.Retry.Max},
 		Gate: func(ctx context.Context) error {
-			if err := model.Wait(ctx); err != nil {
+			if err := models.wait(ctx); err != nil {
 				return err
 			}
 			for warned := false; !dbUp(ctx); {
@@ -225,7 +254,7 @@ func run(ctx context.Context, getenv func(string) string) error {
 		// succeeds between two failed ones resets the count, so a crashing
 		// model server may never open it.
 		Down: func(ctx context.Context, err error, attempts int) (bool, error) {
-			hold, err := model.Hold(ctx, err, attempts)
+			hold, err := models.now().model.Hold(ctx, err, attempts)
 			return hold || !dbUp(ctx), err
 		},
 		OnHold: metrics.Holds.Inc,
@@ -264,7 +293,7 @@ func run(ctx context.Context, getenv func(string) string) error {
 		// 1/40 of the fastest CPU call measured (40 s, README), and a held
 		// call costs the broker one lag lookup (four requests) per second.
 		const lagRecheck = time.Second
-		model.Yield = kafka.Precedence{
+		yield := kafka.Precedence{
 			Lag:   kafka.GroupLag(client, cfg.Kafka.YieldToGroup, true),
 			Every: lagRecheck,
 			OnError: func(err error) {
@@ -279,16 +308,20 @@ func run(ctx context.Context, getenv func(string) string) error {
 				}
 			},
 		}.Wait
+		models.main.model.Yield = yield
+		if models.fallback != nil {
+			models.fallback.model.Yield = yield
+		}
 		// A verifier on the same server shares model's hooks (Client.For), so it
 		// yields too; one on another server does not compete for this call.
 	}
 
 	ready := func(ctx context.Context) error {
-		return errors.Join(db.Ping(ctx), client.Ping(ctx), model.Ping(ctx))
+		return errors.Join(db.Ping(ctx), client.Ping(ctx), models.now().model.Ping(ctx))
 	}
 	g, ctx := errgroup.WithContext(ctx)
 	g.Go(func() error {
-		if err := checkRequestShape(ctx, log, model, verifier); err != nil {
+		if err := checkRequestShape(ctx, log, models.main.model, models.main.verifier); err != nil {
 			return err
 		}
 		return consumer.Run(ctx)

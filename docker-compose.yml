@@ -31,7 +31,8 @@ x-worker-env: &worker-env
   GITHUB_TOKEN: ${GITHUB_TOKEN:-}
   # The bundled Ollama with the text-only build that fits its memory limit. The host's Ollama (the GPU on a Mac) is an
   # opt-in (README, "Which model server"): set LLM_BASE_URL and LLM_MODEL to it, and the two fallback settings to these
-  # defaults; each worker then uses the host if it lists LLM_MODEL at start (cmd/worker/endpoint.go), else the fallback.
+  # defaults; each worker then uses the host if it lists LLM_MODEL at start (cmd/worker/endpoint.go), else the fallback, and
+  # moves to the fallback for the rest of its run if the host's breaker opens later.
   LLM_BASE_URL: ${LLM_BASE_URL:-http://ollama:11434/v1}
   LLM_MODEL: ${LLM_MODEL:-gemma4:e4b-it-q4_K_M-text}
   LLM_FALLBACK_URL: ${LLM_FALLBACK_URL:-}

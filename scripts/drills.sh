@@ -101,17 +101,20 @@ model-down)
     echo "FAIL: a worker's model endpoint is not the bundled ollama:11434, the only model this drill stops by default; set MODEL_STOP and MODEL_START (ops/RUNBOOK.md, Model-down drill), or, if the workers moved to the bundled model since, re-create them (docker-compose up -d --force-recreate worker-priority worker-standard) and re-run"
     exit 1
   fi
-  echo "expect: the breaker opens; records wait in the lane; the dead-letter count does not move; work resumes by itself when the model is back"
+  # A worker with a fallback (the host opt-in) moves to it when the breaker opens instead of holding records, and stays
+  # there until restarted: the drill counts that move as the breaker opening.
+  echo "expect: the breaker opens; records wait in the lane (or, with LLM_FALLBACK_URL, the worker moves to the fallback: fallback=1); the dead-letter count does not move; work resumes by itself"
   d0=$(count triage.dlq)
-  echo "before: $(state) breaker=$(metric worker-priority triage_breaker_open)/$(metric worker-standard triage_breaker_open)"
+  f0="$(metric worker-priority triage_model_fallback)/$(metric worker-standard triage_model_fallback)"
+  echo "before: $(state) breaker=$(metric worker-priority triage_breaker_open)/$(metric worker-standard triage_breaker_open) fallback=$f0"
   sh -c "${MODEL_STOP:-$COMPOSE stop ollama}"
   produce cve.raw CVE-2026-990104 "$(sed 's/CVE-2026-990106/CVE-2026-990104/' scripts/fixtures/ssrf_raw.json)"
   # WAIT bounds a record's whole triage, so it also covers BREAKER_FAILURES calls that each hang up to LLM_TIMEOUT.
   opened=0
-  wait_for "${WAIT:-1800}" "a worker's breaker to open" sh -c ". scripts/lib.sh; [ \"\$(metric worker-priority triage_breaker_open)\" = 1 ] || [ \"\$(metric worker-standard triage_breaker_open)\" = 1 ]" && opened=1
-  echo "down:   $(state) breaker=$(metric worker-priority triage_breaker_open)/$(metric worker-standard triage_breaker_open)"
+  wait_for "${WAIT:-1800}" "a worker's breaker to open" sh -c ". scripts/lib.sh; [ \"\$(metric worker-priority triage_breaker_open)\" = 1 ] || [ \"\$(metric worker-standard triage_breaker_open)\" = 1 ] || [ \"\$(metric worker-priority triage_model_fallback)/\$(metric worker-standard triage_model_fallback)\" != $f0 ]" && opened=1
+  echo "down:   $(state) breaker=$(metric worker-priority triage_breaker_open)/$(metric worker-standard triage_breaker_open) fallback=$(metric worker-priority triage_model_fallback)/$(metric worker-standard triage_model_fallback)"
   sh -c "${MODEL_START:-$COMPOSE start ollama}"
-  [ "$opened" = 1 ] || { echo "FAIL: no breaker opened while the model was down"; exit 1; }
+  [ "$opened" = 1 ] || { echo "FAIL: no breaker opened, and no worker moved to its fallback, while the model was down"; exit 1; }
   wait_for "${WAIT:-1800}" "the held record to become a row" sh -c ". scripts/lib.sh; [ -n \"\$(pg \"select 1 from triage where cve_id = 'CVE-2026-990104'\")\" ]" || exit 1
   echo "after:  $(state) breaker=$(metric worker-priority triage_breaker_open)/$(metric worker-standard triage_breaker_open)"
   [ "$(count triage.dlq)" = "$d0" ] || { echo "FAIL: dead letters moved $d0 -> $(count triage.dlq)"; exit 1; }

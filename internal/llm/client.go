@@ -202,6 +202,10 @@ func (c *Client) post(ctx context.Context, body []byte) (string, error) {
 		return "", serverDown(fmt.Errorf("read model response: %w", err))
 	}
 	if err := classify(resp.StatusCode, raw); err != nil {
+		if u, ok := err.(unavailable); ok {
+			u.url = c.cfg.BaseURL
+			return "", u
+		}
 		return "", err
 	}
 	var out chatResponse
@@ -283,7 +287,7 @@ func classify(status int, body []byte) error {
 		}
 		return retry.Permanent(err)
 	}
-	return unavailable{err, status}
+	return unavailable{error: err, status: status}
 }
 
 // ErrContextLength marks a refused prompt longer than the model's context.
@@ -294,7 +298,8 @@ var ErrContextLength = errors.New("prompt longer than the model's context")
 // unavailable marks an error that is about the model server, not the request.
 type unavailable struct {
 	error
-	status int // the HTTP status; 0 for a transport failure
+	status int    // the HTTP status; 0 for a transport failure
+	url    string // the endpoint that answered with status, for Hold
 }
 
 func (u unavailable) Unwrap() error { return u.error }
@@ -306,7 +311,7 @@ func serverDown(err error) error {
 	if ne, ok := errors.AsType[net.Error](err); ok && ne.Timeout() {
 		return err
 	}
-	return unavailable{err, 0}
+	return unavailable{error: err}
 }
 
 // Unavailable reports whether err says the model server cannot answer right
@@ -336,9 +341,15 @@ const blameAfter = 2
 //
 // The breaker is checked as well as the error: another partition's probe can
 // close it between this record's refusal and the check.
+//
+// A 5xx from another endpoint (the one the worker moved away from while the
+// record ran) is held without a canary: this endpoint's answer says nothing
+// about it, so the record is tried here.
 func (c *Client) Hold(ctx context.Context, err error, attempts int) (bool, error) {
 	if u, ok := errors.AsType[unavailable](err); !ok || u.status < 500 {
 		return Unavailable(err) || c.breaker != nil && c.breaker.Open(), err
+	} else if u.url != c.cfg.BaseURL {
+		return true, fmt.Errorf("%w (from %s, not %s: trying the record here)", err, u.url, c.cfg.BaseURL)
 	}
 	cerr := c.canary(ctx)
 	if c.OnCanary != nil {

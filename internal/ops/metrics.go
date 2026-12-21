@@ -1,5 +1,5 @@
 // Metrics struct and NewMetrics: Prometheus counters and histograms on an injected registry.
-// Covers records by outcome, LLM latency and errors, repair attempts, results by status, pages by vendor evidence, fetch failures, breaker state, canaries after a model 5xx, verify failures by reason, hold rounds, calls held for the priority lane, failed lag checks, inventory reload failures, the time the served inventory was built and the timestamp of the oldest unfinished lane record.
+// Covers records by outcome, LLM latency and errors, repair attempts, results by status, pages by vendor evidence, fetch failures, breaker state, whether the fallback model is in use, canaries after a model 5xx, verify failures by reason, hold rounds, calls held for the priority lane, failed lag checks, inventory reload failures, the time the served inventory was built and the timestamp of the oldest unfinished lane record.
 // Passed into adapters and glue; pure logic packages take none.
 
 package ops
@@ -21,6 +21,7 @@ type Metrics struct {
 	SourceEvidence *prometheus.CounterVec   // pages read, by vendor evidence: nvd_tag, repo_org, domain_alias, domain, none
 	FetchFailures  prometheus.Counter       // advisory fetches that failed
 	BreakerOpen    prometheus.Gauge         // 1 while the model is considered down
+	OnFallback     prometheus.Gauge         // 1 while the worker calls LLM_FALLBACK_URL, chosen at start or moved to when the main endpoint's breaker opened
 	Canaries       *prometheus.CounterVec   // canaries sent after a model 5xx, by answered: true (the record is suspect), false (held)
 	VerifyFailures *prometheus.CounterVec   // by reason: timeout, rate_limit, 5xx, other (each failed try), exhausted (verify gave up, result sent to review)
 	Holds          prometheus.Counter       // hold rounds: a record waiting for a dependency to come back
@@ -70,6 +71,8 @@ func NewMetrics(reg prometheus.Registerer) *Metrics {
 			Name: "triage_fetch_failures_total", Help: "Advisory fetches that failed."}),
 		BreakerOpen: prometheus.NewGauge(prometheus.GaugeOpts{
 			Name: "triage_breaker_open", Help: "1 while the model is considered down."}),
+		OnFallback: prometheus.NewGauge(prometheus.GaugeOpts{
+			Name: "triage_model_fallback", Help: "1 while the worker calls the fallback model (LLM_FALLBACK_URL): chosen at start, or moved to when the main endpoint's breaker opened, until the worker restarts."}),
 		Canaries: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "triage_model_canaries_total", Help: "Canary calls sent after a model server error, by whether the server answered."}, []string{"answered"}),
 		VerifyFailures: prometheus.NewCounterVec(prometheus.CounterOpts{
@@ -91,7 +94,7 @@ func NewMetrics(reg prometheus.Registerer) *Metrics {
 	}
 	reg.MustRegister(m.StaleSkips)
 	reg.MustRegister(m.Records, m.HandlerSeconds, m.LLMSeconds, m.LLMWait, m.LLMErrors, m.LLMTokens, m.Repairs,
-		m.Results, m.SourceEvidence, m.FetchFailures, m.BreakerOpen, m.Canaries, m.VerifyFailures, m.Holds, m.Yielding, m.LagCheckErrors, m.ReloadFailures, m.InventoryAt, m.LaneOldest, m.LaneLag)
+		m.Results, m.SourceEvidence, m.FetchFailures, m.BreakerOpen, m.OnFallback, m.Canaries, m.VerifyFailures, m.Holds, m.Yielding, m.LagCheckErrors, m.ReloadFailures, m.InventoryAt, m.LaneOldest, m.LaneLag)
 	// increase() cannot see a series' first sample, so every value of the
 	// labelled counters alerts read (ops/alerts.yml) is exported at 0 from
 	// start; else the first dead letter or failed reload after a start would

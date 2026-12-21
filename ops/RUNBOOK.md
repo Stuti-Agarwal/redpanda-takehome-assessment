@@ -69,3 +69,5 @@ MODEL_STOP='pkill -f /Applications/Ollama.app/Contents/MacOS/Ollama; pkill -f "O
 MODEL_START='open -a Ollama; until curl -s -m 1 http://127.0.0.1:11434/ >/dev/null; do sleep 1; done' \
 make drill-model-down
 ```
+
+With `LLM_FALLBACK_URL` set, the workers move to the bundled server when their breaker opens instead of holding records, and stay there after `MODEL_START`: `docker-compose restart worker-priority worker-standard` puts them back on the host.

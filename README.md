@@ -32,7 +32,7 @@ make try                            # replays 11 recorded CVEs, one per routing 
 | Setup | How |
 |---|---|
 | Bundled Ollama (default) | Nothing to set. `LLM_MODEL=gemma4:e4b-it-q4_K_M-text` runs on CPU inside the Docker VM. Leave `LLM_MAX_CONCURRENCY` at 1: Ollama serves one call at a time. |
-| The host's Ollama (the GPU on a Mac) | `ollama pull gemma4:e4b-it-q4_K_M`, run `OLLAMA_CONTEXT_LENGTH=8192 ollama serve`, and put four lines in a new `.env`: `LLM_BASE_URL=http://host.docker.internal:11434/v1`, `LLM_MODEL=gemma4:e4b-it-q4_K_M`, `LLM_FALLBACK_URL=http://ollama:11434/v1`, `LLM_FALLBACK_MODEL=gemma4:e4b-it-q4_K_M-text`. Each worker uses the host when it lists the model, else the bundled server. On Linux, also give both workers `extra_hosts: ["host.docker.internal:host-gateway"]` in `docker-compose.override.yml`. |
+| The host's Ollama (the GPU on a Mac) | `ollama pull gemma4:e4b-it-q4_K_M`, run `OLLAMA_CONTEXT_LENGTH=8192 ollama serve`, and put four lines in a new `.env`: `LLM_BASE_URL=http://host.docker.internal:11434/v1`, `LLM_MODEL=gemma4:e4b-it-q4_K_M`, `LLM_FALLBACK_URL=http://ollama:11434/v1`, `LLM_FALLBACK_MODEL=gemma4:e4b-it-q4_K_M-text`. Each worker uses the host when it lists the model at start, else the bundled server; if the host goes down later, the worker moves to the bundled server once its breaker opens and stays there until restarted (`triage_model_fallback` reads 1). On Linux, also give both workers `extra_hosts: ["host.docker.internal:host-gateway"]` in `docker-compose.override.yml`. |
 | A hosted model, one call | `TRIAGE_MODE=single` replaces the route, extract and decide calls with one call, checked in code the same way. Any OpenAI-compatible endpoint works; no model is named here on purpose. For an endpoint that refuses `max_tokens` or a temperature, add `LLM_MAX_TOKENS_FIELD=max_completion_tokens` or `LLM_OMIT_TEMPERATURE=true`. |
 
 ```sh
@@ -80,7 +80,7 @@ Each rule's `runbook` names its row here.
 
 | Failure | Alert | What to do |
 |---|---|---|
-| Model down | `TriageModelDown` | Check `LLM_BASE_URL` (bundled: `docker-compose logs ollama`). Records wait in their lane and resume by themselves |
+| Model down | `TriageModelDown` | Check `LLM_BASE_URL` (bundled: `docker-compose logs ollama`). Records wait in their lane and resume by themselves. A worker with `LLM_FALLBACK_URL` moves to it instead (`triage_model_fallback` 1) and stays there: restart it once its main endpoint is back |
 | Lane backlog | `TriageLaneBacklog` | `make drill-status`. Point `LLM_BASE_URL` at a faster endpoint. `LLM_MAX_CONCURRENCY` helps only up to the lane's 3 partitions (one record at a time per partition); past that, add partitions and worker replicas. `dev/topics.sh` sets the 3 only when it creates the topic |
 | Lane stalled | `TriageLaneStalled` | Check the worker log for fetch or commit errors, then restart the worker: it resumes from its committed offset |
 | Worker down | `TriageWorkerDown` | `make ps`; `docker-compose logs worker-priority` (or `worker-standard`) names the setting to fix |

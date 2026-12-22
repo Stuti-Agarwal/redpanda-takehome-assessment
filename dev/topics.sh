@@ -89,7 +89,8 @@ ensure() {
 # offsets: raise the epoch then too (produce the next number, key cve.raw).
 ensure cve.raw.epoch -p 1 -c cleanup.policy=compact
 epoch() {
-  hw=$(rpk -X brokers="$brokers" topic describe cve.raw.epoch -p | awk 'NR > 1 { print $NF }') || return 1
+  out=$(rpk -X brokers="$brokers" topic describe cve.raw.epoch -p) || return 1
+  hw=$(printf '%s\n' "$out" | awk 'NR > 1 { print $NF }')
   if [ "$hw" = 0 ]; then echo 0; return; fi
   rpk -X brokers="$brokers" topic consume cve.raw.epoch -o -1 -n 1 -f '%v\n'
 }
@@ -98,7 +99,14 @@ epoch() {
 cur=$(epoch) || exit 1
 case "$cur" in '' | *[!0-9]*) echo "cve.raw.epoch holds '$cur', not a number" >&2; exit 1 ;; esac
 if [ "$cur" = 0 ] || ! rpk -X brokers="$brokers" topic describe cve.raw >/dev/null 2>&1; then
-  next=$((cur + 1))
+  # Never below the day number (days since 1970): if Redpanda's data is lost
+  # while Postgres keeps its rows, the epoch topic starts empty, and 1 would
+  # put every new version below the stored ones. Fits under the 2^19 epoch
+  # limit until about the year 3400.
+  # shortcut: losing Redpanda's data twice in one day reuses that day's
+  # epoch; raise it by hand then.
+  day=$(($(date +%s) / 86400))
+  next=$((cur + 1 > day ? cur + 1 : day))
   printf '%s\n' "$next" | rpk -X brokers="$brokers" topic produce cve.raw.epoch -k cve.raw || exit 1
   echo "cve.raw epoch is now $next"
 fi

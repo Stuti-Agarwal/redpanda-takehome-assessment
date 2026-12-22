@@ -1,5 +1,6 @@
 # Shared resources, loaded once with `-r` in streams mode so every stream refers to them by label.
 # `cursors` is a Postgres-backed cache (table connect_cursor) holding the NVD poll cursor, so it survives restarts.
+# `raw_epoch` holds the epoch of cve.raw, which enrich_route puts in every version.
 # Rate limits: `nvd` (5 requests per 30 s, NVD's limit without an API key) and `epss`.
 
 cache_resources:
@@ -12,6 +13,20 @@ cache_resources:
       value_column: value
       # Turns the cache's INSERT into an upsert, so `set` overwrites the cursor.
       set_suffix: ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value
+
+  # The epoch of cve.raw (enrich_route step 0), from the compacted topic
+  # cve.raw.epoch. The memory level keeps it for its default TTL (5m), so
+  # the broker is read once in that time, not per record. The topic is made
+  # by dev/topics.sh, never auto-created here.
+  - label: raw_epoch
+    multilevel: [raw_epoch_memory, raw_epoch_topic]
+  - label: raw_epoch_memory
+    memory: {}
+  - label: raw_epoch_topic
+    redpanda:
+      seed_brokers: ["${REDPANDA_BROKERS:redpanda:9092}"]
+      topic: cve.raw.epoch
+      allow_auto_topic_creation: false
 
 rate_limit_resources:
   - label: nvd

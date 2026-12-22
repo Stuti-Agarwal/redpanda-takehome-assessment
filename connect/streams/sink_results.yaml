@@ -90,8 +90,9 @@ pipeline:
                         processors:
                           - catch:
                               - mutation: 'meta sink_error = error()'
-            # Versions are milliseconds since the epoch (enrich_route); a row
-            # stored before that holds a cve.raw offset and reads as 1970.
+            # A version is epoch * 2^44 + cve.raw offset (enrich_route), shown
+            # split. A row stored before epochs holds a millisecond time and
+            # shows as epoch 0.
             - switch:
                 - check: '@sink_error != null'
                   processors:
@@ -100,7 +101,7 @@ pipeline:
                   processors:
                     - log:
                         level: WARN
-                        message: 'skipped stale result for ${! this.cve_id }: stored version ${! @stored } (${! (@stored / 1000).floor().ts_format("2006-01-02T15:04:05Z", "UTC") }) is newer than this result''s version ${! this.version } (${! (this.version / 1000).floor().ts_format("2006-01-02T15:04:05Z", "UTC") })'
+                        message: 'skipped stale result for ${! this.cve_id }: stored version ${! @stored } (epoch ${! (@stored / 17592186044416).floor() }, offset ${! @stored % 17592186044416 }) is newer than this result''s version ${! this.version } (epoch ${! (this.version / 17592186044416).floor() }, offset ${! this.version % 17592186044416 })'
                     - metric:
                         type: counter
                         name: triage_results_skipped

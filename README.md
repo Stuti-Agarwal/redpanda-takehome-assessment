@@ -206,7 +206,7 @@ A platform security team gets 100s of new CVEs a day; this helps teams sort thro
 - **Retry invalid output in the service, or dead-letter it:** both, split by cause. Invalid model output is repaired in the service and, if still unusable, becomes a normal result with status `extraction_failed` and a rule-based priority. A failed dependency is retried with backoff. Only a record that cannot be parsed, or one that keeps failing while its dependencies are up, goes to the DLQ.
 - **Cost control: filter in Connect, batch, or gate on confidence:** filter in Connect first, then confidence gating in the worker. No batching of model calls.
 - **Named checks, not a confidence score.** A result is `published` when every check passes and goes to `review` when one fails or a rule asks a person to confirm. The card says which.
-- **Postgres sink with a version guard.** A result is kept only if it is not older than the stored one, so replays and reruns cannot overwrite newer work.
+- **Postgres sink with a version guard.** A result is kept only if it is not older than the stored one, so replays and reruns cannot overwrite newer work. The version is the record's offset in `cve.raw` plus an epoch kept in the compacted topic `cve.raw.epoch`, which `dev/topics.sh` raises before it creates `cve.raw`. It is not the broker's timestamp: after a leader change to a broker whose clock is behind, a newer record can carry an earlier time.
 - **Local model by default.** Graders run it with no API keys; a hosted endpoint is one `.env` away.
 
 **Limits**

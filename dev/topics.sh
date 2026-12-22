@@ -80,11 +80,38 @@ ensure() {
   verify $topics $cfgs
 }
 
+# The epoch of cve.raw, kept in the broker: enrich_route stamps every
+# version as epoch * 2^44 + offset, and offsets restart at 0 when cve.raw is
+# created again, so the epoch is raised first. Raised before the create, so
+# a run that stops between the two only skips an epoch. One partition and
+# one key: the last record is the epoch.
+# Adding partitions to cve.raw moves CVEs to other partitions with their own
+# offsets: raise the epoch then too (produce the next number, key cve.raw).
+ensure cve.raw.epoch -p 1 -c cleanup.policy=compact
+epoch() {
+  out=$(rpk -X brokers="$brokers" topic describe cve.raw.epoch -p) || return 1
+  hw=$(printf '%s\n' "$out" | awk 'NR > 1 { print $NF }')
+  if [ "$hw" = 0 ]; then echo 0; return; fi
+  rpk -X brokers="$brokers" topic consume cve.raw.epoch -o -1 -n 1 -f '%v\n'
+}
+# A failed read must stop topic-init: guessing 0 would write epoch 1 again
+# and make every new version older than the stored ones.
+cur=$(epoch) || exit 1
+case "$cur" in '' | *[!0-9]*) echo "cve.raw.epoch holds '$cur', not a number" >&2; exit 1 ;; esac
+if [ "$cur" = 0 ] || ! rpk -X brokers="$brokers" topic describe cve.raw >/dev/null 2>&1; then
+  # Never below the day number (days since 1970): if Redpanda's data is lost
+  # while Postgres keeps its rows, the epoch topic starts empty, and 1 would
+  # put every new version below the stored ones. Fits under the 2^19 epoch
+  # limit until about the year 3400.
+  # shortcut: losing Redpanda's data twice in one day reuses that day's
+  # epoch; raise it by hand then.
+  day=$(($(date +%s) / 86400))
+  next=$((cur + 1 > day ? cur + 1 : day))
+  printf '%s\n' "$next" | rpk -X brokers="$brokers" topic produce cve.raw.epoch -k cve.raw || exit 1
+  echo "cve.raw epoch is now $next"
+fi
 # Compacted: the latest record per CVE is the state.
-# cve.raw is stamped by the broker (LogAppendTime): enrich_route uses that
-# time as the version the results sink guards on, so it comes from one clock
-# whichever producer wrote the record.
-ensure cve.raw -p 12 -c cleanup.policy=compact -c message.timestamp.type=LogAppendTime
+ensure cve.raw -p 12 -c cleanup.policy=compact
 ensure kev.events triage.results -p 12 -c cleanup.policy=compact
 # The lanes feed the model, which is the bottleneck: three partitions are
 # three workers' worth of parallelism, and LLM_MAX_CONCURRENCY bounds the

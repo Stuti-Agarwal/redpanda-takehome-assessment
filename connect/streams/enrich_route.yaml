@@ -1,4 +1,4 @@
-# Consume `cve.raw`; project each record to the fields the worker needs and stamp its cve.raw timestamp as the version.
+# Consume `cve.raw`; project each record to the fields the worker needs and stamp its place in cve.raw (topic epoch and offset) as the version.
 # Add signals: KEV hint, one CVSS score chosen by rule, whether the vendor or product is in our inventory (one keyed query, see step 2), and the EPSS score when the lane depends on it.
 # `switch` output by fixed rules to `cve.priority`, `cve.standard` or `cve.ignored`; thresholds come from env. No model is involved.
 
@@ -7,6 +7,39 @@ input:
     seed_brokers: ["${REDPANDA_BROKERS:redpanda:9092}"]
     topics: [cve.raw]
     consumer_group: enrich-route
+  processors:
+    # 0. The epoch of cve.raw: a counter in the compacted topic
+    #    cve.raw.epoch that dev/topics.sh raises before it creates cve.raw,
+    #    so the version below grows when the topic is deleted and created
+    #    again. Served from memory, read again from the broker when the
+    #    memory copy expires (resources.yaml). No epoch yet means topic-init
+    #    has not run: the record waits and retries, as sending it on would
+    #    stamp a version the sink cannot order.
+    #    shortcut: records read up to 5 minutes (the memory TTL) after
+    #    cve.raw is recreated under a running Connect keep the old epoch and
+    #    look stale; recreate it only with Connect stopped (topic-init
+    #    raises the epoch before Connect starts).
+    - branch:
+        request_map: 'root = ""'
+        processors:
+          - retry:
+              backoff:
+                initial_interval: 1s
+                max_interval: 30s
+                max_elapsed_time: 0s
+              processors:
+                - cache:
+                    resource: raw_epoch
+                    operator: get
+                    key: cve.raw
+                - mapping: |
+                    let e = content().string().trim().int64().catch(0)
+                    root = match {
+                      errored() => throw("no cve.raw epoch: " + error()),
+                      $e >= 1 => $e,
+                      _ => throw("cve.raw.epoch holds %q, not an epoch of 1 or more".format(content().string()))
+                    }
+        result_map: 'meta raw_epoch = this'
 
 pipeline:
   processors:
@@ -55,14 +88,20 @@ pipeline:
           })
         })
         root.reason = this.reason.or("")
-        # The version the sink guards on: the time Redpanda appended the record
-        # to cve.raw, in milliseconds (the topic uses LogAppendTime, so one
-        # clock orders every producer). Unlike the offset it keeps growing
-        # when the topic is deleted and created again; a record written to
+        # The version the sink guards on: epoch * 2^44 + the record's offset
+        # in cve.raw. One CVE id is one key, so all its records sit in one
+        # partition, where the broker gives each a higher offset; the broker
+        # clock (LogAppendTime) is not used, because a new leader with a slow
+        # clock can stamp a newer record with an earlier time. The epoch
+        # (step 0) grows when cve.raw is created again and offsets restart
+        # at 0. 2^44: an offset stays below it (17.6 trillion records a
+        # partition), bigint holds epochs up to 2^19, and epoch 1 already
+        # beats every millisecond timestamp stored as a version before
+        # (they stay below 2^44 until the year 2527). A record written to
         # cve.raw again is newer even when the NVD record is unchanged. The
         # KEV re-triage of a stored row skips cve.raw and keeps its stored
         # version, which the sink's <= guard still writes.
-        root.version = @kafka_timestamp_ms
+        root.version = @raw_epoch.int64() * 17592186044416 + @kafka_offset.int64()
         # NVD copies CISA's KEV date onto the record. It is a routing hint;
         # the worker checks the kev table before applying the P1 rule.
         root.signals.kev = this.exists("cisaExploitAdd")

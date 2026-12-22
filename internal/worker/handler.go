@@ -63,7 +63,7 @@ func (h *Handler) Handle(ctx context.Context, in *kgo.Record) ([]*kgo.Record, er
 		if err != nil {
 			return nil, err
 		}
-		// The sink's guard (sink_results.yaml: triage.version <= EXCLUDED.version)
+		// The sink's guard (sink_results.yaml: an older version never writes)
 		// would drop this result; deciding it here saves the model calls when
 		// a lane is replayed from the start. The sink keeps the guard for races.
 		if stored > rec.Version {

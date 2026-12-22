@@ -42,6 +42,8 @@ func TestAffected(t *testing.T) {
 			[]cve.Range{{ToExcl: "5.2.17"}, {ToExcl: "6.0.8"}}, []cve.Range{x("6.0", "6.0.8"), x("5.2", "5.2.17")}, "", cve.Unknown, false}, // unknown
 		"CVE-2026-15815 Grafana 11.1.4: the publisher starts at 11.6": {"11.1.4",
 			nil, grafana, "", cve.Unknown, false}, // unknown
+		"CVE-2025-4123 Grafana 11.1.4: \"going back to at least Grafana 8\"; the publisher's ranges start at its fixed builds": {"11.1.4",
+			[]cve.Range{{From: "8"}}, []cve.Range{x("10.4.18+security-01", "10.4.19"), x("11.2.9+security-01", "11.2.10"), x("12.0.0+security-01", "12.0.1")}, "", cve.Yes, true}, // yes
 		"CVE-2026-42530 nginx 1.26.2: the publisher lists only 1.31": {"1.26.2",
 			nil, []cve.Range{x("1.31.0", "1.31.2")}, "", cve.Unknown, false}, // no, unknown accepted
 		"CVE-2026-103004 next.js 14.1.0: the text bounds both ends, the publisher only the upper": {"14.1.0",

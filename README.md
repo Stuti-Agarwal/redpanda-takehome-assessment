@@ -196,6 +196,21 @@ Additionally, the model setup is the biggest bottleneck currently. The model cur
 
 A platform security team gets 100s of new CVEs a day; this helps teams sort through them to focus on CVEs that actually affect the software they run, with a reachability analysis for Go services. The rules are built so that this case is never decided by the model alone; anything uncertain goes to a person.
 
+### Why Redpanda
+
+The model is the slow part, at minutes per CVE on a CPU, and the feeds arrive in bursts. So the design puts Redpanda between them and lets the topics carry every delivery guarantee:
+
+- **A model outage is a wait, not a loss.** Connect never calls the model; it writes the lanes, which never expire (`dev/topics.sh`). When the model is slow or down, CVEs queue in `cve.priority` and `cve.standard`, and the lane-age alert fires once one has waited more than a day.
+- **A crash loses nothing.** A worker commits an offset only after Redpanda has acknowledged every output at `acks=all` (`internal/kafka/client.go`, `internal/kafka/consumer.go`), so a crash replays at most the records in flight.
+- **The topics are the state.** `cve.raw` and `triage.results` are compacted, so Redpanda keeps the latest record per CVE. `make reroute`, `make retriage-all` and the Postgres sink rebuild from them.
+- **One clock for versions.** The broker stamps `cve.raw` (`LogAppendTime`), and the results sink uses that time as the version it guards on, so a replay or a duplicate cannot overwrite a newer result.
+- **Lag schedules the work.** The standard worker waits while the priority consumer group has lag (`internal/kafka/precedence.go`), and the alerts read the same lag (`ops/alerts.yml`).
+- **Failures stay readable.** A record that cannot be processed goes to `triage.dlq` with its cause, source topic and offset in headers (`internal/kafka/dlq.go`), and `make replay-dlq` sends it back.
+
+What Redpanda adds over any Kafka-API broker is operational. It is one binary with no ZooKeeper or KRaft controllers to run, each partition is a Raft group that has written a record to disk before `acks=all` returns, and `rpk` creates and checks the topics. That is what lets the whole stack run on a laptop, with the broker capped at 1,500 MiB beside a 7 GiB model. The clients use only the Kafka API (franz-go in the workers, Connect's `redpanda` input and output), so the design would run on a Kafka cluster with only `dev/topics.sh` and the `rpk` commands rewritten.
+
+Not used yet, and where each would go: Schema Registry for the topic contracts; Redpanda Console to show the lanes and their lag; tiered storage (an enterprise feature) so the never-expiring lanes do not fill the broker's disk; and three replicas with TLS and SASL in production.
+
 ## Design decisions
 
 - **Rules bound the model.** Exploited and ours is P1, even when the versions say we run a fixed one, and then a person checks it; not ours, or fixed and not exploited, is P4. Otherwise a P1 needs a call path from our code, so advisory text alone tops out at P2; ours but not in the configuration the attack needs is at most P3; template and dev-only code is at most P2 and test-only code at most P3. Inside those bounds the model picks; when it fails, severity and EPSS pick.

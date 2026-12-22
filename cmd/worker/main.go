@@ -264,8 +264,9 @@ func run(ctx context.Context, getenv func(string) string) error {
 	// records left, so a KEV hit waits for at most the one call in flight.
 	if cfg.Kafka.YieldToGroup != "" {
 		// Resuming lags the priority lane's last commit by at most this,
-		// 1/40 of the fastest CPU call measured (40 s, README), and a held
-		// call costs the broker one lag lookup (four requests) per second.
+		// about 1/32 of a bundled CPU call (141 s per CVE over 4.4 calls,
+		// README), and a held call costs the broker one lag lookup (four
+		// requests) per second.
 		const lagRecheck = time.Second
 		model.Yield = kafka.Precedence{
 			Lag:   kafka.GroupLag(client, cfg.Kafka.YieldToGroup, true),

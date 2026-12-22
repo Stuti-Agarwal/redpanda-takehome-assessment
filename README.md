@@ -84,7 +84,7 @@ Each rule's `runbook` names its row here.
 | Lane backlog | `TriageLaneBacklog` | `make drill-status`. Point `LLM_BASE_URL` at a faster endpoint. `LLM_MAX_CONCURRENCY` helps only up to the lane's 3 partitions (one record at a time per partition); past that, add partitions and worker replicas. `dev/topics.sh` sets the 3 only when it creates the topic |
 | Lane stalled | `TriageLaneStalled` | Check the worker log for fetch or commit errors, then restart the worker: it resumes from its committed offset |
 | Worker down | `TriageWorkerDown` | `make ps`; `docker-compose logs worker-priority` (or `worker-standard`) names the setting to fix |
-| Dead letters | `TriageDeadLetters`, `ResultsDeadLettered` | Read `triage.dlq` (command below), fix by its `dlq-error` header, then `make replay-dlq` |
+| Dead letters | `TriageDeadLetters`, `ResultsDeadLettered`, `AnswersDeadLettered` | Read `triage.dlq` (command below), fix by its `dlq-error` header, then `make replay-dlq` |
 | Connect down | `ConnectDown` | `docker-compose logs connect`, then `docker-compose up -d connect`. Consumer groups and the NVD cursor resume; nothing is lost |
 | P1 alert rejected | `P1AlertRejected` | Fix the payload or receiver, `docker-compose up -d connect`, then `make replay-dlq` within the 14 days `triage.dlq` keeps |
 | P1 alerts held | `P1AlertsHeld` | Fix the URL or receiver; held alerts post by themselves once it answers. `docker-compose logs webhook` shows what the stand-in received |
@@ -123,8 +123,8 @@ NVD, CISA KEV ──> Redpanda Connect ──> cve.raw ──> Connect: enrich +
 
 1. **Ingest** (Connect, `ingest_nvd.yaml`, `ingest_kev.yaml`). Polls NVD for records modified since its cursor and writes them to `cve.raw`; the cursor is saved only after the write. CISA's KEV list goes to `kev.events`.
 2. **Enrich and route** (Connect, `enrich_route.yaml`). Looks each record up in the inventory keys, asks EPSS when needed, and sends it by fixed rules to `cve.priority`, `cve.standard` or `cve.ignored`. No model is involved.
-3. **Triage** (Go, `worker-priority` and `worker-standard`, one per lane). Route (is this about something we run?), extract (affected and fixed versions, preconditions, each with a quote), check every quote against the sources, then decide a priority inside the rule bounds. Writes `triage.results`, P1s to `triage.alerts`, failures to `triage.dlq`.
-4. **Store and alert** (Connect, `sink_results.yaml`, `sink_alerts.yaml`). Writes each result to Postgres unless it is older than the stored one; posts each new P1 to the webhook.
+3. **Triage** (Go, `worker-priority` and `worker-standard`, one per lane). Route (is this about something we run?), extract (affected and fixed versions, preconditions, each with a quote), check every quote against the sources, then decide a priority inside the rule bounds. Writes `triage.results`, P1s to `triage.alerts`, failures to `triage.dlq`, and each new same-package, breaking-change or release-notes answer to `triage.answers`. A worker keeps these answers in memory and, on a miss, reads the `answer_cache` table, so every replica reuses them; the key holds the model and the prompt version, so a new one asks again.
+4. **Store and alert** (Connect, `sink_results.yaml`, `sink_alerts.yaml`, `sink_answers.yaml`). Writes each result to Postgres unless it is older than the stored one; posts each new P1 to the webhook; upserts each answer into `answer_cache`.
 5. **Serve** (Go, `api`). The board and the JSON API read Postgres; on a card in review, a reviewer sets the priority (P1 to P4) or ignores the CVE, and the history records the call.
 6. **Re-triage** (Connect, `retriage.yaml`, `kev_reruns.yaml`). When a triaged CVE is added to KEV, its stored record goes back to `cve.priority`.
 
@@ -190,11 +190,26 @@ Not covered: a real model, the EPSS and fetch paths, the repair, review and fail
 
 The NVD feed does not only have newer CVEs, which is why routing has an age rule. In Bloblang I expected `range(0, 178, 100)` to give `[0, 100]`: a full page of 100, then a partial page of 78, but it gives `[0]`. The implementation sizes the list by whole division and drops the remainder. Every request succeeded, so there was no error and no log line, and then it saved the cursor past the whole window. The next poll started after it, so those 78 records were never read, even on retry. Sources: `range` in the Benthos source (`internal/bloblang/query/functions.go:520`, `(stop-start)/step`) and the replacement `while` loop in `connect/streams/ingest_nvd.yaml:113-131`, tested in `connect/tests/ingest_nvd_test.yaml`.
 
-Additionally, the model setup is the biggest bottleneck currently. The model currently processes ~500 CVEs a day. So the heavier traffic days like cyber week (following the Microsoft outage and government site being hacked) could cause delays, with over 2000 CVEs per day being reported. The priority CVEs would get processed within the day, but the standard lane would fall back and cause age alerts. Would need to increase model partitions and/or batch requests to scale.
+Additionally, the model setup is the biggest bottleneck currently. The bundled CPU model processes 305 to 612 CVEs a day (141 to 283 s per CVE, see Limits). So the heavier traffic days like cyber week (following the Microsoft outage and government site being hacked) could cause delays, with over 2000 CVEs per day being reported. On that model both lanes share one call at a time and the priority lane goes first, so the priority CVEs get processed within the day only while they stay under that rate, and the standard lane would fall back and cause age alerts. At the host Ollama speed of the eval (16.5 to 24.2 s per CVE, about 3,570 to 5,240 a day), both lanes keep up with 2,000. Would need to increase model partitions and/or batch requests to scale.
 
 ### Why this matters for Redpanda's customers
 
 A platform security team gets 100s of new CVEs a day; this helps teams sort through them to focus on CVEs that actually affect the software they run, with a reachability analysis for Go services. The rules are built so that this case is never decided by the model alone; anything uncertain goes to a person.
+
+### Why Redpanda
+
+The model is the slow part, at minutes per CVE on a CPU, and the feeds arrive in bursts. So the design puts Redpanda between them and lets the topics carry every delivery guarantee:
+
+- **A model outage is a wait, not a loss.** Connect never calls the model; it writes the lanes, which never expire (`dev/topics.sh`). When the model is slow or down, CVEs queue in `cve.priority` and `cve.standard`, and the lane-age alert fires once one has waited more than a day.
+- **A crash loses nothing.** A worker commits an offset only after Redpanda has acknowledged every output at `acks=all` (`internal/kafka/client.go`, `internal/kafka/consumer.go`), so a crash replays at most the records in flight.
+- **The topics are the state.** `cve.raw` and `triage.results` are compacted, so Redpanda keeps the latest record per CVE. `make reroute`, `make retriage-all` and the Postgres sink rebuild from them.
+- **The broker stamps versions.** `cve.raw` uses `LogAppendTime`, so the broker, not each pipeline that writes there, sets the time the results sink guards on, and a replay or a duplicate cannot overwrite a newer result. The time comes from the partition leader's own clock, and Redpanda does not keep it increasing: with several brokers, a leader change to one whose clock is behind can make a newer record look older, and the sink skips it (logged and counted in `triage_results_skipped`). The demo runs one broker, so it cannot happen there.
+- **Lag schedules the work.** The standard worker waits while the priority consumer group has lag (`internal/kafka/precedence.go`), and the alerts read the same lag (`ops/alerts.yml`).
+- **Failures stay readable.** A record that cannot be processed goes to `triage.dlq` with its cause, source topic and offset in headers (`internal/kafka/dlq.go`), and `make replay-dlq` sends it back.
+
+What Redpanda adds over any Kafka-API broker is operational. It is one binary with no ZooKeeper or KRaft controllers to run, each partition is a Raft group, and by default `acks=all` returns only once a majority of replicas has written the record to disk, and `rpk` creates and checks the topics. The demo stack gives up the disk part: `--mode=dev-container` (`docker-compose.yml`) bypasses fsync and turns on write caching, so a broker crash there can lose records it has already acknowledged. A production broker runs without that mode. That is what lets the whole stack run on a laptop, with the broker capped at 1,500 MiB beside a 7 GiB model. The clients use only the Kafka API (franz-go in the workers, Connect's `redpanda` input and output), so the design would run on a Kafka cluster with only `dev/topics.sh` and the `rpk` commands rewritten.
+
+Not used yet, and where each would go: Schema Registry for the topic contracts; Redpanda Console to show the lanes and their lag; tiered storage (an enterprise feature) so the never-expiring lanes do not fill the broker's disk; and three replicas with TLS and SASL in production.
 
 ## Design decisions
 
@@ -212,7 +227,8 @@ A platform security team gets 100s of new CVEs a day; this helps teams sort thro
 **Limits**
 
 - **The model is the bottleneck.** One bundled CPU model slot took 141 to 283 s per CVE, so it serves 305 to 612 CVEs a day. Past that the lanes queue in Redpanda and nothing is lost; the lane-age alert fires when a record has waited more than a day.
-- **Then the partitions.** Bundled Ollama serves one call at a time, so both lanes together make one model call at a time. On an endpoint that serves calls in parallel, each lane's worker runs up to `LLM_MAX_CONCURRENCY` calls (default 1), at most 3, one per partition of its lane. More partitions and a parallel endpoint come first; then the caches move to Postgres.
+- **Then the partitions.** Bundled Ollama serves one call at a time, so both lanes together make one model call at a time. On an endpoint that serves calls in parallel, each lane's worker runs up to `LLM_MAX_CONCURRENCY` calls (default 1), at most 3, one per partition of its lane. More partitions and a parallel endpoint come first; worker replicas already share their model answers through `answer_cache`.
+- **Strict precedence assumes one call at a time.** `YIELD_TO_GROUP_ID` (set on the standard worker) holds standard's calls while the priority lane has records left. On an endpoint with more parallel slots than priority's maximum calls in flight (the smaller of priority's partitions and its workers × `LLM_MAX_CONCURRENCY`) plus one, unset it, so standard is not held back for nothing.
 - Reachability covers Go only. Real pull requests were tested against a stand-in server only.
 - The board and API have no login; the API is published on 127.0.0.1 only. Set the five `*_PASSWORD` values in `.env` before using a shared host.
 - A failed webhook post logs `ALERT_WEBHOOK_URL` with its path: restrict who reads the connect logs.

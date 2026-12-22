@@ -30,9 +30,10 @@ func NewClient(cfg config.Kafka, log *slog.Logger, extra ...kgo.Opt) (*kgo.Clien
 		// first start does not skip the backlog.
 		kgo.ConsumeResetOffset(kgo.NewOffset().AtStart()),
 		// acks=all: Redpanda acknowledges once a majority of the partition's
-		// replicas have fsynced the record, so a result is not lost after its
-		// input offset is committed. On the one-broker dev stack that majority
-		// is the only copy; dev/topics.sh says what production needs.
+		// replicas have the record, by default fsynced, so a result is not lost
+		// after its input offset is committed. On the one-broker dev stack that
+		// majority is the only copy, and --mode=dev-container acknowledges
+		// before fsync (write caching); dev/topics.sh says what production needs.
 		kgo.RequiredAcks(kgo.AllISRAcks()),
 		// Without a logger franz-go is silent: a SASL failure, a metadata
 		// error or a produce retry would show only as a stalled lane.

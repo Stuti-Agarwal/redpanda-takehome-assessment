@@ -1,0 +1,86 @@
+# Consume `triage.answers`, the model answers a worker added to its cache, and upsert each into `answer_cache`
+# with parameterised SQL, so every worker replica can reuse it (internal/triage, recall).
+# Malformed records, and records Postgres refuses as bad data (SQLSTATE class 22 or 23), go to `triage.dlq` with a WARN
+# and `triage_answers_dead_lettered`; any other database error, an outage included, is retried, so answers back up in
+# the topic and are never lost. A lost answer would only cost a model call, but a retry costs nothing.
+
+input:
+  redpanda:
+    seed_brokers: ["${REDPANDA_BROKERS:redpanda:9092}"]
+    topics: [triage.answers]
+    consumer_group: sink-answers
+
+pipeline:
+  processors:
+    # The answer_cache table's own constraints (db/migrations/0009_answer_cache.sql), and the key's form
+    # (a hex SHA-256, triage answerKey), checked before the database sees the record. jsonb rejects the NUL
+    # escape \u0000; the regex is sink_results.yaml's, which skips an escaped backslash followed by u0000.
+    # sink_error is set only by the write below; a Kafka header of that name must not dead-letter an answer.
+    - mapping: |
+        root = this
+        meta sink_error = deleted()
+        let ok = ["link", "breaking", "notes"].contains(this.kind) &&
+          this.key.string().re_match("^[0-9a-f]{64}$") &&
+          this.model.type() == "string" && this.model != "" &&
+          this.prompt_version.type() == "string" && this.prompt_version != "" &&
+          this.value.type() == "object" &&
+          !content().string().re_match("(?:^|[^\\\\])(?:\\\\\\\\)*\\\\u0000")
+        root = if !$ok.catch(false) { throw("answer does not match the answer_cache schema") }
+
+    - switch:
+        - check: '!errored()'
+          processors:
+            # Retried until Postgres answers, as in sink_results.yaml. A data or
+            # constraint error leaves the loop and is dead-lettered below.
+            - retry:
+                backoff:
+                  max_elapsed_time: 0s
+                processors:
+                  - sql_raw:
+                      driver: postgres
+                      dsn: ${CONNECT_DSN}
+                      exec_only: true
+                      # Two replicas can answer the same question before either row lands; the
+                      # later one wins, and both were accepted by the same guards.
+                      query: |
+                        INSERT INTO answer_cache (kind, key, model, prompt_version, value, updated_at)
+                        VALUES ($1, $2, $3, $4, $5::jsonb, now())
+                        ON CONFLICT (kind, key) DO UPDATE SET value = EXCLUDED.value, updated_at = EXCLUDED.updated_at
+                      args_mapping: |
+                        root = [this.kind, this.key, this.model, this.prompt_version, this.value.format_json(no_indent: true).string()]
+                  # SQLSTATE class 22 or 23 fails the same way on every try; see sink_results.yaml.
+                  - switch:
+                      - check: 'errored() && error().re_match("\\((?:22|23)[0-9A-Z]{3}\\)$")'
+                        processors:
+                          - catch:
+                              - mutation: 'meta sink_error = error()'
+            - switch:
+                - check: '@sink_error != null'
+                  processors:
+                    - mutation: 'root = throw(@sink_error)'
+
+output:
+  switch:
+    cases:
+      - check: errored()
+        output:
+          redpanda:
+            seed_brokers: ["${REDPANDA_BROKERS:redpanda:9092}"]
+            topic: triage.dlq
+            key: ${! meta("kafka_key") }
+            # The headers replay_dlq reads: why the record is there and where it goes back.
+            metadata:
+              include_patterns: ["^dlq-error$", "^dlq-topic$"]
+          processors:
+            - mapping: |
+                meta "dlq-error" = error()
+                meta "dlq-topic" = "triage.answers"
+            - log:
+                level: WARN
+                message: 'dead-lettered answer ${! meta("kafka_key") }: ${! error() }'
+            - metric:
+                type: counter
+                name: triage_answers_dead_lettered
+      # Valid answers were written above.
+      - output:
+          drop: {}

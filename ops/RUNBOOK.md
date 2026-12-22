@@ -1,3 +1,4 @@
+| `answer does not match the answer_cache schema`, or a Postgres error ending in a class 22 or 23 SQLSTATE in brackets | Connect (`connect/streams/sink_answers.yaml`) | A bug: report it with the record. Losing the answer only costs a model call; replay after the fix |
 # Runbook
 
 The alert table is in [README, Operating it](../README.md#operating-it). This file holds the longer recipes.

@@ -1,0 +1,46 @@
+# Connect unit tests for sink_answers: a valid answer passes the schema check untouched; an unknown kind, a key that is
+# not a hex SHA-256, an empty model, a value that is not an object and a NUL escape are errored (dead-lettered).
+# A constraint or data error leaves the retry and is dead-lettered, a connection error is retried; a dead letter
+# carries dlq-topic for replay_dlq. Run with `connect test` (see `make test-connect`); no database is used.
+
+tests:
+  - name: the schema check passes a valid answer and errors a malformed one
+    target_processors: '../streams/sink_answers.yaml#/pipeline/processors/0'
+    input_batch:
+      - content: '{"kind":"breaking","key":"9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08","model":"m","prompt_version":"breaking-v3","value":{"breaking":"no","quotes":["q"]}}'
+      - content: '{"kind":"decide","key":"9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08","model":"m","prompt_version":"v","value":{}}'
+      - content: '{"kind":"link","key":"next\u0000npm","model":"m","prompt_version":"link-v7","value":{}}'
+      - content: '{"kind":"link","key":"9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08","model":"","prompt_version":"link-v7","value":{}}'
+      - content: '{"kind":"notes","key":"9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08","model":"m","prompt_version":"notes-v3","value":"fixed"}'
+      - content: '{"kind":"notes","key":"9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08","model":"m","prompt_version":"notes-v3","value":{"why":"a\u0000b"}}'
+    output_batches:
+      - - bloblang: '!errored() && this.kind == "breaking" && this.value.breaking == "no"'
+        - bloblang: 'errored()'
+        - bloblang: 'errored()'
+        - bloblang: 'errored()'
+        - bloblang: 'errored()'
+        - bloblang: 'errored()'
+
+  # sql_raw fails the first try and answers the second, as Postgres would; lib/pq ends its error text with the SQLSTATE.
+  - name: a constraint error is dead-lettered at once, a connection error is retried
+    target_processors: '../streams/sink_answers.yaml#/pipeline/processors/1'
+    mocks:
+      /pipeline/processors/1/switch/0/processors/0/retry/processors/0:
+        mapping: |
+          root = if count(this.key) == 1 { throw(this.fail) } else { this }
+    input_batch:
+      - content: '{"key":"a1","fail":"pq: new row for relation \"answer_cache\" violates check constraint \"answer_cache_kind_check\" (23514)"}'
+      - content: '{"key":"a2","fail":"dial tcp 172.18.0.3:5432: connect: connection refused"}'
+    output_batches:
+      - - bloblang: 'errored() && error().contains("(23514)") && @retry_count == 0'
+        - bloblang: '!errored() && this.key == "a2" && @retry_count == 1'
+
+  - name: a dead letter names its source topic
+    target_processors: '../streams/sink_answers.yaml#/output/switch/cases/0/output/processors'
+    mocks:
+      /output/switch/cases/0/output/processors/1:
+        mapping: 'root = this'
+    input_batch:
+      - content: '{"kind":"link","key":"a1"}'
+    output_batches:
+      - - bloblang: 'meta("dlq-topic") == "triage.answers" && this.key == "a1"'

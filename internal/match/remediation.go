@@ -84,7 +84,7 @@ func smallestFixAbove(current string, fixed []string, sameMajor bool) (string, b
 // {1.13.10, <1.31.2}, and the nearer bound 1.30.3 of {1.30.0, <1.30.3} is
 // still affected.
 func FixFromRanges(current string, ranges []cve.Range) string {
-	// A range with no upper bound that a closed one ends above marks where a
+	// A range with no upper bound whose start a closed one holds marks where a
 	// branch starts (Atlassian lists one per release), as in Affected. Ranges
 	// that run backwards are a build-number scheme: no target from them.
 	kept := setAside(prepare(ranges), nil)

@@ -82,6 +82,15 @@ groups:
           summary: "{{ $labels.instance }} dead-lettered a record: its CVE gets no row"
           runbook: "README.md#operating-it (row: Dead letters)"
 
+      - alert: AnswersDeadLettered
+        # A lost answer costs only a model call, but every answer failing the same
+        # way (a schema mismatch) means no replica shares any: each asks again.
+        expr: increase(triage_answers_dead_lettered[1h]) > 0
+        for: 0m
+        annotations:
+          summary: "The answers sink dead-lettered a model answer: replicas ask the model for it again"
+          runbook: "README.md#operating-it (row: Dead letters)"
+
       - alert: TriageInventoryReloadFailed
         expr: increase(triage_inventory_reload_failures_total[1h]) > 0
         for: 0m

@@ -56,7 +56,7 @@ func TestJudgeNotes(t *testing.T) {
 		"no answer":                           {notesAnswer{}, "", "could not tell"},
 	} {
 		r := judgeNotes(c.ans, "CVE-2025-69223", named)
-		if strings.Join(r.fixes, ",") != c.fixes || !strings.Contains(r.why, c.why) || (c.why == "") != (r.why == "") {
+		if strings.Join(r.Fixes, ",") != c.fixes || !strings.Contains(r.Why, c.why) || (c.why == "") != (r.Why == "") {
 			t.Errorf("%s: got %+v, want fixes %q, why containing %q", name, r, c.fixes, c.why)
 		}
 	}

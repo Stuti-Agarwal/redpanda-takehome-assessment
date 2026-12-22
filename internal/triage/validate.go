@@ -56,10 +56,12 @@ func quoteSaysMore(quote string, names ...string) bool {
 	return strings.TrimSpace(q) != ""
 }
 
-// quoteIn is the one check every model quote passes: it is minQuoteWords
-// words or more, holds more than names, and is in one of the sources with a
-// word boundary at each end, so "e" or "allows" found inside a page is not a
-// quote of it.
+// quoteIn is the quote check for the link, breaking-change, bound and
+// precondition answers: it is minQuoteWords words or more, holds more than
+// names, and is in one of the sources with a word boundary at each end, so "e"
+// or "allows" found inside a page is not a quote of it. Extraction quotes use
+// their own check in ValidateExtraction, which keeps short table rows such as
+// "Patched versions 3.13.3".
 func quoteIn(quote string, sources []Source, names ...string) bool {
 	n := normalizeText(quote)
 	if len(strings.Fields(n)) < minQuoteWords || !quoteSaysMore(quote, names...) {

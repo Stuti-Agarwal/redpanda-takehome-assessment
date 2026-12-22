@@ -1,5 +1,5 @@
 // Affected: one version judged against the advisory text's ranges and the publisher's, for when the two disagree.
-// A range with no upper bound counts only when no closed range says where the flaw ends.
+// A range with no upper bound counts only when no closed range holds where it starts.
 // Pure logic; the release-notes lookup for a fix lives in triage.
 
 package match
@@ -22,15 +22,15 @@ import (
 //   - A side whose ranges run backwards (an upper bound below the lower one,
 //     a build-number scheme: Citrix, Exchange) says nothing.
 //   - A range with no upper bound is set aside when a closed range on either
-//     side ends above where it starts: it marks where a branch starts
+//     side holds where it starts: it marks where a branch starts
 //     (Atlassian ">= 8.5.0"), or the model dropped a bound the publisher
 //     gives (aiohttp "3.13.2 and below" read as "from 3.13.2").
 //   - The publisher says no but does not list v's branch (unlisted): the
 //     text when it bounds both ends of every range, otherwise unknown.
 //   - The sides agree, or one is silent or does not compare: that answer.
 //   - They disagree and the yes comes only from a range with no upper bound:
-//     that side, open-ended until a fix closes it (the other side ends below
-//     where that range starts, so its no is about another branch).
+//     that side, open-ended until a fix closes it (no closed range holds
+//     where that range starts, so the other side's no is about another branch).
 //   - They disagree: the publisher when every range it gives has both
 //     bounds, else the text when every range it gives has both, else unknown.
 func Affected(v string, text, publisher []cve.Range, fix string) (affected cve.Tri, openEnded bool) {
@@ -57,7 +57,7 @@ func Affected(v string, text, publisher []cve.Range, fix string) (affected cve.T
 		return tv, tOpen
 	case tv == cve.Unknown:
 		return pv, pOpen
-	// An open range left after setAside starts above every closed range, so the
+	// An open range left after setAside starts where no closed range holds it, so the
 	// other side's no is about another branch: the open side, closed at the fix, decides.
 	case tOpenOnly && pv == cve.No:
 		return tv, tOpen
@@ -134,25 +134,31 @@ func inverted(r cve.Range) bool {
 // openEnded reports a range with no upper bound.
 func openEnded(r cve.Range) bool { return open(r.ToExcl) && open(r.ToIncl) }
 
-// setAside drops from rs each range with no upper bound that a closed range
-// in rs or other ends above the start of. One that starts above every
-// closed range, or whose start does not compare, stays.
+// setAside drops from rs each range with no upper bound whose start a closed
+// range in rs or other holds: it starts at or below that start (or has no
+// lower bound) and ends above it. One whose start no closed range holds
+// (Grafana's text "from 8" against publisher ranges that start at 10.4.18),
+// or whose start does not compare, stays.
 func setAside(rs, other []cve.Range) []cve.Range {
 	all := append(append([]cve.Range{}, rs...), other...)
 	var out []cve.Range
 	for _, r := range rs {
-		endsAbove := func(c cve.Range) bool {
+		holdsStart := func(c cve.Range) bool {
 			if openEnded(c) {
 				return false
+			}
+			if open(r.From) {
+				return true
 			}
 			up := c.ToExcl
 			if open(up) {
 				up = c.ToIncl
 			}
-			cmp, ok := Compare(up, r.From)
-			return open(r.From) || ok && cmp > 0
+			above, okUp := Compare(up, r.From)
+			below, okLow := Compare(c.From, r.From)
+			return okUp && above > 0 && (open(c.From) || okLow && below <= 0)
 		}
-		if openEnded(r) && slices.ContainsFunc(all, endsAbove) {
+		if openEnded(r) && slices.ContainsFunc(all, holdsStart) {
 			continue
 		}
 		out = append(out, r)

@@ -94,10 +94,8 @@ func (p *Pipeline) Breaking(ctx context.Context, cveID string, a cve.AssetHit, t
 		return note("no GitHub repository is known for the package")
 	}
 	key := strings.ToLower(a.Ecosystem + "\x00" + a.Package + "\x00" + a.Version + "\x00" + to)
-	var ans breakingAnswer
-	if v, ok := p.breaks.Load(key); ok {
-		ans = v.(breakingAnswer)
-	} else {
+	ans, ok := recall[breakingAnswer](ctx, p, p.breaks, key)
+	if !ok {
 		// The release page of the fixed version, under the two usual tag forms.
 		docs := p.d.Fetcher.Advisories(ctx, []cve.Reference{{URL: repo + "/releases/tag/v" + to}, {URL: repo + "/releases/tag/" + to}}, "")
 		// A tag with no release is served as a 200 page holding only the tag's commit message under "<who> tagged this"; seen live for lodash 4.17.21.
@@ -122,7 +120,7 @@ func (p *Pipeline) Breaking(ctx context.Context, cveID string, a cve.AssetHit, t
 			fix.BreakingReasons = append(fix.BreakingReasons, "release notes of "+to+" read; the model's answer was unclear or its quotes are not in them")
 			return fix, nil
 		}
-		p.breaks.Store(key, ans)
+		p.remember(ctx, p.breaks, key, ans)
 	}
 	verdict, byModel := combineBreaking(fix.Breaking, ans.Breaking)
 	if byModel {

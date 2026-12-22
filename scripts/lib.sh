@@ -21,7 +21,7 @@ produce() { printf '%s\n' "$3" | rp topic produce "$1" -k "$2" >/dev/null; }
 raw_offset() { rp topic consume cve.raw -o :end -f '%o %k\n' 2>/dev/null | awk -v k="$1" '$2 == k {o = $1} END {print o}'; }
 
 counts() {
-  for t in cve.raw cve.priority cve.standard cve.ignored kev.events triage.results triage.alerts triage.dlq; do
+  for t in cve.raw cve.priority cve.standard cve.ignored kev.events triage.results triage.answers triage.alerts triage.dlq; do
     printf '%-16s %s\n' "$t" "$(count "$t")"
   done
 }

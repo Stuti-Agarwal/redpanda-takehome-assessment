@@ -1,5 +1,5 @@
 // Integration tests against real Postgres (skipped without TEST_DSN, which must be a role that can create schemas and roles; the tests work in their own schema).
-// Sink upsert SQL, read from connect/streams/sink_results.yaml: an older version does not overwrite and is reported with the stored version, an equal or newer one does, the history trigger fires on a priority or status change, and updated_at is the database's time of the write.
+// Sink upsert SQL, read from connect/streams/sink_results.yaml: an older version does not overwrite and is reported with the stored version, an equal or newer one does (except a non-KEV result over a KEV one of the same version while the kev table lists the CVE), the history trigger fires on a priority or status change, and updated_at is the database's time of the write.
 // List filters, limit cap and the (updated_at, cve_id) page cursor; Get, History, Counts, Listed and Prior lookups.
 
 package store
@@ -202,6 +202,68 @@ func TestSinkUpsertVersionGuard(t *testing.T) {
 		if err == nil {
 			t.Errorf("%s: accepted", name)
 		}
+	}
+}
+
+// Two results of one record (one version): one decided before the CVE was
+// added to KEV, one after. Whichever lands last, the KEV one is kept while the
+// kev table lists the CVE; once its kev row is deleted, the non-KEV one writes.
+func TestSinkKEVWinsTie(t *testing.T) {
+	s := open(t)
+	q := sinkSQL(t)
+	ctx := context.Background()
+	const id = "CVE-2026-10001"
+	write := func(kev bool, priority string, version int64) bool {
+		t.Helper()
+		var written bool
+		var stored *int64
+		payload := fmt.Sprintf(`{"decision":{"priority":%q}}`, priority)
+		if err := s.pool.QueryRow(ctx, q, id, priority, "published", kev, "h", "v2", version, payload).Scan(&written, &stored); err != nil {
+			t.Fatal(err)
+		}
+		return written
+	}
+	row := func() string {
+		t.Helper()
+		var priority string
+		var kev bool
+		var version int64
+		if err := s.pool.QueryRow(ctx, `SELECT priority, kev, version FROM triage WHERE cve_id = $1`, id).Scan(&priority, &kev, &version); err != nil {
+			t.Fatal(err)
+		}
+		return fmt.Sprintf("%s kev=%v v%d", priority, kev, version)
+	}
+	if _, err := s.pool.Exec(ctx, `INSERT INTO kev (cve_id, entry) VALUES ($1, '{}')`, id); err != nil {
+		t.Fatal(err)
+	}
+
+	write(false, "P3", 7)
+	if !write(true, "P1", 7) {
+		t.Error("a KEV result did not replace a non-KEV one of the same version")
+	}
+	if write(false, "P3", 7) {
+		t.Error("a non-KEV result replaced a KEV one of the same version")
+	}
+	if got := row(); got != "P1 kev=true v7" {
+		t.Errorf("after the late non-KEV result: %s, want P1 kev=true v7", got)
+	}
+	if !write(true, "P2", 7) { // a KEV re-triage of the same record still writes
+		t.Error("a KEV result of the same version was skipped")
+	}
+	// A newer record writes whatever it says; the guard only breaks ties.
+	if !write(false, "P3", 8) {
+		t.Error("a newer non-KEV result was skipped")
+	}
+	write(true, "P1", 8)
+	// KEV entry withdrawn: a person deletes the kev row, then make retriage-all.
+	if _, err := s.pool.Exec(ctx, `DELETE FROM kev WHERE cve_id = $1`, id); err != nil {
+		t.Fatal(err)
+	}
+	if !write(false, "P3", 8) {
+		t.Error("with the kev row gone, a non-KEV result of the same version was skipped")
+	}
+	if got := row(); got != "P3 kev=false v8" {
+		t.Errorf("after the withdrawal: %s, want P3 kev=false v8", got)
 	}
 }
 

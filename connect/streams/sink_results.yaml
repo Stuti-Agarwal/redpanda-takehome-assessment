@@ -1,5 +1,5 @@
 # Consume `triage.results` and upsert into the `triage` table with parameterised SQL.
-# Version guard `WHERE triage.version <= EXCLUDED.version` so stale or replayed results never overwrite newer ones; a write the guard skips is logged (WARN) and counted (`triage_results_skipped`).
+# Version guard: a result is written only if its version is newer than the stored one, or equal and it does not take away a KEV flag the kev table still holds, so stale or replayed results never overwrite newer ones and a decision made before a KEV add never replaces one made after it; a write the guard skips is logged (WARN) and counted (`triage_results_skipped`).
 # Malformed records, and records Postgres refuses as bad data (SQLSTATE class 22 or 23), go to `triage.dlq` with a WARN
 # and `triage_results_dead_lettered`; any other database error, an outage included, is retried, so results back up in the topic and are never lost.
 
@@ -67,7 +67,12 @@ pipeline:
                                   priority = EXCLUDED.priority, status = EXCLUDED.status,
                                   kev = EXCLUDED.kev, input_hash = EXCLUDED.input_hash, prompt_version = EXCLUDED.prompt_version,
                                   version = EXCLUDED.version, payload = EXCLUDED.payload, updated_at = EXCLUDED.updated_at
-                                WHERE triage.version <= EXCLUDED.version
+                                -- At an equal version a non-KEV result does not replace a KEV one while
+                                -- the kev table lists the CVE: it was decided before the add. Once a
+                                -- person deletes the kev row (KEV entry withdrawn), it writes again.
+                                WHERE triage.version < EXCLUDED.version
+                                  OR (triage.version = EXCLUDED.version AND (EXCLUDED.kev OR NOT triage.kev
+                                    OR NOT EXISTS (SELECT 1 FROM kev WHERE kev.cve_id = EXCLUDED.cve_id)))
                                 RETURNING 1
                               )
                               SELECT EXISTS (SELECT 1 FROM written) AS written, (SELECT version FROM triage WHERE cve_id = $1) AS stored
@@ -100,7 +105,7 @@ pipeline:
                   processors:
                     - log:
                         level: WARN
-                        message: 'skipped stale result for ${! this.cve_id }: stored version ${! @stored } (${! (@stored / 1000).floor().ts_format("2006-01-02T15:04:05Z", "UTC") }) is newer than this result''s version ${! this.version } (${! (this.version / 1000).floor().ts_format("2006-01-02T15:04:05Z", "UTC") })'
+                        message: '${! if @stored == this.version { "skipped non-KEV result for %s: the stored result of the same version %v is KEV".format(this.cve_id, @stored) } else { "skipped stale result for %s: stored version %v (%s) is newer than this result''s version %v (%s)".format(this.cve_id, @stored, (@stored / 1000).floor().ts_format("2006-01-02T15:04:05Z", "UTC"), this.version, (this.version / 1000).floor().ts_format("2006-01-02T15:04:05Z", "UTC")) } }'
                     - metric:
                         type: counter
                         name: triage_results_skipped

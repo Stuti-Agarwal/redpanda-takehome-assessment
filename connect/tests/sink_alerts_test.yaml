@@ -1,7 +1,9 @@
 # Connect unit tests for sink_alerts. The webhook call (the `http` processor) is mocked: the mock sets
 # `http_status_code` and fails the way the http processor does (its error text starts with the URL).
+# The short alert posted after a refusal (the second `http`) is mocked too.
 # Cases: a 400 leaves the retry on the first answer, errored with the status but not the URL, and marked for
-# replay to triage.alerts; 401, 403, 404, 503 and 429 are retried until the webhook answers and are not
+# replay to triage.alerts; a 422 posts the short alert and still dead-letters the full record; a short alert
+# refused too names both codes; a 503 on the short alert is retried; 401, 403, 404, 503 and 429 are retried until the webhook answers and are not
 # dead-lettered (the 503 mock only answers 200 to the expected body: the status in the text, the CVE/input_ref
 # idempotency key); two triages of the same input record (a replay) post the same key; an old-worker record with
 # only triaged_at posts the old CVE/triaged_at key; a record with neither input_ref nor triaged_at is errored before
@@ -21,6 +23,8 @@ tests:
           - processors:
               - mutation: meta http_status_code = 400
               - mapping: 'root = throw("https://hooks.example/services/T0/SECRET: HTTP request returned unexpected response code (400): 400 Bad Request")'
+      /pipeline/processors/1/switch/0/processors/0/retry/processors/0/branch/processors/2/switch/0/processors/1:
+        mapping: root = "ok"
     input_batch:
       - metadata: {kafka_topic: triage.alerts, kafka_key: CVE-2026-10001}
         content: '{"cve_id":"CVE-2026-10001","version":1765533600123,"triaged_at":"2026-12-13T10:00:00Z","input_ref":"cve.priority/0/10"}'
@@ -28,6 +32,75 @@ tests:
       - - bloblang: |
             errored() && @retry_count == 0 && meta("dlq-topic") == "triage.alerts" && this.cve_id == "CVE-2026-10001" &&
             error().contains("webhook rejected the alert with HTTP 400") && !error().contains("SECRET") && !error().contains("posted twice")
+
+  # The short body is checked exactly: P1, the CVE id, and the full key + "/short".
+  - name: a 422 posts the short alert and still dead-letters the full record
+    target_processors: '../streams/sink_alerts.yaml#/pipeline/processors'
+    mocks:
+      /pipeline/processors/1/switch/0/processors/0/retry/processors/0/branch/processors/0:
+        processors:
+          - mutation: meta http_status_code = 422
+          - mapping: 'root = throw("https://hooks.example/services/T0/SECRET: HTTP request returned unexpected response code (422)")'
+      /pipeline/processors/1/switch/0/processors/0/retry/processors/0/branch/processors/2/switch/0/processors/1:
+        switch:
+          - check: |
+              this == {"text": "P1 CVE-2026-10011: the webhook refused the full alert. Look the CVE up on the triage board.", "cve_id": "CVE-2026-10011", "idempotency_key": "CVE-2026-10011/cve.priority/0/21/short"}
+            processors:
+              - mapping: root = "ok"
+          - processors:
+              - mutation: meta http_status_code = 400
+              - mapping: root = throw("HTTP request returned unexpected response code (400)")
+    input_batch:
+      - metadata: {kafka_topic: triage.alerts}
+        content: '{"cve_id":"CVE-2026-10011","version":1765533600131,"triaged_at":"2026-12-13T10:00:11Z","input_ref":"cve.priority/0/21","status":"published"}'
+    output_batches:
+      - - bloblang: |
+            errored() && @retry_count == 0 && meta("dlq-topic") == "triage.alerts" &&
+            this == {"cve_id":"CVE-2026-10011","version":1765533600131,"triaged_at":"2026-12-13T10:00:11Z","input_ref":"cve.priority/0/21","status":"published"} &&
+            error().contains("webhook rejected the alert with HTTP 422; the short alert was posted") && !error().contains("SECRET")
+
+  - name: a short alert the webhook refuses too is dead-lettered with both codes
+    target_processors: '../streams/sink_alerts.yaml#/pipeline/processors'
+    mocks:
+      /pipeline/processors/1/switch/0/processors/0/retry/processors/0/branch/processors/0:
+        processors:
+          - mutation: meta http_status_code = 413
+          - mapping: root = throw("HTTP request returned unexpected response code (413)")
+      /pipeline/processors/1/switch/0/processors/0/retry/processors/0/branch/processors/2/switch/0/processors/1:
+        processors:
+          - mutation: meta http_status_code = 400
+          - mapping: root = throw("HTTP request returned unexpected response code (400)")
+    input_batch:
+      - metadata: {kafka_topic: triage.alerts}
+        content: '{"cve_id":"CVE-2026-10012","version":1765533600132,"triaged_at":"2026-12-13T10:00:12Z","input_ref":"cve.priority/0/22"}'
+    output_batches:
+      - - bloblang: |
+            errored() && @retry_count == 0 && meta("dlq-topic") == "triage.alerts" && this.cve_id == "CVE-2026-10012" &&
+            error().contains("webhook rejected the alert with HTTP 413 and the short alert with HTTP 400: nobody was told")
+
+  # Each pass posts the full alert again (same key), then the short one.
+  - name: a 503 on the short alert is retried until it is posted
+    target_processors: '../streams/sink_alerts.yaml#/pipeline/processors'
+    mocks:
+      /pipeline/processors/1/switch/0/processors/0/retry/processors/0/branch/processors/0:
+        processors:
+          - mutation: meta http_status_code = 422
+          - mapping: root = throw("HTTP request returned unexpected response code (422)")
+      /pipeline/processors/1/switch/0/processors/0/retry/processors/0/branch/processors/2/switch/0/processors/1:
+        switch:
+          - check: count("short_503") <= 2
+            processors:
+              - mutation: meta http_status_code = 503
+              - mapping: root = throw("HTTP request returned unexpected response code (503)")
+          - processors:
+              - mapping: root = "ok"
+    input_batch:
+      - metadata: {kafka_topic: triage.alerts}
+        content: '{"cve_id":"CVE-2026-10013","version":1765533600133,"triaged_at":"2026-12-13T10:00:13Z","input_ref":"cve.priority/0/23"}'
+    output_batches:
+      - - bloblang: |
+            errored() && @retry_count == 2 && meta("dlq-topic") == "triage.alerts" && this.cve_id == "CVE-2026-10013" &&
+            error().contains("webhook rejected the alert with HTTP 422; the short alert was posted")
 
   # A revoked token (401, 403) or a deleted webhook (404) is fixed outside the alert: retried, never dead-lettered.
   - name: 401, 403 and 404 are retried until the webhook answers and are not dead-lettered

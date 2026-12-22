@@ -2,8 +2,9 @@
 # POST a short message (CVE, status, product, rationale, idempotency key) to ALERT_WEBHOOK_URL.
 # Separate from the results sink so a slow webhook never delays the database.
 # An outage or a set-up fault (connection error, 5xx, any 4xx but the four below) is retried until the webhook
-# answers; a payload the webhook rejects (400, 413, 415, 422) would get the same answer every time, so it goes to
-# `triage.dlq` instead of blocking the partition, and counts in `triage_alerts_dead_lettered`.
+# answers; a payload the webhook rejects (400, 413, 415, 422) would get the same answer every time, so a short alert
+# (P1 and the CVE id) is posted in its place and the full one goes to `triage.dlq` instead of blocking the partition,
+# and counts in `triage_alerts_dead_lettered`.
 
 input:
   redpanda:
@@ -56,7 +57,7 @@ pipeline:
                         # no per-stream or per-component log level, so a secret-path webhook shows in the
                         # connect logs; restrict who reads them until Connect redacts the path or the post
                         # goes through a relay that holds the secret.
-                        - http:
+                        - http: &post
                             url: ${ALERT_WEBHOOK_URL}
                             verb: POST
                             headers:
@@ -68,6 +69,23 @@ pipeline:
                             retries: 0
                         - catch:
                             - mapping: meta webhook_error = error()
+                        # A refused full alert still pages: one short post (P1 and the CVE id), too small to
+                        # hit a size limit, with its own key so a receiver that dedupes keeps both.
+                        # Its answer replaces the full one's, so the result_map below retries a 5xx on it
+                        # and names both codes when it is refused too; the full record is still dead-lettered.
+                        - switch:
+                            - check: '@webhook_error != null && [400, 413, 415, 422].contains(@http_status_code.or(0).number())'
+                              processors:
+                                - mapping: |
+                                    meta refused_code = @http_status_code
+                                    meta http_status_code = deleted()
+                                    meta webhook_error = deleted()
+                                    root.text = "P1 " + this.cve_id + ": the webhook refused the full alert. Look the CVE up on the triage board."
+                                    root.cve_id = this.cve_id
+                                    root.idempotency_key = this.idempotency_key + "/short"
+                                - http: *post
+                                - catch:
+                                    - mapping: meta webhook_error = error()
                       # Only these four say the payload itself is wrong (RFC 9110);
                       # 401, 403, 404 and 410 are a revoked token or a moved webhook,
                       # fixed outside the alert, so they back up in the topic like a
@@ -80,7 +98,8 @@ pipeline:
                         let failure = metadata("webhook_error")
                         let code = metadata("http_status_code").or(0).number()
                         let rejected = $failure != null && [400, 413, 415, 422].contains($code)
-                        meta webhook_rejected = if $rejected { "webhook rejected the alert with HTTP " + $code.string() }
+                        let refused = metadata("refused_code").or("").string()
+                        meta webhook_rejected = if $refused != "" { "webhook rejected the alert with HTTP " + $refused + if $rejected { " and the short alert with HTTP " + $code.string() + ": nobody was told" } else { "; the short alert was posted" } }
                         root = if $failure != null && !$rejected {
                           throw(if $code > 0 { "webhook answered HTTP " + $code.string() } else { "webhook gave no HTTP answer" })
                         }

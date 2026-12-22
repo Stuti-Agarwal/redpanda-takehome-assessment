@@ -59,7 +59,7 @@ Out of the box it triages for a sample company: `seed/infrastructure.json` and t
      inventory:
        command: ["inventory", "-repo", "/seed/my-repo", "-merge", "/seed/my-assets.json", "-out", "/gen/inventory.json"]
    ```
-4. **Your alert receiver:** set `ALERT_WEBHOOK_URL` in `.env`. Each CVE that becomes P1 is POSTed as `{"text": …, "cve_id": …, "idempotency_key": "<cve>/<topic>/<partition>/<offset>"}` (the worker's input record, so a replay after a crash posts the same key). The secret goes in the URL, as Slack and Teams webhooks carry it.
+4. **Your alert receiver:** set `ALERT_WEBHOOK_URL` in `.env`. Each CVE that becomes P1 is POSTed as `{"text": …, "cve_id": …, "idempotency_key": "<cve>/<topic>/<partition>/<offset>"}` (the worker's input record, so a replay after a crash posts the same key). If the receiver refuses an alert (400, 413, 415 or 422), a short one follows with only P1 and the CVE id (key `<the full key>/short`), and the full alert is dead-lettered. The secret goes in the URL, as Slack and Teams webhooks carry it.
 5. `make up` (not `make up-offline`: its recorded CVEs were chosen for the sample). After you change the inventory on a running stack, run `make reroute`.
 
 With Go on the host, `make repo-check SAMPLE_REPO=seed/my-repo ASSETS=seed/my-assets.json SBOM= IMAGE=<image>` also adds reachability and OSV. It sends package names and versions to api.osv.dev: put private name patterns in `seed/osv_skip.json` first, or set `OSV_OFFLINE=1`.
@@ -86,7 +86,7 @@ Each rule's `runbook` names its row here.
 | Worker down | `TriageWorkerDown` | `make ps`; `docker-compose logs worker-priority` (or `worker-standard`) names the setting to fix |
 | Dead letters | `TriageDeadLetters`, `ResultsDeadLettered` | Read `triage.dlq` (command below), fix by its `dlq-error` header, then `make replay-dlq` |
 | Connect down | `ConnectDown` | `docker-compose logs connect`, then `docker-compose up -d connect`. Consumer groups and the NVD cursor resume; nothing is lost |
-| P1 alert rejected | `P1AlertRejected` | Fix the payload or receiver, `docker-compose up -d connect`, then `make replay-dlq` within the 14 days `triage.dlq` keeps |
+| P1 alert rejected | `P1AlertRejected` | A short alert (P1 and the CVE id) may have gone out: `dlq-error` ends in `the short alert was posted` if it did, `nobody was told` if the receiver refused that too. Fix the payload or receiver, `docker-compose up -d connect`, then `make replay-dlq` within the 14 days `triage.dlq` keeps |
 | P1 alerts held | `P1AlertsHeld` | Fix the URL or receiver; held alerts post by themselves once it answers. `docker-compose logs webhook` shows what the stand-in received |
 | Stuck KEV rerun | `KEVRerunStopped`, `KEVRerunCountFailing` | `make drill-status` lists them. Fix the cause, then `make retriage-all` |
 | Stale inventory | `TriageInventoryReloadFailed` | The worker log says why the reload failed. Fix the files, then re-run `graph-load` |
